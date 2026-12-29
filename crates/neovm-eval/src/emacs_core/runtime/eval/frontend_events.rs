@@ -163,6 +163,21 @@ impl FrontendEventQueue {
         self.extract_matching(is_resize_or_fullscreen_event)
     }
 
+    /// Drop what the user typed, clicked or pointed at and did not get an
+    /// answer to yet.
+    ///
+    /// GNU empties the whole `kbd_buffer`. This queue also carries facts that
+    /// GNU learns in other ways, such as frame sizes, presentations, lost
+    /// connections and window-manager requests; those stay.
+    pub(crate) fn discard_user_input(&mut self) {
+        drop(self.extract_matching(|event| match semantics(event) {
+            FrontendEventSemantics::Command | FrontendEventSemantics::MouseMotion => true,
+            FrontendEventSemantics::Internal(_)
+            | FrontendEventSemantics::ServiceDuringWait
+            | FrontendEventSemantics::SpecialInput { .. } => false,
+        }));
+    }
+
     /// Extract every queued event matching `predicate` in FIFO order while
     /// keeping all remaining events (including internal frontend events and
     /// ordinary input) in their exact original FIFO order.

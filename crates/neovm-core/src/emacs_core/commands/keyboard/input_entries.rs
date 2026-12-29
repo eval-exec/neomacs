@@ -13,7 +13,6 @@ use crate::emacs_core::error::{
     EvalResult, Flow, LispCondition, expect_args, expect_max_args, expect_min_args, signal,
 };
 use crate::emacs_core::eval::Context;
-use crate::emacs_core::intern::intern;
 use crate::emacs_core::reader::KeyboardInputRuntime;
 use crate::emacs_core::value::{Value, ValueKind};
 use crate::emacs_core::wait::WaitContextExt;
@@ -198,13 +197,13 @@ pub(crate) fn builtin_input_pending_p(
 
 /// `(discard-input)`
 ///
-/// Discard pending unread command events for the current scope.
+/// Discard pending input and end the keyboard macro being defined.
 pub(crate) fn builtin_discard_input(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     expect_args("discard-input", &args, 0)?;
-    ctx.set_runtime_binding_by_sym_id(intern("unread-command-events"), Value::NIL)?;
+    ctx.discard_input();
     Ok(Value::NIL)
 }
 

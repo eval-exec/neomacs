@@ -1,5 +1,6 @@
 //! Terminal output selected before screen operations become ANSI bytes.
 use super::terminal_capabilities::{StringCapability, TerminalCapabilityDatabase};
+use neomacs_display_protocol::bell::BellStyle;
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
 use neomacs_display_runtime::backend::tty::rif::painter::{
     CellOutput, TtyPainter, encode_cells_with,
@@ -110,12 +111,52 @@ impl Control {
     }
 }
 
+/// GNU `TS_bell` and `TS_visible_bell` (`src/term.c:4525,4571,4818`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BellStrings {
+    /// `bl`, or BEL for a terminal without it.
+    audible: Vec<u8>,
+    /// `vb`.
+    visible: Option<Vec<u8>>,
+}
+
+impl BellStrings {
+    fn from_database(database: &mut dyn TerminalCapabilityDatabase) -> Self {
+        let mut string = |name| {
+            database
+                .get_string(StringCapability::Termcap(name))
+                .filter(|bytes| !bytes.is_empty())
+        };
+        Self {
+            audible: string("bl").unwrap_or_else(|| vec![0x07]),
+            visible: string("vb"),
+        }
+    }
+
+    fn get(&self, style: BellStyle) -> &[u8] {
+        match (style, &self.visible) {
+            (BellStyle::Visible, Some(visible)) => visible,
+            (BellStyle::Visible, None) | (BellStyle::Audible, _) => &self.audible,
+        }
+    }
+
+    fn requires_padding(&self) -> bool {
+        [Some(&self.audible), self.visible.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|bytes| bytes.windows(2).any(|pair| pair == b"$<"))
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Capabilities {
+    bell: BellStrings,
     strings: std::collections::BTreeMap<&'static str, Control>,
     pub(crate) attributes: TtyAttributeCapabilities,
     pub(crate) ansi: bool,
     auto_wrap: bool,
+    /// Whether painting needs padding. The bell does not count: many entries
+    /// pad only `vb`, and those terminals keep the faster painter.
     needs_padding: bool,
     term: String,
     padding: Option<neomacs_terminfo::Padding>,
@@ -171,6 +212,7 @@ impl Capabilities {
                 .values()
                 .any(|control| control.as_bytes().windows(2).any(|pair| pair == b"$<"));
         let result = Self {
+            bell: BellStrings::from_database(database),
             strings,
             ansi,
             auto_wrap: database.get_flag(Termcap("am")),
@@ -208,8 +250,18 @@ impl Capabilities {
     pub(crate) fn attach(&mut self, output: &impl std::os::fd::AsFd) -> io::Result<()> {
         if self.needs_padding {
             self.padding = Some(neomacs_terminfo::Padding::new(&self.term, output)?);
+        } else if self.bell.requires_padding() {
+            // A terminal that can be painted is not refused for its bell.
+            self.padding = neomacs_terminfo::Padding::new(&self.term, output).ok();
         }
         Ok(())
+    }
+
+    /// What rings the bell of this terminal.
+    pub(crate) fn bell(&self, style: BellStyle) -> Output {
+        let mut output = Output::default();
+        output.control(self.bell.get(style), 1);
+        output
     }
 
     fn control(&self, name: &str) -> &[u8] {
@@ -519,6 +571,21 @@ impl<W: Write> TtyPainter for TerminfoPainter<'_, W> {
             self.caps.append(&mut self.bytes, "ve");
         }
         self.bytes.write_to(self.output, self.caps)
+    }
+}
+
+/// Ring the bell of the primary terminal.
+pub(crate) fn ring_bell(style: BellStyle) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        // GNU's console terminal has no visible bell (src/w32console.c:977).
+        let (BellStyle::Audible | BellStyle::Visible) = style;
+        windows::ring_bell()
+    }
+    #[cfg(not(windows))]
+    {
+        let caps = primary().map_err(io::Error::other)?;
+        caps.bell(style).write_to(&mut io::stdout(), caps)
     }
 }
 

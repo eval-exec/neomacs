@@ -290,6 +290,14 @@ impl neovm_core::emacs_core::terminal::pure::TerminalHost for TtyTerminalHost {
             .map_err(|err| format!("failed to write to the terminal: {err}"))
     }
 
+    fn ring_bell(
+        &mut self,
+        style: neomacs_display_protocol::bell::BellStyle,
+    ) -> Result<(), String> {
+        super::tty_output::ring_bell(style)
+            .map_err(|err| format!("failed to ring the terminal bell: {err}"))
+    }
+
     fn supports_emergency_escape(&self) -> bool {
         true
     }

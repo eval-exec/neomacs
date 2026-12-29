@@ -1,6 +1,7 @@
 use super::pure::*;
 use crate::test_utils::terminal_test_upper_layer_helpers::RecordingTerminalHost;
 use crate::window::DisplayFrameManagerExt;
+use neomacs_display_protocol::bell::BellStyle;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{FlowKind, FlowResultExt as _};
 use neovm_value::value::Value;
@@ -493,6 +494,70 @@ fn suspend_tty_runs_hook_and_invokes_terminal_host() {
         eval.eval_str("suspend-log").expect("suspend-log value"),
         terminal_handle_value()
     );
+}
+
+struct BellHost {
+    rung: Rc<RefCell<Vec<BellStyle>>>,
+}
+
+impl TerminalHost for BellHost {
+    fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn delete_terminal(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn ring_bell(&mut self, style: BellStyle) -> Result<(), String> {
+        self.rung.borrow_mut().push(style);
+        Err("a bell that fails is not a Lisp error".to_string())
+    }
+}
+
+#[test]
+fn ding_rings_the_selected_terminal_in_the_style_visible_bell_asks_for() {
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    configure_terminal_runtime(TerminalRuntimeConfig::interactive(
+        Some("xterm-256color".to_string()),
+        neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::full_with_color_cells(
+            256,
+        ),
+    ));
+    let rung = Rc::new(RefCell::new(Vec::new()));
+    set_terminal_host(Box::new(BellHost {
+        rung: Rc::clone(&rung),
+    }));
+
+    eval.ring_bell().expect("audible bell");
+    assert_eq!(
+        std::mem::take(&mut *rung.borrow_mut()),
+        [BellStyle::Audible]
+    );
+
+    eval.set_variable("visible-bell", Value::T);
+    eval.ring_bell().expect("visible bell");
+    assert_eq!(
+        std::mem::take(&mut *rung.borrow_mut()),
+        [BellStyle::Visible]
+    );
+
+    eval.eval_str("(setq ring-bell-function (lambda () nil))")
+        .expect("install ring-bell-function");
+    eval.ring_bell().expect("Lisp bell");
+    assert!(rung.borrow().is_empty());
+
+    eval.eval_str("(setq ring-bell-function nil)")
+        .expect("remove ring-bell-function");
+    builtin_suspend_tty(&mut eval, &[]).expect("suspend tty");
+    eval.ring_bell().expect("bell on a suspended terminal");
+    assert!(rung.borrow().is_empty());
 }
 
 #[test]

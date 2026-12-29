@@ -7,6 +7,7 @@
 //! therefore live with the evaluator; the bottom `error` module keeps only
 //! the typed payloads.
 
+use super::bell::MacroOnBell;
 use neovm_value::error::{EvalResult, Flow, SignalData, expect_args};
 use neovm_value::intern::intern;
 use neovm_value::value::Value;
@@ -218,6 +219,15 @@ impl super::Context {
                     restart: false,
                 })
                 .map(|_| ());
+        }
+        // GNU keyboard.c:1086-1099. Quitting a minibuffer only beeps; any
+        // other error also discards what the user typed ahead and ends the
+        // definition of a keyboard macro.
+        if is_minibuffer_quit {
+            self.ding(MacroOnBell::Continue)?;
+        } else {
+            self.discard_input();
+            self.ding(MacroOnBell::Terminate)?;
         }
         let text = format!("{context_text}{rendered}");
         crate::emacs_core::builtins::misc_pure::builtin_message(self, &[Value::string(text)])?;

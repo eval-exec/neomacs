@@ -332,3 +332,41 @@ fn mode_strings_position_and_bypass_padding() {
 #[cfg(test)]
 #[path = "tty_output_program_test.rs"]
 mod numeric_program_tests;
+
+fn bell_capabilities(strings: &[(&'static str, &'static [u8])]) -> Capabilities {
+    let mut database = Database(strings.iter().copied().collect());
+    Capabilities::from_database(&mut database, "").unwrap()
+}
+
+#[test]
+fn bell_uses_the_terminal_strings_and_falls_back_like_gnu() {
+    let cm = ("cm", b"G%p1%d,%p2%d;".as_slice());
+    for (strings, audible, visible) in [
+        (vec![cm], b"\x07".as_slice(), b"\x07".as_slice()),
+        (vec![cm, ("bl", b"BL")], b"BL", b"BL"),
+        (vec![cm, ("vb", b"VB")], b"\x07", b"VB"),
+        (vec![cm, ("bl", b"BL"), ("vb", b"VB")], b"BL", b"VB"),
+    ] {
+        let caps = bell_capabilities(&strings);
+        let mut output = Vec::new();
+        caps.bell(BellStyle::Audible)
+            .write_to(&mut output, &caps)
+            .unwrap();
+        assert_eq!(output, audible, "{strings:?}");
+        output.clear();
+        caps.bell(BellStyle::Visible)
+            .write_to(&mut output, &caps)
+            .unwrap();
+        assert_eq!(output, visible, "{strings:?}");
+    }
+}
+
+#[test]
+fn a_padded_visible_bell_does_not_slow_down_painting() {
+    let caps = bell_capabilities(&[
+        ("cm", b"\x1b[%i%p1%d;%p2%dH"),
+        ("vb", b"\x1b[?5h$<100/>\x1b[?5l"),
+    ]);
+    assert!(caps.bell.requires_padding());
+    assert!(!caps.needs_padding);
+}

@@ -209,7 +209,7 @@ const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
         min_total: 1232,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 226,
+        text_only: 227,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1308,6 +1308,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "send_string_to_terminal_reaches_the_pty_like_gnu",
         kind: NonCellAssertionKind::PtyStreamOrLifecycle,
         reason: "raw PTY byte-stream delivery of send-string-to-terminal",
+    },
+    NonCellAllowance {
+        file: "tests/terminal_bell_oracle.rs",
+        test: "terminal_bell_rings_for_ding_errors_and_quits",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "raw PTY bell bytes, which leave no cell on the screen",
     },
     NonCellAllowance {
         file: "tests/stalled_tls.rs",

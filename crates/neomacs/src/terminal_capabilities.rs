@@ -144,7 +144,7 @@ pub(crate) fn open_terminal_capability_database(
     }
     for name in [
         "so", "us", "md", "mh", "ZH", "me", "ue", "op", "AF", "AB", "Sf", "Sb", "cs", "cm", "DL",
-        "AL", "dl", "al", "sf", "sr", "IC", "DC", "ce", "vs",
+        "AL", "dl", "al", "sf", "sr", "IC", "DC", "ce", "vs", "bl", "vb",
     ] {
         queries.push(Query::String(Termcap(name)));
     }

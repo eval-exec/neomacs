@@ -2,6 +2,7 @@
 //! (src/terminal.c).
 
 use super::*;
+use neomacs_display_protocol::bell::BellStyle;
 use neovm_value::intern::WellKnown;
 
 /// What ringing the bell does to a keyboard macro that is executing.
@@ -19,7 +20,8 @@ fn ring_bell_function_sym() -> SymId {
 }
 
 impl Context {
-    /// GNU `Fding`: beep, or terminate the keyboard macro that is executing.
+    /// GNU `Fding` and `bitch_at_user`: beep, or terminate the keyboard macro
+    /// that is executing.
     pub fn ding(&mut self, on_macro: MacroOnBell) -> Result<(), Flow> {
         if self.noninteractive() {
             use std::io::Write;
@@ -47,14 +49,20 @@ impl Context {
     ///
     /// `ring-bell-function` is nil while it runs. GNU assigns the C variable
     /// without `specbind`, so a function that fails leaves it nil and is not
-    /// called again. With no function GNU calls the terminal's
-    /// `ring_bell_hook`; Neomacs has no such hook yet.
+    /// called again. With no function the selected frame's terminal rings.
     pub fn ring_bell(&mut self) -> Result<(), Flow> {
         let symbol = ring_bell_function_sym();
         let function = self
             .visible_runtime_variable_value_by_id(symbol)?
             .unwrap_or(Value::NIL);
         if function.is_nil() {
+            let visible = self.visible_variable_value_or_nil("visible-bell");
+            let style = if visible.is_truthy() {
+                BellStyle::Visible
+            } else {
+                BellStyle::Audible
+            };
+            super::lifecycle::ring_terminal_bell(self, style);
             return Ok(());
         }
         let roots = self.save_specpdl_roots();

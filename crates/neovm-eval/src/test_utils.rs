@@ -747,6 +747,7 @@ mod unit_runtime {
             s::terminal_frame_terminal,
             s::terminal_suspend_emacs,
             s::terminal_print_handle,
+            |_, _| {},
             s::terminal_configure_window_system_runtime,
             s::terminal_park_carrier_tls,
             Some(s::terminal_carrier_tls_fingerprint),

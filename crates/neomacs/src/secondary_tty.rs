@@ -9,6 +9,7 @@ use std::cfg_select;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use neomacs_display_protocol::bell::BellStyle;
 use neovm_core::emacs_core::eval::QuitRequest;
 use neovm_core::emacs_core::terminal::pure::{
     OpenedTtyFrameHost, TerminalHost, TtyFrameHostFactory, TtyFrameOpenRequest,
@@ -129,6 +130,17 @@ impl SecondaryTtyRegistry {
             .write(bytes)
     }
 
+    fn ring_bell(&self, terminal_id: u64, style: BellStyle) -> Result<(), String> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| "secondary TTY registry poisoned".to_string())?;
+        sessions
+            .get_mut(&terminal_id)
+            .ok_or_else(|| "TTY terminal host unavailable".to_string())?
+            .ring_bell(style)
+    }
+
     /// GNU `get_tty_size` on this terminal's fd. `(0, 0)` is a failed ioctl
     /// or a real 0×0. `None` means this registry has no session for the id.
     fn winsize_cells(&self, terminal_id: u64) -> Option<(u32, u32)> {
@@ -247,6 +259,10 @@ impl TerminalHost for SecondaryTtyHost {
 
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.registry.write(self.terminal_id, bytes)
+    }
+
+    fn ring_bell(&mut self, style: BellStyle) -> Result<(), String> {
+        self.registry.ring_bell(self.terminal_id, style)
     }
 
     fn tty_winsize_cells(&mut self) -> Option<(u32, u32)> {
