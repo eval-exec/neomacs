@@ -121,13 +121,13 @@ fn service_until(
 
 #[test]
 #[cfg(target_os = "macos")]
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn kqueue_directory_rename_reports_both_relative_names() {
     crate::test_utils::init_test_tracing();
     reset_file_notify_thread_locals_for_test();
     let directory = workspace_temp_dir();
     let from = directory.path().join("rename-from.txt");
     let to = directory.path().join("rename-to.txt");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::write(&from, "contents").expect("seed renamed file");
 
     let mut eval = crate::test_utils::new_context();
@@ -152,6 +152,7 @@ fn kqueue_directory_rename_reports_both_relative_names() {
     )
     .expect("add kqueue rename watch");
 
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::rename(&from, &to).expect("rename watched child");
     let events = service_until(&mut eval, "neovm-test-kqueue-rename-events", |events| {
         events.iter().any(|fields| {

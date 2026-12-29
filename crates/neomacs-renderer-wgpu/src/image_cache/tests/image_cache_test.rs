@@ -3227,7 +3227,6 @@ fn reconciliation_events_track_known_retire_unadmitted_retire_and_sequence_retir
 // Apple file systems store only UTF-8 names, so the file cannot exist there.
 #[cfg(all(unix, not(target_vendor = "apple")))]
 #[test]
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn probe_and_decode_handle_non_utf8_unix_file_paths_and_svg_base_path() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -3244,6 +3243,7 @@ fn probe_and_decode_handle_non_utf8_unix_file_paths_and_svg_base_path() {
         ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"caf\xe9.png"))
             .expect("rel png");
     let latin1_png = latin1_dir.join(latin1_png_rel);
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::write(&latin1_png, &fixture_bytes).expect("write non-UTF-8 PNG");
     assert!(
         latin1_png.to_str().is_none(),
@@ -3282,6 +3282,7 @@ fn probe_and_decode_handle_non_utf8_unix_file_paths_and_svg_base_path() {
     // Use Transparent background so alpha strictly depends on `embed.png` rendering.
     let raster_name = "embed.png";
     let raster_path = latin1_dir.join(raster_name);
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::write(&raster_path, &fixture_bytes).expect("write embedded raster");
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><image href="{raster_name}" width="16" height="16"/></svg>"#

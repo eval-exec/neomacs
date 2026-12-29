@@ -1329,16 +1329,17 @@ mod unix_impl {
         }
 
         #[test]
-        #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
         fn a_published_socket_is_withdrawn_only_by_its_publisher_and_only_if_still_its_own() {
             let dir = tempfile::tempdir().expect("tempdir");
             let path = dir.path().join("z.sock");
 
+            #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
             std::fs::write(&path, b"").expect("publish");
             drop(PublishedSocket::adopt(&path).expect("adopt"));
             assert!(!path.exists(), "the publisher withdraws its socket");
 
             // A forked worker's copy, which another process published.
+            #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
             std::fs::write(&path, b"").expect("publish");
             let mut copy = PublishedSocket::adopt(&path).expect("adopt");
             copy.publisher = copy.publisher.wrapping_add(1);
@@ -1348,7 +1349,9 @@ mod unix_impl {
             // Another server's socket at the same path.  The first file stays
             // linked, so its inode number cannot be reused.
             let published = PublishedSocket::adopt(&path).expect("adopt");
+            #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
             std::fs::rename(&path, dir.path().join("old.sock")).expect("move the first aside");
+            #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
             std::fs::write(&path, b"").expect("publish a replacement");
             drop(published);
             assert!(path.exists(), "a replacement socket is not removed");

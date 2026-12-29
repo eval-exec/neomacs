@@ -1220,7 +1220,6 @@ fn sync_resolve_accounts_emacs_cache_bytes_synchronously_before_gpu_ready() {
 // Apple file systems store only UTF-8 names, so the file cannot exist there.
 #[cfg(all(unix, not(target_vendor = "apple")))]
 #[test]
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn async_image_catalog_decodes_non_utf8_latin1_file_via_synced_env_and_file_plan() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -1237,6 +1236,7 @@ fn async_image_catalog_decodes_non_utf8_latin1_file_via_synced_env_and_file_plan
         ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"caf\xe9.png"))
             .expect("rel png");
     let latin1_png = latin1_dir.join(latin1_png_rel);
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::copy(&fixture, &latin1_png).expect("copy fixture PNG");
 
     let (cmd_tx, _cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();

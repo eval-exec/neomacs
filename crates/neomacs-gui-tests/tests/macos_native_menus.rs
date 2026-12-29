@@ -29,7 +29,6 @@ fn shared_desktop_menu_and_bottom_edge_contracts() {
     run("menu-driver.el", false);
     run("menu-driver-tall.el", true);
 }
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn run(fixture: &str, edges: bool) {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-macos-native-menus")
@@ -45,6 +44,7 @@ fn run(fixture: &str, edges: bool) {
         socket.display()
     );
     let binary = neomacs_test_env::neomacs_binary_path(&root);
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     let mut editor = Editor(
         Command::new(binary)
             .args(["-Q", "-l"])
@@ -94,6 +94,7 @@ fn run(fixture: &str, edges: bool) {
         );
     }
     drop(driver);
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(artifacts.join("stop"), "stop").unwrap();
     let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
     loop {

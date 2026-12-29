@@ -834,7 +834,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fn macho_path_detects_framework_slice_beyond_256kib_prefix() {
         let mut large_cpu_slice = build_macho64_le(&[(
             MachOLoadCommand::LC_LOAD_DYLIB,
@@ -852,6 +851,7 @@ mod tests {
         let fat = build_fat_macho(&[large_cpu_slice, webkit_slice]);
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("universal_webkit.dylib");
+        #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
         std::fs::write(&file_path, &fat).expect("write universal macho");
 
         assert_eq!(

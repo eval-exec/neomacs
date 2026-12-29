@@ -184,7 +184,6 @@ fn editors(root: &Path) -> [(&'static str, PathBuf); 2] {
     [("gnu", oracle.executable_path()), ("neo", neo)]
 }
 
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn run_probe(
     root: &Path,
     scratch: &TestScratchDir,
@@ -195,6 +194,7 @@ fn run_probe(
 ) -> String {
     let output = scratch.join(format!("{label}.result"));
     let script = scratch.join(format!("{label}.el"));
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&script, probe).expect("write macOS delete key probe");
     let mut plan = GuiTestPlan::new(
         GuiBackend::Macos,
@@ -228,12 +228,12 @@ fn run_probe(
 }
 
 #[test]
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn macos_appkit_forward_delete_uses_keypad_identity() {
     let root = neomacs_infra::workspace_root();
     let scratch = TestScratchDir::new("macos-delete-raw").expect("create owned scratch");
     let source = scratch.join("driver.m");
     let driver = scratch.join("driver.dylib");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&source, DRIVER).expect("write AppKit key driver");
     assert!(
         Command::new("xcrun")

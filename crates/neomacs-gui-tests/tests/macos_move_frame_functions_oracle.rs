@@ -106,7 +106,6 @@ fn parse(output: &str) -> Vec<MoveStep> {
         .collect()
 }
 
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe(
     root: &Path,
     artifacts: &neomacs_gui_tests::TestScratchDir,
@@ -115,6 +114,7 @@ fn observe(
     let dir = artifacts;
     let script = dir.join("probe.el");
     let result_path = dir.join("result.txt");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&script, PROBE_EL).expect("write macOS move-frame probe");
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,

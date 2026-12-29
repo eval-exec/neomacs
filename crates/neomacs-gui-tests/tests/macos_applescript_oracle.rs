@@ -33,12 +33,13 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
 (run-at-time 1 nil #'mac-run)
 "##;
 
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe(root: &Path, name: &str, binary: &Path) -> String {
     let artifacts = TestScratchDir::new(name).expect("create owned scratch");
     let script = artifacts.join("init.el");
     let result_path = artifacts.join("result.txt");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&script, PROBE_EL).expect("write probe");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(artifacts.join("early-init.el"), EARLY_INIT_EL).expect("write early-init");
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,

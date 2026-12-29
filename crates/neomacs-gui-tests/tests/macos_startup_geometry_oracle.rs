@@ -88,7 +88,6 @@ fn parse(output: &str) -> StartupSnap {
     }
 }
 
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe(
     root: &Path,
     dir: &neomacs_gui_tests::TestScratchDir,
@@ -96,6 +95,7 @@ fn observe(
 ) -> (StartupSnap, String) {
     let script = dir.join("probe.el");
     let result_path = dir.join("result.txt");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&script, PROBE_EL).expect("write macOS startup-geometry probe");
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,
@@ -172,7 +172,6 @@ fn macos_startup_frame_native_width_and_scroll_bar_match_gnu() {
 }
 
 #[test]
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn macos_native_display_contract_matches_gnu_system_font_fboundp_and_resizes() {
     let root = neomacs_infra::workspace_root();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
@@ -189,6 +188,7 @@ fn macos_native_display_contract_matches_gnu_system_font_fboundp_and_resizes() {
         .expect("create owned GNU fboundp scratch");
     let fbound_script = fbound_dir.join("fboundp.el");
     let fbound_out = fbound_dir.join("out.txt");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(
         &fbound_script,
         r#"(run-at-time 0.2 nil (lambda ()

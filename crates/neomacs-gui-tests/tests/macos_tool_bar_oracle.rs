@@ -38,7 +38,6 @@ fn neo_binary(root: &Path) -> PathBuf {
     neomacs_test_env::neomacs_binary_path(root)
 }
 
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn run_emacs_probe(
     root: &Path,
     artifacts: &Path,
@@ -51,6 +50,7 @@ fn run_emacs_probe(
         .expect("create owned GUI scratch");
     let script = dir.join("probe.el");
     let result_path = dir.join("result.txt");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&script, script_body).expect("write macOS toolbar probe script");
     let mut plan = GuiTestPlan::new(
         GuiBackend::Macos,
