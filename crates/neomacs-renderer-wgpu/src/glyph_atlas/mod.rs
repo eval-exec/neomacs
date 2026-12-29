@@ -3820,7 +3820,17 @@ impl WgpuGlyphAtlas {
         y_bin: SubpixelBin,
         subpixel: SubpixelRequest,
     ) -> Result<ComposedGlyphLookup, GlyphAtlasError> {
-        let mut font_identity = glyph_font_identity(face);
+        let glyph_stream_identity = self.glyph_stream_identity_for_composed(face, text);
+        // Unpublished runs (including preedit) use the same representative font as shaped_attrs_for_text.
+        let mut font_identity = if glyph_stream_identity.is_none()
+            && let Some(face) = face
+            && let Some(ch) =
+                neomacs_layout_engine::composition::representative_char_for_cluster(text)
+        {
+            self.glyph_font_identity_for_char(Some(face), ch)
+        } else {
+            glyph_font_identity(face)
+        };
         if let Some(face) = face
             && self.composed_cluster_has_color_font(face, text)
         {
@@ -3831,7 +3841,7 @@ impl WgpuGlyphAtlas {
             face_id,
             font_size_bits,
             font_identity,
-            glyph_stream_identity: self.glyph_stream_identity_for_composed(face, text),
+            glyph_stream_identity,
             x_bin,
             y_bin,
         };

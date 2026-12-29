@@ -1473,6 +1473,8 @@ pub struct FrameGlyphBuffer {
     /// Unified per-window cursors emitted by layout. Exactly one entry per
     /// window; the selected window's entry has `active: true`.
     pub window_cursors: Vec<WindowCursor>,
+    /// Remapped body face for an insertion point without a glyph (e.g. EOL).
+    pub(crate) cursor_window_face: Option<(DisplayWindowId, FaceId)>,
 
     /// Per-window cursor effect profiles emitted by layout.
     ///
@@ -1845,6 +1847,7 @@ impl FrameGlyphBuffer {
             window_infos: Vec::with_capacity(16),
             transition_hints: Vec::with_capacity(16),
             window_cursors: Vec::with_capacity(8),
+            cursor_window_face: None,
             cursor_effects_by_window: HashMap::default(),
             current_face_id: FaceId::new(0),
             current_fg: Color::WHITE,
@@ -1886,6 +1889,7 @@ impl FrameGlyphBuffer {
         self.window_infos.clear();
         self.transition_hints.clear();
         self.window_cursors.clear();
+        self.cursor_window_face = None;
         self.fringe_bitmaps.clear();
         self.faces.clear();
         self.fonts.clear();
@@ -2702,6 +2706,19 @@ impl FrameGlyphBuffer {
     fn cursor_slot_glyph(&self, slot_id: DisplaySlotId) -> Option<&FrameGlyph> {
         self.slot_glyph(slot_id)
             .filter(|glyph| glyph.is_cursor_anchor())
+    }
+
+    /// The insertion face belongs to the cursor's window, even on an empty row.
+    pub fn cursor_face(&self, cursor: &WindowCursor) -> Option<&Face> {
+        self.cursor_slot_glyph(cursor.slot_id)
+            .and_then(FrameGlyph::face_id)
+            .and_then(|id| self.render_face(id))
+            .or_else(|| {
+                self.cursor_window_face
+                    .filter(|(window, _)| *window == cursor.window_id)
+                    .and_then(|(_, id)| self.render_face(id))
+            })
+            .or_else(|| self.render_face(BasicFaceId::Default.into()))
     }
 
     /// Set the authoritative physical cursor for the frame.

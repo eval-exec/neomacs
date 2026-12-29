@@ -22,11 +22,14 @@ use crate::render_thread::child_frames::ChildFrameManager;
 use crate::render_thread::cursor::CursorTarget;
 use crate::render_thread::frame_windows::{GuiFrameRenderState, ImePreedit};
 use crate::render_thread::state::TypingSpeedState;
+use neomacs_display_protocol::Face;
 use neomacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use neomacs_renderer_wgpu::WgpuRenderer;
 
 struct GuiFrameImeOverlay<'a> {
     text: &'a str,
+    face: Option<&'a Face>,
+    child: Option<&'a FrameGlyphBuffer>,
     x: f32,
     y: f32,
     height: f32,
@@ -64,8 +67,8 @@ fn frame_ime_preedit_overlay<'a>(
     preedit: Option<&'a ImePreedit>,
     target: Option<CursorTarget>,
     root_frame_id: u64,
-    root_frame: Option<&FrameGlyphBuffer>,
-    child_frames: &ChildFrameManager,
+    root_frame: Option<&'a FrameGlyphBuffer>,
+    child_frames: &'a ChildFrameManager,
 ) -> Option<GuiFrameImeOverlay<'a>> {
     let preedit = preedit?;
 
@@ -83,6 +86,8 @@ fn frame_ime_preedit_overlay<'a>(
 
     Some(GuiFrameImeOverlay {
         text: &preedit.text,
+        face: frame.cursor_face(cursor),
+        child: (target.frame_id != root_frame_id).then_some(frame),
         x: target.x + offset_x,
         y: target.y + offset_y,
         height: target.height,
@@ -108,17 +113,27 @@ pub(super) fn draw_panels(
     let glyph_atlas = render.compositor.glyph_atlas.as_mut().unwrap();
 
     if let Some(preedit) = ime_preedit {
-        renderer.render_ime_preedit(
+        // The scene restores the root bindings after drawing children. Face ids are frame-local.
+        if let Some(child) = preedit.child {
+            glyph_atlas.set_current_frame_fonts(child.font_bindings());
+        }
+        renderer.render_ime_preedit_with_face(
             surface_view,
             preedit.text,
             preedit.x,
             preedit.y,
             preedit.height,
             preedit.baseline,
+            preedit.face,
             glyph_atlas,
             width,
             height,
         );
+        if preedit.child.is_some()
+            && let Some(root) = render.compositor.current_frame.as_ref()
+        {
+            glyph_atlas.set_current_frame_fonts(root.font_bindings());
+        }
     }
 }
 

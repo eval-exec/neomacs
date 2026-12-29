@@ -15,7 +15,7 @@ use neomacs_display_protocol::frame_chrome::{
 use neomacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use neomacs_display_protocol::types::{Color, FaceId, ImageId};
 use neomacs_display_protocol::{
-    CompactBarContent, DeviceScale, ToolBarContent, ToolBarIconKey, ToolBarIconStyle,
+    CompactBarContent, DeviceScale, Face, ToolBarContent, ToolBarIconKey, ToolBarIconStyle,
     ToolBarImageSource,
 };
 use std::collections::HashMap;
@@ -597,6 +597,34 @@ impl WgpuRenderer {
         surface_width: u32,
         surface_height: u32,
     ) {
+        self.render_ime_preedit_with_face(
+            view,
+            preedit_text,
+            cursor_x,
+            cursor_y,
+            cursor_height,
+            text_baseline,
+            None,
+            glyph_atlas,
+            surface_width,
+            surface_height,
+        );
+    }
+
+    /// Shape the preedit with the insertion face, keeping the published baseline.
+    pub fn render_ime_preedit_with_face(
+        &mut self,
+        view: &wgpu::TextureView,
+        preedit_text: &str,
+        cursor_x: f32,
+        cursor_y: f32,
+        cursor_height: f32,
+        text_baseline: f32,
+        face: Option<&Face>,
+        glyph_atlas: &mut WgpuGlyphAtlas,
+        surface_width: u32,
+        surface_height: u32,
+    ) {
         if preedit_text.is_empty() {
             return;
         }
@@ -615,7 +643,6 @@ impl WgpuRenderer {
             return;
         };
 
-        let font_size_bits = 0.0_f32.to_bits();
         // A preedit update is one replaceable Unicode text run.  Shape it as
         // a whole, just like ordinary frame text: advancing once per Rust
         // `char` is incorrect for fallback CJK fonts, combining marks,
@@ -624,9 +651,9 @@ impl WgpuRenderer {
             &self.device,
             &self.queue,
             preedit_text,
-            FaceId::new(0),
-            font_size_bits,
-            None,
+            face.map_or(FaceId::new(0), |f| f.id),
+            face.map_or(0, |f| f.font_size.to_bits()),
+            face,
             SubpixelBin::Zero,
             SubpixelBin::Zero,
             SubpixelRequest::Disabled,

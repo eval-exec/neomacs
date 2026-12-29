@@ -121,6 +121,7 @@ impl std::fmt::Display for FrameOutputFinishError {
 pub(crate) struct FrameOutputOwner {
     builder: DisplayOutputBuilder,
     pending_frame_chrome: Vec<ChromeBandRequest>,
+    cursor_window_face: Option<(DisplayWindowId, FaceId)>,
     presentation_id: PresentationId,
 }
 
@@ -138,6 +139,7 @@ impl FrameOutputOwner {
         Self {
             builder: DisplayOutputBuilder::new(),
             pending_frame_chrome: Vec::new(),
+            cursor_window_face: None,
             presentation_id: PresentationId::default(),
         }
     }
@@ -169,6 +171,7 @@ impl FrameOutputOwner {
     }
 
     pub(crate) fn reset(&mut self) {
+        self.cursor_window_face = None;
         self.session().reset();
     }
 
@@ -184,6 +187,7 @@ impl FrameOutputOwner {
         let presentation_id = self.presentation_id;
         let (mut state, seal) = self.session().finish(frame_params, table)?;
         state.presentation_id = presentation_id;
+        state.cursor_window_face = self.cursor_window_face.take();
         state.frame_placement = state.frame_placement.with_presentation(presentation_id);
         Ok((state, seal))
     }
@@ -307,6 +311,20 @@ impl FrameOutputOwner {
         request: WindowFrameDecorationsRenderRequest<'_>,
         render_services: ChromeRowRenderServices<'_, '_>,
     ) {
+        // Both fresh and retained windows reach this point with their accepted remap.
+        if request.params.window_system
+            && request.info.selected
+            && let Some(default) = request.effective_default_face
+            && default.face_id() != FaceId::new(0)
+        {
+            let id = default.face_id();
+            self.cursor_window_face = Some((request.info.window_id, id));
+            // An empty buffer with an inherited background may publish no glyph or fill.
+            if default.face().use_default_background {
+                let face = self.builder.bind_resolved_face(id, default.face());
+                install_output_resolved_face(&mut self.builder, &face, None);
+            }
+        }
         request.render_and_apply(self.frame_output_target(), render_services);
     }
 
