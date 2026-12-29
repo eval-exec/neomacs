@@ -4,6 +4,7 @@
 //! expectations are GNU's printed results from the attested linux-gtk3
 //! oracle at mirror commit `a360712c9d272d950d8d8255ef74570f7e90b7d9`.
 
+#[cfg(target_os = "linux")]
 use std::{
     io::Read,
     os::fd::AsRawFd,
@@ -12,16 +13,20 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crate::common::{assert_oracle_parity_expect, assert_oracle_parity_with_env_expect};
+use crate::common::assert_oracle_parity_expect;
+#[cfg(target_os = "linux")]
+use crate::common::assert_oracle_parity_with_env_expect;
 
 /// Private bus supplied as `DBUS_SYSTEM_BUS_ADDRESS` for the system-bus
 /// success case.  On this attested oracle a private bus still makes GNU
 /// return the connection counter 2, while NEO Emacs returns 1.
+#[cfg(target_os = "linux")]
 struct PrivateBus {
     child: Child,
     address: String,
 }
 
+#[cfg(target_os = "linux")]
 impl PrivateBus {
     fn start() -> Self {
         let nonce = SystemTime::now()
@@ -76,6 +81,7 @@ impl PrivateBus {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for PrivateBus {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -111,6 +117,7 @@ fn oracle_dbus_init_bus_t_signals_wrong_bus_name() {
 /// GNU `Fdbus__init_bus` (`src/dbusbind.c:1288-1292`) returns the D-Bus
 /// connection reference counter.  A private bus supplied as
 /// `DBUS_SYSTEM_BUS_ADDRESS` makes that counter 2.
+#[cfg(target_os = "linux")]
 #[test]
 fn oracle_dbus_init_bus_system_returns_two() {
     let bus = PrivateBus::start();
