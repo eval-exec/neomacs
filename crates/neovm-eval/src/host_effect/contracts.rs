@@ -605,6 +605,10 @@ impl FrameHostRequest {
             Self::RetireAlpha { .. }
                 | Self::Destroy { .. }
                 | Self::RemoveChild { .. }
+                | Self::Focus {
+                    activation: FrameFocusActivation::KeyWindowOnly,
+                    ..
+                }
                 | Self::FocusRedirects(_)
                 | Self::DestroyShaderSurface(_)
                 | Self::ReleaseOpeningGuiFrameClaim { .. }

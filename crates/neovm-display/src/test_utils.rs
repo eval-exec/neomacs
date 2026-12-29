@@ -25,8 +25,24 @@ pub mod window_cmds_host {
     use std::rc::Rc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum RecordedHostEvent {
+        Focus {
+            target: neovm_eval::emacs_core::eval::GuiFrameFocusTarget,
+            activation: neovm_eval::emacs_core::eval::GuiFrameFocusActivation,
+        },
+        Destroy(crate::window::FrameId),
+        RemoveChild(crate::window::FrameId),
+        ShowChild(crate::window::FrameId),
+        Realize(crate::window::FrameId),
+    }
+
     #[derive(Clone, Default)]
     pub struct RecordingDisplayHost {
+        pub events: Rc<RefCell<Vec<RecordedHostEvent>>>,
+        pub fail_destroy: Rc<Cell<bool>>,
+        pub fail_remove_child: Rc<Cell<bool>>,
+        pub fail_realize: Rc<Cell<bool>>,
         pub alpha_operations: Rc<RefCell<Vec<(crate::window::FrameId, [f32; 2], f32)>>>,
         pub fail_alpha_sync: bool,
         pub fail_focus_sync: Rc<Cell<bool>>,
@@ -208,6 +224,12 @@ pub mod window_cmds_host {
             request: GuiFrameHostRequest,
             opening_claim: Option<neovm_eval::emacs_core::eval::OpeningGuiFrameToken>,
         ) -> Result<(), String> {
+            self.events
+                .borrow_mut()
+                .push(RecordedHostEvent::Realize(request.frame_id));
+            if self.fail_realize.get() {
+                return Err("realize rejected".into());
+            }
             let adopt = match (self.opening_state.get(), opening_claim) {
                 (Some(Ok(active)), Some(token)) if active == token.raw() => true,
                 (None, None) if self.realized.borrow().is_empty() => true,
@@ -291,6 +313,9 @@ pub mod window_cmds_host {
             target: neovm_eval::emacs_core::eval::GuiFrameFocusTarget,
             activation: neovm_eval::emacs_core::eval::GuiFrameFocusActivation,
         ) -> Result<(), String> {
+            self.events
+                .borrow_mut()
+                .push(RecordedHostEvent::Focus { target, activation });
             self.focus_requests.borrow_mut().push((target, activation));
             if self.fail_focus_sync.get() {
                 return Err("focus channel closed".into());
@@ -305,6 +330,12 @@ pub mod window_cmds_host {
                 .map(|(_, ids)| *ids)
         }
         fn realize_gui_frame(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
+            self.events
+                .borrow_mut()
+                .push(RecordedHostEvent::Realize(request.frame_id));
+            if self.fail_realize.get() {
+                return Err("realize rejected".into());
+            }
             self.realized.borrow_mut().push(request);
             Ok(())
         }
@@ -369,11 +400,20 @@ pub mod window_cmds_host {
         }
 
         fn destroy_gui_frame(&mut self, frame_id: crate::window::FrameId) -> Result<(), String> {
+            self.events
+                .borrow_mut()
+                .push(RecordedHostEvent::Destroy(frame_id));
             self.destroyed_gui_frames.borrow_mut().push(frame_id);
+            if self.fail_destroy.get() {
+                return Err("destroy rejected".into());
+            }
             Ok(())
         }
 
         fn show_gui_child_frame(&mut self, frame_id: crate::window::FrameId) -> Result<(), String> {
+            self.events
+                .borrow_mut()
+                .push(RecordedHostEvent::ShowChild(frame_id));
             self.shown_child_frames.borrow_mut().push(frame_id);
             Ok(())
         }
@@ -382,7 +422,13 @@ pub mod window_cmds_host {
             &mut self,
             frame_id: crate::window::FrameId,
         ) -> Result<(), String> {
+            self.events
+                .borrow_mut()
+                .push(RecordedHostEvent::RemoveChild(frame_id));
             self.removed_child_frames.borrow_mut().push(frame_id);
+            if self.fail_remove_child.get() {
+                return Err("remove child rejected".into());
+            }
             Ok(())
         }
 

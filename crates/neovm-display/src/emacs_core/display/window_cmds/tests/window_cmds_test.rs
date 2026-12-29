@@ -4497,44 +4497,215 @@ fn delete_frame_destroys_top_level_gui_window_from_display_host() {
     assert!(removed_child_frames.borrow().is_empty());
 }
 
-/// GNU `delete_frame` (`src/frame.c:2811-2822`): on macOS the frame selected
-/// instead becomes the key window. Other window systems choose for themselves.
+/// GNU `delete_frame` (`src/frame.c:2811-2822`): on macOS (Cocoa) the frame
+/// selected instead becomes the key window strictly BEFORE the deleted window
+/// is destroyed. Real Cocoa frames carry `GraphicalBackend::Cocoa` with the
+/// `neo` window-system symbol; other backends leave key selection to the WM.
 #[test]
 fn delete_frame_makes_the_replacement_key_only_on_ns() {
+    use crate::test_utils::window_cmds_host::RecordedHostEvent;
+    use crate::window::{DisplayFrameExt, FrameDisplayIdentity};
+    use neovm_eval::emacs_core::eval::frame_host::{
+        FrameFocusActivation, FrameFocusTarget, FrameHostRequest,
+    };
     use neovm_eval::emacs_core::eval::{GuiFrameFocusActivation, GuiFrameFocusTarget};
+
     crate::test_utils::init_test_tracing();
-    for (window_system, delete_selected) in [("ns", true), ("ns", false), ("x", true)] {
+
+    // `KeyWindowOnly` must defer cancellation like `Destroy` so a worker quit
+    // cannot abort `delete-frame` after moving selection.
+    assert!(
+        FrameHostRequest::Focus {
+            target: FrameFocusTarget::TopLevel { frame: 1 },
+            activation: FrameFocusActivation::KeyWindowOnly,
+        }
+        .defers_cancellation()
+    );
+    for cancellable in [
+        FrameFocusActivation::Activate,
+        FrameFocusActivation::ActivateNoRaise,
+        FrameFocusActivation::LogicalOnly,
+    ] {
+        assert!(
+            !FrameHostRequest::Focus {
+                target: FrameFocusTarget::TopLevel { frame: 1 },
+                activation: cancellable,
+            }
+            .defers_cancellation(),
+            "{cancellable:?} should remain cancellable"
+        );
+    }
+
+    let cases = [
+        (
+            "cocoa-neo-selected",
+            "neo",
+            FrameDisplayIdentity::cocoa("macmini.local"),
+            true,
+            true,
+        ),
+        (
+            "cocoa-neo-unselected",
+            "neo",
+            FrameDisplayIdentity::cocoa("macmini.local"),
+            false,
+            false,
+        ),
+        (
+            "synthetic-ns-selected",
+            "ns",
+            FrameDisplayIdentity::None,
+            true,
+            true,
+        ),
+        (
+            "wayland-neo-selected",
+            "neo",
+            FrameDisplayIdentity::wayland("wayland-0"),
+            true,
+            false,
+        ),
+        (
+            "x11-x-selected",
+            "x",
+            FrameDisplayIdentity::x11(":0"),
+            true,
+            false,
+        ),
+    ];
+
+    for (label, window_system, identity, delete_selected, expect_key_handoff) in cases {
         let mut ev = Context::new(crate::test_utils::unit_runtime());
         let scratch = ev.edit.buffers.create_buffer("*scratch*");
         let [kept, deleted] = ["kept", "deleted"].map(|name| {
             let id = ev.frame_manager_mut().create_frame(name, 800, 500, scratch);
-            ev.frame_manager_mut()
-                .get_mut(id)
-                .expect("gui frame")
-                .set_window_system(Some(Value::symbol(window_system)));
+            let frame = ev.frame_manager_mut().get_mut(id).expect("gui frame");
+            frame.set_window_system(Some(Value::symbol(window_system)));
+            frame.set_display_identity(identity.clone());
             id
         });
         ev.frame_manager_mut()
             .select_frame(if delete_selected { deleted } else { kept });
         let host = RecordingDisplayHost::new();
         let focus_requests = host.focus_requests.clone();
+        let events = host.events.clone();
         ev.set_display_host(Box::new(host));
 
         crate::emacs_core::frame::builtin_delete_frame(&mut ev, &[Value::make_frame(deleted.0)])
             .expect("delete frame");
 
-        let expected = if window_system == "ns" && delete_selected {
-            vec![(
-                GuiFrameFocusTarget::TopLevel(kept),
-                GuiFrameFocusActivation::KeyWindowOnly,
-            )]
+        if expect_key_handoff {
+            assert_eq!(
+                *focus_requests.borrow(),
+                vec![(
+                    GuiFrameFocusTarget::TopLevel(kept),
+                    GuiFrameFocusActivation::KeyWindowOnly,
+                )],
+                "{label}"
+            );
+            let log = events.borrow();
+            let key_pos = log
+                .iter()
+                .position(|event| {
+                    *event
+                        == RecordedHostEvent::Focus {
+                            target: GuiFrameFocusTarget::TopLevel(kept),
+                            activation: GuiFrameFocusActivation::KeyWindowOnly,
+                        }
+                })
+                .expect("KeyWindowOnly focus recorded");
+            let destroy_pos = log
+                .iter()
+                .position(|event| *event == RecordedHostEvent::Destroy(deleted))
+                .expect("Destroy recorded");
+            assert!(
+                key_pos < destroy_pos,
+                "{label}: KeyWindowOnly must precede Destroy ({log:?})"
+            );
         } else {
-            Vec::new()
-        };
+            assert!(focus_requests.borrow().is_empty(), "{label}");
+        }
+    }
+}
+
+#[test]
+fn later_frame_width_uses_opened_font_and_full_non_text_width() {
+    crate::test_utils::init_test_tracing();
+
+    // Case 1: fringes wider than the requested text width must not undercount
+    // reserved chrome through `frame_text_width_pixels`'s 1-pixel clamp.
+    {
+        let mut ev = Context::new(crate::test_utils::unit_runtime());
+        let scratch = ev.edit.buffers.create_buffer("*scratch*");
+        let opening = ev.frame_manager_mut().create_frame("F1", 800, 600, scratch);
+        {
+            let frame = ev.frame_manager_mut().get_mut(opening).expect("opening");
+            frame.set_window_system(Some(Value::symbol("neo")));
+            frame.char_width = 8.0;
+            frame.char_height = 16.0;
+            frame.font_pixel_size = 16.0;
+        }
+        ev.frame_manager_mut().select_frame(opening);
+        let host = RecordingDisplayHost::new();
+        host.opening_state.set(Some(Err(opening)));
+        ev.set_display_host(Box::new(host));
+
+        let params = Value::list(vec![
+            Value::cons(Value::symbol("width"), Value::fixnum(10)),
+            Value::cons(Value::symbol("height"), Value::fixnum(10)),
+            Value::cons(Value::symbol("left-fringe"), Value::fixnum(200)),
+            Value::cons(Value::symbol("right-fringe"), Value::fixnum(200)),
+        ]);
+        let created =
+            super::builtin_x_create_frame(&mut ev, &[params]).expect("create narrow frame");
+        let fid = crate::window::FrameId(created.as_frame_id().expect("frame id"));
+        let frame = ev.frame_manager().get(fid).expect("created frame");
+        let expected_text_width = 80;
         assert_eq!(
-            *focus_requests.borrow(),
-            expected,
-            "{window_system} {delete_selected}"
+            frame.width,
+            expected_text_width + frame.non_text_width(),
+            "frame.width must preserve full text width plus wide fringes"
+        );
+        assert_eq!(
+            crate::emacs_core::window_cmds::frame_text_width_pixels(frame),
+            expected_text_width
+        );
+    }
+
+    // Case 2: an explicit wider font opened on the new frame must determine
+    // the pixel width of a requested column count, not the selected frame's
+    // narrower char_width.
+    {
+        let mut ev = Context::new(crate::test_utils::unit_runtime());
+        let scratch = ev.edit.buffers.create_buffer("*scratch*");
+        let opening = ev.frame_manager_mut().create_frame("F1", 800, 600, scratch);
+        {
+            let frame = ev.frame_manager_mut().get_mut(opening).expect("opening");
+            frame.set_window_system(Some(Value::symbol("neo")));
+            frame.char_width = 8.0;
+            frame.char_height = 16.0;
+            frame.font_pixel_size = 16.0;
+        }
+        ev.frame_manager_mut().select_frame(opening);
+        let host = opened_noto_host();
+        host.opening_state.set(Some(Err(opening)));
+        ev.set_display_host(Box::new(host));
+
+        let params = Value::list(vec![
+            Value::cons(Value::symbol("font"), Value::string("Noto Sans Mono-16")),
+            Value::cons(Value::symbol("width"), Value::fixnum(40)),
+            Value::cons(Value::symbol("height"), Value::fixnum(10)),
+        ]);
+        let created =
+            super::builtin_x_create_frame(&mut ev, &[params]).expect("create wide-font frame");
+        let fid = crate::window::FrameId(created.as_frame_id().expect("frame id"));
+        let frame = ev.frame_manager().get(fid).expect("created frame");
+        assert_eq!(frame.char_width, 13.0);
+        let expected_text_width = 40 * 13;
+        assert_eq!(frame.width, expected_text_width + frame.non_text_width());
+        assert_eq!(
+            crate::emacs_core::window_cmds::frame_text_width_pixels(frame),
+            expected_text_width
         );
     }
 }
@@ -4591,6 +4762,129 @@ fn parent_frame_change_creates_and_destroys_the_native_window() {
     assert_eq!(requested, vec![moved]);
     assert_eq!(*positions.borrow(), vec![(moved, 0, 0)]);
     assert_eq!(destroyed.borrow().len(), 1);
+}
+
+#[test]
+fn parent_frame_change_preserves_policy_and_resumes_failed_host_transitions() {
+    use neovm_eval::emacs_core::eval::data::window_state::GuiFrameHostParentState;
+
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let [root, moved] = ["root", "moved"].map(|name| {
+        let id = ev.frame_manager_mut().create_frame(name, 800, 500, scratch);
+        let frame = ev.frame_manager_mut().get_mut(id).expect("gui frame");
+        frame.set_window_system(Some(Value::symbol("x")));
+        id
+    });
+    ev.frame_manager_mut().select_frame(root);
+    ev.set_variable("x-no-window-manager", Value::T);
+    {
+        let frame = ev.frame_manager_mut().get_mut(moved).expect("moved frame");
+        frame.undecorated = true;
+        frame.set_known_parameter(FrameParam::Undecorated, Value::T);
+    }
+
+    let host = RecordingDisplayHost::new();
+    let fail_remove_child = host.fail_remove_child.clone();
+    let fail_realize = host.fail_realize.clone();
+    let fail_focus_sync = host.fail_focus_sync.clone();
+    let removed = host.removed_child_frames.clone();
+    let realized = host.realized.clone();
+    let positions = host.positions.clone();
+    ev.set_display_host(Box::new(host));
+
+    let set_parent = |ev: &mut Context, parent: Value| {
+        crate::emacs_core::frame::builtin_modify_frame_parameters(
+            ev,
+            &[
+                Value::make_frame(moved.0),
+                Value::list(vec![Value::cons(Value::symbol("parent-frame"), parent)]),
+            ],
+        )
+    };
+
+    // Move to child normally first.
+    set_parent(&mut ev, Value::make_frame(root.0)).expect("make child");
+    assert_eq!(
+        ev.frame_manager().get(moved).unwrap().host_parent_state,
+        GuiFrameHostParentState::Synced
+    );
+
+    // 1. Fail teardown (`RemoveChild`) on detach to top-level.
+    fail_remove_child.set(true);
+    set_parent(&mut ev, Value::NIL).expect_err("teardown failure propagates");
+    assert_eq!(
+        ev.frame_manager().get(moved).unwrap().host_parent_state,
+        GuiFrameHostParentState::NeedsTeardown {
+            previous_parent: Some(root),
+        }
+    );
+    assert_eq!(removed.borrow().len(), 1);
+    assert!(realized.borrow().is_empty());
+
+    // 2. Allow teardown to succeed, but fail `Realize`.
+    fail_remove_child.set(false);
+    fail_realize.set(true);
+    set_parent(&mut ev, Value::NIL).expect_err("realize failure propagates");
+    assert_eq!(
+        ev.frame_manager().get(moved).unwrap().host_parent_state,
+        GuiFrameHostParentState::Detached {
+            previous_parent: Some(root),
+        }
+    );
+    assert_eq!(removed.borrow().len(), 2);
+    assert!(realized.borrow().is_empty());
+
+    // 3. Allow `Realize` + `Position`/alpha/chrome to succeed, but fail
+    // `sync_gui_frame_focus_redirects`: must remain at `NeedsFocusRedirectSync`
+    // rather than prematurely marking `Synced`.
+    fail_realize.set(false);
+    fail_focus_sync.set(true);
+    set_parent(&mut ev, Value::NIL).expect_err("focus redirect failure propagates");
+    assert_eq!(
+        ev.frame_manager().get(moved).unwrap().host_parent_state,
+        GuiFrameHostParentState::NeedsFocusRedirectSync {
+            previous_parent: Some(root),
+        }
+    );
+    assert_eq!(
+        removed.borrow().len(),
+        2,
+        "retry from Detached must not repeat completed RemoveChild"
+    );
+    assert_eq!(realized.borrow().len(), 1);
+    assert_eq!(positions.borrow().len(), 1);
+
+    // 4. Retry with the same `nil` parent once focus sync succeeds: must skip
+    // `RemoveChild`, `Realize`, and `Position`, and finish `Synced`.
+    fail_focus_sync.set(false);
+    set_parent(&mut ev, Value::NIL).expect("same-value retry finishes focus sync");
+    assert_eq!(
+        ev.frame_manager().get(moved).unwrap().host_parent_state,
+        GuiFrameHostParentState::Synced
+    );
+    assert_eq!(removed.borrow().len(), 2);
+    let requests = realized.borrow();
+    assert_eq!(
+        requests.len(),
+        1,
+        "retry from NeedsFocusRedirectSync must not repeat Realize"
+    );
+    assert_eq!(
+        positions.borrow().len(),
+        1,
+        "retry from NeedsFocusRedirectSync must not repeat Position"
+    );
+    assert_eq!(requests[0].frame_id, moved);
+    assert!(
+        requests[0].override_redirect,
+        "x-no-window-manager must propagate to replacement top-level window"
+    );
+    assert!(
+        !requests[0].decorated,
+        "undecorated must propagate to replacement top-level window"
+    );
 }
 
 /// GNU `store_frame_param` (`src/frame.c:3939-3943`).

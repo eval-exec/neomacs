@@ -1928,11 +1928,10 @@ fn focus_before_native_creation_is_kept_for_the_new_window() {
         ),
         FocusWindowOutcome::Applied { transition: None }
     );
-    assert!(
-        mgr.pending_creates
-            .iter()
-            .any(|pending| pending.emacs_frame_id == 7 && pending.focus)
-    );
+    assert!(mgr.pending_creates.iter().any(|pending| {
+        pending.emacs_frame_id == 7
+            && pending.pending_focus == Some(DeferredWindowFocus::ActivateNative)
+    }));
     assert_eq!(
         mgr.focus(
             crate::thread_comm::WindowFocusTarget::TopLevel {
@@ -1948,7 +1947,7 @@ fn focus_before_native_creation_is_kept_for_the_new_window() {
 #[test]
 fn latest_focus_request_is_the_only_deferred_target() {
     let mut mgr = GuiFrameWindowManager::new();
-    mgr.pending_primary_focus = true;
+    mgr.pending_primary_focus = Some(DeferredWindowFocus::ActivateNative);
     for (id, title) in [(7, "first"), (9, "second")] {
         mgr.request_create(
             id,
@@ -1969,7 +1968,7 @@ fn latest_focus_request_is_the_only_deferred_target() {
         ),
         FocusWindowOutcome::Applied { transition: None }
     );
-    assert!(!mgr.pending_primary_focus);
+    assert_eq!(mgr.pending_primary_focus, None);
     assert_eq!(
         mgr.focus(
             crate::thread_comm::WindowFocusTarget::TopLevel {
@@ -1982,7 +1981,7 @@ fn latest_focus_request_is_the_only_deferred_target() {
     let deferred: Vec<u64> = mgr
         .pending_creates
         .iter()
-        .filter(|pending| pending.focus)
+        .filter(|pending| pending.pending_focus.is_some())
         .map(|pending| pending.emacs_frame_id)
         .collect();
     assert_eq!(deferred, vec![9], "the latest request must win");
@@ -1999,7 +1998,7 @@ fn latest_focus_request_is_the_only_deferred_target() {
     let unchanged: Vec<u64> = mgr
         .pending_creates
         .iter()
-        .filter(|pending| pending.focus)
+        .filter(|pending| pending.pending_focus.is_some())
         .map(|pending| pending.emacs_frame_id)
         .collect();
     assert_eq!(
@@ -2007,6 +2006,112 @@ fn latest_focus_request_is_the_only_deferred_target() {
         vec![9],
         "an unknown frame must not disturb a deferred request"
     );
+}
+
+#[test]
+fn key_window_only_clears_older_deferred_focus_and_preserves_activation_kind() {
+    use crate::thread_comm::{FrameRef, WindowFocusActivation, WindowFocusTarget};
+
+    let mut mgr = GuiFrameWindowManager::new();
+    mgr.set_primary_pending(test_window_state_with_focus(42, false));
+    mgr.adopt_primary_frame_id(42);
+    for (id, title) in [(7, "older"), (9, "replacement")] {
+        mgr.request_create(
+            id,
+            320,
+            240,
+            title.into(),
+            default_geometry_hints(),
+            false,
+            WindowVisibility::Visible,
+        );
+    }
+
+    // Frame 7 requested normal native activation first.
+    assert_eq!(
+        mgr.focus(
+            WindowFocusTarget::TopLevel {
+                frame: FrameRef::Frame(7),
+            },
+            WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
+    assert_eq!(
+        mgr.pending_creates[0].pending_focus,
+        Some(DeferredWindowFocus::ActivateNative)
+    );
+
+    // A later `KeyWindowOnly` for the primary replacement must clear frame 7's
+    // stale deferred activation and preserve `KeyWindowOnly` for primary.
+    assert_eq!(
+        mgr.focus(
+            WindowFocusTarget::TopLevel {
+                frame: FrameRef::Frame(42),
+            },
+            WindowFocusActivation::KeyWindowOnly,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
+    assert_eq!(
+        mgr.pending_primary_focus,
+        Some(DeferredWindowFocus::KeyWindowOnly)
+    );
+    assert_eq!(mgr.pending_creates[0].pending_focus, None);
+    assert_eq!(mgr.pending_creates[1].pending_focus, None);
+
+    // A later `KeyWindowOnly` for pending frame 9 supersedes primary and keeps
+    // `KeyWindowOnly` on frame 9's pending creation.
+    assert_eq!(
+        mgr.focus(
+            WindowFocusTarget::TopLevel {
+                frame: FrameRef::Frame(9),
+            },
+            WindowFocusActivation::KeyWindowOnly,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
+    assert_eq!(mgr.pending_primary_focus, None);
+    assert_eq!(mgr.pending_creates[0].pending_focus, None);
+    assert_eq!(
+        mgr.pending_creates[1].pending_focus,
+        Some(DeferredWindowFocus::KeyWindowOnly)
+    );
+}
+
+#[test]
+fn request_create_retires_queued_destroy_for_same_frame() {
+    let mut mgr = GuiFrameWindowManager::new();
+    mgr.set_primary_pending(test_window_state_with_focus(0x1000, false));
+    mgr.adopt_primary_frame_id(0x1000);
+
+    // Queue a destroy for the primary frame (e.g. deferred behind restack), then
+    // queue a replacement creation in the same batch.
+    mgr.request_destroy(0x1000);
+    assert!(mgr.destroy_pending(0x1000));
+
+    let retired = mgr.request_create_with_background(
+        0x1000,
+        640,
+        480,
+        "recreated".into(),
+        default_geometry_hints(),
+        true,
+        WindowVisibility::Visible,
+        false,
+        None,
+    );
+    assert!(retired);
+    assert!(!mgr.destroy_pending(0x1000));
+    assert_eq!(mgr.pending_creates.len(), 1);
+    assert_eq!(mgr.pending_creates[0].emacs_frame_id, 0x1000);
+    assert!(mgr.pending_creates[0].override_redirect);
+    assert!(!mgr.pending_creates[0].decorated);
+
+    // Running `process_destroys` afterwards must not wipe the replacement.
+    let destroyed = mgr.process_destroys();
+    assert!(destroyed.is_empty());
+    assert_eq!(mgr.pending_creates.len(), 1);
 }
 
 /// The primary window is installed under `FrameKey::Pending` before
@@ -2048,7 +2153,10 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
         ),
         FocusWindowOutcome::Applied { transition: None }
     );
-    assert!(mgr.pending_primary_focus);
+    assert_eq!(
+        mgr.pending_primary_focus,
+        Some(DeferredWindowFocus::ActivateNative)
+    );
 
     // A newer request for a queued secondary frame supersedes it.
     mgr.request_create(
@@ -2069,7 +2177,7 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
         ),
         FocusWindowOutcome::Applied { transition: None }
     );
-    assert!(!mgr.pending_primary_focus);
+    assert_eq!(mgr.pending_primary_focus, None);
 }
 
 #[test]
@@ -2572,7 +2680,7 @@ fn pending_window_stores_all_fields() {
         override_redirect: false,
         visibility: WindowVisibility::Visible,
         position: None,
-        focus: false,
+        pending_focus: None,
         input_focus: WindowInputFocus::RootFrame,
         appearance: neomacs_display_protocol::NativeWindowAppearance::System,
         transparent_titlebar: None,
@@ -2597,7 +2705,7 @@ fn pending_window_unicode_title() {
         override_redirect: false,
         visibility: WindowVisibility::Visible,
         position: None,
-        focus: false,
+        pending_focus: None,
         input_focus: WindowInputFocus::RootFrame,
         appearance: neomacs_display_protocol::NativeWindowAppearance::System,
         transparent_titlebar: None,
@@ -3789,11 +3897,14 @@ fn focus_child_frame_updates_input_focus_and_emits_intra_window_transition() {
         WindowInputFocus::ChildFrame(99)
     );
     assert_eq!(mgr.primary_window().unwrap().input_focus_frame_id(), 99);
-    assert!(mgr.pending_primary_focus);
+    assert_eq!(
+        mgr.pending_primary_focus,
+        Some(DeferredWindowFocus::ActivateNative)
+    );
 
     // Focusing back to the parent restores RootFrame and emits the reverse
     // intra-window transition. `LogicalOnly` must not set native activation.
-    mgr.pending_primary_focus = false;
+    mgr.pending_primary_focus = None;
     assert_eq!(
         mgr.focus(
             WindowFocusTarget::TopLevel {
@@ -3812,7 +3923,7 @@ fn focus_child_frame_updates_input_focus_and_emits_intra_window_transition() {
         mgr.primary_window().unwrap().input_focus,
         WindowInputFocus::RootFrame
     );
-    assert!(!mgr.pending_primary_focus);
+    assert_eq!(mgr.pending_primary_focus, None);
 }
 
 #[test]
@@ -3850,13 +3961,13 @@ fn remove_child_frame_reverts_focus_to_living_focusable_ancestor_or_root() {
             .set_input_focus(WindowInputFocus::ChildFrame(101))
             .is_some()
     );
-    let (removed, transition) = window.remove_child_frame(300);
+    let (removed, _, transition) = window.remove_child_frame(300);
     assert!(removed);
     assert_eq!(transition, None);
     assert_eq!(window.input_focus, WindowInputFocus::ChildFrame(101));
 
     // Removing grandchild reverts focus to its focusable parent child(100).
-    let (removed, transition) = window.remove_child_frame(101);
+    let (removed, _, transition) = window.remove_child_frame(101);
     assert!(removed);
     assert_eq!(
         transition,
@@ -3868,7 +3979,7 @@ fn remove_child_frame_reverts_focus_to_living_focusable_ancestor_or_root() {
     assert_eq!(window.input_focus, WindowInputFocus::ChildFrame(100));
 
     // Removing child(100) reverts focus to root(42).
-    let (removed, transition) = window.remove_child_frame(100);
+    let (removed, _, transition) = window.remove_child_frame(100);
     assert!(removed);
     assert_eq!(
         transition,
@@ -3886,7 +3997,7 @@ fn remove_child_frame_reverts_focus_to_living_focusable_ancestor_or_root() {
             .set_input_focus(WindowInputFocus::ChildFrame(201))
             .is_some()
     );
-    let (removed, transition) = window.remove_child_frame(201);
+    let (removed, _, transition) = window.remove_child_frame(201);
     assert!(removed);
     assert_eq!(
         transition,

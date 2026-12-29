@@ -989,6 +989,94 @@ fn focus_request_waits_for_the_raise_sent_before_it() {
 }
 
 #[test]
+fn remove_child_frame_cancels_deferred_child_focus() {
+    use crate::render_thread::frame_windows::WindowInputFocus;
+    use crate::thread_comm::{FrameStackingRequest, WindowFocusActivation, WindowFocusTarget};
+
+    let mut app = make_test_app();
+    app.handle_window(WindowCommand::AdoptPrimaryFrame {
+        frame: FrameRef::Frame(0x1000),
+    });
+    app.handle_window(WindowCommand::FrameStacking(FrameStackingRequest::Raise {
+        frame: FrameRef::Frame(0x1000),
+        focus: true,
+    }));
+    app.handle_window(WindowCommand::FocusWindow {
+        target: WindowFocusTarget::Child {
+            root_frame: FrameRef::Frame(0x1000),
+            child_frame: FrameRef::Frame(0x1001),
+        },
+        activation: WindowFocusActivation::ActivateNative,
+    });
+    assert!(app.frame_stacking.references_frame(0x1001));
+
+    // Removing the child in the same command batch must cancel the deferred
+    // focus so draining the queue does not steer keyboard input to a hidden
+    // child frame.
+    app.handle_window(WindowCommand::RemoveChildFrame { frame_id: 0x1001 });
+    assert!(!app.frame_stacking.references_frame(0x1001));
+
+    let _ = app
+        .frame_stacking
+        .drain(&mut app.frame_windows, &mut app.monitor_tracker);
+    assert_eq!(
+        app.frame_windows.primary_window().unwrap().input_focus,
+        WindowInputFocus::RootFrame
+    );
+}
+
+#[test]
+fn destroy_then_create_in_same_batch_keeps_replacement_window() {
+    let mut app = make_test_app();
+    app.handle_window(WindowCommand::AdoptPrimaryFrame {
+        frame: FrameRef::Frame(0x1000),
+    });
+    let hints = GuiFrameGeometryHints {
+        base_width: 0,
+        base_height: 0,
+        min_width: 1,
+        min_height: 1,
+        width_inc: 8,
+        height_inc: 16,
+    };
+    app.handle_window(WindowCommand::CreateWindow {
+        frame: FrameRef::Frame(0x2000),
+        width: 640,
+        height: 480,
+        title: "First".to_string(),
+        geometry_hints: hints,
+        override_redirect: false,
+        visibility: crate::thread_comm::WindowVisibility::Visible,
+        decorated: true,
+        background: None,
+    });
+    app.handle_window(WindowCommand::DestroyWindow {
+        frame: FrameRef::Frame(0x2000),
+    });
+    app.handle_window(WindowCommand::CreateWindow {
+        frame: FrameRef::Frame(0x2000),
+        width: 720,
+        height: 500,
+        title: "Replacement".to_string(),
+        geometry_hints: hints,
+        override_redirect: true,
+        visibility: crate::thread_comm::WindowVisibility::Visible,
+        decorated: false,
+        background: None,
+    });
+
+    assert!(!app.frame_windows.destroy_pending(0x2000));
+    assert_eq!(app.frame_windows.pending_creates.len(), 1);
+    let pending = &app.frame_windows.pending_creates[0];
+    assert_eq!(pending.emacs_frame_id, 0x2000);
+    assert_eq!(pending.title, "Replacement");
+    assert!(pending.override_redirect);
+    assert!(!pending.decorated);
+    assert!(app.frame_windows.process_destroys().is_empty());
+    assert_eq!(app.frame_windows.pending_creates.len(), 1);
+}
+
+#[test]
 fn window_decorations_change_only_the_named_frame() {
     let mut app = make_test_app();
     app.handle_window(WindowCommand::AdoptPrimaryFrame {

@@ -11,14 +11,22 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
 (setq inhibit-startup-screen t initial-scratch-message nil)
 (defvar mac-out nil)
 (defun mac-say (tag &rest values) (push (format "%s %S" tag values) mac-out))
-(defun mac-finish ()
+(defun mac-finish (code)
   (with-temp-file (getenv "NEOMACS_MAC_RESULT")
-    (dolist (l (nreverse mac-out)) (insert l "\n")) (insert "MAC-PASS\n"))
-  (kill-emacs 0))
-;; Run each step in its own command-loop turn.
+    (dolist (l (nreverse mac-out)) (insert l "\n"))
+    (when (zerop code) (insert "MAC-PASS\n")))
+  (kill-emacs code))
+;; Run each step in its own command-loop turn; abort immediately on any unexpected error.
 (defun mac-steps (steps)
-  (condition-case err (funcall (car steps)) (error (mac-say "error" err)))
-  (if (cdr steps) (run-at-time 0.4 nil #'mac-steps (cdr steps)) (mac-finish)))
+  (condition-case err
+      (progn
+        (funcall (car steps))
+        (if (cdr steps)
+            (run-at-time 0.4 nil #'mac-steps (cdr steps))
+          (mac-finish 0)))
+    (error
+     (mac-say "error" err)
+     (mac-finish 1))))
 (defvar a) (defvar b) (defvar c)
 (defun mac-name (frame) (and frame (frame-parameter frame 'name)))
 (defun mac-order () (mapcar #'mac-name (frame-list-z-order)))
@@ -48,6 +56,9 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
   (lambda () (mac-show "b-in-a") (mac-parent b c))
   (lambda () (mac-show "b-in-c") (mac-parent b nil) (mac-parent c nil))
   (lambda () (mac-show "all-top")
+    ;; Top-level -> child -> top-level in one command batch must keep B's window.
+    (mac-parent b a) (mac-parent b nil))
+  (lambda () (mac-show "b-roundtrip")
     (mac-say "refused"
              (mapcar (lambda (p) (condition-case e (mac-parent c p) (error e))) (list 'x 5 c))
              (mac-name (frame-parameter c 'parent-frame)))
@@ -88,7 +99,25 @@ fn observe(root: &Path, name: &str, binary: &Path) -> String {
     let context = format!("{} output:\n{output}\nstderr:\n{stderr}", binary.display());
     assert!(!result.timed_out, "{context}");
     assert_eq!(result.exit_code, Some(0), "{context}");
+    assert!(
+        !output.lines().any(|line| line.starts_with("error ")),
+        "{context}"
+    );
     assert!(output.contains("MAC-PASS"), "{context}");
+    for tag in [
+        "start ",
+        "c-top ",
+        "c-in-b ",
+        "c-in-a ",
+        "b-in-a ",
+        "b-in-c ",
+        "all-top ",
+        "b-roundtrip ",
+        "refused ",
+        "dead ",
+    ] {
+        assert!(output.contains(tag), "missing {tag} in {context}");
+    }
     output
 }
 
