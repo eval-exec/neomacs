@@ -1317,6 +1317,35 @@ impl FrameDisplayIdentity {
         )
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cocoa(display: impl Into<String>) -> Self {
+        Self::Graphical(
+            GraphicalDisplayIdentity::named(
+                neomacs_display_protocol::GraphicalBackend::Cocoa,
+                display,
+            )
+            .expect("valid Cocoa display name"),
+        )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn x11(display: impl Into<String>) -> Self {
+        Self::Graphical(
+            GraphicalDisplayIdentity::named(
+                neomacs_display_protocol::GraphicalBackend::X11,
+                display,
+            )
+            .expect("valid X11 display name"),
+        )
+    }
+
+    pub fn backend(&self) -> Option<neomacs_display_protocol::GraphicalBackend> {
+        match self {
+            Self::None => None,
+            Self::Graphical(identity) => Some(identity.backend()),
+        }
+    }
+
     pub fn native_display(&self) -> Option<&str> {
         match self {
             Self::None => None,
@@ -4794,6 +4823,29 @@ impl IntoIterator for FrameParamAlist {
     }
 }
 
+/// Host-side reparenting progress for a GUI frame whose `parent-frame`
+/// parameter changed.
+///
+/// Lisp commits `Frame::parent_frame` before invoking host effects. Tracking
+/// the host-side state separately ensures that if teardown or re-realization
+/// fails or is interrupted across a parked worker hop, a retry or follow-up
+/// resumes from the exact last completed host step rather than stranding the
+/// frame without a window or repeating completed teardown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GuiFrameHostParentState {
+    /// Host representation matches Lisp `Frame::parent_frame`.
+    #[default]
+    Synced,
+    /// Lisp `Frame::parent_frame` changed, and the previous host representation
+    /// (native window when `previous_parent` is `None`, child overlay when
+    /// `Some`) has not yet been torn down.
+    NeedsTeardown { previous_parent: Option<FrameId> },
+    /// The previous host representation has been torn down; installing the new
+    /// representation (`Realize` for top-level or `ShowChild` for visible
+    /// child) is still pending.
+    Detached { previous_parent: Option<FrameId> },
+}
+
 /// A frame (top-level window/screen).
 pub struct Frame {
     /// GNU `f->change_stamp`: the epoch bumped each time the window change
@@ -4842,6 +4894,8 @@ pub struct Frame {
     pub focus_frame: Value,
     /// GNU `struct frame.parent_frame`: parent frame for child frames, or nil.
     pub parent_frame: Value,
+    /// Host-side reparenting progress relative to [`Self::parent_frame`].
+    pub host_parent_state: GuiFrameHostParentState,
     /// Terminal owner id for GNU `frame-terminal` / terminal lifecycle.
     /// Private so that every change goes through
     /// [`FrameManager::move_frame_to_terminal`], which keeps the input
@@ -10177,6 +10231,7 @@ impl Frame {
             icon_name: Value::NIL,
             focus_frame: Value::NIL,
             parent_frame: Value::NIL,
+            host_parent_state: GuiFrameHostParentState::Synced,
             terminal_id,
             initial: false,
             // Logical/TTY creation is complete here (GNU frame.c:1472).

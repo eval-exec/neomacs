@@ -3199,8 +3199,9 @@ impl GuiFrameWindowState {
         comms: &crate::thread_comm::RenderComms,
         snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
     ) {
-        self.adopt_live_scale();
-        let target_fid = self.render.emacs_frame_id;
+        let old_scale = self.scale_factor();
+        let old_content_before_scale = self.content_size();
+        let scale_adopted = self.adopt_live_scale();
         let FrameLifecycle::Active { native, .. } = &mut self.lifecycle else {
             host.queue_pending_snapshot(snapshot);
             return;
@@ -3217,6 +3218,13 @@ impl GuiFrameWindowState {
             &mut native.macos_tool_bar,
             snapshot,
         ) {
+            if scale_adopted {
+                self.publish_content_size_and_scale_since(
+                    old_content_before_scale,
+                    old_scale,
+                    comms,
+                );
+            }
             return;
         }
         native.refresh_content_geometry();
@@ -3232,26 +3240,25 @@ impl GuiFrameWindowState {
         //   content area.
         // On maximized or fullscreen windows the outer frame stays pinned to
         // the screen/workarea.
-        if !is_fullscreen_or_maximized && native.content_insets != old_insets {
-            let (target_w, target_h) = if inhibit_implied_resize {
+        let target_surface = if !is_fullscreen_or_maximized && native.content_insets != old_insets {
+            Some(if inhibit_implied_resize {
                 old_surface
             } else {
                 native
                     .content_insets
                     .surface_size(old_content.0, old_content.1)
-            };
-            let requested = winit::dpi::PhysicalSize::new(target_w, target_h);
-            if let Some(applied) = native.window.request_surface_size(requested.into()) {
-                native.width = applied.width;
-                native.height = applied.height;
-            }
+            })
+        } else {
+            None
+        };
+        if let Some((target_w, target_h)) = target_surface {
+            self.reconcile_requested_surface_size(target_w, target_h);
         }
         // Re-synchronize chrome/surface state and compare the resulting content
-        // size against `old_content` (captured BEFORE `apply_snapshot` mutated
-        // `native.content_insets` / `native.width` / `native.height`) so Lisp
-        // always receives `WindowResize` when toolbar toggle changes content height
-        // (e.g., under `frame-inhibit-implied-resize = t` or maximized).
-        self.publish_content_size_since(old_content, comms);
+        // size and scale against the pre-adoption baseline so Lisp always
+        // receives `WindowResize` when either early scale adoption or toolbar
+        // toggling changes the effective content geometry.
+        self.publish_content_size_and_scale_since(old_content_before_scale, old_scale, comms);
     }
 
     /// Settle the window chrome, and tell Lisp if the content size is no longer
@@ -3261,11 +3268,21 @@ impl GuiFrameWindowState {
         old_content: (u32, u32),
         comms: &crate::thread_comm::RenderComms,
     ) {
+        let old_scale = self.scale_factor();
+        self.publish_content_size_and_scale_since(old_content, old_scale, comms);
+    }
+
+    fn publish_content_size_and_scale_since(
+        &mut self,
+        old_content: (u32, u32),
+        old_scale: f64,
+        comms: &crate::thread_comm::RenderComms,
+    ) {
         let target_fid = self.render.emacs_frame_id;
         let _ = self.synchronize_window_chrome();
         let new_content = self.content_size();
-        if new_content != old_content {
-            let scale_factor = self.scale_factor();
+        let scale_factor = self.scale_factor();
+        if new_content != old_content || scale_factor != old_scale {
             let (width, height) = super::state::emacs_pixels_from_window_size(
                 new_content.0,
                 new_content.1,
@@ -3335,19 +3352,22 @@ impl GuiFrameWindowState {
     /// Take over the scale of the screen the window is on now. The event for a
     /// move to another screen comes later, and a size measured in between would
     /// mix the pixels of both screens.
+    ///
+    /// Returns `true` when the live scale differed and was adopted.
     #[cfg(target_os = "macos")]
-    fn adopt_live_scale(&mut self) {
+    fn adopt_live_scale(&mut self) -> bool {
         let FrameLifecycle::Active { native, .. } = &self.lifecycle else {
-            return;
+            return false;
         };
         let raw_scale =
             super::surface_resize::observe_live_window_scale(native.window.as_ref()).raw_scale;
         if effective_window_scale_factor(raw_scale) == native.scale_factor {
-            return;
+            return false;
         }
         let size = native.window.surface_size();
         self.pending_scale_factor = Some(raw_scale);
         self.handle_resize(size.width, size.height);
+        true
     }
 
     pub fn handle_resize(&mut self, width: u32, height: u32) {
@@ -3712,6 +3732,37 @@ impl GuiFrameWindowState {
         }
     }
 
+    /// Request a surface size and reconcile the cached native dimensions.
+    ///
+    /// On macOS, `winit::window::Window::request_surface_size` updates AppKit's
+    /// content rect via `setContentSize:` while returning `None`. Updating the
+    /// cached dimensions here ensures back-to-back layout changes in one
+    /// command batch (such as toggling `undecorated` twice before `Resized`
+    /// arrives) measure against the updated content size rather than ratcheting
+    /// height from a stale cache.
+    fn reconcile_requested_surface_size(&mut self, width: u32, height: u32) {
+        let FrameLifecycle::Active { native, .. } = &mut self.lifecycle else {
+            return;
+        };
+        let requested = winit::dpi::PhysicalSize::new(width, height);
+        let (next_width, next_height) = match native.window.request_surface_size(requested.into()) {
+            Some(applied) => (applied.width, applied.height),
+            None => {
+                let live = native.window.surface_size();
+                if (live.width, live.height) != (native.width, native.height) {
+                    (live.width, live.height)
+                } else {
+                    (width, height)
+                }
+            }
+        };
+        native.width = next_width;
+        native.height = next_height;
+        native.refresh_content_geometry();
+        let surface_state = native.surface_state();
+        self.render.set_surface_state(surface_state);
+    }
+
     /// Apply the `undecorated` frame parameter. The text keeps its size, and the
     /// window grows or shrinks by the title bar, as in GNU `ns_set_undecorated`
     /// (`src/nsterm.m:1961`).
@@ -3728,18 +3779,20 @@ impl GuiFrameWindowState {
         #[cfg(target_os = "macos")]
         self.sync_macos_tool_bar_decorations(tool_bar_host, decorated);
         let _ = self.synchronize_window_chrome();
-        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle
-            && !native.is_fullscreen_or_maximized()
-            && native.content_size() != old_content
-        {
-            let (width, height) = native
-                .content_insets
-                .surface_size(old_content.0, old_content.1);
-            let requested = winit::dpi::PhysicalSize::new(width, height);
-            if let Some(applied) = native.window.request_surface_size(requested.into()) {
-                native.width = applied.width;
-                native.height = applied.height;
+        let target_surface = match &self.lifecycle {
+            FrameLifecycle::Active { native, .. }
+                if !native.is_fullscreen_or_maximized() && native.content_size() != old_content =>
+            {
+                Some(
+                    native
+                        .content_insets
+                        .surface_size(old_content.0, old_content.1),
+                )
             }
+            _ => None,
+        };
+        if let Some((width, height)) = target_surface {
+            self.reconcile_requested_surface_size(width, height);
         }
         // AppKit keeps the top edge of a visible window, but not of a hidden one.
         #[cfg(target_os = "macos")]
@@ -3962,7 +4015,11 @@ impl GuiFrameWindowState {
     pub(super) fn remove_child_frame(
         &mut self,
         frame_id: u64,
-    ) -> (bool, Option<IntraWindowFocusTransition>) {
+    ) -> (
+        bool,
+        std::collections::HashSet<u64>,
+        Option<IntraWindowFocusTransition>,
+    ) {
         let target_was_child = self
             .render
             .cursor
@@ -3984,7 +4041,7 @@ impl GuiFrameWindowState {
         if target_was_child {
             self.reset_ime_cursor_area();
         }
-        (changed, focus_transition)
+        (changed, removed, focus_transition)
     }
 
     pub(super) fn show_child_frame(&mut self, frame_id: u64) -> bool {
@@ -4073,6 +4130,53 @@ impl FrameKey {
     }
 }
 
+/// Native focus activation deferred until a frame's OS window is realized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeferredWindowFocus {
+    /// Activate the window normally (`window.focus_window()`).
+    ActivateNative,
+    /// Make the window key without activating/reordering the application
+    /// (macOS `NSWindow::makeKeyWindow`, GNU `delete_frame`).
+    KeyWindowOnly,
+}
+
+impl DeferredWindowFocus {
+    pub(crate) const fn from_activation(
+        activation: crate::thread_comm::WindowFocusActivation,
+    ) -> Option<Self> {
+        use crate::thread_comm::WindowFocusActivation;
+        match activation {
+            WindowFocusActivation::LogicalOnly => None,
+            WindowFocusActivation::ActivateNative => Some(Self::ActivateNative),
+            WindowFocusActivation::KeyWindowOnly => Some(Self::KeyWindowOnly),
+        }
+    }
+
+    pub(crate) fn apply(self, window: &dyn winit::window::Window) {
+        match self {
+            Self::ActivateNative => {
+                window.focus_window();
+            }
+            Self::KeyWindowOnly => {
+                #[cfg(target_os = "macos")]
+                if let Some(mtm) = objc2::MainThreadMarker::new()
+                    && let Some(ns_window) = crate::window_icon::macos_ns_window(window, mtm)
+                {
+                    ns_window.makeKeyWindow();
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = window;
+            }
+        }
+    }
+}
+
+/// Summary returned when removing a child frame subtree from top-level windows.
+pub(super) struct RemovedChildFrameOutcome {
+    pub removed_frame_ids: std::collections::HashSet<u64>,
+    pub focus_transitions: Vec<IntraWindowFocusTransition>,
+}
+
 /// Manages top-level GUI frame windows in the render thread.
 pub(crate) struct GuiFrameWindowManager {
     font_raster_options: crate::display_raster::DisplayRasterOptions,
@@ -4091,7 +4195,7 @@ pub(crate) struct GuiFrameWindowManager {
     /// Activation requested for the primary window before native realization.
     /// The primary window lives in `windows` under a pending lifecycle, not in
     /// `pending_creates`.
-    pub(super) pending_primary_focus: bool,
+    pub(super) pending_primary_focus: Option<DeferredWindowFocus>,
     /// Create the primary window override-redirect (GNU `x-no-window-manager`).
     primary_override_redirect: bool,
     /// Native chrome defaults applied to future secondary frame windows.
@@ -4121,7 +4225,7 @@ pub(crate) struct PendingWindow {
     /// Outer position requested before the native window exists.
     pub position: Option<(i32, i32)>,
     /// Activation requested before the native window exists.
-    pub focus: bool,
+    pub pending_focus: Option<DeferredWindowFocus>,
     /// Logical child-frame focus requested before the native window exists.
     pub input_focus: WindowInputFocus,
     /// Native window appearance requested before the window exists.
@@ -4144,7 +4248,7 @@ impl GuiFrameWindowManager {
             primary_winit_id: None,
             pending_creates: Vec::new(),
             pending_destroys: Vec::new(),
-            pending_primary_focus: false,
+            pending_primary_focus: None,
             primary_override_redirect: false,
             chrome_defaults: WindowChrome::default(),
             fps_enabled: false,
@@ -4375,10 +4479,12 @@ impl GuiFrameWindowManager {
             if let Some((x, y)) = pending_position {
                 window_state.set_outer_position(x, y);
             }
-            if pending_focus && let Some(window) = window_state.window() {
+            if let Some(focus) = pending_focus
+                && let Some(window) = window_state.window()
+            {
                 // Activation requested before the primary window existed;
                 // GNU's Fx_focus_frame focuses an already-created window.
-                window.focus_window();
+                focus.apply(window.as_ref());
             }
             window_state.render.set_surface_state(surface_state);
             let native_window = window_state.window().cloned();
@@ -4448,7 +4554,42 @@ impl GuiFrameWindowManager {
         );
     }
 
+    /// Retire a frame's queued destroy (and its live window if still present)
+    /// when a later `CreateWindow` in the same batch replaces it (e.g.
+    /// top-level -> child -> top-level in one render batch).
+    ///
+    /// Returns `true` when an existing live window entry was retired so the
+    /// caller can release scheduler/GPU/overlay state attached to that window.
+    pub(super) fn retire_pending_destroy_for_recreate(&mut self, emacs_frame_id: u64) -> bool {
+        if !self.pending_destroys.contains(&emacs_frame_id) {
+            return false;
+        }
+        self.pending_destroys.retain(|&id| id != emacs_frame_id);
+        self.pending_creates
+            .retain(|pending| pending.emacs_frame_id != emacs_frame_id);
+        let removed_live = if self.is_primary_frame_id(emacs_frame_id) {
+            let had_primary = self.take_primary_window().is_some();
+            self.clear_primary_mapping();
+            had_primary
+        } else if let Some(state) = self.windows.remove(&FrameKey::Adopted(emacs_frame_id)) {
+            if let Some(native) = state.lifecycle.native() {
+                self.winit_to_emacs.remove(&native.window.id());
+            }
+            true
+        } else {
+            false
+        };
+        #[cfg(target_os = "macos")]
+        if removed_live {
+            super::macos_quit_redirect::refresh_frame_views(self);
+        }
+        removed_live
+    }
+
     /// Schedule a new window with an optional initial linear frame background.
+    ///
+    /// Returns `true` if a queued destroy for `emacs_frame_id` retired an
+    /// existing live window to make way for the replacement.
     #[allow(clippy::too_many_arguments)]
     pub fn request_create_with_background(
         &mut self,
@@ -4461,7 +4602,8 @@ impl GuiFrameWindowManager {
         visibility: WindowVisibility,
         decorated: bool,
         background: Option<neomacs_display_protocol::Color>,
-    ) {
+    ) -> bool {
+        let retired_existing = self.retire_pending_destroy_for_recreate(emacs_frame_id);
         self.pending_creates.push(PendingWindow {
             emacs_frame_id,
             width,
@@ -4471,13 +4613,14 @@ impl GuiFrameWindowManager {
             override_redirect,
             visibility,
             position: None,
-            focus: false,
+            pending_focus: None,
             input_focus: WindowInputFocus::RootFrame,
             appearance: self.chrome_defaults.appearance,
             transparent_titlebar: self.chrome_defaults.transparent_titlebar,
             background,
             decorated: self.chrome_defaults.decorations_enabled && decorated,
         });
+        retired_existing
     }
 
     /// Retain a frame title even while native creation is pending.
@@ -4656,9 +4799,9 @@ impl GuiFrameWindowManager {
         target: crate::thread_comm::WindowFocusTarget,
         activation: crate::thread_comm::WindowFocusActivation,
     ) -> FocusWindowOutcome {
-        use crate::thread_comm::{WindowFocusActivation, WindowFocusTarget};
+        use crate::thread_comm::WindowFocusTarget;
 
-        let activate_native = matches!(activation, WindowFocusActivation::ActivateNative);
+        let deferred_focus = DeferredWindowFocus::from_activation(activation);
         let (owner_key, desired_focus, pending_root_id) = match target {
             WindowFocusTarget::TopLevel { frame } => {
                 let fid = frame.raw_id();
@@ -4701,23 +4844,15 @@ impl GuiFrameWindowManager {
             && let Some(window_state) = self.windows.get_mut(&key)
         {
             let transition = window_state.set_input_focus(desired_focus);
-            #[cfg(target_os = "macos")]
-            if activation == WindowFocusActivation::KeyWindowOnly
-                && let Some(window) = window_state.window()
-                && let Some(mtm) = objc2::MainThreadMarker::new()
-                && let Some(window) = crate::window_icon::macos_ns_window(window.as_ref(), mtm)
-            {
-                window.makeKeyWindow();
-            }
-            if activate_native {
+            if let Some(focus) = deferred_focus {
                 match window_state.window().cloned() {
                     Some(window) => {
-                        window.focus_window();
+                        focus.apply(window.as_ref());
                         self.clear_deferred_focus();
                     }
                     None => {
                         // The primary frame before `populate_primary_native`.
-                        self.pending_primary_focus = true;
+                        self.pending_primary_focus = Some(focus);
                         self.clear_pending_create_focus();
                     }
                 }
@@ -4732,17 +4867,17 @@ impl GuiFrameWindowManager {
         {
             return FocusWindowOutcome::Unknown;
         }
-        if activate_native {
-            self.pending_primary_focus = false;
+        if deferred_focus.is_some() {
+            self.pending_primary_focus = None;
         }
         for pending in self.pending_creates.iter_mut() {
             if pending.emacs_frame_id == pending_root_id {
                 pending.input_focus = desired_focus;
-                if activate_native {
-                    pending.focus = true;
+                if let Some(focus) = deferred_focus {
+                    pending.pending_focus = Some(focus);
                 }
-            } else if activate_native {
-                pending.focus = false;
+            } else if deferred_focus.is_some() {
+                pending.pending_focus = None;
             }
         }
         FocusWindowOutcome::Applied { transition: None }
@@ -4780,13 +4915,31 @@ impl GuiFrameWindowManager {
     }
 
     fn clear_deferred_focus(&mut self) {
-        self.pending_primary_focus = false;
+        self.pending_primary_focus = None;
         self.clear_pending_create_focus();
     }
 
     fn clear_pending_create_focus(&mut self) {
         for pending in self.pending_creates.iter_mut() {
-            pending.focus = false;
+            pending.pending_focus = None;
+        }
+    }
+
+    /// Revert queued pending-window logical child focus if the target child
+    /// frame was removed before the owning window materialized.
+    pub(super) fn clear_pending_create_child_focus(
+        &mut self,
+        removed_ids: &std::collections::HashSet<u64>,
+    ) {
+        if removed_ids.is_empty() {
+            return;
+        }
+        for pending in self.pending_creates.iter_mut() {
+            if let WindowInputFocus::ChildFrame(child_id) = pending.input_focus
+                && removed_ids.contains(&child_id)
+            {
+                pending.input_focus = WindowInputFocus::RootFrame;
+            }
         }
     }
 
@@ -5100,10 +5253,10 @@ impl GuiFrameWindowManager {
                             native.window.as_ref(),
                             presentation_policy.post_configure_reveal(req.visibility),
                         );
-                        if req.focus {
+                        if let Some(focus) = req.pending_focus {
                             // Activation requested before the window existed; GNU's
                             // Fx_focus_frame focuses a window that already exists.
-                            native.window.focus_window();
+                            focus.apply(native.window.as_ref());
                         }
                         state.os_focused = native.window.has_focus();
                         native.refresh_content_geometry();
@@ -5494,17 +5647,20 @@ impl GuiFrameWindowManager {
     pub(super) fn remove_child_frame_from_top_level_windows(
         &mut self,
         frame_id: u64,
-    ) -> (bool, Vec<IntraWindowFocusTransition>) {
-        let mut changed = false;
-        let mut transitions = Vec::new();
+    ) -> RemovedChildFrameOutcome {
+        let mut removed_frame_ids = std::collections::HashSet::from([frame_id]);
+        let mut focus_transitions = Vec::new();
         self.for_each_top_level_window_mut(|window_state| {
-            let (removed, transition) = window_state.remove_child_frame(frame_id);
-            changed |= removed;
+            let (_, subtree_ids, transition) = window_state.remove_child_frame(frame_id);
+            removed_frame_ids.extend(subtree_ids);
             if let Some(transition) = transition {
-                transitions.push(transition);
+                focus_transitions.push(transition);
             }
         });
-        (changed, transitions)
+        RemovedChildFrameOutcome {
+            removed_frame_ids,
+            focus_transitions,
+        }
     }
 
     pub(super) fn show_child_frame_in_top_level_windows(&mut self, frame_id: u64) -> bool {

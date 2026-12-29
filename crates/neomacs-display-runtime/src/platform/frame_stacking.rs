@@ -63,6 +63,21 @@ impl FrameStackingQueue {
         follows_raise
     }
 
+    /// Drop deferred focus requests targeting any frame in `removed_ids`.
+    ///
+    /// Called when `RemoveChildFrame` removes a child subtree while an earlier
+    /// `Raise` in the same batch deferred a `FocusWindow` for one of those
+    /// children; otherwise `drain()` would later re-focus the removed child.
+    pub(crate) fn cancel_focus_for_frames(&mut self, removed_ids: &std::collections::HashSet<u64>) {
+        if removed_ids.is_empty() {
+            return;
+        }
+        self.0.retain(|request| match request {
+            QueuedRequest::Focus { target, .. } => !removed_ids.contains(&target.frame_id()),
+            QueuedRequest::Stacking(_) => true,
+        });
+    }
+
     /// True if any queued request names `frame_id`, as the sibling of a restack
     /// too.
     pub(crate) fn references_frame(&self, frame_id: u64) -> bool {

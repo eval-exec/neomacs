@@ -11,14 +11,22 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
 (setq inhibit-startup-screen t initial-scratch-message nil)
 (defvar mac-out nil)
 (defun mac-say (tag &rest values) (push (format "%s %S" tag values) mac-out))
-(defun mac-finish ()
+(defun mac-finish (code)
   (with-temp-file (getenv "NEOMACS_MAC_RESULT")
-    (dolist (l (nreverse mac-out)) (insert l "\n")) (insert "MAC-PASS\n"))
-  (kill-emacs 0))
-;; Run each step in its own command-loop turn.
+    (dolist (l (nreverse mac-out)) (insert l "\n"))
+    (when (zerop code) (insert "MAC-PASS\n")))
+  (kill-emacs code))
+;; Run each step in its own command-loop turn; abort immediately on any error.
 (defun mac-steps (steps)
-  (condition-case err (funcall (car steps)) (error (mac-say "error" err)))
-  (if (cdr steps) (run-at-time 0.4 nil #'mac-steps (cdr steps)) (mac-finish)))
+  (condition-case err
+      (progn
+        (funcall (car steps))
+        (if (cdr steps)
+            (run-at-time 0.4 nil #'mac-steps (cdr steps))
+          (mac-finish 0)))
+    (error
+     (mac-say "error" err)
+     (mac-finish 1))))
 (defvar frames nil)
 (defun mac-show (tag)
   (dolist (f (reverse frames))
@@ -76,7 +84,17 @@ fn observe(root: &Path, name: &str, binary: &Path) -> String {
     let context = format!("{} output:\n{output}\nstderr:\n{stderr}", binary.display());
     assert!(!result.timed_out, "{context}");
     assert_eq!(result.exit_code, Some(0), "{context}");
+    assert!(
+        !output.lines().any(|line| line.starts_with("error ")),
+        "{context}"
+    );
     assert!(output.contains("MAC-PASS"), "{context}");
+    for phase in ["settled", "resized"] {
+        for frame in ["placed", "size", "pixels", "fringes", "border"] {
+            let tag = format!("{phase} {frame} ");
+            assert!(output.contains(&tag), "missing {tag} in {context}");
+        }
+    }
     output
 }
 

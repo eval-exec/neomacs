@@ -10738,13 +10738,15 @@ fn x_create_frame_impl_prepared(
             include_tool_bar,
         )?;
     } else if initial_text_size.is_none() && parsed.width.is_some() {
-        // `width` is the text width. The box chosen above has no room yet for
-        // the fringes, the scroll bar and the dividers that the frame's
-        // parameters reserved since.
+        // `width` is the text width. Convert it with the font opened on this
+        // frame and add the full non-text chrome directly so narrow frames
+        // (whose chrome exceeds the requested text width) cannot undercount
+        // chrome via `frame_text_width_pixels`'s 1-pixel clamp.
         let frame = frames.get_mut(fid).expect("new graphical frame exists");
-        let text_width = width_px.saturating_sub(2 * internal_border_width);
-        let reserved = frame.width.saturating_sub(frame_text_width_pixels(frame));
-        frame.width = text_width.saturating_add(reserved);
+        let text_width = parsed
+            .width
+            .map_or(0, |size| frame_size_param_to_pixels(size, frame.char_width));
+        frame.width = text_width.saturating_add(frame.non_text_width());
         frame.sync_window_area_bounds();
     }
     if !is_child_frame && initial_text_size.is_none() && parsed.height.is_some() {
@@ -10944,20 +10946,30 @@ fn release_native_frame(
 /// GNU `delete_frame` (`src/frame.c:2811-2822`) does this before it closes the
 /// window, and only on macOS. If the key window closes first, AppKit chooses
 /// another window, brings it to the front and focuses it.
+///
+/// Real Cocoa sessions present the `neo` window-system symbol while carrying
+/// `GraphicalBackend::Cocoa` in `display_identity`, so recognize Cocoa by its
+/// native backend first and fall back to the `ns` symbol only for synthetic
+/// frames with no graphical display identity.
 fn make_replacement_frame_key(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     replacement: crate::window::FrameId,
 ) -> Result<(), Flow> {
+    use neomacs_display_protocol::GraphicalBackend;
     use neovm_eval::emacs_core::eval::frame_host::{
         FrameFocusActivation, FrameFocusTarget, FrameHostRequest,
     };
     let symbol_mode = eval.symbol_mode();
-    let is_ns = eval
-        .frame_manager()
-        .get(replacement)
-        .and_then(|frame| frame.effective_window_system())
-        .is_some_and(|system| system.is_symbol_named("ns", symbol_mode));
-    if !is_ns {
+    let is_cocoa = eval.frame_manager().get(replacement).is_some_and(|frame| {
+        match frame.display_identity.backend() {
+            Some(GraphicalBackend::Cocoa) => true,
+            Some(_) => false,
+            None => frame
+                .effective_window_system()
+                .is_some_and(|system| system.is_symbol_named("ns", symbol_mode)),
+        }
+    });
+    if !is_cocoa {
         return Ok(());
     }
     let root = eval
@@ -10972,11 +10984,13 @@ fn make_replacement_frame_key(
             child_frame: replacement.0,
         }
     };
-    eval.frame_host(FrameHostRequest::Focus {
-        target,
-        activation: FrameFocusActivation::KeyWindowOnly,
-    })?;
-    Ok(())
+    release_native_frame(
+        eval,
+        FrameHostRequest::Focus {
+            target,
+            activation: FrameFocusActivation::KeyWindowOnly,
+        },
+    )
 }
 
 pub(crate) fn delete_frame_owned(
@@ -11116,6 +11130,7 @@ pub(crate) fn delete_frame_owned(
         return Ok(Value::NIL);
     }
     let selected_frame_before_delete = eval.frame_manager().selected_frame().map(|frame| frame.id);
+    let mut replacement_to_key: Option<FrameId> = None;
     if selected_frame_before_delete == Some(fid) {
         let selection_policy = if eval
             .special_variable_value_by_id(intern("delete-frame-choose-selected"))
@@ -11157,7 +11172,7 @@ pub(crate) fn delete_frame_owned(
                 let _ = eval.frame_manager_mut().note_window_selected(selected_wid);
             }
             select_selected_window_buffer(eval, replacement);
-            make_replacement_frame_key(eval, replacement)?;
+            replacement_to_key = Some(replacement);
         }
     }
     // Once the frame is deleted the AppKit side may never report a discard
@@ -11167,6 +11182,9 @@ pub(crate) fn delete_frame_owned(
     // frame is deleted nothing else may hold it: the frame-handle registry
     // is weak (S3b.1 hop-roots).
     eval.routed_host_hop(&frame_value, |eval| {
+        if let Some(replacement) = replacement_to_key {
+            make_replacement_frame_key(eval, replacement)?;
+        }
         // A focus-redirect sync defers quit as the releases below do.
         super::frame::sync_gui_frame_focus_redirects(eval)?;
         // GNU `delete_frame` (src/frame.c:2892): `delete_all_child_windows`.

@@ -21,7 +21,7 @@ impl RenderApp {
         }
     }
 
-    fn remove_pending_child_subtree(&mut self, frame_id: u64) {
+    fn remove_pending_child_subtree(&mut self, frame_id: u64) -> std::collections::HashSet<u64> {
         let mut subtree = std::collections::HashSet::from([frame_id]);
         loop {
             let before = subtree.len();
@@ -41,6 +41,7 @@ impl RenderApp {
         }
         self.pending_child_frames
             .retain(|id, _| !subtree.contains(id));
+        subtree
     }
 
     pub(super) fn handle_window(&mut self, cmd: WindowCommand) {
@@ -484,7 +485,7 @@ impl RenderApp {
                     title,
                     override_redirect
                 );
-                self.frame_windows.request_create_with_background(
+                let retired_existing = self.frame_windows.request_create_with_background(
                     emacs_frame_id,
                     width,
                     height,
@@ -495,6 +496,19 @@ impl RenderApp {
                     decorated,
                     background,
                 );
+                if retired_existing {
+                    if self.tooltips.owner() == Some(emacs_frame_id) {
+                        self.tooltips.hide();
+                    }
+                    if self.menus.owner() == Some(emacs_frame_id) {
+                        self.menus.cancel();
+                    }
+                    self.frame_coordinator
+                        .remove_window(super::frame_sched::NativeWindowId(emacs_frame_id));
+                    if let Some(renderer) = self.renderer.as_mut() {
+                        renderer.forget_gpu_budget_frame_window(emacs_frame_id);
+                    }
+                }
             }
             WindowCommand::DestroyWindow { frame } => {
                 let emacs_frame_id = frame.raw_id();
@@ -628,11 +642,15 @@ impl RenderApp {
                         }
                     }
                 });
-                let (_, focus_transitions) = self
+                let removed = self
                     .frame_windows
                     .remove_child_frame_from_top_level_windows(frame_id);
-                self.remove_pending_child_subtree(frame_id);
-                for transition in focus_transitions {
+                let mut removed_ids = removed.removed_frame_ids;
+                removed_ids.extend(self.remove_pending_child_subtree(frame_id));
+                self.frame_windows
+                    .clear_pending_create_child_focus(&removed_ids);
+                self.frame_stacking.cancel_focus_for_frames(&removed_ids);
+                for transition in removed.focus_transitions {
                     self.apply_intra_window_focus_transition(transition);
                 }
                 for presentation in retirements {
