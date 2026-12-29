@@ -25,5 +25,8 @@ mod main_stack_overflow;
 #[path = "neomacsclient_cli.rs"]
 mod neomacsclient_cli;
 
+#[path = "restart_emacs.rs"]
+mod restart_emacs;
+
 #[path = "tcp_server_lifecycle.rs"]
 mod tcp_server_lifecycle;

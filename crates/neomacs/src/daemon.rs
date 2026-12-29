@@ -167,6 +167,9 @@ impl AboveStderrSocket {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(super) const BACKGROUND_REEXEC_ENV_VAR: &str = "NEOMACS_DAEMON_BACKGROUND_READY_FD";
+
 /// Environment-carried readiness socket channels for daemon handshakes.
 #[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,7 +187,7 @@ impl ReadinessChannel {
         match self {
             Self::ForegroundNotify => "NEOMACS_DAEMON_NOTIFY_FD",
             #[cfg(target_os = "macos")]
-            Self::BackgroundReexec => "NEOMACS_DAEMON_BACKGROUND_READY_FD",
+            Self::BackgroundReexec => BACKGROUND_REEXEC_ENV_VAR,
         }
     }
 
@@ -529,51 +532,6 @@ pub(super) unsafe fn prepare(
     } else {
         Ok(None)
     }
-}
-
-/// Re-exec a daemon in place, retaining its foreground/background identity.
-/// A background daemon is already detached: do not fork a second time.
-pub(super) fn restart(args: &[OsString]) -> ! {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let executable = std::env::current_exe().unwrap_or_else(|error| {
-            eprintln!("neomacs: cannot restart: {error}");
-            std::process::exit(1);
-        });
-        let mut command = std::process::Command::new(executable);
-        #[cfg(target_os = "macos")]
-        command.env_remove(ReadinessChannel::BackgroundReexec.env_var());
-        if let Some(arg0) = args.first() {
-            command.arg0(arg0);
-        }
-        let mut index = 1;
-        while index < args.len() {
-            let arg = &args[index];
-            if arg == "--" {
-                command.args(&args[index..]);
-                break;
-            }
-            if let Some(options) = arg.to_str().and_then(parse_option) {
-                command.arg(options.name.map_or_else(
-                    || "--fg-daemon".into(),
-                    |name| format!("--fg-daemon={name}"),
-                ));
-                index += 1;
-            } else {
-                let operands = arg
-                    .to_str()
-                    .and_then(super::args::classify_standard_arg)
-                    .map_or(0, |matched| matched.operands);
-                let end = (index + 1 + operands).min(args.len());
-                command.args(&args[index..end]);
-                index = end;
-            }
-        }
-        let error = command.exec();
-        eprintln!("neomacs: cannot restart: {error}");
-    }
-    std::process::exit(1);
 }
 
 #[cfg(test)]

@@ -604,6 +604,30 @@ impl Context {
         });
     }
 
+    /// GNU `Fkill_emacs` pre-shutdown validation (`src/emacs.c:2979-3003`):
+    /// verify the executable can still be found before running
+    /// `kill-emacs-hook` or shutting down.
+    fn validate_restart_preflight(&mut self) -> Result<(), Flow> {
+        let Err(error) = self.global_state().restart_preflight.validate() else {
+            return Ok(());
+        };
+        let args: smallvec::SmallVec<[Value; 2]> = match error {
+            RestartPreflightError::MissingArgv => smallvec::smallvec![Value::string(
+                "No command line arguments known; unable to re-execute Emacs",
+            )],
+            RestartPreflightError::UnknownExecutable => {
+                smallvec::smallvec![Value::string("Unknown Emacs executable")]
+            }
+            RestartPreflightError::ExecutableNotFound { argv0 } => smallvec::smallvec![
+                Value::string("Emacs executable \"%s\" can't be found"),
+                Value::string(argv0),
+            ],
+        };
+        let formatted =
+            crate::emacs_core::builtins::strings::builtin_format_message_slice(self, &args)?;
+        Err(signal("error", vec![formatted]))
+    }
+
     /// Run `kill-emacs-hook`, then enter Dying and publish `request`.
     ///
     /// A call that arrives while that hook is already running re-enters,
@@ -617,6 +641,9 @@ impl Context {
     pub fn shutdown_with_hooks(&mut self, request: ShutdownRequest) -> EvalResult {
         if let Some(request) = self.shutdown_request {
             return Err(Flow::shutdown(request));
+        }
+        if request.restart {
+            self.validate_restart_preflight()?;
         }
         match self.shutdown_phase {
             ShutdownPhase::Dying => self.shutdown_after_hooks_are_dead(request),

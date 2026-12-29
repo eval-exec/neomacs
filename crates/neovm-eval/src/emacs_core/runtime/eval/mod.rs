@@ -3857,6 +3857,59 @@ pub struct DaemonState {
     pub(crate) notify: Option<DaemonNotifier>,
 }
 
+/// Host-installed process restart metadata used by `kill-emacs` pre-shutdown
+/// validation (GNU `src/emacs.c:2979-3003`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ProcessRestartPreflight {
+    /// No host process attached (unit-test evaluators): skip executable
+    /// validation and let `ShutdownRequest { restart: true }` unwind cleanly.
+    #[default]
+    Unconfigured,
+    /// Platform defers re-exec resolution to the OS launcher at shutdown
+    /// (GNU `#ifdef WINDOWSNT` `w32_reexec_emacs`).
+    DeferredToOs,
+    /// Unix pre-shutdown validation (GNU `src/emacs.c:2979-3003`): require a
+    /// non-empty initial argv and an existing executable path before running
+    /// `kill-emacs-hook`.
+    UnixExecutable {
+        argv0: Option<String>,
+        executable: Option<std::path::PathBuf>,
+    },
+}
+
+/// Why `kill-emacs` with non-nil `RESTART` refused to begin shutdown
+/// (GNU `src/emacs.c:2993-3002`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RestartPreflightError {
+    MissingArgv,
+    UnknownExecutable,
+    ExecutableNotFound { argv0: String },
+}
+
+impl ProcessRestartPreflight {
+    /// Validate that the host can re-execute the editor before running
+    /// `kill-emacs-hook` and tearing down the session.
+    pub fn validate(&self) -> Result<(), RestartPreflightError> {
+        match self {
+            Self::Unconfigured | Self::DeferredToOs => Ok(()),
+            Self::UnixExecutable { argv0, executable } => {
+                let Some(argv0) = argv0 else {
+                    return Err(RestartPreflightError::MissingArgv);
+                };
+                let Some(executable) = executable else {
+                    return Err(RestartPreflightError::UnknownExecutable);
+                };
+                if !executable.exists() {
+                    return Err(RestartPreflightError::ExecutableNotFound {
+                        argv0: argv0.clone(),
+                    });
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 // GNU DEFVAR_LISP spellings probed by the input and echo-area paths on every
 // command. Their by-name reads re-interned each spelling per probe; the
 // handles are compile-time ids and cache no value.

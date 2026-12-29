@@ -68,6 +68,10 @@ macro_rules! global_state {
             /// toolbar state adds zero bytes to `Context`.
             pub(crate) native_tool_bar_dispatch:
                 crate::emacs_core::eval::keyboard::NativeToolBarDispatchTable,
+            /// Host process restart preflight policy (GNU `src/emacs.c:2979-3003`).
+            /// Accessor-owned on World `GlobalState` so host restart metadata adds
+            /// zero bytes to `Context` and preserves all JIT/Context layout pins.
+            pub(crate) restart_preflight: super::ProcessRestartPreflight,
             /// print.c print state, one per World: the `print_buffer`
             /// accumulator every buffer/marker print shares, plus the
             /// `print_number_index` counter (design rev 2 A2/A3). PRIVATE to
@@ -319,6 +323,7 @@ impl GlobalState {
             native_menu_bar_refresh_fn: None,
             native_tool_bar_dispatch:
                 crate::emacs_core::eval::keyboard::NativeToolBarDispatchTable::default(),
+            restart_preflight: super::ProcessRestartPreflight::default(),
             print_state: super::print_buffer::WorldPrintState::new(),
             preloaded_lisp_surface: super::PreloadedLispSurface::BarePrimitivesOnly,
             message_log_need_newline: false,
@@ -413,6 +418,7 @@ impl GlobalState {
             gc_symbol_census: _,
             visual_config: _,
             native_menu_bar_refresh_fn: _,
+            restart_preflight: _,
             print_state: _,
             preloaded_lisp_surface: _,
         } = self;

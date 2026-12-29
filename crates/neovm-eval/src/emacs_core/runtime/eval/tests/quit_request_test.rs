@@ -4254,3 +4254,85 @@ fn p2a_f6_main_buffer_local_inhibit_quit_force_quit_keeps_local_and_sets_nil() {
     ctx.set_quit_flag_value(Value::NIL);
     ctx.eval_str("(set-default 'inhibit-quit nil)").unwrap();
 }
+
+#[test]
+fn kill_emacs_restart_preflight_signals_before_hook_and_respects_quoting_style() {
+    use crate::emacs_core::eval::{ProcessRestartPreflight, ShutdownPhase};
+    use std::path::PathBuf;
+
+    crate::test_utils::init_test_tracing();
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.eval_str(
+        r#"(progn
+             (defvar restart-preflight-hook-ran nil)
+             (setq kill-emacs-hook
+                   (list (lambda () (setq restart-preflight-hook-ran t)))))"#,
+    )
+    .expect("install hook");
+
+    // Missing argv -> GNU src/emacs.c:2994.
+    ctx.configure_restart_preflight(ProcessRestartPreflight::UnixExecutable {
+        argv0: None,
+        executable: None,
+    });
+    let err = ctx
+        .eval_str(r#"(condition-case e (kill-emacs nil t) (error (car (cdr e))))"#)
+        .expect("catch missing argv");
+    assert_eq!(
+        err.as_utf8_str(),
+        Some("No command line arguments known; unable to re-execute Emacs")
+    );
+    assert_eq!(
+        ctx.eval_str("restart-preflight-hook-ran").unwrap(),
+        Value::NIL
+    );
+    assert!(ctx.shutdown_request().is_none());
+    assert_eq!(ctx.shutdown_phase, ShutdownPhase::Running);
+
+    // Unknown executable -> GNU src/emacs.c:2996.
+    ctx.configure_restart_preflight(ProcessRestartPreflight::UnixExecutable {
+        argv0: Some("neomacs".to_owned()),
+        executable: None,
+    });
+    let err = ctx
+        .eval_str(r#"(condition-case e (kill-emacs nil t) (error (car (cdr e))))"#)
+        .expect("catch unknown executable");
+    assert_eq!(err.as_utf8_str(), Some("Unknown Emacs executable"));
+    assert_eq!(
+        ctx.eval_str("restart-preflight-hook-ran").unwrap(),
+        Value::NIL
+    );
+
+    // Missing executable on disk -> GNU src/emacs.c:2998 (uses argv0 and text-quoting-style).
+    ctx.configure_restart_preflight(ProcessRestartPreflight::UnixExecutable {
+        argv0: Some("/tmp/gone/neomacs".to_owned()),
+        executable: Some(PathBuf::from("/no/such/path/neomacs-preflight-missing")),
+    });
+    let err = ctx
+        .eval_str(
+            r#"(let ((text-quoting-style 'grave))
+                 (condition-case e (kill-emacs nil t) (error (car (cdr e)))))"#,
+        )
+        .expect("catch missing executable");
+    assert_eq!(
+        err.as_utf8_str(),
+        Some("Emacs executable \"/tmp/gone/neomacs\" can't be found")
+    );
+    assert_eq!(
+        ctx.eval_str("restart-preflight-hook-ran").unwrap(),
+        Value::NIL
+    );
+    assert!(ctx.shutdown_request().is_none());
+
+    // Normal `(kill-emacs 0)` without RESTART must NOT trigger preflight!
+    let normal = ctx.eval_str("(kill-emacs 0)");
+    assert!(normal.is_err());
+    assert_eq!(
+        ctx.eval_str("restart-preflight-hook-ran").unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        ctx.shutdown_request().map(|r| (r.exit_code, r.restart)),
+        Some((0, false))
+    );
+}
