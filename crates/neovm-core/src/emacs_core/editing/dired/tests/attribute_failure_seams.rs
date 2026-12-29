@@ -186,7 +186,7 @@ fn assert_missing_parent_dir_file_ops_match_gnu() {
         match err {
             crate::emacs_core::error::EvalError::Signal { symbol, data, .. } => {
                 assert_eq!(
-                    resolve_sym(symbol),
+                    crate::emacs_core::intern::resolve_sym(symbol),
                     "file-missing",
                     "{form} must signal file-missing, not file-error (ESRCH)"
                 );

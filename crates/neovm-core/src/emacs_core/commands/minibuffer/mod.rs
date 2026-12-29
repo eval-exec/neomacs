@@ -16,9 +16,10 @@ use crate::emacs_core::eval::data::minibuffer_entry::{
 #[cfg(test)]
 pub(crate) use crate::emacs_core::eval::data::minibuffer_entry::{
     builtin_all_completions, builtin_test_completion, builtin_try_completion,
+    completion_regexp_lisp_list,
 };
 pub(crate) use crate::emacs_core::eval::data::minibuffer_entry::{
-    completion_ignore_case, completion_regexp_lisp_list, lisp_string_matches_completion_regexps,
+    completion_ignore_case, lisp_string_matches_completion_regexps,
 };
 use crate::emacs_core::keyboard::CommandLoopHost;
 

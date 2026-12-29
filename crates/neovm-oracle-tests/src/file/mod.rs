@@ -16,6 +16,7 @@ mod mode_symbolic_strict_edge_semantics;
 mod modes_strict_edge_semantics;
 mod name_absolute_strict_edge_semantics;
 mod name_case_insensitive_strict_edge_semantics;
+mod name_completion;
 mod name_completion_strict_edge_semantics;
 mod name_component_strict_edge_semantics;
 mod name_concat_strict_edge_semantics;

@@ -520,6 +520,13 @@ pub(crate) fn plan_autoload_do_load_in_state(
     Ok(AutoloadDoLoadPlan::Load { file, funname })
 }
 
+/// The file of the load that just ended: the first entry of `load-history`
+/// starts with its name.
+fn most_recently_loaded_file(load_history: Value) -> Option<Value> {
+    let entry = load_history.is_cons().then(|| load_history.cons_car())?;
+    entry.is_cons().then(|| entry.cons_car())
+}
+
 /// After loading an autoload file, check whether the function was defined.
 /// GNU Emacs eval.c:Fautoload_do_load compares the indirect function with the
 /// original autoload using `equal`; an unchanged definition is a load failure.
@@ -527,6 +534,7 @@ pub(crate) fn finish_autoload_do_load_in_state(
     obarray: &Obarray,
     funname: Option<SymId>,
     original_autoload: Option<&Value>,
+    load_history: Value,
     mode: SymbolMode,
 ) -> EvalResult {
     if let Some(name) = funname
@@ -540,10 +548,15 @@ pub(crate) fn finish_autoload_do_load_in_state(
         if let Some(orig) = original_autoload
             && try_equal_value_swp(&func, orig, 0, mode == SymbolMode::Positioned)?
         {
+            let file = most_recently_loaded_file(load_history);
+            let file = file
+                .as_ref()
+                .and_then(|file| file.as_utf8_str())
+                .unwrap_or_default();
             return Err(signal(
                 "error",
                 vec![Value::string(format!(
-                    "Autoloading failed to define function {}",
+                    "Autoloading file {file} failed to define function {}",
                     resolve_sym(name)
                 ))],
             ));
@@ -614,6 +627,7 @@ fn execute_autoload_load(
             &eval.obarray,
             funname,
             original_fundef.as_ref(),
+            eval.visible_variable_value_or_nil("load-history"),
             eval.symbol_mode(),
         ),
         Err(flow) => Err(flow),

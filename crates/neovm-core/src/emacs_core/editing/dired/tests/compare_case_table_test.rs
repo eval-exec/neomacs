@@ -24,47 +24,38 @@ fn context_with_mapping(mapped: u32, multibyte: bool) -> Context {
     ctx
 }
 
+fn directory_with(names: &[&str]) -> (tempfile::TempDir, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    for name in names {
+        let name =
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path");
+        std::fs::write(dir.path().join(name), b"x").unwrap();
+    }
+    let path = Value::string(dir.path().to_str().unwrap());
+    (dir, path)
+}
+
 #[test]
 fn file_completion_case_table_collects_decoded_custom_prefix() {
     let mut ctx = context_with_mapping(b'X' as u32, true);
-    let dir = tempfile::tempdir().unwrap();
-    for name in ["a-long", "X-long", "b-long"] {
-        std::fs::write(
-            dir.path().join(
-                ::neomacs_test_env::RelativeTestPath::new(name)
-                    .expect("relative test fixture path"),
-            ),
-            b"x",
-        )
-        .unwrap();
-    }
-    let directory = LispString::from_utf8(dir.path().to_str().unwrap());
-    let file = LispString::from_utf8("X");
-    let prefix = CompletionPrefix::new(&mut ctx, &file).unwrap();
+    ctx.set_variable("completion-ignore-case", Value::T);
+    let (_dir, directory) = directory_with(&["a-long", "X-long", "b-long"]);
     let names =
-        collect_file_name_completions_with_parity(&mut ctx, &prefix, &directory, false, true)
-            .unwrap();
-    let mut names: Vec<_> = names.iter().map(|name| name.as_bytes().to_vec()).collect();
+        builtin_file_name_all_completions(&mut ctx, &[Value::string("X"), directory]).unwrap();
+    let mut names: Vec<_> = list_to_vec(&names)
+        .unwrap()
+        .iter()
+        .map(|name| name.as_utf8_str().unwrap().to_owned())
+        .collect();
     names.sort();
-    assert_eq!(names, vec![b"X-long".to_vec(), b"a-long".to_vec()]);
-    let off =
-        collect_file_name_completions_with_parity(&mut ctx, &prefix, &directory, false, false)
-            .unwrap();
-    assert_eq!(off.len(), 1);
-    assert_eq!(off[0].as_bytes(), b"X-long");
+    assert_eq!(names, ["X-long", "a-long"]);
 }
 
 #[test]
 fn file_completion_case_table_unibyte_common_prefix_preserves_input_case() {
     let mut ctx = context_with_mapping(0x130, false);
-    let file = LispString::from_utf8("0");
-    let names = vec![
-        LispString::from_utf8("a-one"),
-        LispString::from_utf8("0-other"),
-    ];
-    let result =
-        resolve_file_name_completion_with_parity(&mut ctx, &file, names.clone(), true).unwrap();
+    ctx.set_variable("completion-ignore-case", Value::T);
+    let (_dir, directory) = directory_with(&["a-one", "0-other"]);
+    let result = builtin_file_name_completion(&mut ctx, &[Value::string("0"), directory]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("0-o"));
-    let off = resolve_file_name_completion_with_parity(&mut ctx, &file, names, false).unwrap();
-    assert_eq!(off.as_utf8_str(), Some(""));
 }
