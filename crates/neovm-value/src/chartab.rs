@@ -1040,12 +1040,25 @@ fn ct_local_plain_cell_at(table: &Value, ch: i64, mode: SymbolMode) -> (Value, i
         current = next;
     }
 }
-/// Effective value at `ch` (local, else defalt, else parent — same resolution
-/// order as `ct_lookup`) together with the INCLUSIVE span over which this
-/// resolution is uniform. A nil local cell that resolves through the parent
-/// intersects the local span with the parent's, mirroring GNU
-/// `char_table_ref_and_range`'s per-level from/to narrowing (chartab.c).
-fn ct_effective_value_span_at(table: &Value, ch: i64, mode: SymbolMode) -> (Value, i64, i64) {
+/// Where a character that a char-table gives no value may get one from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CharTableScope {
+    /// The table's own cells and its default: GNU `char_table_ref_and_range`
+    /// (chartab.c:320), which never looks at the parent.
+    Own,
+    /// The parent tables too: GNU `char_table_ref` (chartab.c:223).
+    Inherited,
+}
+/// Value at `ch` (local, else defalt, else, in the inherited scope, parent)
+/// together with the INCLUSIVE span over which this resolution is uniform. A
+/// nil local cell that resolves through the parent intersects the local span
+/// with the parent's.
+fn ct_value_span_at(
+    table: &Value,
+    ch: i64,
+    scope: CharTableScope,
+    mode: SymbolMode,
+) -> (Value, i64, i64) {
     let Some(obj) = table.as_char_table_obj() else {
         return (Value::NIL, 0, MAX_CHAR);
     };
@@ -1055,17 +1068,20 @@ fn ct_effective_value_span_at(table: &Value, ch: i64, mode: SymbolMode) -> (Valu
     } else {
         value
     };
-    if !resolved.is_nil() || !obj.parent.get().is_char_table() {
+    let parent = match scope {
+        CharTableScope::Own => return (resolved, start, end),
+        CharTableScope::Inherited => obj.parent.get(),
+    };
+    if !resolved.is_nil() || !parent.is_char_table() {
         return (resolved, start, end);
     }
-    let (parent_value, parent_start, parent_end) =
-        ct_effective_value_span_at(&obj.parent.get(), ch, mode);
+    let (parent_value, parent_start, parent_end) = ct_value_span_at(&parent, ch, scope, mode);
     (parent_value, start.max(parent_start), end.min(parent_end))
 }
-#[doc(hidden)]
-pub fn ct_lookup_and_range(
+fn ct_lookup_and_range(
     table: &Value,
     ch: i64,
+    scope: CharTableScope,
     mode: SymbolMode,
 ) -> Result<(Value, i64, i64), Flow> {
     if !is_char_table(table) {
@@ -1091,9 +1107,9 @@ pub fn ct_lookup_and_range(
     // parent chain) per query, which made subword-mode word motion — five
     // queries per word against its whole-range boundary table — unusably
     // slow.
-    let (value, mut from, mut to) = ct_effective_value_span_at(table, ch, mode);
+    let (value, mut from, mut to) = ct_value_span_at(table, ch, scope, mode);
     while from > 0 {
-        let (left_value, left_start, _) = ct_effective_value_span_at(table, from - 1, mode);
+        let (left_value, left_start, _) = ct_value_span_at(table, from - 1, scope, mode);
         if eq_value_swp(&left_value, &value, mode == SymbolMode::Positioned) {
             from = left_start;
         } else {
@@ -1101,7 +1117,7 @@ pub fn ct_lookup_and_range(
         }
     }
     while to < MAX_CHAR {
-        let (right_value, _, right_end) = ct_effective_value_span_at(table, to + 1, mode);
+        let (right_value, _, right_end) = ct_value_span_at(table, to + 1, scope, mode);
         if eq_value_swp(&right_value, &value, mode == SymbolMode::Positioned) {
             to = right_end;
         } else {
@@ -1180,15 +1196,26 @@ fn ct_local_atomic_runs(
     .collect();
     (runs, obj.defalt.get(), obj.parent.get())
 }
-/// GNU `char-table-ref-and-range`-style helper used by subsystems that need
-/// the effective value together with the maximal contiguous run covering `ch`.
+/// GNU `char_table_ref_and_range` (chartab.c:320): the value TABLE itself
+/// gives `ch`, not one inherited from a parent, with the maximal contiguous
+/// run covering `ch`.
+#[doc(hidden)]
+pub fn char_table_own_ref_and_range(
+    table: &Value,
+    ch: i64,
+    mode: SymbolMode,
+) -> Result<(Value, i64, i64), Flow> {
+    ct_lookup_and_range(table, ch, CharTableScope::Own, mode)
+}
+/// The effective value, a parent's included, together with the maximal
+/// contiguous run covering `ch`.
 #[doc(hidden)]
 pub fn char_table_ref_and_range_with_symbols(
     table: &Value,
     ch: i64,
     mode: SymbolMode,
 ) -> Result<(Value, i64, i64), Flow> {
-    ct_lookup_and_range(table, ch, mode)
+    ct_lookup_and_range(table, ch, CharTableScope::Inherited, mode)
 }
 /// Return the effective value and a contiguous range around `ch` where no local
 /// char-table assignment boundary occurs.

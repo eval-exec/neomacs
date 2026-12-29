@@ -7724,7 +7724,7 @@ fn bootstrap_neomacs_runtime_keeps_gui_term_layer_out_of_dump() {
 
 #[test]
 fn bootstrap_preloads_touch_screen_translations_like_gnu_gui_builds() {
-    // Every GUI-capable GNU build (X, pgtk, w32, android) preloads
+    // The X, pgtk, w32 and android builds of GNU preload
     // lisp/touch-screen.el from its loadup.el window-system branch, so the
     // dumped function-key-map carries the touchscreen event translations even
     // in batch and TTY sessions (verified against GNU 31.0.90 emacs -Q
@@ -7734,10 +7734,15 @@ fn bootstrap_preloads_touch_screen_translations_like_gnu_gui_builds() {
     // whole global section quantizes one tab column narrower than GNU's.
     crate::test_utils::init_test_tracing();
     let mut eval = create_bootstrap_evaluator_cached().expect("bootstrap");
-    assert!(
+    // The ns branch of GNU's loadup.el does not load the file.
+    assert_eq!(
         eval.feature_present("touch-screen"),
-        "touch-screen must be preloaded like in GNU's GUI-capable builds"
+        !cfg!(target_os = "macos"),
+        "touch-screen must be preloaded where GNU's builds preload it"
     );
+    if cfg!(target_os = "macos") {
+        return;
+    }
     for key in [
         "[touchscreen-begin]",
         "[touchscreen-update]",

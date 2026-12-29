@@ -26,8 +26,9 @@ pub use neovm_value::emacs_char::upcase_char_code_emacs_compat;
 pub use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
 pub(super) use neovm_value::intern::{SymId, intern, resolve_sym};
 pub(super) use neovm_value::keyboard_pure::{
-    KEY_CHAR_CODE_MASK, convert_lucid_event_list, describe_key_sequence, describe_single_key_text,
-    describe_text_char, key_sequence_values,
+    EventDescriptionError, KEY_CHAR_CODE_MASK, convert_event_description, convert_lucid_event_list,
+    describe_key_sequence, describe_single_key_text, describe_text_char, key_sequence_values,
+    lucid_event_type_list,
 };
 pub use neovm_value::value::*;
 pub use neovm_value::value::{swap_world_state, world_state_placeholder};
@@ -446,6 +447,8 @@ pub use types::*;
 // instead of reimplementing them (matches the sibling `navigation`/`editfns`/
 // `search` modules, already crate-visible).
 mod byte_code;
+#[doc(hidden)]
+pub mod describe_vector;
 #[doc(hidden)]
 pub mod file_notify;
 pub(crate) mod fringe_bitmap;

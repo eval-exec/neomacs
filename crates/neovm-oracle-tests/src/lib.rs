@@ -253,6 +253,7 @@ mod key_description;
 mod key_subr_meta_strict_edge_semantics;
 mod keyboard_translate_semantics;
 mod keymap;
+mod keymap_and_syntax_calls_into_lisp;
 mod labeled_restriction;
 mod lambda_anonymous;
 mod lambda_anonymous_advanced;

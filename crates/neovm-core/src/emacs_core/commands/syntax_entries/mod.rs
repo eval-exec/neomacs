@@ -10,11 +10,12 @@
 use crate::buffer::CharPos0;
 use crate::emacs_core::eval::VariableView;
 use crate::emacs_core::syntax::{
-    BackwardCommentStep, CommentUseSyntaxPpss, SexpScanPolicy, SyntaxProperties, WordScan,
-    builtin_backward_prefix_chars_in_buffers, expect_forward_comment_count,
-    forward_comment_backward_step, forward_comment_in_buffers, forward_comment_scan_in_buffer,
-    maybe_syntax_propertize_for_scan, parse_sexp_lookup_properties_enabled,
-    resolve_backward_comment_lossage_from_start, scan_words, syntax_propertize_frontier_for_scan,
+    BackwardCommentStep, CommentUseSyntaxPpss, SexpScanPolicy, SyntaxProperties,
+    SyntaxScanDirection, WordScan, builtin_backward_prefix_chars_in_buffers,
+    expect_forward_comment_count, forward_comment_backward_step, forward_comment_in_buffers,
+    forward_comment_scan_in_buffer, parse_sexp_lookup_properties_enabled,
+    resolve_backward_comment_lossage_from_start, scan_words, syntax_propertize_for_char,
+    syntax_propertize_for_scan_start, syntax_propertize_frontier_for_scan,
 };
 use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
 use neovm_value::intern::intern;
@@ -67,10 +68,13 @@ pub(crate) fn builtin_forward_comment(
         // per-line insert flushes `syntax-propertize--done` back to the
         // edit, so a comment-region over 100 lines paid ~176 Lisp calls of
         // ~1K chars each (41% of the window; GNU's whole window was smaller).
-        let mut target = point_char.saturating_add(2);
+        syntax_propertize_for_scan_start(
+            eval,
+            CharPos0::new(point_char),
+            SyntaxScanDirection::Forward,
+        )?;
         let mut last_window_end = 0usize;
         loop {
-            maybe_syntax_propertize_for_scan(eval, target)?;
             let mut window_end = syntax_propertize_frontier_for_scan(eval, point_char, end_char);
             if window_end <= last_window_end {
                 // The frontier did not advance (GNU: "internal--syntax-propertize
@@ -112,20 +116,19 @@ pub(crate) fn builtin_forward_comment(
             }
             // Crossed the frontier: GNU's `UPDATE_SYNTAX_TABLE_FORWARD`
             // would call `parse_sexp_propertize (window_end)` here.
-            target = window_end.saturating_add(2);
+            syntax_propertize_for_char(eval, CharPos0::new(window_end))?;
         }
     }
 
     if honor {
-        // count <= 0: the scan only reads at or before point.
-        let target = eval
+        // count <= 0: the scan only reads before point.
+        let from = eval
             .edit
             .buffers
             .current_buffer()
-            .map(|buf| buf.point_char_pos().get())
-            .unwrap_or(0);
-        if target > 0 {
-            maybe_syntax_propertize_for_scan(eval, target)?;
+            .map(|buf| buf.point_char_pos());
+        if let Some(from) = from {
+            syntax_propertize_for_scan_start(eval, from, SyntaxScanDirection::Backward)?;
         }
     }
 

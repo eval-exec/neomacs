@@ -470,6 +470,28 @@ impl super::eval::Context {
         display_message_nolog(self, msg)
     }
 
+    /// GNU `message_with_string (FORMAT, STRING, 1)` (`src/xdisp.c:12718-12766`).
+    /// In batch it writes to stderr and logs nothing.
+    pub(crate) fn message_with_string(&mut self, format: &str, string: Value) -> Result<(), Flow> {
+        if !string.is_string() {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("stringp"), string],
+            ));
+        }
+        let message =
+            super::strings::builtin_format_message(self, &[Value::string(format), string])?;
+        if self.noninteractive() {
+            write_message_to_stderr(self, message.as_lisp_string());
+            return Ok(());
+        }
+        let root_scope = self.save_vm_roots();
+        self.push_vm_frame_root(message);
+        let shown = self.message3(message);
+        self.restore_vm_roots(root_scope);
+        shown
+    }
+
     /// GNU `log_message` (`src/xdisp.c:12543-12560`), the first step of
     /// `message3`, whatever `inhibit-message` is. A message takes the echo area
     /// from the keyboard, also one without text, such as the `(message "")` of

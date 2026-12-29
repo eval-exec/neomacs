@@ -55,53 +55,15 @@ pub fn expect_key_events(value: &Value, symbol_mode: SymbolMode) -> Result<Vec<V
         // Vectors: use elements directly — integers are already emacs event codes,
         // symbols are already event symbols.
         ValueKind::Veclike(VecLikeType::Vector) => {
-            let items = value.as_vector_data().unwrap().clone();
-            let mut events = Vec::with_capacity(items.len());
-            for item in &items {
-                match symbol_mode.unwrap(*item).kind() {
-                    // Integer event codes (character + modifier bits)
-                    ValueKind::Fixnum(_) => events.push(*item),
-                    // Symbol events (function keys, remap, etc.)
-                    ValueKind::Symbol(_) => events.push(*item),
-                    // nil and t can appear as events in vectors
-                    ValueKind::Nil => events.push(Value::symbol("nil")),
-                    ValueKind::T => events.push(Value::symbol("t")),
-                    // GNU `lookup_key_1` (`src/keymap.c:1271-1273`) explicitly allows
-                    // string events in vectors (e.g. `menu-bar-select-buffer' and
-                    // `possibly_translate_key_sequence' returning `key' unchanged when
-                    // `key-valid-p' returns nil, GNU bug#64927).
-                    ValueKind::String => events.push(*item),
-                    // GNU only treats a cons vector element as a Lucid-style
-                    // event type list when every element is an integer or a
-                    // symbol.  Real mouse events are lists like
-                    // (mouse-movement POSITION), where POSITION is itself a
-                    // list; those remain parameterized events and key lookup
-                    // matches on their car.
-                    ValueKind::Cons => {
-                        if let Some(event) = convert_lucid_event_type_list(item, symbol_mode) {
-                            // GNU `Fdefine_key` converts a Lucid event type list
-                            // such as `(shift tab)` via `Fevent_convert_list`
-                            // (src/keymap.c:1156-1157, 1264-1265).  That routine
-                            // keeps a multi-character symbol base (e.g. `tab`) as
-                            // a SYMBOL and applies modifiers to produce `S-tab`,
-                            // whereas the kbd-designator path coerces `tab` to the
-                            // character 9 and yields the integer 33554441.  Use
-                            // the same conversion as `event-convert-list' so the
-                            // stored key matches GNU exactly.
-                            events.push(event);
-                        } else {
-                            events.push(*item);
-                        }
-                    }
-                    _other => {
-                        return Err(signal(
-                            LispCondition::WrongTypeArgument,
-                            vec![Value::symbol("arrayp"), *value],
-                        ));
-                    }
-                }
-            }
-            Ok(events)
+            // Elements that are not events stay: the walk through the keymap
+            // reports each one when it gets there.
+            value
+                .as_vector_data()
+                .map(|data| data.iter().collect::<Vec<_>>())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|item| convert_lucid_event_type(item, symbol_mode))
+                .collect()
         }
         _ => {
             let key_events = expect_key_description(value)?;
@@ -128,42 +90,16 @@ fn cache_key_event_symbol_properties(
     }
 }
 
-fn lucid_event_type_list_p(value: &Value, symbol_mode: SymbolMode) -> bool {
-    if !value.is_cons() {
-        return false;
+/// GNU `if (CONSP (c) && lucid_event_type_list_p (c)) c = Fevent_convert_list (c)`
+/// (`src/keymap.c:1264`): a Lucid event type list such as `(shift tab)` becomes
+/// one event. Position-bearing events such as `(mouse-movement POSITION)`, and
+/// everything else, stay what they are.
+fn convert_lucid_event_type(item: Value, symbol_mode: SymbolMode) -> EvalResult {
+    match lucid_event_type_list(&item, symbol_mode) {
+        Some(elements) => convert_lucid_event_list(&elements, symbol_mode)
+            .map_err(EventDescriptionError::into_flow),
+        None => Ok(item),
     }
-    if let Some("help-echo" | "vertical-line" | "mode-line" | "tab-line" | "header-line") =
-        value.cons_car().as_symbol_name(symbol_mode)
-    {
-        return false;
-    }
-
-    let mut cursor = *value;
-    while cursor.is_cons() {
-        let elt = cursor.cons_car();
-        if !matches!(
-            symbol_mode.unwrap(elt).kind(),
-            ValueKind::Fixnum(_) | ValueKind::Symbol(_) | ValueKind::Nil | ValueKind::T
-        ) {
-            return false;
-        }
-        cursor = cursor.cons_cdr();
-    }
-    cursor.is_nil()
-}
-
-fn convert_lucid_event_type_list(value: &Value, symbol_mode: SymbolMode) -> Option<Value> {
-    if !lucid_event_type_list_p(value, symbol_mode) {
-        return None;
-    }
-
-    let mut items = Vec::new();
-    let mut cursor = *value;
-    while cursor.is_cons() {
-        items.push(symbol_mode.unwrap(cursor.cons_car()));
-        cursor = cursor.cons_cdr();
-    }
-    neovm_value::keyboard_pure::convert_lucid_event_list(&items, SymbolMode::Bare)
 }
 
 /// GNU `Fdefine_key` treats a vector whose first element is a cons as an
@@ -174,32 +110,27 @@ fn normalize_keyboard_macro_definition(
     eval: &mut super::eval::Context,
     definition: Value,
     symbol_mode: SymbolMode,
-) -> Value {
+) -> EvalResult {
     let Some(items) = definition.as_vector_data() else {
-        return definition;
+        return Ok(definition);
     };
     if items.first().is_none_or(|item| !item.is_cons()) {
-        return definition;
+        return Ok(definition);
     }
 
-    let converted: Vec<Value> = items
-        .iter()
-        .map(
-            |item| match convert_lucid_event_type_list(&item, symbol_mode) {
-                Some(event) => {
-                    // GNU keymap.c:1132-1139 converts each XEmacs-style
-                    // keyboard-macro element with Fevent_convert_list, whose
-                    // apply_modifiers interns the derived name (keyboard.c:
-                    // 7800-7830). Publish at this producer; define-key no
-                    // longer walks the stored definition.
-                    crate::emacs_core::reader::publish_derived_symbols(eval, event);
-                    event
-                }
-                None => item,
-            },
-        )
-        .collect();
-    Value::vector(converted)
+    let mut converted = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        let event = convert_lucid_event_type(item, symbol_mode)?;
+        if event != item {
+            // GNU keymap.c:1132-1139 converts each XEmacs-style keyboard-macro
+            // element with Fevent_convert_list, whose apply_modifiers interns
+            // the derived name (keyboard.c:7800-7830). Publish at this
+            // producer; define-key no longer walks the stored definition.
+            crate::emacs_core::reader::publish_derived_symbols(eval, event);
+        }
+        converted.push(event);
+    }
+    Ok(Value::vector(converted))
 }
 
 /// Parse a key description from a Value (must be a string or vector).
@@ -363,7 +294,7 @@ fn define_key_in_rooted_keymap(
         crate::emacs_core::reader::publish_derived_symbols(eval, *event);
     }
     cache_key_event_symbol_properties(eval, &events)?;
-    let def = normalize_keyboard_macro_definition(eval, args[2], symbol_mode);
+    let def = normalize_keyboard_macro_definition(eval, args[2], symbol_mode)?;
     // GNU `Fdefine_key` stores the definition object; it interns nothing
     // from it. Walking DEF here made every definition pay for the whole
     // graph it stores, which is O(N) per call on a growing keymap and was
@@ -1103,14 +1034,8 @@ pub(crate) fn builtin_keymapp_impl(
 pub fn builtin_event_convert_list(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("event-convert-list", &args, 1)?;
     let symbol_mode = eval.symbol_mode();
-    let Some(items) = list_to_vec(&args[0]) else {
-        return Ok(Value::NIL);
-    };
-    if items.is_empty() {
-        return Ok(Value::NIL);
-    }
-    let converted = convert_lucid_event_list(&items, symbol_mode)
-        .ok_or_else(|| signal("error", vec![Value::string("Invalid event description")]))?;
+    let converted = convert_event_description(args[0], symbol_mode)
+        .map_err(EventDescriptionError::into_flow)?;
     // GNU `Fevent_convert_list` derives the name in `apply_modifiers`, which
     // interns it (keyboard.c:7800-7830). Publish at the producer so a caller
     // that stores the result without going through define-key still sees a
@@ -1141,11 +1066,11 @@ pub fn builtin_single_key_description(args: &[Value], symbol_mode: SymbolMode) -
 pub fn builtin_key_description(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args_range("key-description", &args, 1, 2)?;
     let mut events = if let Some(prefix) = args.get(1) {
-        key_sequence_values(prefix, symbol_mode)?
+        key_sequence_values(prefix)?
     } else {
         vec![]
     };
-    events.extend(key_sequence_values(&args[0], symbol_mode)?);
+    events.extend(key_sequence_values(&args[0])?);
     let description = describe_key_sequence(&events, symbol_mode)?;
     Ok(Value::heap_string(description.into_lisp_string()))
 }

@@ -2464,6 +2464,48 @@ pub fn lookup_key_in_keymaps_in_obarray(
     best
 }
 
+/// What a key sequence is walked for. The two walks of GNU accept different
+/// events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeySequenceUse {
+    /// `Fdefine_key` (`src/keymap.c:1181-1185`): a range of characters may only
+    /// come last.
+    Define,
+    /// `lookup_key_1` (`src/keymap.c:1271-1274`): a string may be a buffer name
+    /// of the menu bar.
+    Lookup,
+}
+
+impl KeySequenceUse {
+    fn accepts(self, events: &[Value], index: usize, symbol_mode: SymbolMode) -> bool {
+        let event = events[index];
+        if event.is_fixnum() || event.is_symbol(symbol_mode) {
+            return true;
+        }
+        match self {
+            Self::Define => {
+                event.is_cons() && !(event.cons_car().is_fixnum() && index + 1 != events.len())
+            }
+            Self::Lookup => event.is_cons() || event.is_string(),
+        }
+    }
+
+    /// GNU `message_with_string ("Key sequence contains invalid event %s", c, 1)`,
+    /// which takes a string and signals for every other object. The walk goes on
+    /// after the message.
+    fn report_invalid_event(
+        self,
+        ctx: &mut Context,
+        events: &[Value],
+        index: usize,
+    ) -> Result<(), Flow> {
+        if self.accepts(events, index, ctx.symbol_mode()) {
+            return Ok(());
+        }
+        ctx.message_with_string("Key sequence contains invalid event %s", events[index])
+    }
+}
+
 /// Resolve a sequence with GNU's final-binding semantics, keeping intermediate
 /// maps and events rooted across prefix autoloads and menu-item filters.
 pub fn lookup_key_in_obarray_runtime(
@@ -2487,6 +2529,7 @@ pub fn lookup_key_in_obarray_runtime(
     let result = (|| {
         let mut current_map = keymap;
         for (i, event) in events.iter().enumerate() {
+            KeySequenceUse::Lookup.report_invalid_event(ctx, events, i)?;
             // GNU access_keymap resolves `get_keyelt (def, autoload)` inside the
             // walk, so a menu-item's filter result is what the prefix decision
             // sees, and a filter that returns a prefix keymap still composes with
@@ -5093,6 +5136,7 @@ pub fn list_keymap_define_seq_runtime_ex(
         return Ok(());
     }
     if events.len() == 1 {
+        KeySequenceUse::Define.report_invalid_event(ctx, events, 0)?;
         if remove {
             list_keymap_remove(keymap, events[0], symbol_mode);
         } else {
@@ -5113,6 +5157,7 @@ pub fn list_keymap_define_seq_runtime_ex(
     let result = (|| {
         let mut current_map = keymap;
         for (i, event) in events.iter().enumerate() {
+            KeySequenceUse::Define.report_invalid_event(ctx, events, i)?;
             let symbol_mode = ctx.symbol_mode();
             if i == events.len() - 1 {
                 if remove {

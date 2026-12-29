@@ -1578,7 +1578,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "describe-vector",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_describe_vector(ctx, &[fixed_arg_0, fixed_arg_1])
+            crate::emacs_core::builtins::describe_vector::builtin_describe_vector(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
