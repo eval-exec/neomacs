@@ -84,6 +84,10 @@ impl ProcessRestartPlan {
     /// Capture a restart plan for an explicit argv slice (used by normal
     /// startup and by forked zygote batch workers whose argv comes over IPC).
     pub(super) fn capture_for_args(process_args: &[OsString], initial_wd: Option<PathBuf>) -> Self {
+        // GNU Emacs only records and restores `initial_wd` on Windows
+        // (`src/emacs.c:1529-1532, 3073-3078`); Unix `execvp` intentionally
+        // inherits the current working directory and still succeeds if the
+        // launch directory was later removed.
         #[cfg(not(windows))]
         let _ = initial_wd;
         Self {

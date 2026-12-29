@@ -1,3 +1,4 @@
+#![cfg(feature = "release-pdump-tests")]
 #![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 //! End-to-end tests for `(kill-emacs _ RESTART)` / `restart-emacs` (#1548).

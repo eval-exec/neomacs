@@ -7628,10 +7628,14 @@ pub unsafe fn run(mode: RuntimeMode) {
         RenderLoopHost::run_session(move |host| {
             let exit = run_terminal_session(session, Some(host));
             // A stalled render loop may hold the process's first thread, which
-            // could then never see the session end. Leave from here instead.
-            if exit.exit_disposition == ProcessExitDisposition::BypassForeignFinalizers
-                && exit.restart.is_none()
-            {
+            // could then never see the session end. Execute any pending
+            // restart (or leave immediately) from here instead.
+            if exit.exit_disposition == ProcessExitDisposition::BypassForeignFinalizers {
+                if let Some(restart) = exit.restart {
+                    restart
+                        .plan
+                        .execute_or_log_failure(restart.session, exit.exit_disposition);
+                }
                 exit_cancelled_gui_startup(exit.exit_code);
             }
             exit
