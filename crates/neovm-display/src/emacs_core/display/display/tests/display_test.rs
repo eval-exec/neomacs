@@ -5589,9 +5589,12 @@ fn w32_server_and_display_queries_match_gnu_w32fns_without_gui() {
     // When a second live GUI frame exists (e.g. a Windows daemon with a TTY
     // frame currently selected), nil/omitted resolves to the live W32 GUI
     // display rather than the zero-initialized static struct.
-    let gui_frame_id =
-        eval.frame_manager_mut()
-            .create_frame("gui", 80, 24, neovm_value::BufferId(1));
+    let buf_id = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+    let gui_frame_id = eval.frame_manager_mut().create_frame("gui", 80, 24, buf_id);
     eval.frame_manager_mut()
         .get_mut(gui_frame_id)
         .expect("gui frame")

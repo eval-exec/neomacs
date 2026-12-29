@@ -503,7 +503,9 @@ pub fn display_window_system_symbol_in_state(
 }
 
 const GUI_X_DISPLAY_PLANES: i64 = 24;
+#[cfg(not(windows))]
 const GUI_X_DISPLAY_COLOR_CELLS: i64 = 16_777_216;
+#[cfg(not(windows))]
 const GUI_X_VISUAL_CLASS: &str = "true-color";
 
 /// Validated graphical target for an X/NS display-query primitive
@@ -690,6 +692,7 @@ fn resolve_gui_x_query_target_eval(
     Ok(Some(target))
 }
 
+#[cfg(not(windows))]
 fn gui_x_query_target_eval(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     name: &'static str,
