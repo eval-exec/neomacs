@@ -2010,7 +2010,7 @@ fn r5_where_is_caches_autoload_member_flag_with_reverse_index_947() {
     let stored_map = eval.eval_str("r5-unit-map").expect("r5-unit-map");
     let cached = eval
         .interactive()
-        .cached_where_is_reverse_index(&[stored_map])
+        .cached_where_is_reverse_index(&[stored_map], Some(27))
         .expect("reverse index remains cached");
     assert!(!cached.has_unloaded_autoload_member());
 }
@@ -2051,7 +2051,7 @@ fn r6_where_is_stuck_autoload_parent_behind_nil_remap_does_not_rebuild_index_947
     let stored_map = eval.eval_str("r6-l1-map").expect("r6-l1-map");
     let cached = eval
         .interactive()
-        .cached_where_is_reverse_index(&[stored_map])
+        .cached_where_is_reverse_index(&[stored_map], Some(27))
         .expect("reverse index remains cached");
     assert!(cached.has_unloaded_autoload_member());
 }
@@ -2073,7 +2073,7 @@ fn r7_f1_fset_loaded_keymap_with_autoload_invalidates_where_is_index_947() {
     let comp = eval.eval_str("r7-u-comp").expect("r7-u-comp");
     assert!(
         eval.interactive()
-            .cached_where_is_reverse_index(&[comp])
+            .cached_where_is_reverse_index(&[comp], Some(27))
             .is_some_and(|idx| !idx.has_unloaded_autoload_member()),
         "initial cached index must have has_unloaded_autoload_member == false"
     );
@@ -2084,7 +2084,7 @@ fn r7_f1_fset_loaded_keymap_with_autoload_invalidates_where_is_index_947() {
         .expect("fset loaded keymap containing autoload");
     assert!(
         eval.interactive()
-            .cached_where_is_reverse_index(&[comp])
+            .cached_where_is_reverse_index(&[comp], Some(27))
             .is_none(),
         "fset of a loaded keymap containing an unloaded autoload must invalidate cached where-is index (r6-F1)"
     );
