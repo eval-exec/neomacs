@@ -1826,7 +1826,11 @@ fn skip_sexp_ignored_forward(
             idx = skip.next();
             continue;
         }
-        if is_sexp_ignored_syntax(class, policy.ignore_comments, ScanDirection::Forward) {
+        // GNU `scan_lists` (`src/syntax.c:2723-2724`) checks the raw `p`
+        // prefix flag independently of `syntax_multibyte`.
+        if entry.flags.contains(SyntaxFlags::PREFIX)
+            || is_sexp_ignored_syntax(class, policy.ignore_comments, ScanDirection::Forward)
+        {
             idx += 1;
             continue;
         }
@@ -1867,7 +1871,11 @@ fn skip_sexp_ignored_backward(
             idx = next;
             continue;
         }
-        if is_sexp_ignored_syntax(class, policy.ignore_comments, ScanDirection::Backward) {
+        // GNU `scan_lists` (`src/syntax.c:2895-2896`) checks the raw `p`
+        // prefix flag independently of `syntax_multibyte`.
+        if entry.flags.contains(SyntaxFlags::PREFIX)
+            || is_sexp_ignored_syntax(class, policy.ignore_comments, ScanDirection::Backward)
+        {
             idx -= 1;
             continue;
         }
@@ -7769,11 +7777,15 @@ impl PartialParseState {
 
         // GNU `scan_sexps_forward` (`src/syntax.c:3225-3236`) walks
         // `state->levelstarts` with `Fcar`/`Fcdr`, signaling `listp` on any
-        // non-list or dotted tail.
+        // non-list or dotted tail. Guard against circular `levelstarts` with
+        // Floyd's tortoise-and-hare cycle detection so a circular OLDSTATE
+        // cannot hang or exhaust memory.
         if !levelstarts_val.is_nil() {
             state.levels.clear();
             state.levels.push(PartialParseLevel::default());
             let mut level_cur = levelstarts_val;
+            let mut tortoise = levelstarts_val;
+            let mut step = 0usize;
             while !level_cur.is_nil() {
                 let (hd, tl) = oldstate_car_cdr(level_cur)?;
                 if let Some(start) = hd.as_fixnum()
@@ -7783,6 +7795,13 @@ impl PartialParseState {
                 }
                 state.levels.push(PartialParseLevel::default());
                 level_cur = tl;
+                step += 1;
+                if step.is_multiple_of(2) && tortoise.is_cons() {
+                    tortoise = tortoise.cons_cdr();
+                }
+                if !level_cur.is_nil() && level_cur.bits() == tortoise.bits() {
+                    return Err(signal(LispCondition::CircularList, vec![levelstarts_val]));
+                }
             }
         }
 

@@ -5342,13 +5342,26 @@ pub(crate) fn record_modifier_cache_in_obarray(
 
 /// GNU `reorder_modifiers` (`src/keyboard.c:7697-7706`): parse modifiers on
 /// `symbol` (populating `event-symbol-element-mask` and `event-symbol-elements`)
-/// and record the resulting entry in the base symbol's `modifier-cache`.
+/// and record the canonical modifier-reordered symbol in the base symbol's
+/// `modifier-cache`.
 pub(crate) fn reorder_event_symbol_modifiers_in_obarray(
     obarray: &mut Obarray,
     symbol: SymId,
 ) -> EvalResult {
     let (modifiers_bits, base_id) = cache_event_symbol_properties_in_obarray(obarray, symbol)?;
-    record_modifier_cache_in_obarray(obarray, base_id, modifiers_bits, Value::from_sym_id(symbol))
+    let canonical = if modifiers_bits == 0 {
+        Value::from_sym_id(base_id)
+    } else {
+        let base_name = neovm_value::intern::resolve_sym(base_id);
+        let canonical_id = intern(&format!(
+            "{}{}",
+            neovm_value::keyboard_pure::event_modifier_prefix(i64::from(modifiers_bits)),
+            base_name
+        ));
+        obarray.ensure_interned_global_id(canonical_id);
+        Value::from_sym_id(canonical_id)
+    };
+    record_modifier_cache_in_obarray(obarray, base_id, modifiers_bits, canonical)
 }
 
 pub(crate) fn cache_event_symbol_properties_in_obarray(

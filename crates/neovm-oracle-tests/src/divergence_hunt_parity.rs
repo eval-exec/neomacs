@@ -1673,16 +1673,24 @@ fn oracle_where_is_internal_breadth_first_prefix_order() {
     let form = r#"(list (where-is-internal 'describe-bindings)
       (where-is-internal 'describe-key)
       (where-is-internal 'describe-function (current-global-map))
-      (where-is-internal 'describe-coding-system (current-global-map)))"#;
+      (where-is-internal 'describe-coding-system (current-global-map))
+      (let ((p (make-sparse-keymap))
+            (m (make-sparse-keymap)))
+        (define-key p "k" 'review-cmd)
+        (set-keymap-parent m p)
+        (define-key m "k" 'other-cmd)
+        (define-key m "x" p)
+        (where-is-internal 'review-cmd (list m))))"#;
     let expect = expect_test::expect![[
-        r#""OK (([8 98] [f1 98] [help 98] [menu-bar help-menu describe list-keybindings]) ([8 107] [f1 107] [help 107] [menu-bar help-menu describe describe-key-1]) ([8 102] [f1 102] [help 102] [menu-bar help-menu describe describe-function]) ([8 67] [f1 67] [help 67] [menu-bar help-menu describe describe-coding-system] [menu-bar options mule describe-coding-system]))""#
+        r#""OK (([8 98] [f1 98] [help 98] [menu-bar help-menu describe list-keybindings]) ([8 107] [f1 107] [help 107] [menu-bar help-menu describe describe-key-1]) ([8 102] [f1 102] [help 102] [menu-bar help-menu describe describe-function]) ([8 67] [f1 67] [help 67] [menu-bar help-menu describe describe-coding-system] [menu-bar options mule describe-coding-system]) ([120 107]))""#
     ]];
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `scan_lists` (`src/syntax.c:2649-2675`) applies `syntax_multibyte` when
-/// `sexpflag && multibyte_syntax_as_symbol`, classifying all non-ASCII chars as
-/// `Ssymbol` during forward/backward `scan-sexps` (including `emacs-lisp-mode`).
+/// GNU `scan_lists` (`src/syntax.c:2649-2675,2723-2724,2895-2896`) applies
+/// `syntax_multibyte` when `sexpflag && multibyte_syntax_as_symbol`,
+/// classifying non-ASCII chars as `Ssymbol` while preserving raw `p` prefix
+/// skipping in both directions.
 #[test]
 fn oracle_scan_sexps_honors_multibyte_syntax_as_symbol() {
     let form = r#"(list (with-temp-buffer
@@ -1700,8 +1708,14 @@ fn oracle_scan_sexps_honors_multibyte_syntax_as_symbol() {
       (with-temp-buffer
         (setq-local multibyte-syntax-as-symbol t)
         (insert "中。")
-        (scan-sexps 1 1)))"#;
-    let expect = expect_test::expect![[r#""OK (2 1 2 3)""#]];
+        (scan-sexps 1 1))
+      (with-temp-buffer
+        (set-syntax-table (copy-syntax-table))
+        (modify-syntax-entry ?。 ". p")
+        (setq-local multibyte-syntax-as-symbol t)
+        (insert "。 a")
+        (list (scan-sexps 1 1) (scan-sexps 2 -1))))"#;
+    let expect = expect_test::expect![[r#""OK (2 1 2 3 (4 nil))""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -1789,11 +1803,22 @@ fn oracle_define_key_empty_sequence_returns_nil() {
 /// `backspace`.
 #[test]
 fn oracle_event_symbol_kind_and_modifier_cache() {
-    let form = r#"(list (get 'backspace 'event-kind)
-      (get 'f1 'event-kind)
-      (and (get 'backspace 'modifier-cache) t)
-      (get nil 'modifier-cache))"#;
-    let expect = expect_test::expect![[r#""OK (nil nil t ((0)))""#]];
+    let form = r#"(let ((m (make-sparse-keymap))
+      (ev (event-convert-list '(control M-review-event))))
+  (define-key m [M-C-review-ev2] 'ignore)
+  (list (get 'backspace 'event-kind)
+        (get 'f1 'event-kind)
+        (and (get 'backspace 'modifier-cache) t)
+        (get nil 'modifier-cache)
+        ev
+        (get 'M-review-event 'modifier-cache)
+        (get 'review-event 'modifier-cache)
+        (get ev 'event-symbol-elements)
+        (event-basic-type (event-convert-list '(control fresh-review-ev)))
+        (get 'review-ev2 'modifier-cache)))"#;
+    let expect = expect_test::expect![[
+        r#""OK (nil nil t ((0)) C-M-review-event ((67108864 . C-M-review-event)) nil nil nil ((201326592 . C-M-review-ev2)))""#
+    ]];
     assert_oracle_parity_expect(form, expect);
 }
 

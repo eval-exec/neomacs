@@ -1208,9 +1208,20 @@ fn collect_where_is_accessible_maps(
 
     let mut queue: std::collections::VecDeque<(Vec<Value>, Value)> =
         std::collections::VecDeque::new();
+    // Track ONLY true accessible prefix roots separately from inherited parent
+    // and composed sibling maps scanned at the same prefix. Mirrors GNU
+    // `accessible_keymaps_1` (`src/keymap.c:1962-1981`): a parent map scanned
+    // at `[]` is NOT a prefix ancestor of `[120]`, so binding `"x"` to that
+    // parent map remains reachable.
+    let mut accessible_roots: Vec<(Vec<Value>, Value)> = Vec::new();
     queue.push_back((Vec::new(), *keymap));
 
     while let Some((map_prefix, root_map)) = queue.pop_front() {
+        if is_cycle_for_prefix(&accessible_roots, &map_prefix, &root_map) {
+            continue;
+        }
+        accessible_roots.push((map_prefix.clone(), root_map));
+
         // Expand `root_map` together with any composed submaps and parent
         // keymaps at the SAME prefix in order (matching GNU `map_keymap`'s
         // spine traversal at `thisseq`), then enqueue child prefix keymaps
@@ -1222,9 +1233,6 @@ fn collect_where_is_accessible_maps(
                 .iter()
                 .any(|seen| where_is_keymap_value_eq(seen, &current_map))
             {
-                continue;
-            }
-            if is_cycle_for_prefix(out, &map_prefix, &current_map) {
                 continue;
             }
             same_prefix_seen.push(current_map);
@@ -1247,7 +1255,7 @@ fn collect_where_is_accessible_maps(
                     let mut child_prefix = Vec::with_capacity(map_prefix.len() + 1);
                     child_prefix.extend_from_slice(&map_prefix);
                     child_prefix.push(event);
-                    if is_cycle_for_prefix(out, &child_prefix, &prefix_keymap)
+                    if is_cycle_for_prefix(&accessible_roots, &child_prefix, &prefix_keymap)
                         || queue.iter().any(|(qp, qm)| {
                             where_is_keymap_value_eq(qm, &prefix_keymap)
                                 && qp.len() <= child_prefix.len()
