@@ -86,6 +86,30 @@ impl PlatformMonitorTracker {
         }
     }
 
+    /// Ring the bell of the display server that shows `window`.
+    pub(crate) fn ring_system_bell(&mut self, window: Option<&dyn winit::window::Window>) {
+        use crate::platform::{PlatformWindowBackend, backend_for_window};
+
+        match backend_for_window(window) {
+            PlatformWindowBackend::LinuxX11 { .. } => {
+                let window = window
+                    .and_then(crate::native_window_id::x11_window_ids)
+                    .and_then(|(window, _)| u32::try_from(window).ok());
+                if let (Some(window), Some(x11)) = (window, self.x11_tracker_for_x11_window()) {
+                    x11.ring_bell(window);
+                }
+            }
+            PlatformWindowBackend::LinuxWayland => {
+                if let Self::Wayland(tracker) = self {
+                    tracker.ring_bell();
+                }
+            }
+            PlatformWindowBackend::MacOsAppKit
+            | PlatformWindowBackend::WindowsWin32
+            | PlatformWindowBackend::Unavailable => {}
+        }
+    }
+
     #[cfg(test)]
     pub(in crate::render_thread) fn from_x11(tracker: X11MonitorTracker) -> Self {
         Self::X11(Box::new(tracker))

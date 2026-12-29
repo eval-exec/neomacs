@@ -10,6 +10,7 @@ pub(crate) use neovm_eval::emacs_core::eval::data::terminal_state::collect_termi
 pub(crate) use neovm_eval::emacs_core::eval::data::terminal_state::{
     TerminalLispRegistry, TerminalRegistryHandle,
 };
+use neovm_eval::emacs_core::eval::frame_host::FrameHostRequest;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_args_range, expect_max_args};
@@ -1293,9 +1294,21 @@ pub fn ring_selected_terminal_bell(
                 tracing::debug!(terminal_id, ?style, "terminal bell could not be written");
             }
         }
-        // The graphical bells are not ported yet.
         Some(TerminalOutputMethod::WindowSystem) => {
-            tracing::debug!(terminal_id, ?style, "no bell on this window system");
+            // The window of a child frame is its root frame's.
+            let frames = eval.frame_manager();
+            let Some(root) = frames
+                .selected_frame()
+                .and_then(|frame| frames.root_frame_id(frame.id))
+            else {
+                return;
+            };
+            if let Err(error) = eval.frame_host(FrameHostRequest::RingBell {
+                frame: root.0,
+                style,
+            }) {
+                tracing::debug!(frame = root.0, ?error, ?style, "the bell did not ring");
+            }
         }
         Some(TerminalOutputMethod::Initial) | None => {}
     }

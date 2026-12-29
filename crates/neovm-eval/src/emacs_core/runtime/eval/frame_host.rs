@@ -137,6 +137,7 @@ pub(crate) fn perform_frame_host(
         FrameHostRequest::PointerVisible { frame, visible } => {
             host.set_gui_frame_pointer_visible(FrameId(frame), visible)
         }
+        FrameHostRequest::RingBell { frame, style } => host.ring_gui_bell(FrameId(frame), style),
         FrameHostRequest::Fullscreen { frame, fullscreen } => {
             host.set_gui_frame_fullscreen(FrameId(frame), fullscreen_from_mode(fullscreen))
         }

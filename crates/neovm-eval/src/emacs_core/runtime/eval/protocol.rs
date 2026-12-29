@@ -991,6 +991,14 @@ pub trait DisplayHost {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// Ring the bell for the top-level frame `FRAME` (GNU `ring_bell_hook`).
+    fn ring_gui_bell(
+        &mut self,
+        _frame_id: FrameId,
+        _style: neomacs_display_protocol::bell::BellStyle,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     /// Apply each accepted legacy alpha operation synchronously, independently
     /// of replaceable scene transport. Negative components mean retain.
     fn set_gui_frame_alpha(

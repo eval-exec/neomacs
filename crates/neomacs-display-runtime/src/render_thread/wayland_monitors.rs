@@ -225,7 +225,8 @@ mod native {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use std::collections::HashMap;
     use wayland_client::protocol::{wl_output, wl_registry};
-    use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+    use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
+    use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1;
 
     const ZERO_TIMEOUT: Timespec = Timespec {
         tv_sec: 0,
@@ -236,8 +237,12 @@ mod native {
     struct TrackerDispatch {
         geometry: WaylandOutputGeometryState,
         bound_outputs: HashMap<OutputGlobalName, wl_output::WlOutput>,
+        /// The compositor's bell and its registry name, if it has one.
+        bell: Option<(u32, XdgSystemBellV1)>,
         needs_flush: bool,
     }
+
+    delegate_noop!(TrackerDispatch: XdgSystemBellV1);
 
     impl Dispatch<wl_registry::WlRegistry, ()> for TrackerDispatch {
         fn event(
@@ -266,7 +271,17 @@ mod native {
                     }
                     state.needs_flush = true;
                 }
+                wl_registry::Event::Global {
+                    name, interface, ..
+                } if interface == XdgSystemBellV1::interface().name => {
+                    state.bell = Some((name, registry.bind(name, 1, qh, ())));
+                    state.needs_flush = true;
+                }
                 wl_registry::Event::GlobalRemove { name } => {
+                    if let Some((_, bell)) = state.bell.take_if(|(bound, _)| *bound == name) {
+                        bell.destroy();
+                        state.needs_flush = true;
+                    }
                     let global = OutputGlobalName(name);
                     if let Some(output) = state.bound_outputs.remove(&global) {
                         if output.version() >= 3 {
@@ -324,6 +339,9 @@ mod native {
                 if output.version() >= 3 {
                     output.release();
                 }
+            }
+            if let Some((_, bell)) = self.dispatch.bell.take() {
+                bell.destroy();
             }
             let _ = self.connection.flush();
         }
@@ -383,6 +401,17 @@ mod native {
                 let _ = self.connection.flush();
             }
             self.dispatch.geometry.by_native_id()
+        }
+
+        /// Ring the compositor's bell. No surface is named, because the
+        /// windows belong to winit's connection.
+        pub(crate) fn ring_bell(&self) {
+            let Some((_, bell)) = &self.dispatch.bell else {
+                tracing::debug!("the compositor has no xdg-system-bell protocol");
+                return;
+            };
+            bell.ring(None);
+            let _ = self.connection.flush();
         }
 
         #[cfg(test)]

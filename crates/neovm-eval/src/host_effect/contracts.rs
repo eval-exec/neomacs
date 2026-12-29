@@ -418,6 +418,11 @@ pub enum FrameHostRequest {
         frame: u64,
         visible: bool,
     },
+    /// Ring the bell for a top-level frame.
+    RingBell {
+        frame: u64,
+        style: neomacs_display_protocol::bell::BellStyle,
+    },
     Fullscreen {
         frame: u64,
         fullscreen: FrameFullscreenMode,
@@ -559,6 +564,7 @@ impl FrameHostRequest {
             | Self::Appearance { frame, .. }
             | Self::TransparentTitlebar { frame, .. }
             | Self::PointerVisible { frame, .. }
+            | Self::RingBell { frame, .. }
             | Self::Fullscreen { frame, .. }
             | Self::Visibility { frame, .. }
             | Self::ShowChild { frame }

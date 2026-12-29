@@ -436,6 +436,15 @@ impl RenderApp {
                     window.request_user_attention(attention);
                 }
             }
+            WindowCommand::RingBell { frame, style } => {
+                let window = self
+                    .frame_windows
+                    .get(frame.raw_id())
+                    .or_else(|| self.frame_windows.primary_window())
+                    .and_then(|state| state.window())
+                    .map(|window| window.as_ref());
+                self.bell.ring(style, window, &mut self.monitor_tracker);
+            }
             WindowCommand::FocusWindow { target, activation } => {
                 match self.frame_windows.focus(target, activation) {
                     super::frame_windows::FocusWindowOutcome::Unknown => {
