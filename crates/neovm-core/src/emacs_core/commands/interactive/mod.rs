@@ -1239,6 +1239,15 @@ fn collect_where_is_accessible_maps(
             out.push((map_prefix.clone(), current_map));
 
             if map_prefix.len() < MAX_PREFIX_DEPTH {
+                // GNU `Faccessible_keymaps` / `accessible_keymaps_1`
+                // (`src/keymap.c:1983-2006, 2078-2082`): when the current
+                // prefix ends in `meta-prefix-char` (ESC = 27), a fixnum key
+                // folds into a metized keystroke of the same length and is
+                // inserted immediately after the current map (`push_front`)
+                // instead of at the tail of the BFS queue.
+                const META_PREFIX_CHAR: i64 = 27;
+                let last_is_meta =
+                    map_prefix.last().copied().and_then(Value::as_fixnum) == Some(META_PREFIX_CHAR);
                 let mut bindings = Vec::new();
                 list_keymap_for_each_binding(
                     &current_map,
@@ -1252,10 +1261,21 @@ fn collect_where_is_accessible_maps(
                     else {
                         continue;
                     };
-                    let mut child_prefix = Vec::with_capacity(map_prefix.len() + 1);
-                    child_prefix.extend_from_slice(&map_prefix);
-                    child_prefix.push(event);
-                    if is_cycle_for_prefix(&accessible_roots, &child_prefix, &prefix_keymap)
+                    let (is_metized, child_prefix) =
+                        if last_is_meta && let Some(key_code) = event.as_fixnum() {
+                            let mut metized = map_prefix.clone();
+                            if let Some(last) = metized.last_mut() {
+                                *last = Value::fixnum(key_code | KEY_CHAR_META);
+                            }
+                            (true, metized)
+                        } else {
+                            let mut extended = Vec::with_capacity(map_prefix.len() + 1);
+                            extended.extend_from_slice(&map_prefix);
+                            extended.push(event);
+                            (false, extended)
+                        };
+                    if is_cycle_for_prefix(&accessible_roots, &map_prefix, &prefix_keymap)
+                        || is_cycle_for_prefix(&accessible_roots, &child_prefix, &prefix_keymap)
                         || queue.iter().any(|(qp, qm)| {
                             where_is_keymap_value_eq(qm, &prefix_keymap)
                                 && qp.len() <= child_prefix.len()
@@ -1264,7 +1284,11 @@ fn collect_where_is_accessible_maps(
                     {
                         continue;
                     }
-                    queue.push_back((child_prefix, prefix_keymap));
+                    if is_metized {
+                        queue.push_front((child_prefix, prefix_keymap));
+                    } else {
+                        queue.push_back((child_prefix, prefix_keymap));
+                    }
                 }
             }
 

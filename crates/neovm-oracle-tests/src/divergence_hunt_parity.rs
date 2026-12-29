@@ -1822,6 +1822,34 @@ fn oracle_event_symbol_kind_and_modifier_cache() {
     assert_oracle_parity_expect(form, expect);
 }
 
+/// GNU `Faccessible_keymaps` / `accessible_keymaps_1` (`src/keymap.c:1983-2006`)
+/// folds `[ESC key]` prefix maps into metized single-event prefixes of the same
+/// length and inserts them immediately after the current map so `where-is-internal`
+/// visits `M-a k` before sibling two-key prefix maps such as `x k`.
+#[test]
+fn oracle_where_is_internal_meta_prefix_queue_order() {
+    let form = r#"(list
+  (where-is-internal
+   'cmd
+   '((keymap
+      (27 keymap (97 keymap (107 . cmd)))
+      (120 keymap (107 . cmd))))
+   'non-ascii)
+  (where-is-internal
+   'cmd
+   '((keymap
+      (27 keymap (97 keymap (107 . cmd)) (98 keymap (107 . cmd)))
+      (120 keymap (107 . cmd))))
+   nil)
+  (let ((s (make-symbol "review-event")))
+    (event-convert-list (list s))
+    (get s 'modifier-cache)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ([134217825 107] ([134217826 107] [134217825 107] [120 107]) ((0 . review-event)))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
 /// GNU `Fmake_category_table` (`src/category.c:254-259`) leaves the `ascii`
 /// cache slot `nil`, and `init_category_once` (`src/category.c:428-432`) leaves
 /// `standard-category-table` top-level content slots `nil` so split ASCII
