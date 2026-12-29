@@ -24,6 +24,7 @@ pub mod gui_resources;
 pub mod macos_bundle_runtime;
 mod menus;
 pub mod native_window_id;
+pub(crate) mod platform;
 mod presentation;
 mod presentation_feedback;
 pub mod redisplay;

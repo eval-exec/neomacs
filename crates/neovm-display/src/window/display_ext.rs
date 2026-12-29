@@ -1889,12 +1889,14 @@ pub trait DisplayFrameManagerExt {
 
     /// ROOT and its descendants, topmost first. As with nested AppKit
     /// windows, a frame sits directly below its own descendants.
-    #[cfg(target_os = "macos")]
     fn frame_tree_top_to_bottom(&self, root: FrameId) -> Vec<FrameId>;
+
+    /// Direct child frames of PARENT, topmost first (matching X11 `XQueryTree`
+    /// and Win32 `GetWindow(GW_CHILD)` semantics).
+    fn direct_children_top_to_bottom(&self, parent: FrameId) -> Vec<FrameId>;
 
     /// Put child frame ID directly above or below SIBLING among the children
     /// of their shared parent. The other children keep their relative order.
-    #[cfg(target_os = "macos")]
     fn restack_child_frame(&mut self, id: FrameId, sibling: FrameId, above: bool);
 
     fn frame_origin_in_root(&self, id: FrameId) -> Option<(f32, f32)>;
@@ -2619,7 +2621,6 @@ impl DisplayFrameManagerExt for FrameManager {
         }
     }
 
-    #[cfg(target_os = "macos")]
     fn frame_tree_top_to_bottom(&self, root: FrameId) -> Vec<FrameId> {
         // Visit each frame before its descendants, and the lowest child first,
         // then reverse.
@@ -2644,7 +2645,17 @@ impl DisplayFrameManagerExt for FrameManager {
         bottom_to_top
     }
 
-    #[cfg(target_os = "macos")]
+    fn direct_children_top_to_bottom(&self, parent: FrameId) -> Vec<FrameId> {
+        let mut children: Vec<FrameId> = self
+            .frames
+            .keys()
+            .copied()
+            .filter(|frame| self.frame_parent_id(*frame) == Some(parent))
+            .collect();
+        children.sort_by(|a, b| self.frame_z_order_cmp(*b, *a));
+        children
+    }
+
     fn restack_child_frame(&mut self, id: FrameId, sibling: FrameId, above: bool) {
         let parent = self.frame_parent_id(id);
         if id == sibling || parent.is_none() || parent != self.frame_parent_id(sibling) {

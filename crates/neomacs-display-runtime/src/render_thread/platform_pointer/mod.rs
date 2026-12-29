@@ -24,7 +24,8 @@ pub(crate) mod windows;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod x11;
 
-use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+#[cfg(test)]
+use raw_window_handle::RawDisplayHandle;
 use winit::window::Window;
 
 /// A point in Emacs display-global absolute pixel coordinates: origin `(0, 0)` at
@@ -57,41 +58,11 @@ impl PointerWarpOutcome {
     }
 }
 
-/// Active native pointer backend classified from the window's `RawDisplayHandle`.
-///
-/// Encoding Wayland separately from X11 prevents a Wayland window running in an
-/// environment with `$DISPLAY` set (XWayland) from ever touching X11.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PlatformPointerBackend {
-    MacOsAppKit,
-    LinuxX11 { screen: Option<usize> },
-    LinuxWayland,
-    WindowsWin32,
-    Unavailable,
-}
-
-/// Classify a winit `RawDisplayHandle` into its pointer backend.
-pub(crate) fn classify_display_handle(handle: Option<RawDisplayHandle>) -> PlatformPointerBackend {
-    match handle {
-        Some(RawDisplayHandle::AppKit(_)) => PlatformPointerBackend::MacOsAppKit,
-        Some(RawDisplayHandle::Xlib(xlib)) => PlatformPointerBackend::LinuxX11 {
-            screen: usize::try_from(xlib.screen).ok(),
-        },
-        Some(RawDisplayHandle::Xcb(xcb)) => PlatformPointerBackend::LinuxX11 {
-            screen: usize::try_from(xcb.screen).ok(),
-        },
-        Some(RawDisplayHandle::Wayland(_)) => PlatformPointerBackend::LinuxWayland,
-        Some(RawDisplayHandle::Windows(_)) => PlatformPointerBackend::WindowsWin32,
-        _ => PlatformPointerBackend::Unavailable,
-    }
-}
-
-fn backend_for_window(window: Option<&dyn Window>) -> PlatformPointerBackend {
-    let raw = window
-        .and_then(|win| win.display_handle().ok())
-        .map(|handle| handle.as_raw());
-    classify_display_handle(raw)
-}
+#[cfg(test)]
+pub(crate) use crate::platform::classify_display_handle;
+pub(crate) use crate::platform::{
+    PlatformWindowBackend as PlatformPointerBackend, backend_for_window,
+};
 
 /// Query the live OS pointer position in Emacs display-global coordinates.
 ///

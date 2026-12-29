@@ -1537,8 +1537,7 @@ pub(super) struct RenderApp {
     pub(super) macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost,
     #[cfg(target_os = "macos")]
     pub(super) macos_dock: super::macos_dock::MacosDock,
-    #[cfg(target_os = "macos")]
-    pub(super) macos_frame_stacking: super::macos_frame_stacking::FrameStackingQueue,
+    pub(super) frame_stacking: crate::platform::frame_stacking::FrameStackingQueue,
     /// Latest child snapshots whose immediate ancestry has not been presented
     /// yet. They are retried transactionally when an ancestor arrives.
     pub(super) pending_child_frames: HashMap<u64, super::frame_preparation::PreparedFrame>,
@@ -1774,8 +1773,7 @@ impl RenderApp {
             macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost::default(),
             #[cfg(target_os = "macos")]
             macos_dock: super::macos_dock::MacosDock::default(),
-            #[cfg(target_os = "macos")]
-            macos_frame_stacking: super::macos_frame_stacking::FrameStackingQueue::default(),
+            frame_stacking: crate::platform::frame_stacking::FrameStackingQueue::default(),
             pending_child_frames: HashMap::new(),
             frame_preparation: None,
             child_frame_style: ChildFrameStyle::default(),

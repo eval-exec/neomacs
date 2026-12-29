@@ -1710,6 +1710,27 @@ pub fn builtin_x_frame_list_z_order(args: &[Value]) -> EvalResult {
     }
 }
 
+/// Context-aware `(x-frame-list-z-order &optional TERMINAL)` (GNU
+/// `Fx_frame_list_z_order`, `src/xfns.c:7120-7143`).
+#[doc(hidden)]
+pub fn builtin_x_frame_list_z_order_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-frame-list-z-order", args)? {
+        let ancestor = match target {
+            GuiDisplayTarget::Frame(frame_id) => Some(frame_id),
+            GuiDisplayTarget::Selected | GuiDisplayTarget::Terminal(_) => None,
+        };
+        return crate::emacs_core::window_cmds::gui_frame_list_z_order(
+            eval,
+            ancestor,
+            crate::emacs_core::window_cmds::FrameZOrderScope::DirectChildrenOnly,
+        );
+    }
+    x_optional_display_query_error_eval(eval, "x-frame-list-z-order", args)
+}
+
 /// (x-frame-restack FRAME1 FRAME2 &optional ABOVE) -> error in batch/no-X context.
 ///
 /// Oracle batch behavior crashes on valid-arity runtime calls in this
@@ -1719,6 +1740,65 @@ pub fn builtin_x_frame_list_z_order(args: &[Value]) -> EvalResult {
 pub fn builtin_x_frame_restack(args: &[Value]) -> EvalResult {
     expect_args_range("x-frame-restack", &args, 2, 3)?;
     Err(x_window_system_frame_error())
+}
+
+/// Context-aware `(x-frame-restack FRAME1 FRAME2 &optional ABOVE)` (GNU
+/// `Fx_frame_restack`, `src/xfns.c:7177-7202`).
+#[doc(hidden)]
+pub fn builtin_x_frame_restack_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args_range("x-frame-restack", args, 2, 3)?;
+    let domain = crate::emacs_core::window_cmds::FrameDomain::Live;
+    let frame = crate::emacs_core::window_cmds::resolve_frame_id(eval, args.first(), domain)?;
+    let sibling = crate::emacs_core::window_cmds::resolve_frame_id(eval, args.get(1), domain)?;
+    let above = args.get(2).is_some_and(|above| above.is_truthy());
+
+    let frames = eval.frame_manager();
+    let has_window = |id| {
+        frames
+            .get(id)
+            .is_some_and(|frame| frame.effective_window_system().is_some())
+    };
+    if !has_window(frame) || !has_window(sibling) {
+        return Err(x_window_system_frame_error());
+    }
+    crate::emacs_core::window_cmds::gui_frame_restack_live(eval, frame, sibling, above)
+}
+
+/// `(w32-frame-list-z-order &optional DISPLAY)`, GNU `src/w32fns.c:9597-9621`.
+#[cfg(windows)]
+#[doc(hidden)]
+pub(crate) fn builtin_w32_frame_list_z_order(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    match w32_server::check_display_info(eval, "w32-frame-list-z-order", args)? {
+        w32_server::W32DisplayInfo::UninitializedStatic => Ok(Value::NIL),
+        w32_server::W32DisplayInfo::ActiveGui(_) => {
+            let ancestor = args
+                .first()
+                .and_then(|display| display.as_frame_id())
+                .map(crate::window::FrameId)
+                .filter(|frame| eval.frame_manager().get(*frame).is_some());
+            crate::emacs_core::window_cmds::gui_frame_list_z_order(
+                eval,
+                ancestor,
+                crate::emacs_core::window_cmds::FrameZOrderScope::DirectChildrenOnly,
+            )
+        }
+    }
+}
+
+/// `(w32-frame-restack FRAME1 FRAME2 &optional ABOVE)`, GNU `src/w32fns.c:9664-9695`.
+#[cfg(windows)]
+#[doc(hidden)]
+pub(crate) fn builtin_w32_frame_restack(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    crate::emacs_core::window_cmds::gui_frame_restack(eval, "w32-frame-restack", args)
 }
 
 fn selected_live_x_frame_id(

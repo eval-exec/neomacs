@@ -1253,13 +1253,13 @@ pub enum PlatformHostRequest {
     /// `ns-do-applescript`.
     #[cfg(target_os = "macos")]
     NsRunAppleScript { source: String },
-    /// Top-level frames in stacking order (`ns-frame-list-z-order`).
-    #[cfg(target_os = "macos")]
-    NsFrameStackingOrder,
+    /// Top-level frames in stacking order (`frame-list-z-order`,
+    /// `ns-frame-list-z-order`, `x-frame-list-z-order`, `w32-frame-list-z-order`).
+    FrameStackingOrder,
     /// Move `frame`'s window directly above or below `sibling`'s
-    /// (`ns-frame-restack`).
-    #[cfg(target_os = "macos")]
-    NsRestackFrame {
+    /// (`frame-restack`, `ns-frame-restack`, `x-frame-restack`,
+    /// `w32-frame-restack`).
+    RestackFrame {
         frame: u64,
         sibling: u64,
         above: bool,
@@ -1297,11 +1297,9 @@ pub enum PlatformHostReply {
     #[cfg(target_os = "macos")]
     FileName(Option<String>),
     /// The host command completed.
-    #[cfg(target_os = "macos")]
     Done,
     /// The host refused; the caller signals `(error MESSAGE)` exactly as the
     /// direct body does.
-    #[cfg(target_os = "macos")]
     HostError(String),
     /// macOS AppKit release number (`NSAppKitVersionNumber`), or `None` when
     /// no Cocoa display host is attached.
@@ -1310,9 +1308,9 @@ pub enum PlatformHostReply {
     /// Result of `ns-do-applescript`.
     #[cfg(target_os = "macos")]
     AppleScript(NsAppleScriptValueRepr),
-    /// Top-level frame ids, topmost first.
-    #[cfg(target_os = "macos")]
-    FrameStackingOrder(Vec<u64>),
+    /// Top-level frame ids, topmost first, or `None` when the active platform
+    /// backend does not expose global top-level Z-order (e.g. Wayland).
+    FrameStackingOrder(Option<Vec<u64>>),
 }
 
 /// An image host query or cache invalidation from a Green worker (S3b.1 class 4):

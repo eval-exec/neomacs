@@ -3,9 +3,8 @@ use std::cfg_select;
 cfg_select! {
     target_os = "linux" => {
         mod linux;
-        pub(in crate::render_thread) use linux::{
-            PlatformMonitorTracker, query_monitor_mm_by_native_id,
-        };
+        pub(crate) use linux::PlatformMonitorTracker;
+        pub(in crate::render_thread) use linux::query_monitor_mm_by_native_id;
         pub(super) use linux::{
             PlatformMonitorMetadata, apply_monitor_workareas, collect_native_monitors,
             monitor_topology_changed, next_platform_deadline, on_about_to_wait_start,
@@ -15,9 +14,8 @@ cfg_select! {
     }
     target_os = "macos" => {
         mod macos;
-        pub(in crate::render_thread) use macos::{
-            PlatformMonitorTracker, query_monitor_mm_by_native_id,
-        };
+        pub(crate) use macos::PlatformMonitorTracker;
+        pub(in crate::render_thread) use macos::query_monitor_mm_by_native_id;
         pub(super) use macos::{
             PlatformMonitorMetadata, apply_monitor_workareas, collect_native_monitors,
             monitor_topology_changed, next_platform_deadline, on_about_to_wait_start,
@@ -27,9 +25,8 @@ cfg_select! {
     }
     _ => {
         mod unsupported;
-        pub(in crate::render_thread) use unsupported::{
-            PlatformMonitorTracker, query_monitor_mm_by_native_id,
-        };
+        pub(crate) use unsupported::PlatformMonitorTracker;
+        pub(in crate::render_thread) use unsupported::query_monitor_mm_by_native_id;
         pub(super) use unsupported::{
             PlatformMonitorMetadata, apply_monitor_workareas, collect_native_monitors,
             monitor_topology_changed, next_platform_deadline, on_about_to_wait_start,

@@ -108,21 +108,19 @@ pub(crate) fn perform_platform_host(
                 Err(message) => PlatformHostReply::HostError(message),
             }
         }
-        #[cfg(target_os = "macos")]
-        PlatformHostRequest::NsFrameStackingOrder => match host.ns_frame_stacking_order() {
+        PlatformHostRequest::FrameStackingOrder => match host.frame_stacking_order() {
             Ok(frames) => PlatformHostReply::FrameStackingOrder(
-                frames.into_iter().map(|frame| frame.0).collect(),
+                frames.map(|ids| ids.into_iter().map(|frame| frame.0).collect()),
             ),
             Err(message) => PlatformHostReply::HostError(message),
         },
-        #[cfg(target_os = "macos")]
-        PlatformHostRequest::NsRestackFrame {
+        PlatformHostRequest::RestackFrame {
             frame,
             sibling,
             above,
         } => {
             use neovm_value::display_vocab::FrameId;
-            match host.ns_restack_frame(FrameId(frame), FrameId(sibling), above) {
+            match host.restack_frame(FrameId(frame), FrameId(sibling), above) {
                 Ok(()) => PlatformHostReply::Done,
                 Err(message) => PlatformHostReply::HostError(message),
             }
@@ -326,7 +324,6 @@ impl Context {
             super::HostRouteTier::NoHost => return Ok(PlatformHostOutcome::NoHost),
         };
         match reply {
-            #[cfg(target_os = "macos")]
             PlatformHostReply::HostError(message) => {
                 Err(signal("error", vec![Value::string(message)]))
             }
@@ -586,36 +583,37 @@ impl Context {
         }
     }
 
-    /// Top-level frames in stacking order, topmost first. Empty without a
-    /// display host.
-    #[cfg(target_os = "macos")]
-    pub fn platform_ns_frame_stacking_order(
+    /// Top-level frames in stacking order, topmost first, or `None` when the
+    /// active platform backend does not expose global top-level Z-order
+    /// (e.g. Wayland). Returns `Some(Vec::new())` without a display host.
+    pub fn platform_frame_stacking_order(
         &mut self,
-    ) -> Result<Vec<neovm_value::display_vocab::FrameId>, Flow> {
-        match self.platform_host(PlatformHostRequest::NsFrameStackingOrder)? {
+    ) -> Result<Option<Vec<neovm_value::display_vocab::FrameId>>, Flow> {
+        match self.platform_host(PlatformHostRequest::FrameStackingOrder)? {
             PlatformHostOutcome::Ran(PlatformHostReply::FrameStackingOrder(frames)) => Ok(frames
-                .into_iter()
-                .map(neovm_value::display_vocab::FrameId)
-                .collect()),
-            PlatformHostOutcome::NoHost => Ok(Vec::new()),
+                .map(|ids| {
+                    ids.into_iter()
+                        .map(neovm_value::display_vocab::FrameId)
+                        .collect()
+                })),
+            PlatformHostOutcome::NoHost => Ok(Some(Vec::new())),
             PlatformHostOutcome::Ran(_) => Err(signal(
                 "error",
                 vec![Value::string(
-                    "platform host reply did not match ns_frame_stacking_order request",
+                    "platform host reply did not match frame_stacking_order request",
                 )],
             )),
         }
     }
 
     /// Put FRAME's window directly above or below SIBLING's.
-    #[cfg(target_os = "macos")]
-    pub fn platform_ns_restack_frame(
+    pub fn platform_restack_frame(
         &mut self,
         frame: neovm_value::display_vocab::FrameId,
         sibling: neovm_value::display_vocab::FrameId,
         above: bool,
     ) -> Result<(), Flow> {
-        match self.platform_host(PlatformHostRequest::NsRestackFrame {
+        match self.platform_host(PlatformHostRequest::RestackFrame {
             frame: frame.0,
             sibling: sibling.0,
             above,
@@ -626,7 +624,7 @@ impl Context {
             PlatformHostOutcome::Ran(_) => Err(signal(
                 "error",
                 vec![Value::string(
-                    "platform host reply did not match ns_restack_frame request",
+                    "platform host reply did not match restack_frame request",
                 )],
             )),
         }

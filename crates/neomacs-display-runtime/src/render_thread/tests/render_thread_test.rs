@@ -912,9 +912,8 @@ fn process_destroys_tears_down_deferred_primary_window() {
     assert_eq!(app.frame_windows.primary_frame_id(), None);
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-fn macos_destroy_window_defers_when_referenced_by_queued_restack() {
+fn destroy_window_defers_when_referenced_by_queued_restack() {
     let mut app = make_test_app();
     app.frame_windows.adopt_primary_frame_id(0x1000);
 
@@ -935,7 +934,7 @@ fn macos_destroy_window_defers_when_referenced_by_queued_restack() {
         visibility: crate::thread_comm::WindowVisibility::Visible,
         background: None,
     });
-    app.handle_window(WindowCommand::NsFrameStacking(
+    app.handle_window(WindowCommand::FrameStacking(
         crate::thread_comm::FrameStackingRequest::Restack {
             frame: FrameRef::Frame(0x2000),
             sibling: FrameRef::Frame(0x1000),
@@ -943,7 +942,7 @@ fn macos_destroy_window_defers_when_referenced_by_queued_restack() {
         },
     ));
     // Destroying the secondary frame in the same batch must preserve its
-    // pending create so `process_creates` -> `macos_frame_stacking.drain` ->
+    // pending create so `process_creates` -> `frame_stacking.drain` ->
     // `process_destroys` preserves create-before-restack-before-destroy.
     app.handle_window(WindowCommand::DestroyWindow {
         frame: FrameRef::Frame(0x2000),
@@ -959,8 +958,8 @@ fn macos_destroy_window_defers_when_referenced_by_queued_restack() {
     });
     assert!(app.frame_windows.primary_window().is_some());
     assert!(app.frame_windows.destroy_pending(0x1000));
-    assert!(app.macos_frame_stacking.references_frame(0x1000));
-    assert!(app.macos_frame_stacking.references_frame(0x2000));
+    assert!(app.frame_stacking.references_frame(0x1000));
+    assert!(app.frame_stacking.references_frame(0x2000));
 }
 
 #[test]
