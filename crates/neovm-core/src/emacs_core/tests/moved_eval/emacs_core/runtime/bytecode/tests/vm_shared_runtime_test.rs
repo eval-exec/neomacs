@@ -2090,7 +2090,14 @@ fn vm_terminal_query_builtins_accept_live_frame_designators() {
 #[cfg(not(target_os = "macos"))]
 fn vm_x_display_query_builtins_reject_non_window_system_frame_designators() {
     crate::test_utils::init_test_tracing();
-    // Queries that require a window-system frame on both X11 and Windows.
+    // Queries that require a window-system frame on both X11 and Windows
+    // (GNU `src/xfns.c` signals "Window system frame should be used";
+    // GNU `src/w32fns.c:414` signals "Non-W32 frame used").
+    let expected_non_gui_frame = if cfg!(windows) {
+        r#"OK ((error "Non-W32 frame used") (error "Non-W32 frame used") (error "Non-W32 frame used") (error "Non-W32 frame used") (error "Non-W32 frame used") (error "Non-W32 frame used") (error "Non-W32 frame used") (error "Non-W32 frame used"))"#
+    } else {
+        r#"OK ((error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used"))"#
+    };
     assert_eq!(
         vm_eval_str(
             r#"(let ((f (selected-frame)))
@@ -2105,7 +2112,7 @@ fn vm_x_display_query_builtins_reject_non_window_system_frame_designators() {
                   (condition-case err (x-display-planes f) (error err))
                   (condition-case err (x-display-visual-class f) (error err))))"#
         ),
-        r#"OK ((error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used"))"#
+        expected_non_gui_frame
     );
 
     // On X11 these queries also reject a non-window-system frame; on Windows

@@ -2708,6 +2708,7 @@ fn window_system_kind_domain_matches_gnu_and_neomacs_symbols() {
     assert!(!WindowSystemKind::Pc.supports_selections());
 }
 
+#[cfg(not(windows))]
 #[test]
 fn x_display_pixel_size_errors_match_batch_shapes() {
     crate::test_utils::init_test_tracing();
@@ -2785,15 +2786,20 @@ fn x_missing_optional_display_queries_match_batch_no_x_shapes() {
     let queries: &[EvalXQuery] = &[
         #[cfg(not(windows))]
         builtin_x_display_backing_store,
+        #[cfg(not(windows))]
         builtin_x_display_color_cells,
+        #[cfg(not(windows))]
         builtin_x_display_mm_height,
+        #[cfg(not(windows))]
         builtin_x_display_mm_width,
         builtin_x_display_monitor_attributes_list,
+        #[cfg(not(windows))]
         builtin_x_display_planes,
         #[cfg(not(windows))]
         builtin_x_display_save_under,
         #[cfg(not(windows))]
         builtin_x_display_screens,
+        #[cfg(not(windows))]
         builtin_x_display_visual_class,
         builtin_x_server_input_extension_version,
         #[cfg(not(windows))]
@@ -2883,30 +2889,62 @@ fn x_gui_display_queries_accept_nil_and_live_frames_when_x_is_active() {
         builtin_x_display_grayscale_p(&mut eval, &[frame]).unwrap(),
         Value::T
     );
-    assert_eq!(
-        builtin_x_display_color_cells(&mut eval, &[Value::NIL]).unwrap(),
-        Value::fixnum(16_777_216)
-    );
-    assert_eq!(
-        builtin_x_display_color_cells(&mut eval, &[frame]).unwrap(),
-        Value::fixnum(16_777_216)
-    );
-    assert_eq!(
-        builtin_x_display_planes(&mut eval, &[Value::NIL]).unwrap(),
-        Value::fixnum(24)
-    );
-    assert_eq!(
-        builtin_x_display_planes(&mut eval, &[frame]).unwrap(),
-        Value::fixnum(24)
-    );
-    assert_eq!(
-        builtin_x_display_visual_class(&mut eval, &[Value::NIL]).unwrap(),
-        Value::symbol("true-color")
-    );
-    assert_eq!(
-        builtin_x_display_visual_class(&mut eval, &[frame]).unwrap(),
-        Value::symbol("true-color")
-    );
+    #[cfg(windows)]
+    {
+        let caps = w32_server::query_active_color_caps();
+        assert_eq!(
+            builtin_x_display_color_cells(&mut eval, &[Value::NIL]).unwrap(),
+            Value::fixnum(caps.color_cells())
+        );
+        assert_eq!(
+            builtin_x_display_color_cells(&mut eval, &[frame]).unwrap(),
+            Value::fixnum(caps.color_cells())
+        );
+        assert_eq!(
+            builtin_x_display_planes(&mut eval, &[Value::NIL]).unwrap(),
+            Value::fixnum(caps.total_planes())
+        );
+        assert_eq!(
+            builtin_x_display_planes(&mut eval, &[frame]).unwrap(),
+            Value::fixnum(caps.total_planes())
+        );
+        let expected_visual = caps.visual_class().map_or(Value::NIL, Value::symbol);
+        assert_eq!(
+            builtin_x_display_visual_class(&mut eval, &[Value::NIL]).unwrap(),
+            expected_visual
+        );
+        assert_eq!(
+            builtin_x_display_visual_class(&mut eval, &[frame]).unwrap(),
+            expected_visual
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(
+            builtin_x_display_color_cells(&mut eval, &[Value::NIL]).unwrap(),
+            Value::fixnum(16_777_216)
+        );
+        assert_eq!(
+            builtin_x_display_color_cells(&mut eval, &[frame]).unwrap(),
+            Value::fixnum(16_777_216)
+        );
+        assert_eq!(
+            builtin_x_display_planes(&mut eval, &[Value::NIL]).unwrap(),
+            Value::fixnum(24)
+        );
+        assert_eq!(
+            builtin_x_display_planes(&mut eval, &[frame]).unwrap(),
+            Value::fixnum(24)
+        );
+        assert_eq!(
+            builtin_x_display_visual_class(&mut eval, &[Value::NIL]).unwrap(),
+            Value::symbol("true-color")
+        );
+        assert_eq!(
+            builtin_x_display_visual_class(&mut eval, &[frame]).unwrap(),
+            Value::symbol("true-color")
+        );
+    }
 }
 
 #[test]
@@ -5362,6 +5400,67 @@ fn w32_server_version_formats_major_minor_build_triplet() {
     assert_eq!(w32_server::MAX_REQUEST_SIZE, 1);
     assert_eq!(w32_server::SCREENS, 1);
     assert_eq!(w32_server::BACKING_STORE, "not-useful");
+
+    // Verify pure W32ColorCaps formulas matching GNU `src/w32fns.c:6746-6895`.
+    assert_eq!(w32_server::W32ColorCaps::ZERO.total_planes(), 0);
+    assert_eq!(w32_server::W32ColorCaps::ZERO.color_cells(), 1);
+    assert!(!w32_server::W32ColorCaps::ZERO.is_grayscale());
+    assert_eq!(w32_server::W32ColorCaps::ZERO.visual_class(), None);
+
+    let mono = w32_server::W32ColorCaps {
+        planes: 1,
+        bits_per_pixel: 1,
+        has_palette: false,
+    };
+    assert!(!mono.is_grayscale());
+    assert_eq!(mono.color_cells(), 2);
+    assert_eq!(mono.visual_class(), Some("static-gray"));
+
+    let four_bit = w32_server::W32ColorCaps {
+        planes: 1,
+        bits_per_pixel: 4,
+        has_palette: false,
+    };
+    assert!(four_bit.is_grayscale());
+    assert_eq!(four_bit.color_cells(), 16);
+    assert_eq!(four_bit.visual_class(), Some("static-color"));
+
+    let paletted = w32_server::W32ColorCaps {
+        planes: 1,
+        bits_per_pixel: 8,
+        has_palette: true,
+    };
+    assert_eq!(paletted.visual_class(), Some("pseudo-color"));
+
+    let deep = w32_server::W32ColorCaps {
+        planes: 1,
+        bits_per_pixel: 32,
+        has_palette: false,
+    };
+    assert_eq!(deep.total_planes(), 32);
+    assert_eq!(deep.color_cells(), 1 << 24);
+    assert_eq!(deep.visual_class(), Some("true-color"));
+
+    assert_eq!(w32_server::mm_from_device_caps(1024, 271, 1024), 271);
+    assert_eq!(w32_server::mm_from_device_caps(768, 203, 768), 203);
+    assert_eq!(w32_server::mm_from_device_caps(1024, 271, 0), 0);
+
+    // Verify `W32ColorCaps::from_device_caps` (measured screen DC readings +
+    // fallback to ACTIVE_GUI_DEFAULT on invalid/non-positive readings).
+    let measured_16 = w32_server::W32ColorCaps::from_device_caps(1, 16, 0);
+    assert_eq!(measured_16.total_planes(), 16);
+    assert_eq!(measured_16.color_cells(), 65_536);
+    assert_eq!(measured_16.visual_class(), Some("true-color"));
+
+    let measured_pal8 = w32_server::W32ColorCaps::from_device_caps(1, 8, 0x0100);
+    assert_eq!(measured_pal8.total_planes(), 8);
+    assert_eq!(measured_pal8.color_cells(), 256);
+    assert_eq!(measured_pal8.visual_class(), Some("pseudo-color"));
+
+    assert_eq!(
+        w32_server::W32ColorCaps::from_device_caps(0, 32, 0),
+        w32_server::W32ColorCaps::ACTIVE_GUI_DEFAULT
+    );
 }
 
 #[cfg(windows)]
@@ -5424,6 +5523,135 @@ fn w32_server_and_display_queries_match_gnu_w32fns_without_gui() {
     assert!(builtin_x_display_screens(&mut eval, &too_many).is_err());
     assert!(builtin_x_display_backing_store(&mut eval, &too_many).is_err());
     assert!(builtin_x_display_save_under(&mut eval, &too_many).is_err());
+
+    // GNU `src/w32fns.c:384-417, 6746-6895`: the eight `check_x_display_info`
+    // queries return static `one_w32_display_info` defaults + live virtual
+    // screen metrics for nil/omitted, while rejecting non-W32 frames, non-W32
+    // terminals, and non-frame values with W32-specific error messages.
+    for omitted_or_nil in [vec![], vec![Value::NIL]] {
+        assert_eq!(
+            builtin_x_display_grayscale_p(&mut eval, &omitted_or_nil).unwrap(),
+            Value::NIL
+        );
+        assert_eq!(
+            builtin_x_display_planes(&mut eval, &omitted_or_nil).unwrap(),
+            Value::fixnum(0)
+        );
+        assert_eq!(
+            builtin_x_display_color_cells(&mut eval, &omitted_or_nil).unwrap(),
+            Value::fixnum(1)
+        );
+        assert_eq!(
+            builtin_x_display_visual_class(&mut eval, &omitted_or_nil).unwrap(),
+            Value::NIL
+        );
+        assert!(
+            builtin_x_display_pixel_width(&mut eval, &omitted_or_nil)
+                .unwrap()
+                .as_fixnum()
+                .is_some_and(|w| w > 0)
+        );
+        assert!(
+            builtin_x_display_pixel_height(&mut eval, &omitted_or_nil)
+                .unwrap()
+                .as_fixnum()
+                .is_some_and(|h| h > 0)
+        );
+        assert!(
+            builtin_x_display_mm_width(&mut eval, &omitted_or_nil)
+                .unwrap()
+                .as_fixnum()
+                .is_some_and(|w| w > 0)
+        );
+        assert!(
+            builtin_x_display_mm_height(&mut eval, &omitted_or_nil)
+                .unwrap()
+                .as_fixnum()
+                .is_some_and(|h| h > 0)
+        );
+    }
+
+    type EvalXQuery = fn(&mut neovm_eval::emacs_core::eval::Context, &[Value]) -> EvalResult;
+    for query in [
+        builtin_x_display_grayscale_p as EvalXQuery,
+        builtin_x_display_planes,
+        builtin_x_display_color_cells,
+        builtin_x_display_visual_class,
+        builtin_x_display_pixel_width,
+        builtin_x_display_pixel_height,
+        builtin_x_display_mm_width,
+        builtin_x_display_mm_height,
+    ] {
+        match query(&mut eval, &[Value::fixnum(42)]).kinded() {
+            Err(FlowKind::Signal(sig)) => {
+                assert_eq!(sig.symbol_name(), "wrong-type-argument");
+                assert_eq!(
+                    sig.data,
+                    vec![Value::symbol("frame-live-p"), Value::fixnum(42)]
+                );
+            }
+            other => panic!("expected wrong-type-argument frame-live-p, got {other:?}"),
+        }
+        match query(&mut eval, &[Value::make_frame(frame_id.0)]).kinded() {
+            Err(FlowKind::Signal(sig)) => {
+                assert_eq!(sig.symbol_name(), "error");
+                assert_eq!(sig.data, vec![Value::string("Non-W32 frame used")]);
+            }
+            other => panic!("expected Non-W32 frame used, got {other:?}"),
+        }
+        match query(&mut eval, &[term]).kinded() {
+            Err(FlowKind::Signal(sig)) => {
+                assert_eq!(sig.symbol_name(), "error");
+                assert_eq!(
+                    sig.data,
+                    vec![Value::string("Terminal 0 is not a W32 display")]
+                );
+            }
+            other => panic!("expected Terminal 0 is not a W32 display, got {other:?}"),
+        }
+        match query(&mut eval, &[Value::string("bad")]).kinded() {
+            Err(FlowKind::Signal(sig)) => {
+                assert_eq!(sig.symbol_name(), "error");
+                assert_eq!(sig.data, vec![Value::string("Display bad can’t be opened")]);
+            }
+            other => panic!("expected Display bad can’t be opened, got {other:?}"),
+        }
+    }
+
+    // When a second live GUI frame exists (e.g. a Windows daemon with a TTY
+    // frame currently selected), nil/omitted resolves to the live W32 GUI
+    // display rather than the zero-initialized static struct.
+    let buf_id = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+    let gui_frame_id = eval.frame_manager_mut().create_frame("gui", 80, 24, buf_id);
+    eval.frame_manager_mut()
+        .get_mut(gui_frame_id)
+        .expect("gui frame")
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+    assert!(
+        builtin_x_display_planes(&mut eval, &[])
+            .unwrap()
+            .as_fixnum()
+            .is_some_and(|planes| planes > 0)
+    );
+    assert!(
+        builtin_x_display_color_cells(&mut eval, &[Value::NIL])
+            .unwrap()
+            .as_fixnum()
+            .is_some_and(|cells| cells > 1)
+    );
+    assert_eq!(
+        builtin_x_display_grayscale_p(&mut eval, &[]).unwrap(),
+        Value::T
+    );
+    assert!(
+        builtin_x_display_visual_class(&mut eval, &[])
+            .unwrap()
+            .is_truthy()
+    );
 }
 
 #[test]
