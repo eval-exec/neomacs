@@ -228,6 +228,26 @@ fn list_fonts_script_filters_by_representative_chars() {
     let listed_any = listed_files(&service, &arab_any);
     assert!(!listed_any.iter().any(|file| file == dejavu_name.as_ref()));
     assert!(listed_any.iter().any(|file| file == noto_name.as_ref()));
+
+    // `OpenBySpec` and `DriverMatch` must also reject native driver matches
+    // that cover none of a vector-valued `:script`'s representative chars.
+    for selection in [
+        neovm_core::emacs_core::eval::FontSpecSelection::OpenBySpec,
+        neovm_core::emacs_core::eval::FontSpecSelection::DriverMatch,
+    ] {
+        for missing_any in [vec![0x10FFFF], Vec::new()] {
+            let unmatchable = FontEntityQuery::new(None)
+                .with_selection(selection)
+                .with_script(StoredFontScript {
+                    name: intern("symbol"),
+                    representative: ScriptRepresentativeChars::Any(missing_any),
+                });
+            assert!(
+                resolved_file(&service, &unmatchable).is_none(),
+                "{selection:?} must not bypass vector :script any_of_chars on native driver match"
+            );
+        }
+    }
 }
 
 #[test]

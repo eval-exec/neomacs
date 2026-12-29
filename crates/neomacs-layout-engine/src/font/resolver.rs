@@ -866,7 +866,15 @@ impl FontResolver {
                 } else {
                     classified.into_iter().next()?
                 };
-                self.backend.finalize_match(selected.matched)
+                let finalized = self.backend.finalize_match(selected.matched)?;
+                if let Some(any_of) = preferences.any_of_chars.as_deref()
+                    && !any_of.iter().any(|&cp| {
+                        char::from_u32(cp).is_some_and(|ch| self.opened_font_covers(&finalized, ch))
+                    })
+                {
+                    return None;
+                }
+                Some(finalized)
             }
             crate::font_backend::FontDriverMatch::Enumerated(candidates) => self
                 .select_entity_candidates(
