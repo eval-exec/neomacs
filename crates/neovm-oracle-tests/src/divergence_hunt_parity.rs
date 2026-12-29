@@ -1155,6 +1155,25 @@ fn oracle_frame_parameters_first_key_is_no_accept_focus() {
     assert_oracle_parity_expect(form, expect);
 }
 
+/// GNU `Fframe_parameters` (`src/frame.c:4097-4169`) preserves the full ordered
+/// key sequence of `f->param_alist` on a fresh batch frame AND after
+/// `modify-frame-parameters` adds new keys, updates existing keys in place, or
+/// promotes built-in parameters (`title`, `width`) into `param_alist`.
+#[test]
+fn oracle_frame_parameters_full_key_order_fresh_and_after_modify() {
+    let form = r#"(let* ((f (selected-frame))
+       (fresh (mapcar #'car (frame-parameters f)))
+       (_ (modify-frame-parameters f '((foo . 1) (bar . 2) (foo . 3))))
+       (after-user (mapcar #'car (frame-parameters f)))
+       (_ (modify-frame-parameters f '((title . "hi") (width . 90) (baz . 4))))
+       (after-mixed (mapcar #'car (frame-parameters f))))
+  (list fresh after-user after-mixed))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((no-accept-focus visibility tab-bar-lines menu-bar-lines buried-buffer-list buffer-list unsplittable modeline width height name font background-color foreground-color cursor-color background-mode display-type minibuffer) (no-accept-focus visibility tab-bar-lines menu-bar-lines buried-buffer-list buffer-list unsplittable modeline width height name font background-color foreground-color bar foo cursor-color background-mode display-type minibuffer) (no-accept-focus visibility tab-bar-lines menu-bar-lines buried-buffer-list buffer-list unsplittable modeline height name font background-color foreground-color title width baz bar foo cursor-color background-mode display-type minibuffer))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
 /// On a batch/TTY frame, `title` is absent from `frame-parameters` initially,
 /// present after `modify-frame-parameters` sets it, and retained as `(title)`
 /// when set back to nil (GNU `store_frame_param`).

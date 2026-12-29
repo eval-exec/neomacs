@@ -4625,6 +4625,175 @@ pub struct FrameFontset {
     pub font: AutoFontsetKey,
 }
 
+/// Distinguishes whether a frame parameter entry was synthesized as an initial
+/// default (readable via `Frame::parameter(...)`) or explicitly stored into
+/// the Lisp parameter alist (`store_frame_param`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameParamOrigin {
+    /// Synthesized default readable via `Frame::parameter(...)` without
+    /// seeding `f->param_alist` ahead of later `modify-frame-parameters` calls.
+    InitialDefault,
+    /// Explicitly stored in the frame's Lisp parameter alist.
+    Stored,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FrameParamEntry {
+    key: Value,
+    value: Value,
+    origin: FrameParamOrigin,
+}
+
+/// Ordered Lisp parameter alist backing `Frame::parameters`, matching GNU
+/// `struct frame::param_alist` (`src/frame.h:538`) and `store_frame_param` /
+/// `store_in_alist` (`src/frame.c:4047-4052`, `src/fns.c`):
+/// - Updating an existing `Stored` key mutates its value in place without moving it.
+/// - Inserting a new key (or promoting an `InitialDefault` key) prepends
+///   `(key . value)` to the front of the alist.
+/// - Removing a key preserves the relative order of all remaining entries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameParamAlist {
+    entries: Vec<FrameParamEntry>,
+}
+
+impl FrameParamAlist {
+    pub fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&self, key: &Value) -> Option<&Value> {
+        self.entries
+            .iter()
+            .find(|entry| entry.key == *key)
+            .map(|entry| &entry.value)
+    }
+
+    pub fn contains_key(&self, key: &Value) -> bool {
+        self.entries.iter().any(|entry| entry.key == *key)
+    }
+
+    /// Store `(key . value)` as an explicit `Stored` alist entry, matching GNU
+    /// `store_frame_param` / `store_in_alist`.
+    pub fn insert(&mut self, key: Value, value: Value) -> Option<Value> {
+        if let Some(pos) = self.entries.iter().position(|entry| entry.key == key) {
+            if self.entries[pos].origin == FrameParamOrigin::Stored {
+                return Some(std::mem::replace(&mut self.entries[pos].value, value));
+            }
+            let old = self.entries.remove(pos).value;
+            self.entries.insert(
+                0,
+                FrameParamEntry {
+                    key,
+                    value,
+                    origin: FrameParamOrigin::Stored,
+                },
+            );
+            return Some(old);
+        }
+        self.entries.insert(
+            0,
+            FrameParamEntry {
+                key,
+                value,
+                origin: FrameParamOrigin::Stored,
+            },
+        );
+        None
+    }
+
+    /// Record a synthesized initial default value without adding it to the
+    /// explicit `Stored` alist order.
+    pub fn insert_initial_default(&mut self, key: Value, value: Value) -> Option<Value> {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) {
+            return Some(std::mem::replace(&mut entry.value, value));
+        }
+        self.entries.push(FrameParamEntry {
+            key,
+            value,
+            origin: FrameParamOrigin::InitialDefault,
+        });
+        None
+    }
+
+    /// Append a `Stored` entry to the back (used when copying an already-ordered
+    /// alist in forward order, mirroring GNU `Fcopy_alist`).
+    pub fn push_stored_back(&mut self, key: Value, value: Value) {
+        self.entries.push(FrameParamEntry {
+            key,
+            value,
+            origin: FrameParamOrigin::Stored,
+        });
+    }
+
+    pub fn remove(&mut self, key: &Value) -> Option<Value> {
+        self.entries
+            .iter()
+            .position(|entry| entry.key == *key)
+            .map(|pos| self.entries.remove(pos).value)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&Value, &Value)> {
+        self.entries.iter().map(|entry| (&entry.key, &entry.value))
+    }
+
+    pub fn iter_stored(&self) -> impl Iterator<Item = (&Value, &Value)> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.origin == FrameParamOrigin::Stored)
+            .map(|entry| (&entry.key, &entry.value))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &Value> {
+        self.entries.iter().map(|entry| &entry.key)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &Value> {
+        self.entries.iter().map(|entry| &entry.value)
+    }
+}
+
+impl<'a> IntoIterator for &'a FrameParamAlist {
+    type Item = (&'a Value, &'a Value);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries
+            .iter()
+            .map(|entry| (&entry.key, &entry.value))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+}
+
+impl IntoIterator for FrameParamAlist {
+    type Item = (Value, Value);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries
+            .into_iter()
+            .map(|entry| (entry.key, entry.value))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+}
+
 /// A frame (top-level window/screen).
 pub struct Frame {
     /// GNU `f->change_stamp`: the epoch bumped each time the window change
@@ -4745,7 +4914,7 @@ pub struct Frame {
     /// updates the parameter alist but does not always reach the
     /// active display backend. Wiring the dispatch is tracked as
     /// audit Phase 6.
-    pub parameters: HashMap<Value, Value>,
+    pub parameters: FrameParamAlist,
     /// Accepted GUI opacity, independent of the raw Lisp parameter alist.
     /// GNU stores a new raw value before its handler can signal an error.
     pub background_alpha: f32,
@@ -10036,21 +10205,24 @@ impl Frame {
             // "unspecified-bg".  GUI frame creation overwrites these with
             // concrete black/white defaults after it installs a window system.
             parameters: {
-                let mut params = HashMap::default();
-                params.insert(
+                let mut params = FrameParamAlist::new();
+                params.insert(Value::symbol("minibuffer"), Value::T);
+                params.insert_initial_default(
                     FrameParam::ForegroundColor.symbol(),
                     Value::string("unspecified-fg"),
                 );
-                params.insert(
+                params.insert_initial_default(
                     FrameParam::BackgroundColor.symbol(),
                     Value::string("unspecified-bg"),
                 );
-                params.insert(FrameParam::CursorColor.symbol(), Value::string("white"));
+                params.insert_initial_default(
+                    FrameParam::CursorColor.symbol(),
+                    Value::string("white"),
+                );
                 // GNU terminal frames expose a numeric tab-bar-lines frame
                 // parameter even when the tab bar is disabled. Lisp window
                 // deletion code compares it with `>`, so nil is not compatible.
-                params.insert(FrameParam::TabBarLines.symbol(), Value::fixnum(0));
-                params.insert(Value::symbol("minibuffer"), Value::T);
+                params.insert_initial_default(FrameParam::TabBarLines.symbol(), Value::fixnum(0));
                 params
             },
             background_alpha: 1.0,
@@ -10157,6 +10329,10 @@ impl Frame {
             self.backdrop_blur_param,
             self.backdrop_blur_radius_param,
         );
+    }
+
+    pub fn set_initial_default_parameter(&mut self, key: Value, value: Value) -> Option<Value> {
+        self.parameters.insert_initial_default(key, value)
     }
 
     pub fn set_parameter(&mut self, key: Value, value: Value) -> Option<Value> {

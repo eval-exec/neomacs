@@ -1743,13 +1743,13 @@ fn configure_root_tty_frame_bars_and_viewport(
     // `adjust_frame_size` (`frame.c:1602-1607`). An explicit alist entry
     // already stored by `make_frame_plain_on_terminal` wins.
     if alist_int_parameter(parameters, "menu-bar-lines").is_none() {
-        frame.set_parameter(
+        frame.set_initial_default_parameter(
             FrameParam::MenuBarLines.symbol(),
             Value::fixnum(i64::from(menu)),
         );
     }
     if alist_int_parameter(parameters, "tab-bar-lines").is_none() {
-        frame.set_parameter(
+        frame.set_initial_default_parameter(
             FrameParam::TabBarLines.symbol(),
             Value::fixnum(i64::from(tab)),
         );
@@ -1916,17 +1916,6 @@ pub fn builtin_frame_parameter(
     Ok(frame_parameter_value(frame, param_key))
 }
 
-/// Update an existing `(key . value)` entry in place or prepend a new entry at
-/// the front, matching GNU `store_in_alist` (`src/fns.c`) as used by
-/// `Fframe_parameters` (`src/frame.c:4097-4169`).
-fn store_in_frame_param_alist(pairs: &mut Vec<(Value, Value)>, key: Value, value: Value) {
-    if let Some((_, existing)) = pairs.iter_mut().find(|(k, _)| *k == key) {
-        *existing = value;
-    } else {
-        pairs.insert(0, (key, value));
-    }
-}
-
 /// `(frame-parameters &optional FRAME)` -> alist.
 #[doc(hidden)]
 pub fn builtin_frame_parameters(
@@ -1935,7 +1924,7 @@ pub fn builtin_frame_parameters(
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    expect_max_args("frame-parameters", &args, 1)?;
+    expect_max_args("frame-parameters", args, 1)?;
     let fid = match resolve_any_frame_id_in_state(frames, &mut buffers, args.first())? {
         ResolvedFrame::Live(fid) => fid,
         // GNU `Fframe_parameters` (src/frame.c:4091-4095): dead frame -> nil.
@@ -1946,14 +1935,14 @@ pub fn builtin_frame_parameters(
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     let is_gui = frame.effective_window_system().is_some();
 
-    // Seed with stored frame parameters (mirroring GNU `Fcopy_alist (f->param_alist)`
-    // at `src/frame.c:4097`), then overlay computed/built-in parameters with
-    // `store_in_frame_param_alist` in GNU's exact order so keys that are absent
-    // from `frame.parameters` are prepended in the same relative order (putting
-    // `no-accept-focus` first on fresh batch/TTY frames).
-    let mut pairs: Vec<(Value, Value)> = Vec::with_capacity(frame.parameters.len() + 12);
+    // Mirror GNU `Fframe_parameters` (`src/frame.c:4097-4169`): copy the
+    // ordered `Stored` entries of `frame.parameters` (GNU `Fcopy_alist
+    // (f->param_alist)`), then overlay computed/built-in parameters via
+    // `FrameParamAlist::insert` (GNU `store_in_alist`, updating existing keys
+    // in place or prepending new ones) in GNU's exact order.
+    let mut alist = crate::window::FrameParamAlist::with_capacity(frame.parameters.len() + 14);
     let mut saw_icon_type = false;
-    for (k, v) in &frame.parameters {
+    for (k, v) in frame.parameters.iter_stored() {
         let known = k
             .as_symbol_id(symbol_mode)
             .and_then(FrameParam::from_symbol_id);
@@ -1968,11 +1957,28 @@ pub fn builtin_frame_parameters(
         } else {
             *v
         };
-        pairs.push((*k, value));
+        alist.push_stored_back(*k, value);
     }
 
     if !is_gui {
-        store_in_frame_param_alist(&mut pairs, FrameParam::Font.symbol(), Value::string("tty"));
+        // GNU `src/frame.c:4099-4131` overlays foreground-color,
+        // background-color, and font on non-window frames.
+        // Include cursor-color before foreground-color if it has not yet been
+        // promoted into `Stored` (e.g. a bare frame before face setup).
+        if !alist.contains_key(&FrameParam::CursorColor.symbol())
+            && let Some(cursor_color) = frame.known_parameter(FrameParam::CursorColor)
+        {
+            alist.insert(FrameParam::CursorColor.symbol(), cursor_color);
+        }
+        let fg = frame
+            .known_parameter(FrameParam::ForegroundColor)
+            .unwrap_or_else(|| Value::string("unspecified-fg"));
+        let bg = frame
+            .known_parameter(FrameParam::BackgroundColor)
+            .unwrap_or_else(|| Value::string("unspecified-bg"));
+        alist.insert(FrameParam::ForegroundColor.symbol(), fg);
+        alist.insert(FrameParam::BackgroundColor.symbol(), bg);
+        alist.insert(FrameParam::Font.symbol(), Value::string("tty"));
     }
 
     let width = if frame_uses_window_system_pixels(frame) {
@@ -2005,45 +2011,30 @@ pub fn builtin_frame_parameters(
         .collect();
 
     // GNU `src/frame.c:4133-4153`.
-    store_in_frame_param_alist(&mut pairs, FrameParam::Name.symbol(), frame.name_value());
-    store_in_frame_param_alist(&mut pairs, Value::symbol("height"), height);
-    store_in_frame_param_alist(&mut pairs, Value::symbol("width"), width);
-    store_in_frame_param_alist(&mut pairs, Value::symbol("modeline"), Value::T);
-    store_in_frame_param_alist(
-        &mut pairs,
+    alist.insert(FrameParam::Name.symbol(), frame.name_value());
+    alist.insert(Value::symbol("height"), height);
+    alist.insert(Value::symbol("width"), width);
+    alist.insert(Value::symbol("modeline"), Value::T);
+    alist.insert(
         FrameParam::Unsplittable.symbol(),
         Value::bool_val(frame.no_split),
     );
-    store_in_frame_param_alist(&mut pairs, Value::symbol("buffer-list"), Value::list(blist));
-    store_in_frame_param_alist(
-        &mut pairs,
-        Value::symbol("buried-buffer-list"),
-        Value::list(buried),
-    );
+    alist.insert(Value::symbol("buffer-list"), Value::list(blist));
+    alist.insert(Value::symbol("buried-buffer-list"), Value::list(buried));
 
     if is_gui {
         // GNU `gui_report_frame_params` (`src/frame.c:4157-4158`).
-        store_in_frame_param_alist(
-            &mut pairs,
-            FrameParam::IconName.symbol(),
-            frame.icon_name_value(),
-        );
-        store_in_frame_param_alist(&mut pairs, FrameParam::Title.symbol(), frame.title_value());
-        store_in_frame_param_alist(
-            &mut pairs,
-            Value::symbol("explicit-name"),
-            frame.explicit_name_value(),
-        );
-        store_in_frame_param_alist(
-            &mut pairs,
+        alist.insert(FrameParam::IconName.symbol(), frame.icon_name_value());
+        alist.insert(FrameParam::Title.symbol(), frame.title_value());
+        alist.insert(Value::symbol("explicit-name"), frame.explicit_name_value());
+        alist.insert(
             FrameParam::Visibility.symbol(),
             frame.visibility.lisp_value(),
         );
         // A GUI frame that has not stored `icon-type` still reports the
         // platform default, the same value `frame-parameter` reads.
         if !saw_icon_type {
-            store_in_frame_param_alist(
-                &mut pairs,
+            alist.insert(
                 FrameParam::IconType.symbol(),
                 icon_type::effective_icon_type(frame),
             );
@@ -2051,22 +2042,28 @@ pub fn builtin_frame_parameters(
     } else {
         // GNU non-window branch (`src/frame.c:4161-4166`): omits `icon-name`
         // and `title` unless explicitly stored in `frame.parameters`, and
-        // stores `visibility` then `no-accept-focus` last so `no-accept-focus`
-        // appears first on a fresh batch/TTY frame.
-        store_in_frame_param_alist(
-            &mut pairs,
+        // overlays `menu-bar-lines`, `tab-bar-lines`, `visibility`, then
+        // `no-accept-focus` last so `no-accept-focus` appears first.
+        let menu_bar_lines = frame
+            .known_parameter(FrameParam::MenuBarLines)
+            .unwrap_or_else(|| Value::fixnum(0));
+        let tab_bar_lines = frame
+            .known_parameter(FrameParam::TabBarLines)
+            .unwrap_or_else(|| Value::fixnum(0));
+        alist.insert(FrameParam::MenuBarLines.symbol(), menu_bar_lines);
+        alist.insert(FrameParam::TabBarLines.symbol(), tab_bar_lines);
+        alist.insert(
             FrameParam::Visibility.symbol(),
             frame.visibility.lisp_value(),
         );
-        store_in_frame_param_alist(
-            &mut pairs,
+        alist.insert(
             FrameParam::NoAcceptFocus.symbol(),
             Value::bool_val(frame.no_accept_focus),
         );
     }
 
     Ok(Value::list(
-        pairs.into_iter().map(|(k, v)| Value::cons(k, v)).collect(),
+        alist.into_iter().map(|(k, v)| Value::cons(k, v)).collect(),
     ))
 }
 

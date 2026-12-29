@@ -1659,8 +1659,8 @@ fn ensure_selected_frame_id_in_state_with_policy(
         frame.char_height = 1.0;
         frame.font_pixel_size = 1.0;
         frame.set_window_system(None);
-        frame.set_parameter(Value::symbol("width"), Value::fixnum(80));
-        frame.set_parameter(Value::symbol("height"), Value::fixnum(25));
+        frame.set_initial_default_parameter(Value::symbol("width"), Value::fixnum(80));
+        frame.set_initial_default_parameter(Value::symbol("height"), Value::fixnum(25));
         // NO `display-type' and NO `background-mode' here.  This is GNU's
         // `make_initial_frame' (src/frame.c:1423), called from
         // `init_window_once' (src/window.c:9148) BEFORE loadup
