@@ -360,9 +360,10 @@ pub fn builtin_play_sound_internal(args: &[Value]) -> EvalResult {
 
     let _spec = parse_sound_spec(args[0])?;
 
+    // Match GNU `play-sound` (`lisp/subr.el:4679`) when sound support is absent.
     Err(signal(
         "error",
-        vec![Value::string("Sound support not available")],
+        vec![Value::string("This Emacs binary lacks sound support")],
     ))
 }
 

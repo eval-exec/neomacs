@@ -100,18 +100,32 @@ fn aot_preload_dump_environment_requires_opt_in_and_honors_skip() {
         OsString::from("NEOMACS_RUNTIME_ROOT"),
         OsString::from("/runtime"),
     )];
+    let lc_all_c = (OsString::from("LC_ALL"), OsString::from("C"));
     let enabled = aot_preload_dump_envs(&options(&["--release", "--aot-preload"]), &base);
     assert_eq!(
         enabled,
         [
             base[0].clone(),
+            lc_all_c.clone(),
             (OsString::from(AOT_PRELOAD_ENV), OsString::from("1")),
         ]
     );
-    assert_eq!(aot_preload_dump_envs(&options(&["--release"]), &base), base);
+    assert_eq!(
+        aot_preload_dump_envs(&options(&["--release"]), &base),
+        [base[0].clone(), lc_all_c.clone()]
+    );
     assert_eq!(
         aot_preload_dump_envs(&options(&["--release", "--no-aot-preload"]), &base),
-        base
+        [base[0].clone(), lc_all_c.clone()]
+    );
+
+    let with_utf8_locale = [
+        base[0].clone(),
+        (OsString::from("LC_ALL"), OsString::from("en_US.UTF-8")),
+    ];
+    assert_eq!(
+        aot_preload_dump_envs(&options(&["--release"]), &with_utf8_locale),
+        [base[0].clone(), lc_all_c]
     );
 }
 

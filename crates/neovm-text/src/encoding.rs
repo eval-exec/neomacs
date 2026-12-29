@@ -263,7 +263,7 @@ pub fn char_width_in_table(table: Option<Value>, code: u32) -> usize {
 #[doc(hidden)]
 pub fn default_char_width_table() -> Value {
     use crate::emacs_core::chartable::{builtin_set_char_table_range, make_char_table_value};
-    let table = make_char_table_value(Value::symbol("char-width-table"), Value::fixnum(1));
+    let table = make_char_table_value(Value::NIL, Value::fixnum(1));
     let set = |start: u32, end: u32, width: i64| {
         let range = Value::cons(
             Value::fixnum(i64::from(start)),
@@ -287,6 +287,23 @@ pub fn default_char_width_table() -> Value {
         MAX_CHAR_CODE as u32,
         4,
     );
+    table
+}
+
+/// GNU's initial `printable-chars` char-table (`src/character.c:1128-1136`):
+/// subtype nil, default nil, with `32..=126` and `160..=MAX_5_BYTE_CHAR` set to t.
+#[doc(hidden)]
+pub fn default_printable_chars_table() -> Value {
+    use crate::emacs_core::chartable::{builtin_set_char_table_range, make_char_table_value};
+    let table = make_char_table_value(Value::NIL, Value::NIL);
+    for (start, end) in [
+        (32i64, 126i64),
+        (160i64, i64::from(neovm_value::emacs_char::MAX_5_BYTE_CHAR)),
+    ] {
+        let range = Value::cons(Value::fixnum(start), Value::fixnum(end));
+        builtin_set_char_table_range(&[table, range, Value::T], None)
+            .expect("fresh printable-chars table and static GNU ranges are valid");
+    }
     table
 }
 

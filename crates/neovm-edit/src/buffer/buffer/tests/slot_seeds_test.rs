@@ -68,14 +68,14 @@ fn create_buffer_slot_seeds_are_not_the_default_values() {
     crate::test_utils::init_test_tracing();
     let mut manager = BufferManager::new();
     let fresh = manager.create_buffer("*slot-seed-default*");
-    // GNU sets `buffer_defaults.mode_name' (buffer.c:4818) before it builds
-    // `QSFundamental' (4911), so `(eq mode-name (default-value 'mode-name))'
-    // is nil in a new buffer, and an `aset' on the default value does not
-    // reach later buffers.
+    // GNU `init_buffer_once` (`buffer.c:4816-4818`) leaves `buffer_defaults`
+    // for `mode-name` and `default-directory` nil, while fresh buffers get
+    // `"Fundamental"` (`QSFundamental`) and cwd from `slot_seeds`.
     for slot_id in [BUFFER_SLOT_MODE_NAME, BUFFER_SLOT_DEFAULT_DIRECTORY] {
         let local = slot(&manager, fresh, slot_id);
         let default = manager.buffer_defaults_mut()[slot_id.index()];
-        assert_eq!(local.as_utf8_str(), default.as_utf8_str());
+        assert!(local.is_string());
+        assert!(default.is_nil());
         assert!(!eq_value(&local, &default));
     }
 }

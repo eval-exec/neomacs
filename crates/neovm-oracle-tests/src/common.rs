@@ -842,7 +842,8 @@ const EVAL_PROGRAM_WITH_NORMALIZER: &str = r#"(condition-case err
                           (let ((dir (if (equal sub "")
                                          load-root
                                        (expand-file-name sub load-root))))
-                            (when (file-directory-p dir)
+                            (when (and (file-directory-p dir)
+                                       (not (member dir load-path)))
                               (push dir extra-load-path))))
                         (setq load-path (append (nreverse extra-load-path) load-path))))
                     ;; A pre-warmed Org zygote inherits preloaded Org state from
@@ -922,7 +923,8 @@ const EVAL_PROGRAM_RAW: &str = r#"(condition-case err
                             (let ((dir (if (equal sub "")
                                            load-root
                                          (expand-file-name sub load-root))))
-                              (when (file-directory-p dir)
+                              (when (and (file-directory-p dir)
+                                         (not (member dir load-path)))
                                 (push dir extra-load-path))))
                           (setq load-path (append (nreverse extra-load-path) load-path))))
                       (when (featurep 'org)

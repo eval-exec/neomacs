@@ -530,12 +530,10 @@ impl Context {
         obarray.seed_value("emacs-build-number", Value::fixnum(1));
         obarray.seed_value("system-type", Value::symbol(gnu_system_type()));
         obarray.make_special("system-type");
-        // GNU Emacs uses unibyte for default-directory during dump because
-        // the locale isn't set up yet (see init_buffer in buffer.c).
-        obarray.seed_value(
-            "default-directory",
-            Value::unibyte_string(default_directory.clone()),
-        );
+        // GNU `init_buffer_once` (`src/buffer.c:4816-4818`) leaves the global
+        // default of `default-directory` nil; individual buffers receive cwd
+        // in their buffer-local slot via `slot_seeds`.
+        obarray.seed_value("default-directory", Value::NIL);
         obarray.seed_value(
             "command-line-default-directory",
             Value::unibyte_string(default_directory),
@@ -1030,7 +1028,7 @@ impl Context {
     #[doc(hidden)]
     pub fn seed_reader_keyboard_variables(
         obarray: &mut Obarray,
-        standard_syntax_table: Value,
+        _standard_syntax_table: Value,
         minibuffer_local_map: Value,
     ) {
         obarray.seed_value("inhibit-debugger", Value::NIL);
@@ -1372,7 +1370,15 @@ impl Context {
         obarray.seed_value("minibuffer-inactive-mode-hook", Value::NIL);
         obarray.seed_value("minibuffer-mode-hook", Value::NIL);
         obarray.seed_value("minibuffer-local-map", minibuffer_local_map);
-        obarray.seed_value("minibuffer-local-filename-syntax", standard_syntax_table);
+        // `minibuffer-local-filename-syntax` is defined by `lisp/minibuffer.el`
+        // as a child syntax table of `standard-syntax-table` with `/` as
+        // punctuation; do not pre-seed it here or `defvar` will skip it.
+        // GNU C `syms_of_coding` (`src/coding.c:11766-11767`), `syms_of_fns`
+        // (`src/fns.c:6798`), and `syms_of_minibuf` (`src/minibuf.c:2500-2501`)
+        // bind these history variables to nil at startup.
+        obarray.seed_value("coding-system-history", Value::NIL);
+        obarray.seed_value("yes-or-no-p-history", Value::NIL);
+        obarray.seed_value("custom-variable-history", Value::NIL);
         obarray.seed_value("minibuffer-history", Value::NIL);
         obarray.seed_value(
             "minibuffer-history-variable",
@@ -1847,24 +1853,10 @@ impl Context {
             // Core buffer identity
             defvar_per_buffer!("buffer-file-name", Value::NIL);
             defvar_per_buffer!("buffer-file-truename", Value::NIL);
-            // GNU buffer.c:5381 — default-directory defaults to cwd.
-            // This sets the GLOBAL default; new buffers inherit it.
-            {
-                let cwd = std::env::current_dir()
-                    .map(|p| {
-                        let mut s = p.to_string_lossy().into_owned();
-                        if !s.ends_with('/') {
-                            s.push('/');
-                        }
-                        s
-                    })
-                    .unwrap_or_else(|_| "/".to_string());
-                // GNU Emacs uses make_unibyte_string for default-directory
-                // because the locale isn't set up yet during dump.  loadup.el
-                // checks (multibyte-string-p default-directory) and errors
-                // if it's multibyte.
-                defvar_per_buffer!("default-directory", Value::unibyte_string(cwd));
-            }
+            // GNU `init_buffer_once` (`src/buffer.c:4816-4818`) leaves the
+            // global default of `default-directory` nil; live buffers receive
+            // cwd in their per-buffer slot from `slot_seeds`.
+            defvar_per_buffer!("default-directory", Value::NIL);
             defvar_per_buffer!("buffer-read-only", Value::NIL);
             defvar_per_buffer!("buffer-undo-list", Value::NIL);
             defvar_per_buffer!("buffer-saved-size", Value::fixnum(0));

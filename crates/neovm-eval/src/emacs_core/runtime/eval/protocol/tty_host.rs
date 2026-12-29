@@ -152,7 +152,7 @@ impl TtyFrameOpenRequest {
             return Err("Invalid terminal device".to_string());
         }
         if terminal_type.is_empty() {
-            return Err("Invalid terminal type".to_string());
+            return Err("Unknown terminal type".to_string());
         }
         Ok(Self {
             terminal_id,

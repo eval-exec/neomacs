@@ -754,6 +754,9 @@ mod unix_impl {
         };
 
         neovm_core::emacs_core::load::set_no_site_lisp(child_startup.no_site_lisp);
+        neovm_core::emacs_core::load::set_load_path_subdir_policy(
+            neovm_core::emacs_core::load::LoadPathSubdirPolicy::DeferToSubdirsEl,
+        );
         // Logging first: the refresh below can warn about an invalid
         // NEOVM_THREADS, and that warning needs the subscriber in place.
         let _logging_guard = neovm_core::logging::init(neovm_core::logging::LogTarget::File);
@@ -922,10 +925,16 @@ mod unix_impl {
             std::process::exit(1);
         });
 
-        // Preactivate with `no_site_lisp = true` (matching `-Q` batch runs);
-        // any child that omits `-Q`/`--no-site-lisp` or sets `EMACSLOADPATH`
-        // recomputes `load-path` in `finish_forked_runtime_evaluator`.
+        // Preactivate with `no_site_lisp = true` (matching `-Q` batch runs) and
+        // `IncludeBootstrapSubdirs` so `NEOMACS_ZYGOTE_PRELOAD_EVAL` (e.g. the
+        // OrgMode profile calling `(org-mode)`) can resolve `lisp/` subdirs
+        // before `normal-top-level` loads `lisp/subdirs.el`.  Each forked child
+        // switches to `DeferToSubdirsEl` before `finish_forked_runtime_evaluator`
+        // recomputes `load-path`, so child startup never duplicates subdirs.
         neovm_core::emacs_core::load::set_no_site_lisp(true);
+        neovm_core::emacs_core::load::set_load_path_subdir_policy(
+            neovm_core::emacs_core::load::LoadPathSubdirPolicy::IncludeBootstrapSubdirs,
+        );
 
         // Load the final pdump image ONCE before binding the socket, then run
         // the pure pre-fork half of runtime activation + TTY buffer bootstrap

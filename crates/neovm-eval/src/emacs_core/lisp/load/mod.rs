@@ -22,7 +22,7 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::SystemTime;
 
 /// A bootstrap or runtime-startup failure with an owned rendering.
@@ -6709,6 +6709,36 @@ pub(crate) fn bootstrap_load_path_entries(lisp_dir: &Path) -> Vec<Value> {
     load_path_entries
 }
 
+/// Whether `default_load_path_entries` pre-expands `lisp/`'s subdirectories or
+/// leaves `lisp/subdirs.el` (loaded by `normal-top-level`) to splice them once,
+/// matching GNU `init_lread` (`src/lread.c:5477-5489`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LoadPathSubdirPolicy {
+    /// Pre-expand `BOOTSTRAP_LOAD_PATH_SUBDIRS` (default for bare evaluators /
+    /// unit tests that do not run `normal-top-level`).
+    IncludeBootstrapSubdirs = 0,
+    /// Emit only `lisp/` (plus site-lisp), letting `lisp/subdirs.el` splice
+    /// subdirectories once during `normal-top-level` without duplicates.
+    DeferToSubdirsEl = 1,
+}
+
+static LOAD_PATH_SUBDIR_POLICY: AtomicU8 =
+    AtomicU8::new(LoadPathSubdirPolicy::IncludeBootstrapSubdirs as u8);
+
+/// Configure whether runtime `load-path` derivation pre-expands `lisp/`
+/// subdirectories or defers to `lisp/subdirs.el`.
+pub fn set_load_path_subdir_policy(policy: LoadPathSubdirPolicy) {
+    LOAD_PATH_SUBDIR_POLICY.store(policy as u8, Ordering::Relaxed);
+}
+
+fn load_path_subdir_policy() -> LoadPathSubdirPolicy {
+    match LOAD_PATH_SUBDIR_POLICY.load(Ordering::Relaxed) {
+        1 => LoadPathSubdirPolicy::DeferToSubdirsEl,
+        _ => LoadPathSubdirPolicy::IncludeBootstrapSubdirs,
+    }
+}
+
 /// The default `load-path`: the site-lisp directories in front of the
 /// bundled Lisp tree, mirroring the list GNU's `init_lread` hands to the
 /// `EMACSLOADPATH` splice (`src/lread.c:5477-5489`).
@@ -6721,7 +6751,19 @@ fn default_load_path_entries(lisp_dir: &Path, site_lisp: &[PathBuf]) -> Vec<Valu
             )
         })
         .collect();
-    entries.extend(bootstrap_load_path_entries(lisp_dir));
+    match load_path_subdir_policy() {
+        LoadPathSubdirPolicy::IncludeBootstrapSubdirs => {
+            entries.extend(bootstrap_load_path_entries(lisp_dir));
+        }
+        LoadPathSubdirPolicy::DeferToSubdirsEl if lisp_dir.join("subdirs.el").is_file() => {
+            entries.push(Value::string(
+                neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(lisp_dir),
+            ));
+        }
+        LoadPathSubdirPolicy::DeferToSubdirsEl => {
+            entries.extend(bootstrap_load_path_entries(lisp_dir));
+        }
+    }
     entries
 }
 
@@ -7384,6 +7426,15 @@ pub fn bootstrap_evaluator_for_loadup(
                 let _ = eval.eval_str(stub);
             }
         }
+
+        // GNU `main` snapshots `text_quoting_flag = using_utf8 ()` BEFORE
+        // `loadup.el` runs (`src/emacs.c:1656`), and `src/Makefile.in` dumps
+        // under `LC_ALL=C` so preloaded `(format-message ...)` values such as
+        // `leim-list-header` keep ASCII quotes instead of host-locale curves.
+        eval.set_variable(
+            "internal--text-quoting-flag",
+            Value::bool_val(neovm_text::emacs_core::coding::process_locale_uses_utf8()),
+        );
 
         // Load loadup.el — this does everything GNU's loadup.el does:
         // loads all core .el/.elc files, handles platform conditionals,

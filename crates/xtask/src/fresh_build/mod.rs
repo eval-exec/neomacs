@@ -492,14 +492,22 @@ pub(crate) const PRELOAD_SO_NAME: &str = "libneomacs-preload.so";
 pub(crate) const PRELOAD_MANIFEST_NAME: &str = "libneomacs-preload.manifest";
 
 /// Build the env for the `--temacs=pdump` step: the base `envs` plus
-/// `NEOVM_AOT_PRELOAD=1` when `--aot-preload` (real run). The dry-run gate uses a
-/// separate path ([`run_aot_preload_dry_run_gate`]), so this only ever sets the
-/// real-build flag.
+/// `LC_ALL=C` (matching GNU `src/Makefile.in` so `text_quoting_flag` stays
+/// false during `loadup` and preloaded `(format-message ...)` values such as
+/// `leim-list-header` keep ASCII quotes) and `NEOVM_AOT_PRELOAD=1` when
+/// `--aot-preload` (real run). The dry-run gate uses a separate path
+/// ([`run_aot_preload_dry_run_gate`]), so this only ever sets the real-build
+/// flag.
 pub(crate) fn aot_preload_dump_envs(
     options: &FreshBuildOptions,
     base: &[(OsString, OsString)],
 ) -> Vec<(OsString, OsString)> {
-    let mut envs = base.to_vec();
+    let mut envs: Vec<(OsString, OsString)> = base
+        .iter()
+        .filter(|(k, _)| k != "LC_ALL")
+        .cloned()
+        .collect();
+    envs.push((OsString::from("LC_ALL"), OsString::from("C")));
     if options.aot_preload.enabled() {
         envs.push((OsString::from(AOT_PRELOAD_ENV), OsString::from("1")));
     }
