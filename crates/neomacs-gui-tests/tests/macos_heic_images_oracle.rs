@@ -55,35 +55,20 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
 (run-at-time 1 nil #'heic-run)
 "##;
 
-const FIXTURES: [(&str, &[u8]); 6] = [
-    (
-        "opaque.heic",
-        include_bytes!("../../neomacs-renderer-wgpu/tests/fixtures/heic/opaque.heic"),
-    ),
-    (
-        "alpha.heic",
-        include_bytes!("../../neomacs-renderer-wgpu/tests/fixtures/heic/alpha.heic"),
-    ),
-    (
-        "dpi144.heic",
-        include_bytes!("../../neomacs-renderer-wgpu/tests/fixtures/heic/dpi144.heic"),
-    ),
-    (
-        "rotated.heic",
-        include_bytes!("../../neomacs-renderer-wgpu/tests/fixtures/heic/rotated.heic"),
-    ),
-    (
-        "truncated.heic",
-        include_bytes!("../../neomacs-renderer-wgpu/tests/fixtures/heic/truncated.heic"),
-    ),
-    ("junk.heic", b"junk"),
+/// Images in the renderer's HEIC fixture directory.
+const FIXTURES: [&str; 5] = [
+    "opaque.heic",
+    "alpha.heic",
+    "dpi144.heic",
+    "rotated.heic",
+    "truncated.heic",
 ];
 
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe(root: &Path, images: &Path, name: &str, binary: &Path) -> String {
     let artifacts = TestScratchDir::new(name).expect("create owned scratch");
     let script = artifacts.join("probe.el");
     let result_path = artifacts.join("result.txt");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&script, PROBE_EL).expect("write probe");
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,
@@ -118,12 +103,15 @@ fn observe(root: &Path, images: &Path, name: &str, binary: &Path) -> String {
     output
 }
 
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
-fn write_images() -> TestScratchDir {
+fn write_images(root: &Path) -> TestScratchDir {
+    let fixtures = root.join("crates/neomacs-renderer-wgpu/tests/fixtures/heic");
     let images = TestScratchDir::new("macos-heic-files").expect("create owned scratch");
-    for (name, bytes) in FIXTURES {
-        fs::write(images.join(name), bytes).expect("write image");
+    for name in FIXTURES {
+        #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+        fs::copy(fixtures.join(name), images.join(name)).expect("copy image");
     }
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+    fs::write(images.join("junk.heic"), b"junk").expect("write junk image");
     images
 }
 
@@ -135,7 +123,7 @@ fn macos_heic_images_match_gnu() {
         oracle.is_attested(),
         "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
-    let images = write_images();
+    let images = write_images(&root);
     let gnu = observe(&root, &images, "macos-heic-gnu", &oracle.executable_path());
     let neo = observe(
         &root,
@@ -169,7 +157,7 @@ fn bounds(pixels: &RgbaImage, columns: std::ops::Range<u32>, color: [u8; 3]) -> 
 fn visited_heic_files_are_painted() {
     let root = neomacs_infra::workspace_root();
     let artifacts = TestScratchDir::new("macos-heic-visit").expect("create owned scratch");
-    let images = write_images();
+    let images = write_images(&root);
     let session = DisplayHarness::for_backend(GuiBackend::Macos)
         .start_session(&artifacts)
         .unwrap();
