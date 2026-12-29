@@ -822,10 +822,9 @@ fn x_frame_stacking_routes_live_gui_frames_through_platform_host() {
         .frame_manager_mut()
         .create_frame("ChildB", 120, 80, buffer);
     for id in [root, other, child_a, child_b] {
-        ev.frame_manager_mut()
-            .get_mut(id)
-            .unwrap()
-            .set_window_system(Some(Value::symbol("x")));
+        let frame = ev.frame_manager_mut().get_mut(id).unwrap();
+        frame.set_window_system(Some(Value::symbol("x")));
+        frame.set_parameter(Value::symbol("display"), Value::string(":99"));
     }
     ev.frame_manager_mut()
         .get_mut(child_a)
@@ -847,6 +846,15 @@ fn x_frame_stacking_routes_live_gui_frames_through_platform_host() {
 
     let top = builtin_x_frame_list_z_order_eval(&mut ev, &[]).expect("top-level x z-order");
     assert_eq!(names(&mut ev, top), r#"("Other" "Root")"#);
+
+    // An already-open display name string (such as `(frame-parameter nil 'display)`)
+    // resolves to top-level frames instead of signaling "Display ... can't be opened".
+    let by_display_name =
+        builtin_x_frame_list_z_order_eval(&mut ev, &[Value::string(":99")]).expect("display name");
+    assert_eq!(names(&mut ev, by_display_name), r#"("Other" "Root")"#);
+
+    // An unknown display name still falls through to GNU's error path.
+    assert!(builtin_x_frame_list_z_order_eval(&mut ev, &[Value::string(":404")]).is_err());
 
     assert_eq!(
         builtin_x_frame_restack_eval(

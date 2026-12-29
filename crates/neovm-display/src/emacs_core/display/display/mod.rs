@@ -657,15 +657,48 @@ fn x11_signal(error: x11_compat::X11Error) -> Flow {
     signal("error", vec![Value::string(error.message())])
 }
 
+/// Resolve a display name string against already-open graphical terminals or
+/// live GUI frames (`display_identity` / `'display` frame parameter), matching
+/// the open-display scan in GNU `x_display_info_for_name` (`src/xfns.c:7614`)
+/// and `w32_display_info_for_name` (`src/w32fns.c:7137`).
+fn resolve_open_gui_display_name(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    display_name: &str,
+) -> Option<GuiDisplayTarget> {
+    use crate::window::DisplayFrameExt;
+
+    if let Some(terminal_id) =
+        crate::emacs_core::terminal::pure::live_graphical_terminal_id_by_name(display_name)
+    {
+        return Some(GuiDisplayTarget::Terminal(terminal_id));
+    }
+    eval.frame_manager()
+        .frames()
+        .find(|frame| {
+            frame
+                .effective_window_system()
+                .is_some_and(gui_window_system_active_value)
+                && (frame.display_identity().native_display() == Some(display_name)
+                    || frame
+                        .parameter("display")
+                        .as_ref()
+                        .and_then(display_string_text)
+                        .as_deref()
+                        == Some(display_name))
+        })
+        .map(|frame| GuiDisplayTarget::Terminal(frame.terminal_id()))
+}
+
 fn resolve_gui_x_query_target_eval(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     name: &'static str,
     args: &[Value],
 ) -> Result<Option<GuiDisplayTarget>, Flow> {
     expect_max_args(name, args, 1)?;
-    // For X/NS display-query primitives, only omitted/nil, live frames, and
-    // live graphical terminal handles exercise the active-GUI path. Strings,
-    // fixnums, dead handles, and TTY targets fall through to
+    // For X/NS display-query primitives, omitted/nil, live frames, live
+    // graphical terminal handles, and already-open graphical display names
+    // exercise the active-GUI path. Unknown display strings, fixnums, dead
+    // handles, and TTY targets fall through to
     // `x_optional_display_query_error_eval` for GNU-faithful error shapes
     // (`Display X can't be opened`, `wrong-type-argument frame-live-p N`).
     let target = match args.first() {
@@ -681,6 +714,12 @@ fn resolve_gui_x_query_target_eval(
                 return Ok(None);
             };
             GuiDisplayTarget::Terminal(terminal_id)
+        }
+        Some(arg) if arg.is_string() => {
+            let Some(display_name) = display_string_text(arg) else {
+                return Ok(None);
+            };
+            return Ok(resolve_open_gui_display_name(eval, &display_name));
         }
         Some(_) => return Ok(None),
     };
@@ -4579,10 +4618,9 @@ mod w32_server {
                 }
             }
             Some(arg) if arg.is_string() => {
-                if display_window_system_symbol_eval(eval, Some(arg))
-                    .ok()
-                    .flatten()
-                    .is_some_and(gui_window_system_active_value)
+                if display_string_text(arg)
+                    .and_then(|display_name| resolve_open_gui_display_name(eval, &display_name))
+                    .is_some()
                 {
                     Ok(W32DisplayInfo::ActiveGui(query_active_color_caps()))
                 } else {
