@@ -184,6 +184,40 @@ pub fn read_both(gnu: &mut TuiSession, neo: &mut TuiSession, timeout: Duration) 
     });
 }
 
+/// How long [`read_answers`] watches both editors before it compares them.
+/// It is longer than the pauses the fixtures configure, such as
+/// `echo-keystrokes`.
+const ANSWER_WINDOW: Duration = MIN_NEGATIVE_SOAK;
+/// The most that [`read_answers`] waits for a slow editor.
+const ANSWER_CAP: Duration = Duration::from_secs(20);
+
+/// Read what both editors show in answer to the last input.
+///
+/// An input may leave the screen as it is, so there is nothing that shows
+/// that an editor has answered. Both are watched for a fixed window first,
+/// and then until ALIKE holds. A slow editor makes the wait longer and does not
+/// make the comparison fail.
+///
+/// Like [`wait_for_both`] this returns normally when ALIKE never holds: the
+/// caller asserts, with its own message.
+#[track_caller]
+pub fn read_answers(
+    gnu: &mut TuiSession,
+    neo: &mut TuiSession,
+    alike: impl Fn(&TuiSession, &TuiSession) -> bool,
+) {
+    NegativeSoak::observe(ANSWER_WINDOW, Duration::from_millis(1), || {
+        read_both(gnu, neo, POLL_SLICE);
+    });
+    let cap = HangCap::new(ANSWER_CAP);
+    while !alike(gnu, neo) {
+        let Some(slice) = cap.poll_slice(POLL_SLICE) else {
+            break;
+        };
+        read_both(gnu, neo, slice);
+    }
+}
+
 pub fn resize_both(gnu: &mut TuiSession, neo: &mut TuiSession, rows: u16, cols: u16) {
     gnu.resize(rows, cols);
     neo.resize(rows, cols);

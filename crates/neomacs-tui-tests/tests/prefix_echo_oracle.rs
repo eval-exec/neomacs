@@ -4,31 +4,43 @@
 //! `echo_dash`, `src/keyboard.c:552-626`).
 
 use crate::support::*;
-use std::time::Duration;
+use neomacs_tui_tests::{TuiSession, TuiTempFile, compare_session_displays};
 
-/// Type each of SEQUENCES and compare the whole display after every key: soon,
-/// when only an echo that goes on may show the key, and again after the pause
-/// that starts an echo (`echo-keystrokes`, one second).
+/// A pause starts the echo of a key sequence. After that the pause is made too
+/// long to happen again, so a later key shows only because the echo goes on.
+/// `C-g` ends the sequence and brings the short pause back.
+const ONE_PAUSE: &str = r#";;; -*- lexical-binding: t -*-
+(setq echo-keystrokes 0.2)
+(run-with-idle-timer
+ 0.6 t
+ (lambda ()
+   (when (or prefix-arg (length> (this-single-command-keys) 0))
+     (setq echo-keystrokes 1000))))
+(add-hook 'post-command-hook
+          (lambda ()
+            (when (eq this-command 'keyboard-quit)
+              (setq echo-keystrokes 0.2))))
+"#;
+
+/// Type each of SEQUENCES and compare the whole display after every key.
 fn assert_same_echo(sequences: &[&[&str]]) {
-    let (mut gnu, mut neo) = boot_pair("");
+    let fixture = TuiTempFile::new("neomacs-echo-", "one-pause.el", ONE_PAUSE);
+    let (mut gnu, mut neo) = boot_pair(&format!("-l {}", fixture.path().display()));
+    let alike =
+        |gnu: &TuiSession, neo: &TuiSession| compare_session_displays(gnu, neo).is_satisfied();
     for keys in sequences {
         let mut typed = Vec::new();
         for key in *keys {
             send_both(&mut gnu, &mut neo, key);
             typed.push(*key);
-            for (moment, pause) in [("soon", 400), ("later", 1000)] {
-                // `read_both` returns as soon as the terminals are quiet.
-                std::thread::sleep(Duration::from_millis(pause));
-                read_both(&mut gnu, &mut neo, Duration::from_millis(200));
-                assert_pair_exact_display(&format!("{typed:?} {moment}"), &gnu, &neo);
-            }
+            read_answers(&mut gnu, &mut neo, alike);
+            assert_pair_exact_display(&format!("{typed:?}"), &gnu, &neo);
         }
         // One at a time: a second `C-g` interrupts what the first one started,
         // such as the help on `C-g` itself after `C-h k`.
         for _ in 0..2 {
             send_both(&mut gnu, &mut neo, "C-g");
-            std::thread::sleep(Duration::from_millis(400));
-            read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+            read_answers(&mut gnu, &mut neo, alike);
         }
     }
 }
@@ -122,12 +134,16 @@ fn keys_are_echoed_at_once_after_a_mouse_event() {
     let (mut gnu, mut neo) = boot_pair(&format!("-l {}", fixture.display()));
     let mut compare = |input: &[u8], label: &str, shown: Option<&str>| {
         send_both_raw(&mut gnu, &mut neo, input);
-        std::thread::sleep(Duration::from_millis(600));
-        read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+        let shows =
+            |grid: &[String]| shown.is_none_or(|shown| grid.iter().any(|row| row.contains(shown)));
+        read_answers(&mut gnu, &mut neo, |gnu, neo| {
+            let grid = gnu.text_grid();
+            shows(&grid) && grid == neo.text_grid()
+        });
         let gnu_grid = gnu.text_grid();
         if let Some(shown) = shown {
             assert!(
-                gnu_grid.iter().any(|row| row.contains(shown)),
+                shows(&gnu_grid),
                 "GNU must show {shown:?} at once: {gnu_grid:?}"
             );
         }

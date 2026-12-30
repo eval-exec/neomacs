@@ -62,13 +62,8 @@ const QUIT: &[u8] = b"\x07";
 const ROWS: std::ops::Range<u16> = 3..22;
 const COLUMNS: std::ops::Range<u16> = 9..60;
 
-fn assert_same_menu(gnu: &TuiSession, neo: &TuiSession, step: &str, shown: &str) {
-    assert!(
-        gnu.text_grid().iter().any(|row| row.contains(shown)),
-        "{step}: GNU must show {shown:?}: {:?}",
-        gnu.text_grid()
-    );
-    let (gnu, neo) = (gnu.screen(), neo.screen());
+/// The cells of the menu that do not look alike.
+fn menu_differences(gnu: &vt100::Screen, neo: &vt100::Screen) -> Vec<String> {
     let mut differences = Vec::new();
     for row in ROWS {
         for column in COLUMNS {
@@ -90,6 +85,25 @@ fn assert_same_menu(gnu: &TuiSession, neo: &TuiSession, step: &str, shown: &str)
             }
         }
     }
+    differences
+}
+
+fn shows(session: &TuiSession, shown: &str) -> bool {
+    session.text_grid().iter().any(|row| row.contains(shown))
+}
+
+fn cursor(screen: &vt100::Screen) -> ((u16, u16), bool) {
+    (screen.cursor_position(), screen.hide_cursor())
+}
+
+fn assert_same_menu(gnu: &TuiSession, neo: &TuiSession, step: &str, shown: &str) {
+    assert!(
+        shows(gnu, shown),
+        "{step}: GNU must show {shown:?}: {:?}",
+        gnu.text_grid()
+    );
+    let (gnu, neo) = (gnu.screen(), neo.screen());
+    let differences = menu_differences(gnu, neo);
     assert!(
         differences.is_empty(),
         "{step}: {} cells differ, first {:#?}\nGNU:\n{}\nNeomacs:\n{}",
@@ -130,13 +144,17 @@ fn assert_same_look(term: &str, steps: &[(&str, &[u8], &str)]) {
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     for (step, input, shown) in steps {
         send_both_raw(&mut gnu, &mut neo, input);
-        std::thread::sleep(Duration::from_millis(400));
-        read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+        read_answers(&mut gnu, &mut neo, |gnu, neo| {
+            shows(gnu, shown)
+                && menu_differences(gnu.screen(), neo.screen()).is_empty()
+                && cursor(gnu.screen()) == cursor(neo.screen())
+        });
         assert_same_menu(&gnu, &neo, step, shown);
     }
     send_both_raw(&mut gnu, &mut neo, QUIT);
-    std::thread::sleep(Duration::from_millis(400));
-    read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+    read_answers(&mut gnu, &mut neo, |gnu, neo| {
+        !gnu.screen().hide_cursor() && cursor(gnu.screen()) == cursor(neo.screen())
+    });
     let (gnu, neo) = (gnu.screen(), neo.screen());
     assert!(!gnu.hide_cursor(), "GNU shows the cursor after the menu");
     assert_same_cursor_visibility(gnu, neo, "after the menu");
