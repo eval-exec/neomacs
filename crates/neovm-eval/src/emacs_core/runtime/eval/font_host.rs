@@ -456,8 +456,11 @@ pub struct FontSpecRequestWire {
     selection: u8,
     frame: u64,
     driver: Option<neovm_value::intern::SymId>,
+    foundry: Option<WireText>,
     family: Option<WireText>,
     registry: Option<WireText>,
+    file: Option<WireText>,
+    postscript_name: Option<WireText>,
     lang: Option<WireText>,
     weight: Option<u16>,
     slant: Option<u16>,
@@ -476,8 +479,11 @@ impl FontSpecRequestWire {
             },
             frame: request.frame_id.0,
             driver: request.driver,
+            foundry: wire_text(&request.foundry),
             family: wire_text(&request.family),
             registry: wire_text(&request.registry),
+            file: wire_text(&request.file),
+            postscript_name: wire_text(&request.postscript_name),
             lang: wire_text(&request.lang),
             weight: request.weight.map(|weight| weight.dump_code()),
             slant: request.slant.map(|slant| slant.gnu_numeric()),
@@ -497,8 +503,11 @@ impl FontSpecRequestWire {
             },
             frame_id: FrameId(self.frame),
             driver: self.driver,
+            foundry: self.foundry.map(WireText::into_lisp),
             family: self.family.map(WireText::into_lisp),
             registry: self.registry.map(WireText::into_lisp),
+            file: self.file.map(WireText::into_lisp),
+            postscript_name: self.postscript_name.map(WireText::into_lisp),
             lang: self.lang.map(WireText::into_lisp),
             weight: self
                 .weight
@@ -1328,8 +1337,11 @@ impl Context {
             .font_entity_slot(FontEntitySlot::Type)
             .filter(|val| !val.is_nil())
             .and_then(|val| val.as_bare_symbol_id());
+        let foundry = slot_text(FontEntitySlot::Foundry);
         let family = slot_text(FontEntitySlot::Family);
         let registry = slot_text(FontEntitySlot::Registry);
+        let file = entity_data.internal.file.clone();
+        let postscript_name = entity_data.internal.postscript_name.clone();
         let weight = entity
             .font_entity_slot(FontEntitySlot::Weight)
             .and_then(|val| val.as_bare_symbol_id())
@@ -1347,8 +1359,11 @@ impl Context {
             selection: super::FontSpecSelection::Enumerate,
             frame_id,
             driver,
+            foundry: foundry.clone(),
             family,
             registry,
+            file: file.clone(),
+            postscript_name: postscript_name.clone(),
             lang: None,
             weight,
             slant,
@@ -1394,7 +1409,35 @@ impl Context {
             }
         };
 
-        let handle = matched.and_then(|m| m.coverage_handle);
+        // Guard against any host returning a sibling face that does not match
+        // the saved entity's identity metadata (`file`, `postscript_name`,
+        // `foundry`). Leave the handle unset on mismatch rather than caching
+        // the wrong face.
+        let identity_matches = |candidate: &super::ResolvedFontSpecMatch| -> bool {
+            let file_ok = file
+                .as_ref()
+                .is_none_or(|want| candidate.file.as_ref() == Some(want));
+            let ps_ok = postscript_name.as_ref().is_none_or(|want| {
+                candidate.postscript_name.as_ref().is_some_and(|got| {
+                    match (want.as_utf8_str(), got.as_utf8_str()) {
+                        (Some(w), Some(g)) => w.eq_ignore_ascii_case(g),
+                        _ => want == got,
+                    }
+                })
+            });
+            let foundry_ok = foundry.as_ref().is_none_or(|want| {
+                candidate.foundry.as_ref().is_some_and(|got| {
+                    match (want.as_utf8_str(), got.as_utf8_str()) {
+                        (Some(w), Some(g)) => w.eq_ignore_ascii_case(g),
+                        _ => want == got,
+                    }
+                })
+            });
+            file_ok && ps_ok && foundry_ok
+        };
+        let handle = matched
+            .filter(identity_matches)
+            .and_then(|m| m.coverage_handle);
         if let (Some(handle), Some(entity_data)) = (handle, entity.as_font_entity_data()) {
             entity_data.internal.set_handle(handle);
         }

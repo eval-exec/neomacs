@@ -49,9 +49,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub struct FontEntityQuery {
     selection: FontSpecSelection,
     driver: Option<neovm_core::emacs_core::intern::SymId>,
+    foundry: Option<String>,
     family: Option<FontFamilyName>,
     registry: Option<String>,
     language: Option<String>,
+    file: Option<String>,
     postscript_name: Option<String>,
     weight: Option<u16>,
     slant: Option<FontSlant>,
@@ -89,6 +91,16 @@ impl FontEntityQuery {
 
     pub fn with_language(mut self, language: impl Into<String>) -> Self {
         self.language = non_empty_query_text(language.into());
+        self
+    }
+
+    pub fn with_foundry(mut self, foundry: impl Into<String>) -> Self {
+        self.foundry = non_empty_query_text(foundry.into());
+        self
+    }
+
+    pub fn with_file(mut self, file: impl Into<String>) -> Self {
+        self.file = non_empty_query_text(file.into());
         self
     }
 
@@ -2437,14 +2449,31 @@ enum EntityCandidateScore {
 }
 
 fn entity_matches_identity(candidate: &FontCandidate, query: &FontEntityQuery) -> bool {
-    query.postscript_name.as_ref().is_none_or(|requested| {
+    let postscript_ok = query.postscript_name.as_ref().is_none_or(|requested| {
         candidate
             .matched
             .identity
             .postscript_name
             .as_ref()
             .is_some_and(|actual| actual.eq_ignore_ascii_case(requested))
-    })
+    });
+    let file_ok = query.file.as_ref().is_none_or(|requested| {
+        candidate
+            .matched
+            .identity
+            .file_path
+            .as_deref()
+            .is_some_and(|actual| actual == requested)
+    });
+    let foundry_ok = query.foundry.as_ref().is_none_or(|requested| {
+        candidate
+            .matched
+            .metadata
+            .foundry
+            .as_deref()
+            .is_some_and(|actual| actual.eq_ignore_ascii_case(requested))
+    });
+    postscript_ok && file_ok && foundry_ok
 }
 
 fn entity_matches_query(

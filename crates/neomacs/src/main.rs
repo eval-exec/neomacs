@@ -1367,8 +1367,21 @@ fn font_entity_query(
     if let Some(driver) = request.driver {
         query = query.with_driver(driver);
     }
+    if let Some(foundry) = request.foundry.as_ref().and_then(LispString::as_utf8_str) {
+        query = query.with_foundry(foundry);
+    }
     if let Some(registry) = request.registry.as_ref().and_then(LispString::as_utf8_str) {
         query = query.with_registry(registry);
+    }
+    if let Some(file) = request.file.as_ref().and_then(LispString::as_utf8_str) {
+        query = query.with_file(file);
+    }
+    if let Some(postscript_name) = request
+        .postscript_name
+        .as_ref()
+        .and_then(LispString::as_utf8_str)
+    {
+        query = query.with_postscript_name(postscript_name);
     }
     if let Some(language) = request.lang.as_ref().and_then(LispString::as_utf8_str) {
         query = query.with_language(language);

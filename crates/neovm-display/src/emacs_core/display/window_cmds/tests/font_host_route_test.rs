@@ -1357,4 +1357,31 @@ fn reloaded_font_entity_without_handle_rehydrates_for_open_font_and_coverage() {
         crate::emacs_core::font::font_name_value(&reloaded).is_some_and(|v| v.is_string()),
         "font_name_value must project an opaque font-entity to its XLFD string"
     );
+
+    // A reloaded entity whose saved file metadata does not match the host's
+    // resolved sibling face must NOT cache the mismatched handle.
+    let mismatched = Value::make_font_entity(FontEntityData::new(
+        slots,
+        FontEntityInternal::new(
+            None,
+            Some(neovm_value::heap_types::LispString::from_utf8(
+                "/nonexistent/other-face.ttf",
+            )),
+            None,
+        ),
+    ));
+    ctx.obarray_mut()
+        .set_symbol_value("mismatched-entity", mismatched);
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(list (font-has-char-p mismatched-entity ?a) (open-font mismatched-entity 14))"
+        ),
+        "(nil nil)"
+    );
+    assert_eq!(
+        mismatched.as_font_entity_data().unwrap().internal.handle(),
+        None,
+        "mismatched face must leave the handle unset"
+    );
 }

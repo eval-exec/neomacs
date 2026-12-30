@@ -3152,8 +3152,11 @@ pub struct FontSpecResolveRequest {
     /// GNU `:type` (`FONT_TYPE_INDEX`). Compared by symbol identity, including
     /// uninterned symbols (`src/font.c:2834, 2903`).
     pub driver: Option<SymId>,
+    pub foundry: Option<neovm_value::heap_types::LispString>,
     pub family: Option<neovm_value::heap_types::LispString>,
     pub registry: Option<neovm_value::heap_types::LispString>,
+    pub file: Option<neovm_value::heap_types::LispString>,
+    pub postscript_name: Option<neovm_value::heap_types::LispString>,
     pub lang: Option<neovm_value::heap_types::LispString>,
     pub weight: Option<FontWeight>,
     pub slant: Option<FontSlant>,

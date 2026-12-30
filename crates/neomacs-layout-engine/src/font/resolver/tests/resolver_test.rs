@@ -190,6 +190,50 @@ fn entity_query_preserves_an_exact_postscript_identity() {
 }
 
 #[test]
+fn resolve_entity_filters_by_file_and_foundry_before_tie_breaking() {
+    let mut first = candidate("Fixture Sans", 400, FontSlant::Normal, 0);
+    first.matched.metadata.foundry = Some("FOO".to_owned());
+    replace_file_identity(
+        &mut first,
+        ResolvedFontIdentity::from_file("/fixture/first.ttf", 0, None),
+    );
+    let mut second = candidate("Fixture Sans", 400, FontSlant::Normal, 0);
+    second.matched.metadata.foundry = Some("BAR".to_owned());
+    replace_file_identity(
+        &mut second,
+        ResolvedFontIdentity::from_file("/fixture/second.ttf", 0, None),
+    );
+    let resolver = FontResolver::new(Box::new(CandidateBackend {
+        candidates: vec![first, second],
+    }));
+
+    let by_file = FontEntityQuery::new(Some(
+        FontFamilyName::new("Fixture Sans").expect("fixture family"),
+    ))
+    .with_file("/fixture/second.ttf");
+    let matched = resolver.resolve_entity(&by_file).expect("matching file");
+    assert_eq!(
+        matched.matched.identity.file_path.as_deref(),
+        Some("/fixture/second.ttf")
+    );
+
+    let by_foundry = FontEntityQuery::new(Some(
+        FontFamilyName::new("Fixture Sans").expect("fixture family"),
+    ))
+    .with_foundry("bar");
+    let matched = resolver
+        .resolve_entity(&by_foundry)
+        .expect("matching foundry");
+    assert_eq!(matched.matched.metadata.foundry.as_deref(), Some("BAR"));
+
+    let missing_file = FontEntityQuery::new(Some(
+        FontFamilyName::new("Fixture Sans").expect("fixture family"),
+    ))
+    .with_file("/fixture/missing.ttf");
+    assert!(resolver.resolve_entity(&missing_file).is_none());
+}
+
+#[test]
 fn windows_entity_policy_keeps_gnus_relaxed_weight_match() {
     let candidate = candidate("Fixture Sans", 400, FontSlant::Normal, 0);
     let query = FontEntityQuery::new(Some(
