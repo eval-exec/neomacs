@@ -1731,6 +1731,7 @@ Primitive	x-parse-geometry	World	World	None	None
 Primitive	x-popup-dialog	World	World	None	None
 Primitive	x-popup-menu	World	World	None	None
 Primitive	x-register-dnd-atom	World	World	None	None
+Primitive	x-select-font	World	World	None	None
 Primitive	x-selection-exists-p	World	World	None	None
 Primitive	x-selection-owner-p	World	World	None	None
 Primitive	x-send-client-message	World	World	None	None

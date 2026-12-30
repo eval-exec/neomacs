@@ -198,7 +198,8 @@ fn oracle_prop_declined_x_toolkit_defun_names_follow_the_profile() {
 /// `x-select-font` on the other profiles too -- NS `src/nsfns.m:1688`,
 /// w32 `src/w32font.c:2748`, pgtk `src/pgtkfns.c:3676`, Haiku
 /// `src/haikufont.c:1242` compile the same DEFUN, while the four dialogs
-/// are xfns.c-only and absent there.
+/// are xfns.c-only and absent there. Neomacs has the NS one, so on macOS
+/// nothing deviates.
 #[test]
 fn oracle_prop_declined_x_toolkit_defun_names_stay_members_without_functions() {
     let form = r#"(list (fboundp 'x-get-page-setup)
@@ -208,9 +209,10 @@ fn oracle_prop_declined_x_toolkit_defun_names_stay_members_without_functions() {
        (fboundp 'x-select-font))"#;
     #[cfg(all(not(windows), not(target_os = "macos")))]
     let gnu = expect_test::expect![[r#""OK (t t t t t)""#]];
-    #[cfg(all(not(windows), target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos"))]
     let gnu = expect_test::expect![[r#""OK (nil nil nil nil t)""#]];
-    #[cfg(windows)]
-    let gnu = expect_test::expect![[r#""OK (nil nil nil nil t)""#]];
+    #[cfg(target_os = "macos")]
+    assert_oracle_parity_expect(form, gnu);
+    #[cfg(not(target_os = "macos"))]
     assert_oracle_deviation_with_env_expect(form, &[], gnu, r#""OK (nil nil nil nil nil)""#);
 }

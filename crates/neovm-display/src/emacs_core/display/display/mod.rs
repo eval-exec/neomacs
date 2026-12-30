@@ -4251,6 +4251,80 @@ fn checked_ns_string(value: Value) -> Result<String, Flow> {
     })
 }
 
+/// `(x-select-font &optional FRAME IGNORED)`, GNU `src/nsfns.m:1688`.
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_x_select_font(eval: &mut Context, args: &[Value]) -> EvalResult {
+    expect_max_args("x-select-font", args, 2)?;
+    let frame = crate::emacs_core::font::WindowSystemFrame::decode(eval, args.first())?.id();
+    let size = eval
+        .frame_manager()
+        .get(frame)
+        .map_or(0.0, |frame| f64::from(frame.font_pixel_size));
+    let mode = eval.symbol_mode();
+    let mut attribute = |name| {
+        crate::emacs_core::xfaces::builtin_internal_get_lisp_face_attribute(
+            eval,
+            &[
+                Value::symbol("default"),
+                Value::keyword(name),
+                Value::make_frame(frame.0),
+            ],
+        )
+    };
+    let request = neomacs_display_protocol::NsFontRequest {
+        family: display_string_text(&attribute(":family")?).unwrap_or_default(),
+        size,
+        bold: attribute(":weight")?.is_symbol_named("bold", mode),
+        italic: attribute(":slant")?.is_symbol_named("italic", mode),
+    };
+    match eval.platform_ns_select_font(request)? {
+        Some(font) => crate::emacs_core::font::font_spec(&ns_font_spec_arguments(font)),
+        // GNU `quit ()`.
+        None => Err(signal("quit", vec![])),
+    }
+}
+
+/// The `font-spec' arguments for FONT: GNU `ns_font_desc_to_font_spec`
+/// (`src/nsterm.m:6888`). A trait with a number wins over the symbolic one.
+#[cfg(target_os = "macos")]
+fn ns_font_spec_arguments(font: neomacs_display_protocol::NsFontChoice) -> [Value; 10] {
+    let width = match font.width {
+        Some(width) if width > 0.0 => Some("expanded"),
+        Some(width) if width < 0.0 => Some("condensed"),
+        Some(_) => Some("normal"),
+        None if font.condensed => Some("condensed"),
+        None if font.expanded => Some("expanded"),
+        None => None,
+    };
+    let slant = match font.slant {
+        Some(slant) if slant > 0.0 => Some("italic"),
+        Some(slant) if slant < 0.0 => Some("reverse-italic"),
+        Some(_) => Some("normal"),
+        None => font.italic.then_some("italic"),
+    };
+    let weight = match font.weight {
+        Some(weight) if weight >= 0.4 => Some("bold"),
+        Some(weight) if weight >= 0.24 => Some("medium"),
+        Some(weight) if weight >= 0.0 => Some("normal"),
+        Some(weight) if weight >= -0.24 => Some("semi-light"),
+        Some(_) => Some("light"),
+        None => font.bold.then_some("bold"),
+    };
+    let symbol = |name: Option<&'static str>| name.map_or(Value::NIL, Value::symbol);
+    [
+        Value::keyword(":width"),
+        symbol(width),
+        Value::keyword(":slant"),
+        symbol(slant),
+        Value::keyword(":weight"),
+        symbol(weight),
+        Value::keyword(":size"),
+        Value::make_float(font.size),
+        Value::keyword(":family"),
+        font.family.map_or(Value::NIL, Value::string),
+    ]
+}
+
 /// `(ns-badge BADGE)`, GNU `src/nsfns.m:3779`. Without a window GNU sends the
 /// request to a nil `NSApp`, so it has no effect and no error.
 #[cfg(target_os = "macos")]

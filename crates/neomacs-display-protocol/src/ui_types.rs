@@ -220,3 +220,29 @@ pub enum NsAppleScriptValue {
     /// A result with no text form.
     Other,
 }
+
+/// The font that `x-select-font` shows first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NsFontRequest {
+    pub family: String,
+    /// Size in points.
+    pub size: f64,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+/// A font selected in the macOS font panel, as AppKit describes it. The traits
+/// with a number run from -1 to 1, with 0 for a regular font.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NsFontChoice {
+    pub family: Option<String>,
+    /// Size in points.
+    pub size: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub condensed: bool,
+    pub expanded: bool,
+    pub weight: Option<f32>,
+    pub slant: Option<f32>,
+    pub width: Option<f32>,
+}

@@ -1471,6 +1471,8 @@ pub(super) struct RenderApp {
         Option<crate::startup_execution_speed::StartupExecutionSpeed>,
     pub(super) comms: RenderComms,
     pub(super) menus: crate::menus::MenuPresentation,
+    #[cfg(target_os = "macos")]
+    pub(super) macos_font_panel: crate::platform::macos::font_panel::MacosFontPanel,
     pub(super) tooltips: crate::tooltips::Tooltips,
 
     #[cfg(target_os = "macos")]
@@ -1808,6 +1810,8 @@ impl RenderApp {
             startup_error: None,
             startup_commands: Default::default(),
             menus: crate::menus::MenuPresentation::default(),
+            #[cfg(target_os = "macos")]
+            macos_font_panel: Default::default(),
             tooltips: crate::tooltips::Tooltips::default(),
             renderer: None,
             #[cfg(feature = "video")]

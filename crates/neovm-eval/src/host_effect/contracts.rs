@@ -1191,6 +1191,31 @@ pub enum NsPanelKindRepr {
     CharacterPalette,
 }
 
+/// The font `x-select-font` shows first, mirrored as plain data.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NsFontRequestRepr {
+    pub family: String,
+    pub size_bits: u64,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+/// The font selected for `x-select-font`, mirrored as plain data.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NsFontChoiceRepr {
+    pub family: Option<String>,
+    pub size_bits: u64,
+    pub bold: bool,
+    pub italic: bool,
+    pub condensed: bool,
+    pub expanded: bool,
+    pub weight_bits: Option<u32>,
+    pub slant_bits: Option<u32>,
+    pub width_bits: Option<u32>,
+}
+
 /// How insistently the Dock icon bounces, mirrored as plain data.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1271,6 +1296,9 @@ pub enum PlatformHostRequest {
     /// `x-server-version` AppKit release number (`NSAppKitVersionNumber`, GNU `src/nsfns.m:1970-1982`).
     #[cfg(target_os = "macos")]
     NsAppKitVersion,
+    /// `x-select-font`.
+    #[cfg(target_os = "macos")]
+    NsSelectFont(NsFontRequestRepr),
     /// `ns-badge` / `ns-request-user-attention` / `ns-progress-indicator`.
     #[cfg(target_os = "macos")]
     NsDock(NsDockRequestRepr),
@@ -1336,6 +1364,9 @@ pub enum PlatformHostReply {
     /// The host refused; the caller signals `(error MESSAGE)` exactly as the
     /// direct body does.
     HostError(String),
+    /// Result of `x-select-font`.
+    #[cfg(target_os = "macos")]
+    SelectedFont(Option<NsFontChoiceRepr>),
     /// macOS AppKit release number (`NSAppKitVersionNumber`), or `None` when
     /// no Cocoa display host is attached.
     #[cfg(target_os = "macos")]

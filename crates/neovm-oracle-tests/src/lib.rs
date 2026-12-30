@@ -301,6 +301,8 @@ mod macos_locale_environment;
 #[cfg(all(test, target_os = "macos"))]
 mod macos_process_attributes;
 #[cfg(target_os = "macos")]
+mod macos_select_font;
+#[cfg(target_os = "macos")]
 mod macos_services;
 #[cfg(target_os = "macos")]
 mod macos_startup_surface;

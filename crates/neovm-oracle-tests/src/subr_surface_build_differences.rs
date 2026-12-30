@@ -117,9 +117,17 @@ const XWIDGET_SUBRS: &str = "
 /// `USE_MOTIF`/`USE_GTK`/`USE_CAIRO`/`HAVE_GTK3`), declined by ledger 190 with
 /// the reason recorded there.  All twelve are pinned so the declines stay
 /// visible.
+#[cfg(not(target_os = "macos"))]
 const DECLARED_BY_GNU_ONLY: &str = "
   x-file-dialog x-get-page-setup x-gtk-debug
   x-page-setup-dialog x-print-frames-dialog x-select-font
+";
+/// On macOS `x-select-font` is the NS DEFUN (`src/nsfns.m:1688`), which this
+/// build has.
+#[cfg(target_os = "macos")]
+const DECLARED_BY_GNU_ONLY: &str = "
+  x-file-dialog x-get-page-setup x-gtk-debug
+  x-page-setup-dialog x-print-frames-dialog
 ";
 
 /// The 27 names ledger 190 DELETED, and neither editor may declare.
