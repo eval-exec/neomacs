@@ -406,11 +406,10 @@ impl<'a> OpenPhaseRollback<'a> for IdleKeeperSpawned {
         // Dropping `start_tx` wakes the idle keeper thread to exit cleanly
         // with `Ok(None)` without ever touching the World.
         drop(idle_keeper.start_tx);
-        let _ = open
-            .ctx
-            .with_reclaim_suspended_for_os_wait("live_admission_rollback_idle_keeper_join", |_| {
-                idle_keeper.keeper_join.join()
-            });
+        let _ = open.ctx.with_reclaim_suspended_for_os_wait(
+            "live_admission_rollback_idle_keeper_join",
+            |token| token.join_thread(idle_keeper.keeper_join),
+        );
         if observations_pulled_out {
             open.ctx
                 .with_green_runtime(|rt| rt.carried.borrow_mut().swap_observations_only());
@@ -443,7 +442,7 @@ impl<'a> OpenPhaseRollback<'a> for KeeperStarting {
         drop(world_handle);
         match open.ctx.with_reclaim_suspended_for_os_wait(
             "live_admission_rollback_starting_keeper_join",
-            |_| keeper_join.join(),
+            |token| token.join_thread(keeper_join),
         ) {
             Ok(Ok(Some(returned_end))) => {
                 open.restore_from_returned_end(
@@ -510,7 +509,7 @@ impl<'a> OpenPhaseRollback<'a> for KeeperStarted {
         drop(world_handle);
         match open.ctx.with_reclaim_suspended_for_os_wait(
             "live_admission_rollback_started_keeper_join",
-            |_| keeper_join.join(),
+            |token| token.join_thread(keeper_join),
         ) {
             Ok(Ok(Some(returned_end))) => {
                 open.restore_from_returned_end(
@@ -570,7 +569,7 @@ impl<'a> OpenPhaseRollback<'a> for EraOpened {
         drop(inbox);
         match open.ctx.with_reclaim_suspended_for_os_wait(
             "live_admission_rollback_opened_keeper_join",
-            |_| keeper_join.join(),
+            |token| token.join_thread(keeper_join),
         ) {
             Ok(Ok(Some(returned_end))) => {
                 open.restore_from_returned_end(
@@ -836,7 +835,7 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
             // never entered `keeper_serve` and returns cleanly to Main.
             let _ = open.ctx.with_reclaim_suspended_for_os_wait(
                 "live_admission_send_failed_keeper_join",
-                |_| keeper_join.join(),
+                |token| token.join_thread(keeper_join),
             );
             drop(world_handle);
             let returned_end = ReturnedEraEnd::from_transfer(prepared.into_heap_transfer())
@@ -878,8 +877,9 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarting> {
             .inner
             .0
             .ctx
-            .with_reclaim_suspended_for_os_wait("live_admission_await_ready", |_| ready_rx.recv())
-        {
+            .with_reclaim_suspended_for_os_wait("live_admission_await_ready", |token| {
+                token.recv_mpsc(&ready_rx)
+            }) {
             Ok(Ok(payload)) => payload,
             Ok(Err(notice)) => {
                 tracing::warn!(?notice, "E6-P.4 keeper thread refused era admission");
@@ -2050,7 +2050,7 @@ impl Context {
                 if let Some(cache) = self.cached_nmjit_era.take() {
                     self.with_reclaim_suspended_for_os_wait(
                         "teardown_live_parallel_era::shutdown_bg_worker_no_era",
-                        |_| cache.registry.shutdown_bg_worker(),
+                        |token| cache.registry.shutdown_bg_worker_suspended(token),
                     );
                 }
             }
@@ -2205,7 +2205,7 @@ impl Context {
             if let Some(cache) = self.cached_nmjit_era.take() {
                 self.with_reclaim_suspended_for_os_wait(
                     "teardown_live_parallel_era::shutdown_bg_worker",
-                    |_| cache.registry.shutdown_bg_worker(),
+                    |token| cache.registry.shutdown_bg_worker_suspended(token),
                 );
             }
         }

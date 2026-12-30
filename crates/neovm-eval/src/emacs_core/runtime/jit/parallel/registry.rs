@@ -1606,10 +1606,8 @@ impl NmjitCodeRegistry {
         }
     }
 
-    /// Shut down and join the era's background compiler worker thread (called
-    /// automatically on [`Drop`] and safe to invoke idempotently on era close).
     #[cfg(feature = "jit")]
-    pub(crate) fn shutdown_bg_worker(&self) {
+    fn take_bg_worker_handle_for_shutdown(&self) -> Option<std::thread::JoinHandle<()>> {
         self.core.bg_closing.store(true, Ordering::Release);
         let worker = self
             .bg_worker
@@ -1621,8 +1619,30 @@ impl NmjitCodeRegistry {
             if let Some(handle) = worker.handle.take()
                 && handle.thread().id() != std::thread::current().id()
             {
-                let _ = handle.join();
+                return Some(handle);
             }
+        }
+        None
+    }
+
+    /// Shut down and join the era's background compiler worker thread while
+    /// QSBR reclamation is suspended on the evaluator thread.
+    #[cfg(feature = "jit")]
+    pub(crate) fn shutdown_bg_worker_suspended(
+        &self,
+        token: &crate::emacs_core::eval::ReclaimSuspendedToken,
+    ) {
+        if let Some(handle) = self.take_bg_worker_handle_for_shutdown() {
+            let _ = token.join_thread(handle);
+        }
+    }
+
+    /// Shut down and join the era's background compiler worker thread (called
+    /// automatically on [`Drop`] and safe to invoke idempotently on era close).
+    #[cfg(feature = "jit")]
+    pub(crate) fn shutdown_bg_worker(&self) {
+        if let Some(handle) = self.take_bg_worker_handle_for_shutdown() {
+            let _ = handle.join();
         }
     }
 

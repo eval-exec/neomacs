@@ -294,7 +294,10 @@ fn classify_free_call_path(path: &syn::Path) -> Option<&'static str> {
         [a, b] if a == "libc" && b == "poll" => Some("libc::poll"),
         [a, b] if a == "libc" && b == "waitpid" => Some("libc::waitpid"),
         [a, b] if a == "libc" && b == "read" => Some("libc::read"),
-        [.., last] if last == "getaddrinfo" => Some("net.getaddrinfo"),
+        [.., last] if last == "getaddrinfo" || last == "dns_lookup_addresses_suspended" => {
+            Some("net.getaddrinfo")
+        }
+        [.., last] if last == "connect_socket_suspended" => Some("net.connect"),
         [.., ty, method]
             if matches!(
                 ty.as_str(),
@@ -1515,9 +1518,17 @@ impl<'ast> Visit<'ast> for BlockingWaitScan {
             "wait_timeout" => self.record("condvar.wait_timeout", false),
             "wait_while" => self.record("condvar.wait_while", false),
             "wait_timeout_while" => self.record("condvar.wait_timeout_while", false),
+            "sleep" if call.args.len() == 1 => self.record("sleep", false),
             "recv" if call.args.is_empty() => self.record("channel.recv", false),
+            "recv_mpsc" | "recv_crossbeam" if call.args.len() == 1 => {
+                self.record("channel.recv", false);
+            }
             "recv_timeout" => self.record("channel.recv_timeout", false),
+            "recv_crossbeam_timeout" if call.args.len() == 2 => {
+                self.record("channel.recv_timeout", false);
+            }
             "join" if call.args.is_empty() => self.record("thread.join", false),
+            "join_thread" if call.args.len() == 1 => self.record("thread.join", false),
             "wait_for_backend_events" => {
                 self.record("wait_for_backend_events", non_blocking_backend);
             }
@@ -2517,6 +2528,127 @@ fn f3_value_eval_macro_arg_parse_failure_fails_closed() {
                 || scan.sites.iter().any(|s| s.primitive == "channel.recv"),
             "F3 negative control must fail closed when macro arg parsing fails: {src} (macros={:?}, sites={:?})",
             scan.blocking_macros,
+            scan.sites
+        );
+    }
+}
+
+#[test]
+fn reclaim_suspended_token_is_sealed_capability_witness() {
+    use neovm_eval::emacs_core::eval::ReclaimSuspendedToken;
+
+    // 1. Zero-sized, non-Copy/non-Clone, !Send/!Sync capability witness.
+    static_assertions::assert_not_impl_any!(ReclaimSuspendedToken: Send, Sync, Copy, Clone);
+    assert_eq!(std::mem::size_of::<ReclaimSuspendedToken>(), 0);
+
+    // 2. AST proof: `ReclaimSuspendedToken` has only private fields and is
+    //    minted exclusively inside `with_reclaim_suspended_for_os_wait` (and
+    //    the test-only `with_for_test` helper).
+    let eval_mod = production_source_files()
+        .into_iter()
+        .find(|s| s.crate_dir == "neovm-eval" && s.relative == "emacs_core/runtime/eval/mod.rs")
+        .expect("eval/mod.rs must exist");
+    let eval_ast =
+        syn::parse_file(&std::fs::read_to_string(&eval_mod.path).expect("read eval/mod.rs"))
+            .expect("parse eval/mod.rs");
+
+    let mut found_struct = false;
+    for item in &eval_ast.items {
+        if let syn::Item::Struct(s) = item
+            && s.ident == "ReclaimSuspendedToken"
+        {
+            found_struct = true;
+            for field in &s.fields {
+                assert!(
+                    matches!(field.vis, syn::Visibility::Inherited),
+                    "ReclaimSuspendedToken fields must remain private so callers cannot forge a token"
+                );
+            }
+        }
+    }
+    assert!(
+        found_struct,
+        "ReclaimSuspendedToken struct must be defined in eval/mod.rs"
+    );
+
+    // 3. AST proof: `path_detect_macos_main_thread_framework` requires
+    //    `&ReclaimSuspendedToken`, preventing callers from scanning a module
+    //    file while holding a pinned QSBR participant.
+    let main_thread_src = production_source_files()
+        .into_iter()
+        .find(|s| {
+            s.crate_dir == "neovm-system"
+                && s.relative == "emacs_core/system/dynamic_module/main_thread.rs"
+        })
+        .expect("dynamic_module/main_thread.rs must exist");
+    let main_thread_ast = syn::parse_file(
+        &std::fs::read_to_string(&main_thread_src.path).expect("read main_thread.rs"),
+    )
+    .expect("parse main_thread.rs");
+    let mut found_macho_scanner = false;
+    for item in &main_thread_ast.items {
+        if let syn::Item::Fn(func) = item
+            && func.sig.ident == "path_detect_macos_main_thread_framework"
+        {
+            found_macho_scanner = true;
+            let takes_token = func.sig.inputs.iter().any(|arg| {
+                matches!(
+                    arg,
+                    syn::FnArg::Typed(pat_ty)
+                        if matches!(&*pat_ty.ty, syn::Type::Reference(_))
+                            && impl_self_type_name(&pat_ty.ty).as_deref()
+                                == Some("ReclaimSuspendedToken")
+                )
+            });
+            assert!(
+                takes_token,
+                "path_detect_macos_main_thread_framework must require &ReclaimSuspendedToken"
+            );
+        }
+    }
+    assert!(
+        found_macho_scanner,
+        "path_detect_macos_main_thread_framework must exist in dynamic_module/main_thread.rs"
+    );
+
+    // 4. Scanner coverage for `ReclaimSuspendedToken` methods and token-gated helpers.
+    for (src, expected_prim) in [
+        ("fn f(t: &ReclaimSuspendedToken) { t.sleep(d); }", "sleep"),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { t.join_thread(h); }",
+            "thread.join",
+        ),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { t.recv_crossbeam(&rx); }",
+            "channel.recv",
+        ),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { t.recv_mpsc(&rx); }",
+            "channel.recv",
+        ),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { t.recv_crossbeam_timeout(&rx, d); }",
+            "channel.recv_timeout",
+        ),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { connect_socket_suspended(t, &s, &a); }",
+            "net.connect",
+        ),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { dns_lookup_addresses_suspended(t, n, h); }",
+            "net.getaddrinfo",
+        ),
+    ] {
+        let ast = syn::parse_file(src).expect("valid snippet");
+        let mut scan = BlockingWaitScan {
+            crate_dir: "neovm-eval".to_owned(),
+            rel_path: "probe.rs".to_owned(),
+            ..Default::default()
+        };
+        scan.visit_file(&ast);
+        assert!(
+            scan.sites.iter().any(|s| s.primitive == expected_prim),
+            "token capability method must be classified as `{expected_prim}` in `{src}` (sites={:?})",
             scan.sites
         );
     }

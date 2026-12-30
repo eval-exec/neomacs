@@ -41,8 +41,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::protocol::{MainThreadExecutor, MainThreadPump, MainThreadTask};
+use neovm_eval::emacs_core::eval::{Context, ReclaimSuspendedToken};
 use neovm_value::tagged::header::ModuleThreadAffinity;
 use neovm_value::value::Value;
 use strum::IntoEnumIterator;
@@ -216,7 +216,7 @@ pub(super) fn classify_module_affinity(
     if cfg!(target_os = "macos")
         && let Some(framework) = ctx.with_reclaim_suspended_for_os_wait(
             "classify_module_affinity::scan_module_file",
-            |_| path_detect_macos_main_thread_framework(path),
+            |token| path_detect_macos_main_thread_framework(path, token),
         )
     {
         tracing::info!(
@@ -241,14 +241,15 @@ pub(super) fn classify_module_affinity(
 /// reading multi-megabyte code sections.
 pub(super) fn path_detect_macos_main_thread_framework(
     path: &Path,
+    token: &ReclaimSuspendedToken,
 ) -> Option<MacOsMainThreadFramework> {
     const MAX_SLICE_HEADER_READ: usize = 256 * 1024;
     let mut file = File::open(path).ok()?;
     let mut header_prefix = Vec::new();
-    file.by_ref()
-        .take(MAX_SLICE_HEADER_READ as u64)
-        .read_to_end(&mut header_prefix)
-        .ok()?;
+    {
+        let mut reader = file.by_ref().take(MAX_SLICE_HEADER_READ as u64);
+        token.read_to_end(&mut reader, &mut header_prefix).ok()?;
+    }
     let container = MachOContainer::parse(&header_prefix)?;
     match container {
         MachOContainer::Single => macho_slice_detect_framework(&header_prefix),
@@ -266,12 +267,8 @@ pub(super) fn path_detect_macos_main_thread_framework(
                 if file.seek(SeekFrom::Start(slice_off)).is_err() {
                     continue;
                 }
-                if file
-                    .by_ref()
-                    .take(read_len)
-                    .read_to_end(&mut slice_buf)
-                    .is_err()
-                {
+                let mut reader = file.by_ref().take(read_len);
+                if token.read_to_end(&mut reader, &mut slice_buf).is_err() {
                     continue;
                 }
                 if let Some(fw) = macho_slice_detect_framework(&slice_buf) {
@@ -294,12 +291,8 @@ pub(super) fn path_detect_macos_main_thread_framework(
                 if file.seek(SeekFrom::Start(slice_off)).is_err() {
                     continue;
                 }
-                if file
-                    .by_ref()
-                    .take(read_len)
-                    .read_to_end(&mut slice_buf)
-                    .is_err()
-                {
+                let mut reader = file.by_ref().take(read_len);
+                if token.read_to_end(&mut reader, &mut slice_buf).is_err() {
                     continue;
                 }
                 if let Some(fw) = macho_slice_detect_framework(&slice_buf) {
@@ -667,14 +660,14 @@ where
     // The channel closes when the module call has finished, or when the task was
     // dropped without running; `done_rx` tells the two apart.
     while let Ok(thunk) = ctx
-        .with_reclaim_suspended_for_os_wait("run_on_main_thread_cooperative::rpc", |_| {
-            rpc_rx.recv()
+        .with_reclaim_suspended_for_os_wait("run_on_main_thread_cooperative::rpc", |token| {
+            token.recv_crossbeam(&rpc_rx)
         })
     {
         super::with_module_context(ctx, || thunk.run(executor.as_ref()));
     }
-    match ctx.with_reclaim_suspended_for_os_wait("run_on_main_thread_cooperative::done", |_| {
-        done_rx.recv()
+    match ctx.with_reclaim_suspended_for_os_wait("run_on_main_thread_cooperative::done", |token| {
+        token.recv_crossbeam(&done_rx)
     }) {
         Ok(Ok(value)) => MainThreadCallOutcome::Returned(value),
         Ok(Err(payload)) => MainThreadCallOutcome::Panicked(payload),
@@ -855,7 +848,9 @@ mod tests {
         std::fs::write(&file_path, &fat).expect("write universal macho");
 
         assert_eq!(
-            path_detect_macos_main_thread_framework(&file_path),
+            ReclaimSuspendedToken::with_for_test(|token| {
+                path_detect_macos_main_thread_framework(&file_path, token)
+            }),
             Some(MacOsMainThreadFramework::WebKit)
         );
     }

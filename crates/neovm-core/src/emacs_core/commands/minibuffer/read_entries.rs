@@ -590,11 +590,12 @@ fn read_from_stdin_noninteractive(eval: &mut Context, prompt: &str) -> EvalResul
     // run after re-pinning (G6 F6).
     let read_result = eval.with_reclaim_suspended_for_os_wait(
         "minibuffer::read_from_stdin_noninteractive",
-        |_token| {
+        |token| {
             print!("{prompt}");
             let _ = std::io::stdout().flush();
             let mut line = String::new();
-            std::io::stdin().read_line(&mut line).map(|n| (n, line))
+            let mut stdin = std::io::stdin().lock();
+            token.read_line(&mut stdin, &mut line).map(|n| (n, line))
         },
     );
     match read_result {

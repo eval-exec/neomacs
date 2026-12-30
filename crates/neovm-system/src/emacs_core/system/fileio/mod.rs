@@ -5307,10 +5307,9 @@ fn decide_nonempty_file_read_coding(
         let mut probe = Vec::new();
         eval.with_reclaim_suspended_for_os_wait(
             "fileio::decide_nonempty_file_read_coding::probe_head",
-            |_token| {
-                (&mut *file)
-                    .take((end - begin).min(4096) as u64)
-                    .read_to_end(&mut probe)
+            |token| {
+                let mut reader = (&mut *file).take((end - begin).min(4096) as u64);
+                token.read_to_end(&mut reader, &mut probe)
             },
         )
         .map_err(read_error)?;
@@ -5328,10 +5327,9 @@ fn decide_nonempty_file_read_coding(
             // GNU's 16 KiB read_buf reserves its first KiB for the head.
             eval.with_reclaim_suspended_for_os_wait(
                 "fileio::decide_nonempty_file_read_coding::probe_tail",
-                |_token| {
-                    (&mut *file)
-                        .take((end - tail_begin).min(15 * 1024) as u64)
-                        .read_to_end(&mut probe)
+                |token| {
+                    let mut reader = (&mut *file).take((end - tail_begin).min(15 * 1024) as u64);
+                    token.read_to_end(&mut reader, &mut probe)
                 },
             )
             .map_err(read_error)?;
@@ -6202,13 +6200,12 @@ pub(crate) fn builtin_insert_file_contents(
             }
             let read_result = eval.with_reclaim_suspended_for_os_wait(
                 "fileio::insert_file_contents::read_to_end",
-                |_token| {
+                |token| {
                     if ordinary_insert {
-                        (&mut file)
-                            .take((read_end - begin) as u64)
-                            .read_to_end(&mut contents_bytes)
+                        let mut reader = (&mut file).take((read_end - begin) as u64);
+                        token.read_to_end(&mut reader, &mut contents_bytes)
                     } else {
-                        file.read_to_end(&mut contents_bytes)
+                        token.read_to_end(&mut file, &mut contents_bytes)
                     }
                 },
             );

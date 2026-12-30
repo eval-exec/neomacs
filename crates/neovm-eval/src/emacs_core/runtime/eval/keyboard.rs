@@ -5292,7 +5292,7 @@ impl crate::emacs_core::eval::Context {
             if !timeout.is_zero() {
                 self.with_reclaim_suspended_for_os_wait(
                     "wait_for_next_host_input_event::sleep",
-                    |_| std::thread::sleep(timeout),
+                    |token| token.sleep(timeout),
                 );
             }
             return Ok(false);
@@ -5334,7 +5334,7 @@ impl crate::emacs_core::eval::Context {
                 let slice = remaining.min(QUIT_POLL_SLICE);
                 match self.with_reclaim_suspended_for_os_wait(
                     "wait_for_next_host_input_event::recv_timeout",
-                    |_| rx.recv_timeout(slice),
+                    |token| token.recv_crossbeam_timeout(&rx, slice),
                 ) {
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
                     other => break other,

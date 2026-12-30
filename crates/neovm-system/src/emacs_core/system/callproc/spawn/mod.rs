@@ -421,9 +421,10 @@ impl ChildCommand {
             stdout: self.stdout.take().unwrap_or(ChildStdio::Piped),
             stderr: self.stderr.take().unwrap_or(ChildStdio::Piped),
         });
-        self.spawn_with(io)
-            .map_err(io::Error::from)?
-            .wait_with_output()
+        let child = self.spawn_with(io).map_err(io::Error::from)?;
+        neovm_eval::emacs_core::eval::ReclaimSuspendedToken::with_for_test(|token| {
+            child.wait_with_output(token)
+        })
     }
 
     fn spawn_with(&mut self, io: SpawnIo) -> Result<SpawnedChild, SpawnError> {
@@ -485,7 +486,10 @@ pub(crate) trait SpawnedChildIo {
         step: impl FnMut(InterruptibleWaitStep<'_>) -> io::Result<()>,
     ) -> io::Result<Output>;
     #[cfg(any(test, not(unix)))]
-    fn wait_with_output(self) -> io::Result<Output>;
+    fn wait_with_output(
+        self,
+        token: &neovm_eval::emacs_core::eval::ReclaimSuspendedToken,
+    ) -> io::Result<Output>;
 }
 
 #[cfg(all(test, unix))]
