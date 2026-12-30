@@ -35,6 +35,8 @@ mod kill_emacs_shutdown;
 #[path = "minibuffer_quit_cleanup.rs"]
 mod minibuffer_quit_cleanup;
 mod pixel_measurement;
+#[path = "posn_grid_tui_oracle.rs"]
+mod posn_grid_tui_oracle;
 mod process_plist_isolation;
 mod process_send_encoding;
 mod stalled_tls;

@@ -1346,6 +1346,13 @@ impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
             return DisplayRowTransitionContinuation::Exhausted;
         };
 
+        // If the line ends here, this is where it ended.
+        source_render.mark_hidden_line_end(
+            row_carryover
+                .hscroll_skip
+                .hidden_line_end(context.metrics.char_width),
+        );
+
         // GNU `pos_visible_p` answers for a position the hscroll hides: its
         // iterator keeps counting x from the line start while it skips
         // (`move_it_in_display_line_to` up to `first_visible_x`), so the
