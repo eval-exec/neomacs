@@ -229,6 +229,7 @@ use neovm_core::emacs_core::display_host::{
 use neovm_core::emacs_core::display_host::{
     TerminalCreateRequest, TerminalFloatPlacement, TerminalGridSize, TerminalId,
 };
+use neovm_core::emacs_core::eval::TitleBarFile;
 use neovm_core::emacs_core::eval::{
     FontEntityMetricsRequest, FontOtfCapability, FontSpecResolveRequest, FrameFontSelection,
     GuiFrameHostSize, ResolvedFontEntityMetrics, ResolvedFontMatch, ResolvedFontSpecMatch,
@@ -1710,6 +1711,9 @@ struct GuiStartupParameters {
     /// with `pending_request` so an abandoned constructor does not leave an
     /// icon on the next frame.
     pending_icon: Option<WindowIconCommand>,
+    /// The file for the title bar, known before the opening window is
+    /// published.
+    pending_represented_file: Option<String>,
     /// `ns-appearance` requested before the opening window is published.
     pending_appearance: Option<neomacs_display_protocol::NativeWindowAppearance>,
     /// `ns-transparent-titlebar` requested before the opening window is published.
@@ -2519,6 +2523,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .gui_startup
             .as_mut()
             .and_then(|startup| startup.pending_icon.take());
+        let pending_represented_file = self
+            .gui_startup
+            .as_mut()
+            .and_then(|startup| startup.pending_represented_file.take());
         let Some(startup) = self.gui_startup.as_ref() else {
             return Ok(());
         };
@@ -2563,6 +2571,15 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             self.send_render_command(
                 RenderCommand::Window(command),
                 "failed to finalize initial GUI frame",
+            )?;
+        }
+        if let Some(file) = pending_represented_file {
+            self.send_render_command(
+                RenderCommand::Window(WindowCommand::SetFrameRepresentedFile {
+                    frame: FrameRef::Primary,
+                    file,
+                }),
+                "failed to finalize initial GUI frame title bar icon",
             )?;
         }
         if let Some(icon) = pending_icon {
@@ -3107,6 +3124,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 startup.pending_request = None;
                 startup.pending_position = None;
                 startup.pending_icon = None;
+                startup.pending_represented_file = None;
                 startup.pending_appearance = None;
                 startup.pending_transparent_titlebar = None;
                 self.primary_frame = PrimaryFrame::Awaiting;
@@ -3560,6 +3578,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         frame_id: neovm_core::window::FrameId,
         title: LispString,
+        file: TitleBarFile,
     ) -> Result<(), String> {
         let mut cached_titles = self
             .last_window_titles
@@ -3574,8 +3593,20 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         cached_titles.insert(frame_id, title.clone());
         drop(cached_titles);
 
+        let file = match file {
+            TitleBarFile::Unchanged => None,
+            TitleBarFile::Show(file) => Some(
+                file.as_ref()
+                    .and_then(|file| file.as_utf8_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+        };
         if let Some(request) = self.pending_primary_request_mut(frame_id) {
             request.title = title;
+            if let (Some(file), Some(startup)) = (file, self.gui_startup.as_mut()) {
+                startup.pending_represented_file = Some(file);
+            }
             return Ok(());
         }
         let title_string = title.as_utf8_str().unwrap_or("Neomacs").to_owned();
@@ -3591,6 +3622,12 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             }),
             "failed to update GUI frame title",
         )?;
+        if let Some(file) = file {
+            self.send_render_command(
+                RenderCommand::Window(WindowCommand::SetFrameRepresentedFile { frame, file }),
+                "failed to update GUI frame title bar icon",
+            )?;
+        }
         Ok(())
     }
 
@@ -5140,9 +5177,37 @@ fn sync_gui_frame_title(eval: &mut Context, frame_id: FrameId) {
     if eval.has_mode_line_display_flow() {
         return;
     }
+    let file = title_bar_file(eval, frame_id);
     eval.with_local_display_host(|_ctx, host| {
-        let _ = host.set_gui_frame_title(frame_id, title);
+        let _ = host.set_gui_frame_title(frame_id, title, file);
     });
+}
+
+/// The file whose icon goes with a title computed from `frame-title-format`.
+/// GNU `ns_implicitly_set_name` (`src/nsfns.m:536`) takes it from the frame's
+/// selected window, and leaves the icon alone when the frame has a `name' or
+/// `title' of its own or `ns-use-proxy-icon' is nil.
+fn title_bar_file(eval: &Context, frame_id: FrameId) -> TitleBarFile {
+    // Only the NS surface binds the variable.
+    let enabled = eval
+        .builtin_var_value_by_name("ns-use-proxy-icon")
+        .is_some_and(|value| value.is_truthy());
+    let Some(frame) = eval
+        .frame_manager()
+        .get(frame_id)
+        .filter(|frame| enabled && !frame.explicit_name)
+        .filter(|frame| frame.title.as_lisp_string().is_none())
+    else {
+        return TitleBarFile::Unchanged;
+    };
+    let file = match frame.selected_window() {
+        Some(Window::Leaf { buffer_id, .. }) => eval
+            .buffer_manager()
+            .get(*buffer_id)
+            .and_then(|buffer| buffer.file_name_lisp_string().cloned()),
+        _ => None,
+    };
+    TitleBarFile::Show(file)
 }
 
 #[cfg(test)]
@@ -6615,6 +6680,7 @@ fn prepare_gui_host(
             pending_request: None,
             pending_position: None,
             pending_icon: None,
+            pending_represented_file: None,
             pending_appearance: None,
             pending_transparent_titlebar: None,
             window_identity: None,

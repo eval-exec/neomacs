@@ -278,6 +278,7 @@ pub mod window_cmds_host {
             &mut self,
             frame: crate::window::FrameId,
             title: neovm_value::heap_types::LispString,
+            _file: neovm_eval::emacs_core::eval::TitleBarFile,
         ) -> Result<(), String> {
             self.title_changes
                 .borrow_mut()

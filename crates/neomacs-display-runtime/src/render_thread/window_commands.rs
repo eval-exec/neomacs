@@ -167,6 +167,20 @@ impl RenderApp {
                     );
                 }
             }
+            WindowCommand::SetFrameRepresentedFile { frame, file } => {
+                #[cfg(target_os = "macos")]
+                {
+                    let window = self
+                        .frame_windows
+                        .get(frame.raw_id())
+                        .and_then(|state| state.window())
+                        .cloned();
+                    self.window_icon
+                        .set_represented_file(frame.raw_id(), file, window.as_deref());
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = (frame, file);
+            }
             WindowCommand::SetFrameWindowIcon { frame, icon } => {
                 let emacs_frame_id = frame.raw_id();
                 let update = match icon {

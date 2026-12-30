@@ -226,6 +226,9 @@ fn premultiply(rgba: &mut [u8]) {
 pub(crate) struct WindowIconService {
     default_icon: Option<RasterizedWindowIcon>,
     overrides: HashMap<u64, IconOverride>,
+    /// The file each title bar shows, kept for windows not created yet.
+    #[cfg(target_os = "macos")]
+    represented_files: HashMap<u64, String>,
     #[cfg(target_os = "linux")]
     wayland: crate::wayland_toplevel_icon::WaylandToplevelIconService,
     /// `LoadImageW` handles this service owns. System `LoadIconW` icons are
@@ -243,6 +246,8 @@ impl WindowIconService {
         Self {
             default_icon,
             overrides: HashMap::new(),
+            #[cfg(target_os = "macos")]
+            represented_files: HashMap::new(),
             #[cfg(target_os = "linux")]
             wayland: crate::wayland_toplevel_icon::WaylandToplevelIconService::new(),
             #[cfg(windows)]
@@ -279,7 +284,24 @@ impl WindowIconService {
     /// Drop a destroyed frame's override and any file icon this service owns.
     pub(crate) fn forget_frame(&mut self, frame_id: u64) {
         self.overrides.remove(&frame_id);
+        #[cfg(target_os = "macos")]
+        self.represented_files.remove(&frame_id);
         self.destroy_owned(frame_id);
+    }
+
+    /// Show the icon of FILE in the title bar of FRAME_ID. Without WINDOW, the
+    /// frame's window gets it when it is created.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn set_represented_file(
+        &mut self,
+        frame_id: u64,
+        file: String,
+        window: Option<&dyn Window>,
+    ) {
+        if let Some(window) = window {
+            install_represented_file(window, &file);
+        }
+        self.represented_files.insert(frame_id, file);
     }
 
     /// Apply the icon currently chosen for `frame_id`.
@@ -294,6 +316,10 @@ impl WindowIconService {
             winit::event_loop::OwnedDisplayHandle,
         >,
     ) {
+        #[cfg(target_os = "macos")]
+        if let Some(file) = self.represented_files.get(&frame_id) {
+            install_represented_file(window, file);
+        }
         match self.overrides.get(&frame_id).cloned() {
             None => {
                 if let Some(icon) = self.default_icon.clone() {
@@ -547,6 +573,44 @@ pub(crate) fn macos_ns_window(
     // SAFETY: the borrowed winit handle guarantees a live `NSView` on the main thread.
     let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
     view.window()
+}
+
+/// GNU `ns_set_represented_filename` (`src/nsfns.m:471`): AppKit draws the
+/// file's icon beside the title and offers its folders in a menu.
+#[cfg(target_os = "macos")]
+fn install_represented_file(window: &dyn Window, file: &str) {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let Some(ns_window) = macos_ns_window(window, mtm) else {
+        return;
+    };
+    let file = represented_file(file);
+    if !std::path::Path::new(file).exists() {
+        // AppKit keeps the previous icon for a name that does not exist.
+        ns_window.setRepresentedFilename(objc2_foundation::ns_string!(""));
+    }
+    ns_window.setRepresentedFilename(&objc2_foundation::NSString::from_str(file));
+}
+
+/// FILE, or no file at all for one in iCloud: GNU leaves those out because
+/// macOS leaks Mach ports for them (bug#38618).
+#[cfg(target_os = "macos")]
+fn represented_file(file: &str) -> &str {
+    use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsUbiquitousItemKey};
+
+    if file.is_empty() {
+        return file;
+    }
+    let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(file), false);
+    let mut value = None;
+    // SAFETY: the key names a boolean resource, checked by the downcast below.
+    let read = unsafe { url.getResourceValue_forKey_error(&mut value, NSURLIsUbiquitousItemKey) };
+    let ubiquitous = read.is_ok()
+        && value
+            .and_then(|value| value.downcast::<NSNumber>().ok())
+            .is_some_and(|value| value.as_bool());
+    if ubiquitous { "" } else { file }
 }
 
 #[cfg(target_os = "macos")]
