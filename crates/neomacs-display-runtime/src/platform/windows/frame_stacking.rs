@@ -3,7 +3,27 @@
 
 use std::collections::HashSet;
 
-use crate::platform::RestackPlacement;
+use crate::platform::{RestackPlacement, StackEnd};
+
+/// Win32 action for `raise-frame` / `lower-frame` (`src/w32term.c:7392-7462`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Win32StackEndPlan {
+    /// `BringWindowToTop(hwnd)` — raise and activate (`focus == true`).
+    BringToTop,
+    /// `SetWindowPos(hwnd, HWND_TOP, ..., SWP_NOACTIVATE)` — raise without
+    /// grabbing focus (`no-accept-focus`).
+    RaiseNoActivate,
+    /// `SetWindowPos(hwnd, HWND_BOTTOM, ..., SWP_NOACTIVATE)` — lower to back.
+    LowerToBottom,
+}
+
+pub(crate) const fn compute_win32_stack_end_plan(end: StackEnd) -> Win32StackEndPlan {
+    match end {
+        StackEnd::Front { focus: true } => Win32StackEndPlan::BringToTop,
+        StackEnd::Front { focus: false } => Win32StackEndPlan::RaiseNoActivate,
+        StackEnd::Back => Win32StackEndPlan::LowerToBottom,
+    }
+}
 
 /// Win32 `SetWindowPos` plan preserving GNU `w32_frame_restack`'s invariant
 /// (`src/w32fns.c:9632-9662`): `hwnd2` keeps its Z-position relative to every
@@ -73,13 +93,17 @@ mod native {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GW_HWNDNEXT, GetTopWindow, GetWindow, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SetWindowPos,
+        BringWindowToTop, GW_HWNDNEXT, GetTopWindow, GetWindow, HWND_BOTTOM, HWND_TOP,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
     };
 
-    use super::{Win32RestackPlan, compute_win32_restack_plan, match_top_to_bottom_hwnds};
-    use crate::platform::{RestackOutcome, RestackPlacement, StackingOrderQueryResult};
+    use super::{
+        Win32RestackPlan, Win32StackEndPlan, compute_win32_restack_plan,
+        compute_win32_stack_end_plan, match_top_to_bottom_hwnds,
+    };
+    use crate::platform::{RestackOutcome, RestackPlacement, StackEnd, StackingOrderQueryResult};
     use crate::render_thread::frame_windows::GuiFrameWindowManager;
+    use crate::render_thread::native_visibility::NativeWindowVisibility;
 
     fn win32_hwnd(window: &dyn winit::window::Window) -> Option<isize> {
         match window.window_handle().ok()?.as_raw() {
@@ -176,10 +200,46 @@ mod native {
         }
         RestackOutcome::Restacked
     }
+
+    /// Raise or lower a top-level Win32 frame window (`src/w32term.c:7392-7462`).
+    pub(crate) fn move_to_end(
+        windows: &GuiFrameWindowManager,
+        frame: u64,
+        end: StackEnd,
+    ) -> RestackOutcome {
+        let Some(state) = windows.get(frame) else {
+            return RestackOutcome::MissingWindow;
+        };
+        if state.visibility != NativeWindowVisibility::Visible {
+            return RestackOutcome::SkippedNotVisible;
+        }
+        let Some(hwnd_raw) = state.window().and_then(|win| win32_hwnd(win.as_ref())) else {
+            return RestackOutcome::MissingWindow;
+        };
+        let hwnd = hwnd_raw as HWND;
+        let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE;
+        // SAFETY: `hwnd` is a live HWND owned by an active top-level winit
+        // window on the render thread; `SWP_NOSIZE | SWP_NOMOVE` leaves
+        // geometry untouched and only updates Z-order/activation.
+        unsafe {
+            match compute_win32_stack_end_plan(end) {
+                Win32StackEndPlan::BringToTop => {
+                    BringWindowToTop(hwnd);
+                }
+                Win32StackEndPlan::RaiseNoActivate => {
+                    SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, flags);
+                }
+                Win32StackEndPlan::LowerToBottom => {
+                    SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
+                }
+            }
+        }
+        RestackOutcome::Restacked
+    }
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) use native::{restack, stacking_order};
+pub(crate) use native::{move_to_end, restack, stacking_order};
 
 #[cfg(test)]
 mod tests {
@@ -218,5 +278,21 @@ mod tests {
         let walk = [900, 100, 800, 200, 300, 100];
         let frames = [(100, 1), (200, 2), (300, 3), (400, 4)];
         assert_eq!(match_top_to_bottom_hwnds(&walk, &frames), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn compute_win32_stack_end_plan_matches_gnu_raise_lower_rules() {
+        assert_eq!(
+            compute_win32_stack_end_plan(StackEnd::Front { focus: true }),
+            Win32StackEndPlan::BringToTop
+        );
+        assert_eq!(
+            compute_win32_stack_end_plan(StackEnd::Front { focus: false }),
+            Win32StackEndPlan::RaiseNoActivate
+        );
+        assert_eq!(
+            compute_win32_stack_end_plan(StackEnd::Back),
+            Win32StackEndPlan::LowerToBottom
+        );
     }
 }
