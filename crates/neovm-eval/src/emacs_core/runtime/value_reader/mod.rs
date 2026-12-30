@@ -1831,6 +1831,7 @@ impl SubstituteWalk {
             | VecLikeType::CondVar
             | VecLikeType::ModuleFunction
             | VecLikeType::TsNode
+            | VecLikeType::TsParser
             | VecLikeType::TsCompiledQuery
             | VecLikeType::Sqlite
             | VecLikeType::Font

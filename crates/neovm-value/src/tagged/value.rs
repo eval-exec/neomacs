@@ -1517,6 +1517,7 @@ impl TaggedValue {
                 VecLikeType::CondVar => "condvar",
                 VecLikeType::UserPtr => "user-ptr",
                 VecLikeType::ModuleFunction => "module-function",
+                VecLikeType::TsParser => "treesit-parser",
                 VecLikeType::TsNode => "treesit-node",
                 VecLikeType::TsCompiledQuery => "treesit-compiled-query",
                 VecLikeType::FontSpec => "font-spec",

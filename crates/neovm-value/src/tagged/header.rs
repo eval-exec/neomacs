@@ -648,6 +648,9 @@ pub enum VecLikeType {
     CondVar = 24,
     /// Dynamic module function (GNU `PVEC_MODULE_FUNCTION`).
     ModuleFunction = 25,
+    /// A native tree-sitter parser (GNU `PVEC_TS_PARSER`). Its private slots
+    /// use `RecordObj` storage, with a distinct, Lisp-unforgeable type tag.
+    TsParser = 27,
     /// A native tree-sitter node (GNU `PVEC_TS_NODE`). Its private slots use
     /// `RecordObj` storage, with a distinct, Lisp-unforgeable type tag.
     TsNode = 28,

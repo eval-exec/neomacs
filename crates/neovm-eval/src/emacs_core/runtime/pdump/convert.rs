@@ -330,6 +330,11 @@ impl DumpEncoder {
             | ValueKind::Veclike(VecLikeType::WindowConfiguration) => {
                 DumpValue::Record(dump_heap_ref(self.value_to_heap_ref(v)))
             }
+            ValueKind::Veclike(VecLikeType::TsParser) => {
+                // GNU pdumper.c rejects PVEC_TS_PARSER: parsers hold live C
+                // tree-sitter state and buffer handles and cannot be dumped.
+                panic!("pdump: tree-sitter parser objects are not portable")
+            }
             ValueKind::Veclike(VecLikeType::TsNode) => {
                 // GNU pdumper.c rejects PVEC_TS_NODE: node handles belong to
                 // a live parser and cannot be restored as ordinary records.
@@ -1359,6 +1364,7 @@ impl<'a> LoadDecoder<'a> {
             | VecLikeType::Mutex
             | VecLikeType::CondVar
             | VecLikeType::ModuleFunction
+            | VecLikeType::TsParser
             | VecLikeType::TsNode
             | VecLikeType::TsCompiledQuery
             | VecLikeType::Sqlite
@@ -1769,6 +1775,7 @@ impl<'a> LoadDecoder<'a> {
                 | VecLikeType::Mutex
                 | VecLikeType::CondVar
                 | VecLikeType::ModuleFunction
+                | VecLikeType::TsParser
                 | VecLikeType::TsNode
                 | VecLikeType::TsCompiledQuery
                 | VecLikeType::Sqlite
@@ -3786,6 +3793,9 @@ fn dump_heap_object_from_value(encoder: &mut DumpEncoder, value: Value) -> DumpH
                 .map(|item| encoder.dump_value(&item))
                 .collect(),
         ),
+        ValueKind::Veclike(VecLikeType::TsParser) => {
+            panic!("pdump: tree-sitter parser objects are not portable")
+        }
         ValueKind::Veclike(VecLikeType::TsNode) => {
             panic!("pdump: tree-sitter node objects are not portable")
         }

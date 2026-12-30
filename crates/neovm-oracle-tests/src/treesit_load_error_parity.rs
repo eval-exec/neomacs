@@ -93,3 +93,20 @@ fn oracle_treesit_compiled_query_and_query_expand_parity() {
     ]];
     assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_treesit_parser_rejects_forged_record() {
+    let form = r#"(let ((fake (record 'treesit-parser 1 'json (current-buffer) nil nil nil nil)))
+  (list
+   (treesit-parser-p fake)
+   (recordp fake)
+   (condition-case err (treesit-parser-language fake) (error (list (car err) (cadr err))))
+   (condition-case err (treesit-parser-buffer fake) (error (list (car err) (cadr err))))
+   (condition-case err (treesit-parser-notifiers fake) (error (list (car err) (cadr err))))
+   (condition-case err (treesit-parser-embed-level fake) (error (list (car err) (cadr err))))))"#;
+
+    let expect = expect_test::expect![[
+        r#""OK (nil t (wrong-type-argument treesit-parser-p) (wrong-type-argument treesit-parser-p) (wrong-type-argument treesit-parser-p) (wrong-type-argument treesit-parser-p))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}

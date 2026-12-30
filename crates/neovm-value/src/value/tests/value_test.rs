@@ -234,6 +234,43 @@ fn treesit_node_header_is_opaque_to_record_and_sequence_access() {
 }
 
 #[test]
+fn treesit_parser_header_is_opaque_and_uses_identity_equality() {
+    crate::test_utils::init_test_tracing();
+    with_test_heap(|| {
+        let slots = vec![
+            Value::symbol("treesit-parser"),
+            Value::fixnum(7),
+            Value::symbol("json"),
+            Value::NIL,
+        ];
+        let forged = Value::make_record(slots.clone());
+        let first = Value::make_treesit_parser(slots.clone());
+        let second = Value::make_treesit_parser(slots);
+
+        assert_eq!(first.veclike_type(), Some(VecLikeType::TsParser));
+        assert_eq!(first.type_name(), "treesit-parser");
+        assert!(forged.as_treesit_parser_data().is_none());
+        assert!(!first.is_record());
+        assert!(first.as_record_data().is_none());
+        assert!(first.as_vector_data().is_none());
+        assert!(!first.set_record_slot(3, Value::T));
+        assert!(!first.replace_vectorlike_sequence_data(vec![Value::NIL]));
+        assert!(first.set_treesit_parser_slot(3, Value::T));
+        assert_eq!(first.as_treesit_parser_data().unwrap().at(3), Value::T);
+        assert!(!forged.set_treesit_parser_slot(3, Value::T));
+
+        // GNU `PVEC_TS_PARSER` is `equal` iff `eq`.
+        assert!(equal_value(&first, &first, 0));
+        assert!(!equal_value(&first, &second, 0));
+        assert!(!equal_value(&first, &forged, 0));
+        assert_ne!(
+            first.to_hash_key(&HashTableTest::Equal),
+            second.to_hash_key(&HashTableTest::Equal)
+        );
+    });
+}
+
+#[test]
 fn treesit_node_wrappers_keep_private_slot_equality_and_hashing() {
     crate::test_utils::init_test_tracing();
     with_test_heap(|| {

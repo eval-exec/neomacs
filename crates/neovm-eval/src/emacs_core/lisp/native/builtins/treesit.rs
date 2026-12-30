@@ -702,7 +702,7 @@ fn resolve_buffer_ids(
 
 fn parser_record_slot(parser: Value, index: usize) -> Result<Value, Flow> {
     parser
-        .as_record_data()
+        .as_treesit_parser_data()
         .and_then(|items| items.get(index))
         .ok_or_else(|| parser_type_error("treesit-parser-slot", parser))
 }
@@ -3109,7 +3109,7 @@ pub fn builtin_treesit_parser_add_notifier(
             .unwrap_or_default();
     if !items.contains(&args[1]) {
         items.insert(0, args[1]);
-        if !args[0].set_record_slot(PARSER_SLOT_NOTIFIERS, Value::list(items)) {
+        if !args[0].set_treesit_parser_slot(PARSER_SLOT_NOTIFIERS, Value::list(items)) {
             return Err(signal(
                 "error",
                 vec![Value::string("Failed to update parser notifiers")],
@@ -3303,7 +3303,7 @@ pub fn builtin_treesit_parser_remove_notifier(
             .into_iter()
             .filter(|item| *item != args[1])
             .collect::<Vec<_>>();
-    if !args[0].set_record_slot(PARSER_SLOT_NOTIFIERS, Value::list(items)) {
+    if !args[0].set_treesit_parser_slot(PARSER_SLOT_NOTIFIERS, Value::list(items)) {
         return Err(signal(
             "error",
             vec![Value::string("Failed to update parser notifiers")],
@@ -3451,7 +3451,7 @@ pub fn builtin_treesit_parser_set_included_ranges(
         ParserFreshness::Unparsed
     });
     parser.last_changed_ranges_mut().clear();
-    if !args[0].set_record_slot(runtime::PARSER_SLOT_INCLUDED_RANGES, args[1]) {
+    if !args[0].set_treesit_parser_slot(runtime::PARSER_SLOT_INCLUDED_RANGES, args[1]) {
         return Err(signal(
             "error",
             vec![Value::string("Failed to update parser included ranges")],
@@ -4329,7 +4329,7 @@ pub fn builtin_treesit_parser_set_embed_level(
         let level = expect_wholenump(&args[1])?;
         Value::fixnum(level)
     };
-    if !args[0].set_record_slot(PARSER_SLOT_EMBED_LEVEL, level) {
+    if !args[0].set_treesit_parser_slot(PARSER_SLOT_EMBED_LEVEL, level) {
         return Err(signal(
             "error",
             vec![Value::string("Failed to update parser embed level")],

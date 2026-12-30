@@ -1029,6 +1029,7 @@ impl TaggedHeap {
             }
             VecLikeType::Record
             | VecLikeType::WindowConfiguration
+            | VecLikeType::TsParser
             | VecLikeType::TsNode
             | VecLikeType::TsCompiledQuery
             | VecLikeType::FontSpec => {
@@ -2015,6 +2016,7 @@ impl TaggedHeap {
                     },
                     VecLikeType::Record
                     | VecLikeType::WindowConfiguration
+                    | VecLikeType::TsParser
                     | VecLikeType::TsNode
                     | VecLikeType::TsCompiledQuery
                     | VecLikeType::FontSpec => unsafe {
@@ -2756,6 +2758,7 @@ impl TaggedHeap {
                     tag,
                     VecLikeType::Record
                         | VecLikeType::WindowConfiguration
+                        | VecLikeType::TsParser
                         | VecLikeType::TsNode
                         | VecLikeType::TsCompiledQuery
                         | VecLikeType::FontSpec
