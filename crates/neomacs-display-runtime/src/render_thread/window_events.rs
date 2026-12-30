@@ -458,7 +458,7 @@ impl RenderApp {
                 if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id)
                     && ws.visibility.allows_position_publication(is_minimized)
                 {
-                    ws.publish_moved_position(&self.comms, emacs_fid, position.x, position.y);
+                    ws.publish_moved_position(&self.comms, emacs_fid, position);
                 }
             }
 

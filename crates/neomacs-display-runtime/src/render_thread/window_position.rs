@@ -1,24 +1,13 @@
 //! Turn a [`WindowPlacement`] into the coordinates of a native window.
 
 use neomacs_display_protocol::WindowPlacement;
+#[cfg(not(target_os = "macos"))]
+use winit::dpi::PhysicalPosition;
 use winit::window::Window;
 
-use super::state::{
-    effective_window_scale_factor, emacs_pixels_from_window_position,
-    emacs_pixels_from_window_size, window_position_from_emacs_pixels,
-};
-
-pub(super) fn outer_size_in_emacs_pixels(window: &dyn Window) -> (u32, u32) {
-    let scale = effective_window_scale_factor(window.scale_factor());
-    let outer = window.outer_size();
-    emacs_pixels_from_window_size(outer.width, outer.height, scale)
-}
-
-pub(super) fn outer_position_in_emacs_pixels(window: &dyn Window) -> Option<(i32, i32)> {
-    let scale = effective_window_scale_factor(window.scale_factor());
-    let pos = window.outer_position().ok()?;
-    Some(emacs_pixels_from_window_position(pos.x, pos.y, scale))
-}
+#[cfg(not(target_os = "macos"))]
+use super::state::effective_window_scale_factor;
+use super::state::{EmacsPosition, EmacsSize};
 
 /// The Emacs position `placement` asks for, or `None` when it counts from a
 /// far edge and no display is known.
@@ -33,24 +22,28 @@ pub(super) fn outer_position_in_emacs_pixels(window: &dyn Window) -> Option<(i32
 pub(super) fn resolve_with_current(
     window: &dyn Window,
     placement: WindowPlacement,
-    current_override: Option<(i32, i32)>,
-) -> Option<(i32, i32)> {
-    if let Some(fixed) = placement.fixed() {
-        return Some(fixed);
+    current_override: Option<EmacsPosition>,
+) -> Option<EmacsPosition> {
+    if let Some((x, y)) = placement.fixed() {
+        return Some(EmacsPosition::new(x, y));
     }
     let current = if placement.left.is_keep() || placement.top.is_keep() {
         current_override
-            .or_else(|| outer_position_in_emacs_pixels(window))
-            .unwrap_or((0, 0))
+            .or_else(|| EmacsPosition::observe_live(window))
+            .unwrap_or_default()
     } else {
-        (0, 0)
+        EmacsPosition::default()
     };
     let (end, outer) = if placement.has_far_edge() {
-        (display_end(window)?, outer_size_in_emacs_pixels(window))
+        (
+            display_end(window)?.into_tuple(),
+            EmacsSize::observe_live_outer(window).into_tuple(),
+        )
     } else {
         ((0, 0), (0, 0))
     };
-    Some(placement.resolve_with_current(current, end, outer))
+    let (x, y) = placement.resolve_with_current(current.into_tuple(), end, outer);
+    Some(EmacsPosition::new(x, y))
 }
 
 /// Saved startup far-edge state recorded right after the primary window was
@@ -59,13 +52,13 @@ pub(super) fn resolve_with_current(
 pub(super) struct AppliedStartupFarEdge {
     pub placement: WindowPlacement,
     /// Emacs coordinate that `place_at_far_edge` requested on the native window.
-    pub requested_emacs_position: (i32, i32),
+    pub requested_emacs_position: EmacsPosition,
     /// Outer window size in Emacs pixels at the time `requested_emacs_position`
     /// was computed.
-    pub placed_outer_size: (u32, u32),
-    /// Native `outer_position()` observed after initial reveal (including any
-    /// OS workarea/Dock clamping performed by `orderFront:` on macOS).
-    pub placed_outer_position: Option<(i32, i32)>,
+    pub placed_outer_size: EmacsSize,
+    /// Outer position in Emacs pixels observed after initial reveal (including
+    /// any OS workarea/Dock clamping performed by `orderFront:` on macOS).
+    pub placed_emacs_position: Option<EmacsPosition>,
 }
 
 /// Outcome of applying a non-fixed placement to a newly created window.
@@ -75,8 +68,8 @@ pub(super) enum FarEdgePlacementOutcome {
     NotApplied,
     /// Called `set_outer_position` on the native window.
     Applied {
-        requested_emacs_position: (i32, i32),
-        placed_outer_size: (u32, u32),
+        requested_emacs_position: EmacsPosition,
+        placed_outer_size: EmacsSize,
     },
 }
 
@@ -105,12 +98,12 @@ pub(super) fn place_at_far_edge(
 ) -> FarEdgePlacementOutcome {
     if let Some(placement) = placement
         && placement.fixed().is_none()
-        && let Some((x, y)) = resolve_with_current(window, placement, None)
+        && let Some(pos) = resolve_with_current(window, placement, None)
     {
-        let placed_outer_size = outer_size_in_emacs_pixels(window);
-        window.set_outer_position(window_position_from_emacs_pixels(x, y));
+        let placed_outer_size = EmacsSize::observe_live_outer(window);
+        window.set_outer_position(pos.to_winit_position());
         return FarEdgePlacementOutcome::Applied {
-            requested_emacs_position: (x, y),
+            requested_emacs_position: pos,
             placed_outer_size,
         };
     }
@@ -119,12 +112,11 @@ pub(super) fn place_at_far_edge(
 
 pub(super) fn decide_startup_far_edge_activation(
     applied: AppliedStartupFarEdge,
-    current_outer_position: Option<(i32, i32)>,
-    current_emacs_position: Option<(i32, i32)>,
-    current_outer_size: (u32, u32),
-    resolved_emacs_position: Option<(i32, i32)>,
+    current_emacs_position: Option<EmacsPosition>,
+    current_outer_size: EmacsSize,
+    resolved_emacs_position: Option<EmacsPosition>,
 ) -> StartupFarEdgeActivation {
-    let stayed_put = match (applied.placed_outer_position, current_outer_position) {
+    let stayed_put = match (applied.placed_emacs_position, current_emacs_position) {
         (Some(placed), Some(current)) => current == placed,
         _ => true,
     };
@@ -136,7 +128,7 @@ pub(super) fn decide_startup_far_edge_activation(
         return StartupFarEdgeActivation::LeaveMovedWindowAlone;
     }
 
-    if current_outer_position.is_none() {
+    if current_emacs_position.is_none() {
         return StartupFarEdgeActivation::Reapply;
     }
 
@@ -154,13 +146,11 @@ pub(super) fn activation_decision(
     window: &dyn Window,
     applied: AppliedStartupFarEdge,
 ) -> StartupFarEdgeActivation {
-    let current_outer_position = window.outer_position().ok().map(|p| (p.x, p.y));
-    let current_emacs_position = outer_position_in_emacs_pixels(window);
-    let current_outer_size = outer_size_in_emacs_pixels(window);
+    let current_emacs_position = EmacsPosition::observe_live(window);
+    let current_outer_size = EmacsSize::observe_live_outer(window);
     let resolved_emacs_position = resolve_with_current(window, applied.placement, None);
     decide_startup_far_edge_activation(
         applied,
-        current_outer_position,
         current_emacs_position,
         current_outer_size,
         resolved_emacs_position,
@@ -176,10 +166,10 @@ pub(super) fn activation_decision(
 pub(super) struct PlacementBeforeToolBar {
     pub placement: WindowPlacement,
     /// Outer position in Emacs pixels observed after the placement/reveal.
-    pub settled_emacs_position: Option<(i32, i32)>,
+    pub settled_emacs_position: Option<EmacsPosition>,
     /// Outer window size in Emacs pixels at the time `settled_emacs_position`
     /// was observed.
-    pub outer_size: (u32, u32),
+    pub outer_size: EmacsSize,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -188,8 +178,8 @@ impl PlacementBeforeToolBar {
     pub(super) fn observe(window: &dyn Window, placement: WindowPlacement) -> Self {
         Self {
             placement,
-            settled_emacs_position: outer_position_in_emacs_pixels(window),
-            outer_size: outer_size_in_emacs_pixels(window),
+            settled_emacs_position: EmacsPosition::observe_live(window),
+            outer_size: EmacsSize::observe_live_outer(window),
         }
     }
 
@@ -198,9 +188,9 @@ impl PlacementBeforeToolBar {
     /// `(current, current_outer_size)` as the exact pre-toolbar baseline.
     pub(super) fn refresh_if_matched(
         &self,
-        current: (i32, i32),
-        current_outer_size: (u32, u32),
-        resolved: Option<(i32, i32)>,
+        current: EmacsPosition,
+        current_outer_size: EmacsSize,
+        resolved: Option<EmacsPosition>,
     ) -> Option<Self> {
         if !self.placement.has_far_edge() {
             return None;
@@ -218,8 +208,8 @@ impl PlacementBeforeToolBar {
 
     #[cfg(target_os = "macos")]
     pub(super) fn match_and_refresh(&self, window: &dyn Window) -> Option<Self> {
-        let current = outer_position_in_emacs_pixels(window)?;
-        let current_outer_size = outer_size_in_emacs_pixels(window);
+        let current = EmacsPosition::observe_live(window)?;
+        let current_outer_size = EmacsSize::observe_live_outer(window);
         let resolved = resolve_with_current(window, self.placement, None);
         self.refresh_if_matched(current, current_outer_size, resolved)
     }
@@ -228,11 +218,11 @@ impl PlacementBeforeToolBar {
     /// window's outer size from `self.outer_size` to `new_outer_size`.
     pub(super) fn adjust_for_outer_size(
         &self,
-        new_outer_size: (u32, u32),
-        resolved_after: Option<(i32, i32)>,
-    ) -> Option<(i32, i32)> {
-        let delta_w = i64::from(new_outer_size.0) - i64::from(self.outer_size.0);
-        let delta_h = i64::from(new_outer_size.1) - i64::from(self.outer_size.1);
+        new_outer_size: EmacsSize,
+        resolved_after: Option<EmacsPosition>,
+    ) -> Option<EmacsPosition> {
+        let delta_w = i64::from(new_outer_size.width) - i64::from(self.outer_size.width);
+        let delta_h = i64::from(new_outer_size.height) - i64::from(self.outer_size.height);
         let shift = |axis_is_far: bool, old: Option<i32>, delta: i64, resolved: Option<i32>| {
             if axis_is_far {
                 old.map(|coord| {
@@ -246,22 +236,22 @@ impl PlacementBeforeToolBar {
         };
         let x = shift(
             self.placement.left.is_far(),
-            self.settled_emacs_position.map(|p| p.0),
+            self.settled_emacs_position.map(|p| p.x),
             delta_w,
-            resolved_after.map(|p| p.0),
+            resolved_after.map(|p| p.x),
         )?;
         let y = shift(
             self.placement.top.is_far(),
-            self.settled_emacs_position.map(|p| p.1),
+            self.settled_emacs_position.map(|p| p.y),
             delta_h,
-            resolved_after.map(|p| p.1),
+            resolved_after.map(|p| p.y),
         )?;
-        Some((x, y))
+        Some(EmacsPosition::new(x, y))
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn post_tool_bar_position(&self, window: &dyn Window) -> Option<(i32, i32)> {
-        let new_outer_size = outer_size_in_emacs_pixels(window);
+    pub(super) fn post_tool_bar_position(&self, window: &dyn Window) -> Option<EmacsPosition> {
+        let new_outer_size = EmacsSize::observe_live_outer(window);
         let resolved_after =
             resolve_with_current(window, self.placement, self.settled_emacs_position);
         self.adjust_for_outer_size(new_outer_size, resolved_after)
@@ -271,18 +261,21 @@ impl PlacementBeforeToolBar {
 /// The right and bottom ends of the display. GNU NS counts from the screen
 /// with the menu bar, wherever the window is.
 #[cfg(target_os = "macos")]
-fn display_end(_window: &dyn Window) -> Option<(i32, i32)> {
+fn display_end(_window: &dyn Window) -> Option<EmacsPosition> {
     let main = super::macos_monitors::collect_macos_monitors()
         .into_iter()
         .next()?;
     let points = |pixels: i32| (f64::from(pixels) / main.scale).round() as i32;
-    Some((points(main.x + main.width), points(main.y + main.height)))
+    Some(EmacsPosition::new(
+        points(main.x + main.width),
+        points(main.y + main.height),
+    ))
 }
 
 /// The right and bottom ends of the display. GNU X11 and W32 count from the
 /// ends of the whole desktop.
 #[cfg(not(target_os = "macos"))]
-fn display_end(window: &dyn Window) -> Option<(i32, i32)> {
+fn display_end(window: &dyn Window) -> Option<EmacsPosition> {
     let scale = effective_window_scale_factor(window.scale_factor());
     window
         .available_monitors()
@@ -295,14 +288,14 @@ fn display_end(window: &dyn Window) -> Option<(i32, i32)> {
             ))
         })
         .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
-        .map(|(x, y)| emacs_pixels_from_window_position(x, y, scale))
+        .map(|(x, y)| EmacsPosition::from_physical(PhysicalPosition::new(x, y), scale))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        AppliedStartupFarEdge, PlacementBeforeToolBar, StartupFarEdgeActivation,
-        decide_startup_far_edge_activation,
+        AppliedStartupFarEdge, EmacsPosition, EmacsSize, PlacementBeforeToolBar,
+        StartupFarEdgeActivation, decide_startup_far_edge_activation,
     };
     use neomacs_display_protocol::{WindowEdgeOffset, WindowPlacement};
 
@@ -317,18 +310,17 @@ mod tests {
     fn activation_keeps_window_in_place_when_already_at_startup_position_including_dock_clamp() {
         let applied = AppliedStartupFarEdge {
             placement: far_placement(),
-            requested_emacs_position: (1593, 884),
-            placed_outer_size: (317, 176),
+            requested_emacs_position: EmacsPosition::new(1593, 884),
+            placed_outer_size: EmacsSize::new(317, 176),
             // AppKit constrained the newly revealed window above the Dock.
-            placed_outer_position: Some((3186, 1628)),
+            placed_emacs_position: Some(EmacsPosition::new(1593, 814)),
         };
         assert_eq!(
             decide_startup_far_edge_activation(
                 applied,
-                Some((3186, 1628)),
-                Some((1593, 814)),
-                (317, 176),
-                Some((1593, 884)),
+                Some(EmacsPosition::new(1593, 814)),
+                EmacsSize::new(317, 176),
+                Some(EmacsPosition::new(1593, 884)),
             ),
             StartupFarEdgeActivation::KeepInPlace
         );
@@ -338,17 +330,16 @@ mod tests {
     fn activation_leaves_window_alone_when_user_dragged_during_gpu_startup() {
         let applied = AppliedStartupFarEdge {
             placement: far_placement(),
-            requested_emacs_position: (900, 500),
-            placed_outer_size: (317, 176),
-            placed_outer_position: Some((900, 500)),
+            requested_emacs_position: EmacsPosition::new(900, 500),
+            placed_outer_size: EmacsSize::new(317, 176),
+            placed_emacs_position: Some(EmacsPosition::new(900, 500)),
         };
         assert_eq!(
             decide_startup_far_edge_activation(
                 applied,
-                Some((300, 200)),
-                Some((300, 200)),
-                (317, 176),
-                Some((900, 500)),
+                Some(EmacsPosition::new(300, 200)),
+                EmacsSize::new(317, 176),
+                Some(EmacsPosition::new(900, 500)),
             ),
             StartupFarEdgeActivation::LeaveMovedWindowAlone
         );
@@ -361,29 +352,33 @@ mod tests {
         // height by 28px shifting the resolved target to (900, 472).
         let applied = AppliedStartupFarEdge {
             placement: far_placement(),
-            requested_emacs_position: (900, 500),
-            placed_outer_size: (317, 176),
-            placed_outer_position: Some((0, 0)),
+            requested_emacs_position: EmacsPosition::new(900, 500),
+            placed_outer_size: EmacsSize::new(317, 176),
+            placed_emacs_position: Some(EmacsPosition::new(0, 0)),
         };
         assert_eq!(
             decide_startup_far_edge_activation(
                 applied,
-                Some((900, 500)),
-                Some((900, 500)),
-                (317, 204),
-                Some((900, 472)),
+                Some(EmacsPosition::new(900, 500)),
+                EmacsSize::new(317, 204),
+                Some(EmacsPosition::new(900, 472)),
             ),
             StartupFarEdgeActivation::Reapply
         );
         // Platforms like Wayland where `outer_position()` is unavailable.
         let wayland = AppliedStartupFarEdge {
             placement: far_placement(),
-            requested_emacs_position: (900, 500),
-            placed_outer_size: (317, 176),
-            placed_outer_position: None,
+            requested_emacs_position: EmacsPosition::new(900, 500),
+            placed_outer_size: EmacsSize::new(317, 176),
+            placed_emacs_position: None,
         };
         assert_eq!(
-            decide_startup_far_edge_activation(wayland, None, None, (317, 176), Some((900, 500))),
+            decide_startup_far_edge_activation(
+                wayland,
+                None,
+                EmacsSize::new(317, 176),
+                Some(EmacsPosition::new(900, 500)),
+            ),
             StartupFarEdgeActivation::Reapply
         );
     }
@@ -394,12 +389,15 @@ mod tests {
         // toolbar (outer height 196) -> shifts up to 794 (990 - 196).
         let clamped = PlacementBeforeToolBar {
             placement: far_placement(),
-            settled_emacs_position: Some((1593, 814)),
-            outer_size: (317, 176),
+            settled_emacs_position: Some(EmacsPosition::new(1593, 814)),
+            outer_size: EmacsSize::new(317, 176),
         };
         assert_eq!(
-            clamped.adjust_for_outer_size((317, 196), Some((1593, 864))),
-            Some((1593, 794))
+            clamped.adjust_for_outer_size(
+                EmacsSize::new(317, 196),
+                Some(EmacsPosition::new(1593, 864)),
+            ),
+            Some(EmacsPosition::new(1593, 794))
         );
 
         // Unclamped window (`top = -100`: 1080 - 176 - 100 = 804) gains a 20pt
@@ -409,12 +407,15 @@ mod tests {
                 left: WindowEdgeOffset::Far(-10),
                 top: WindowEdgeOffset::Far(-100),
             },
-            settled_emacs_position: Some((1593, 804)),
-            outer_size: (317, 176),
+            settled_emacs_position: Some(EmacsPosition::new(1593, 804)),
+            outer_size: EmacsSize::new(317, 176),
         };
         assert_eq!(
-            unclamped.adjust_for_outer_size((317, 196), Some((1593, 784))),
-            Some((1593, 784))
+            unclamped.adjust_for_outer_size(
+                EmacsSize::new(317, 196),
+                Some(EmacsPosition::new(1593, 784)),
+            ),
+            Some(EmacsPosition::new(1593, 784))
         );
 
         // Mixed `left: Far(-10), top: Near(60)` leaves top at 60.
@@ -423,12 +424,15 @@ mod tests {
                 left: WindowEdgeOffset::Far(-10),
                 top: WindowEdgeOffset::Near(60),
             },
-            settled_emacs_position: Some((1593, 60)),
-            outer_size: (317, 176),
+            settled_emacs_position: Some(EmacsPosition::new(1593, 60)),
+            outer_size: EmacsSize::new(317, 176),
         };
         assert_eq!(
-            mixed.adjust_for_outer_size((317, 196), Some((1593, 60))),
-            Some((1593, 60))
+            mixed.adjust_for_outer_size(
+                EmacsSize::new(317, 196),
+                Some(EmacsPosition::new(1593, 60)),
+            ),
+            Some(EmacsPosition::new(1593, 60))
         );
 
         // If a Dock-clamped window moved to its resolved coordinate (or resized)
@@ -436,15 +440,26 @@ mod tests {
         // so toolbar attachment shifts from the accepted geometry instead of
         // snapping back to the old Dock-clamped coordinate.
         let refreshed = clamped
-            .refresh_if_matched((1593, 884), (317, 176), Some((1593, 884)))
+            .refresh_if_matched(
+                EmacsPosition::new(1593, 884),
+                EmacsSize::new(317, 176),
+                Some(EmacsPosition::new(1593, 884)),
+            )
             .expect("resolved position matches");
         assert_eq!(
-            refreshed.adjust_for_outer_size((317, 196), Some((1593, 864))),
-            Some((1593, 864))
+            refreshed.adjust_for_outer_size(
+                EmacsSize::new(317, 196),
+                Some(EmacsPosition::new(1593, 864)),
+            ),
+            Some(EmacsPosition::new(1593, 864))
         );
         // An unrelated user drag does not match.
         assert_eq!(
-            clamped.refresh_if_matched((300, 200), (317, 176), Some((1593, 884))),
+            clamped.refresh_if_matched(
+                EmacsPosition::new(300, 200),
+                EmacsSize::new(317, 176),
+                Some(EmacsPosition::new(1593, 884)),
+            ),
             None
         );
     }
