@@ -4145,11 +4145,11 @@ impl TaggedValue {
 
     /// Allocate an opaque SQLite database or statement object.
     #[doc(hidden)]
-    pub fn make_sqlite(is_statement: bool, id: i64) -> Self {
-        // SAFETY: pure allocation (`alloc_sqlite`); never collects, sweeps,
-        // re-enters `with_tagged_heap`, mints capability tokens, or mutates
-        // existing payloads.
-        unsafe { with_tagged_heap(|h| h.alloc_sqlite(is_statement, id)) }
+    pub fn make_sqlite(id: i64, kind: crate::tagged::header::SqliteObjKind) -> Self {
+        // SAFETY: pure allocation (`alloc_sqlite_with_kind`); never collects,
+        // sweeps, re-enters `with_tagged_heap`, mints capability tokens, or
+        // mutates existing payloads.
+        unsafe { with_tagged_heap(|h| h.alloc_sqlite_with_kind(id, kind)) }
     }
 
     // -- Veclike accessor helpers --

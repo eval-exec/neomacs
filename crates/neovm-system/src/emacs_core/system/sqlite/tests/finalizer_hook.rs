@@ -4,13 +4,19 @@ fn standalone_sqlite_obj(
     is_statement: bool,
     id: i64,
 ) -> Box<neovm_value::tagged::header::SqliteObj> {
-    Box::new(neovm_value::tagged::header::SqliteObj {
-        header: neovm_value::tagged::header::VecLikeHeader::new(
-            neovm_value::tagged::header::VecLikeType::Sqlite,
-        ),
-        is_statement,
-        id,
-    })
+    let kind = if is_statement {
+        neovm_value::tagged::header::SqliteObjKind::Statement {
+            db_ptr: 0,
+            stmt_ptr: 0,
+            name: Box::from(":memory:1"),
+        }
+    } else {
+        neovm_value::tagged::header::SqliteObjKind::Database {
+            db_ptr: 0,
+            name: Box::from(":memory:1"),
+        }
+    };
+    Box::new(neovm_value::tagged::header::SqliteObj::new(id, kind))
 }
 
 #[test]
@@ -23,7 +29,13 @@ fn installed_finalizer_removes_both_registry_kinds() {
     let database_id = alloc_handle_id();
     let statement_id = alloc_handle_id();
     let connection = Arc::new(Mutex::new(Connection::open_in_memory().unwrap()));
-    insert_db(world, database_id, Arc::clone(&connection));
+    insert_db(
+        world,
+        database_id,
+        Arc::clone(&connection),
+        0,
+        Arc::from(":memory:1"),
+    );
     insert_set(
         world,
         statement_id,

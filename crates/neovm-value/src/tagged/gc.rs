@@ -2025,7 +2025,7 @@ impl TaggedHeap {
                         VecLikeType::Bignum => size_of::<BignumObj>(),
                         VecLikeType::SymbolWithPos => size_of::<SymbolWithPosObj>(),
                         VecLikeType::Finalizer => size_of::<FinalizerObj>(),
-                        VecLikeType::Sqlite => size_of::<SqliteObj>(),
+                        VecLikeType::Sqlite => (&*(ptr as *const SqliteObj)).owned_bytes(),
                         VecLikeType::Thread => (&*(ptr as *const ThreadObj)).owned_bytes(),
                         VecLikeType::Mutex => (&*(ptr as *const MutexObj)).owned_bytes(),
                         VecLikeType::CondVar => (&*(ptr as *const CondVarObj)).owned_bytes(),

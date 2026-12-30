@@ -56,6 +56,15 @@ pub mod enabled {
         id: SqliteHandleId,
     }
 
+    /// Registered open SQLite database connection plus its immutable print
+    /// metadata (native `sqlite3 *` address and database name).
+    #[derive(Clone)]
+    struct DbEntry {
+        connection: Arc<Mutex<Connection>>,
+        db_ptr: usize,
+        name: Arc<str>,
+    }
+
     /// Process-shared SQLite handle table.
     ///
     /// Lock discipline:
@@ -68,8 +77,9 @@ pub mod enabled {
     ///   `SQLITE_REGISTRY`.
     #[derive(Default)]
     struct SqliteRegistry {
-        dbs: HashMap<SqliteHandleKey, Arc<Mutex<Connection>>>,
+        dbs: HashMap<SqliteHandleKey, DbEntry>,
         sets: HashMap<SqliteHandleKey, Arc<Mutex<ResultSet>>>,
+        memory_db_counts: HashMap<SqliteWorldId, i64>,
     }
 
     static SQLITE_REGISTRY: LazyLock<Mutex<SqliteRegistry>> =
@@ -144,9 +154,29 @@ pub mod enabled {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn insert_db(world: SqliteWorldId, id: SqliteHandleId, connection: Arc<Mutex<Connection>>) {
+    fn next_memory_db_name(world: SqliteWorldId) -> Arc<str> {
         let mut reg = lock_registry();
-        reg.dbs.insert(SqliteHandleKey { world, id }, connection);
+        let count = reg.memory_db_counts.entry(world).or_insert(0);
+        *count = count.saturating_add(1);
+        format!(":memory:{count}").into()
+    }
+
+    fn insert_db(
+        world: SqliteWorldId,
+        id: SqliteHandleId,
+        connection: Arc<Mutex<Connection>>,
+        db_ptr: usize,
+        name: Arc<str>,
+    ) {
+        let mut reg = lock_registry();
+        reg.dbs.insert(
+            SqliteHandleKey { world, id },
+            DbEntry {
+                connection,
+                db_ptr,
+                name,
+            },
+        );
     }
 
     fn insert_set(world: SqliteWorldId, id: SqliteHandleId, result_set: Arc<Mutex<ResultSet>>) {
@@ -154,10 +184,7 @@ pub mod enabled {
         reg.sets.insert(SqliteHandleKey { world, id }, result_set);
     }
 
-    fn remove_db_in_world(
-        world: SqliteWorldId,
-        id: SqliteHandleId,
-    ) -> Option<Arc<Mutex<Connection>>> {
+    fn remove_db_in_world(world: SqliteWorldId, id: SqliteHandleId) -> Option<DbEntry> {
         let mut reg = lock_registry();
         reg.dbs.remove(&SqliteHandleKey { world, id })
     }
@@ -172,7 +199,7 @@ pub mod enabled {
 
     /// Reclaim a database handle during GC finalization (runs on keeper or
     /// serial sweep without a `Context` / heap TLS).
-    fn remove_db_by_id(id: SqliteHandleId) -> Option<Arc<Mutex<Connection>>> {
+    fn remove_db_by_id(id: SqliteHandleId) -> Option<DbEntry> {
         let mut reg = lock_registry();
         let key = reg.dbs.keys().copied().find(|k| k.id == id)?;
         reg.dbs.remove(&key)
@@ -234,6 +261,7 @@ pub mod enabled {
                     dbs.push(db);
                 }
             }
+            reg.memory_db_counts.remove(&world);
             (sets, dbs)
         };
         // Finalize statements before dropping connections, outside the registry lock.
@@ -380,7 +408,7 @@ pub mod enabled {
         Ok(id)
     }
 
-    fn make_db_handle(id: SqliteHandleId) -> Value {
+    fn make_db_handle(id: SqliteHandleId, db_ptr: usize, name: Box<str>) -> Value {
         // The boot entry already published this exact table; nothing else can
         // occupy the slot, so a refusal here is a violated invariant. Both a
         // first publication and the expected idempotent re-publication are
@@ -391,17 +419,32 @@ pub mod enabled {
                 panic!("the canonical sqlite finalizer table is process-unique: {error:?}")
             }
         }
-        Value::make_sqlite(false, id.0)
+        Value::make_sqlite(
+            id.0,
+            neovm_value::tagged::header::SqliteObjKind::Database { db_ptr, name },
+        )
     }
 
-    fn make_stmt_handle(id: SqliteHandleId) -> Value {
+    fn make_stmt_handle(
+        id: SqliteHandleId,
+        db_ptr: usize,
+        stmt_ptr: usize,
+        name: Box<str>,
+    ) -> Value {
         match install_sqlite_finalizer_hook() {
             Ok(HookInstallStatus::Installed | HookInstallStatus::AlreadyInstalled) => {}
             Err(error) => {
                 panic!("the canonical sqlite finalizer table is process-unique: {error:?}")
             }
         }
-        Value::make_sqlite(true, id.0)
+        Value::make_sqlite(
+            id.0,
+            neovm_value::tagged::header::SqliteObjKind::Statement {
+                db_ptr,
+                stmt_ptr,
+                name,
+            },
+        )
     }
 
     fn alloc_handle_id() -> SqliteHandleId {
@@ -817,15 +860,19 @@ pub mod enabled {
         Value::list(columns)
     }
 
-    fn connection_for_db(
-        world: SqliteWorldId,
-        id: SqliteHandleId,
-    ) -> Result<Arc<Mutex<Connection>>, Flow> {
+    fn db_entry_for_db(world: SqliteWorldId, id: SqliteHandleId) -> Result<DbEntry, Flow> {
         let reg = lock_registry();
         reg.dbs
             .get(&SqliteHandleKey { world, id })
             .cloned()
             .ok_or_else(|| sqlite_err("Database closed"))
+    }
+
+    fn connection_for_db(
+        world: SqliteWorldId,
+        id: SqliteHandleId,
+    ) -> Result<Arc<Mutex<Connection>>, Flow> {
+        db_entry_for_db(world, id).map(|entry| entry.connection)
     }
 
     fn sqlite_err(msg: &str) -> Flow {
@@ -926,8 +973,15 @@ pub mod enabled {
             flags |= OpenFlags::SQLITE_OPEN_URI;
         }
 
-        let connection = match file {
-            None => Connection::open_in_memory_with_flags(flags | OpenFlags::SQLITE_OPEN_MEMORY),
+        let world = world_id_for_context(eval);
+        let (name, connection) = match file {
+            None => {
+                let name = next_memory_db_name(world);
+                (
+                    name,
+                    Connection::open_in_memory_with_flags(flags | OpenFlags::SQLITE_OPEN_MEMORY),
+                )
+            }
             Some(file) => {
                 let expanded =
                     crate::emacs_core::fileio::builtin_expand_file_name(eval, &[file, Value::NIL])?;
@@ -938,7 +992,8 @@ pub mod enabled {
                     )
                 })?;
                 let path = crate::emacs_core::fileio::encode_file_path(eval, &expanded_string)?;
-                Connection::open_with_flags(path, flags)
+                let name: Arc<str> = path.to_string_lossy().into_owned().into();
+                (name, Connection::open_with_flags(path, flags))
             }
         };
         let Ok(connection) = connection else {
@@ -951,10 +1006,16 @@ pub mod enabled {
             return Ok(Value::NIL);
         }
 
+        let db_ptr = unsafe { connection.handle() } as usize;
         let id = alloc_handle_id();
-        let world = world_id_for_context(eval);
-        insert_db(world, id, Arc::new(Mutex::new(connection)));
-        Ok(make_db_handle(id))
+        insert_db(
+            world,
+            id,
+            Arc::new(Mutex::new(connection)),
+            db_ptr,
+            Arc::clone(&name),
+        );
+        Ok(make_db_handle(id, db_ptr, Box::from(name.as_ref())))
     }
 
     /// (sqlite-close DB) → t
@@ -962,9 +1023,16 @@ pub mod enabled {
     pub fn close(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-close", &args, 1)?;
         let id = expect_db_object(&args[0])?;
-        // Drop the removed `Arc<Mutex<Connection>>` outside `SQLITE_REGISTRY`.
-        if let Some(world) = current_world_id() {
-            drop(remove_db_in_world(world, id));
+        // Drop the removed `DbEntry` outside `SQLITE_REGISTRY`, and clear the
+        // object's printed `db` pointer only when this World actually owned
+        // and removed the connection.
+        if let Some(world) = current_world_id()
+            && let Some(removed) = remove_db_in_world(world, id)
+        {
+            drop(removed);
+            if let Some(obj) = args[0].as_sqlite() {
+                obj.clear_db_ptr();
+            }
         }
         Ok(Value::T)
     }
@@ -1010,7 +1078,8 @@ pub mod enabled {
         let sql = sqlite_text_bytes(&args[1])?;
         let values = collect_bind_values(eval, &args.get(2).copied().unwrap_or(Value::NIL))?;
         let return_type = args.get(3).and_then(SqliteReturnType::from_value);
-        let connection_arc = connection_for_db(world, id)?;
+        let db_entry = db_entry_for_db(world, id)?;
+        let connection_arc = db_entry.connection;
         let connection = connection_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1020,6 +1089,7 @@ pub mod enabled {
         if return_type == Some(SqliteReturnType::Set) {
             let stmt_id = alloc_handle_id();
             let stmt = statement.into_raw();
+            let stmt_ptr = stmt as usize;
             drop(connection);
             insert_set(
                 world,
@@ -1030,7 +1100,12 @@ pub mod enabled {
                     eof: false,
                 })),
             );
-            return Ok(make_stmt_handle(stmt_id));
+            return Ok(make_stmt_handle(
+                stmt_id,
+                db_entry.db_ptr,
+                stmt_ptr,
+                Box::from(db_entry.name.as_ref()),
+            ));
         }
 
         let columns = (return_type == Some(SqliteReturnType::Full))
@@ -1118,7 +1193,12 @@ pub mod enabled {
         let world = current_stmt_world_id()?;
         let id = expect_stmt(world, &args[0])?;
         // Drop the removed `Arc<Mutex<ResultSet>>` outside `SQLITE_REGISTRY`.
-        drop(remove_set_in_world(world, id));
+        if let Some(removed) = remove_set_in_world(world, id) {
+            drop(removed);
+            if let Some(obj) = args[0].as_sqlite() {
+                obj.clear_db_ptr();
+            }
+        }
         Ok(Value::T)
     }
 

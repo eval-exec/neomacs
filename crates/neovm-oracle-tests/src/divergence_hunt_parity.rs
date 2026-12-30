@@ -1878,3 +1878,205 @@ fn oracle_category_table_printed_layout_matches_gnu() {
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// ---------------------------------------------------------------------------
+// JSON, LibXML, Zlib, SQLite parity (PR #1528 Batch 7)
+// ---------------------------------------------------------------------------
+
+/// GNU `json_parse_string` (`src/json.c`) returns multibyte Lisp strings for
+/// all parsed strings and hash-table object keys (even ASCII or empty), and
+/// `json_parse_number` (`src/json.c:1268-1370`) reads required digits via
+/// `json_input_get` so EOF signals `json-end-of-file` and a non-digit signals
+/// `json-parse-error` after advancing past the offending byte.
+#[test]
+fn oracle_json_parse_multibyte_and_number_errors() {
+    let form = r#"(list
+  (multibyte-string-p (json-parse-string "\"abc\""))
+  (multibyte-string-p (json-parse-string "\"\""))
+  (let ((ht (json-parse-string "{\"k\":\"v\"}"))
+        (keys nil))
+    (maphash (lambda (k _v) (push (multibyte-string-p k) keys)) ht)
+    (list keys (multibyte-string-p (gethash "k" ht))))
+  (with-temp-buffer
+    (insert "\"abc\"")
+    (goto-char (point-min))
+    (multibyte-string-p (json-parse-buffer)))
+  (mapcar (lambda (s)
+            (condition-case err (json-parse-string s) (error err)))
+          '("-" "-a" "01" "1." "1.a" "1.e1" "1e" "1e+" "1e-" "1E" "1E-" "-1e" "1.0e" "1ea" "1e+a"))
+  (with-temp-buffer
+    (insert "1.")
+    (goto-char (point-min))
+    (condition-case err (json-parse-buffer) (error err))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (t t ((t) t) t ((json-end-of-file 1 nil 1) (json-parse-error 1 nil 2) (json-trailing-content 1 nil 2) (json-end-of-file 1 nil 2) (json-parse-error 1 nil 3) (json-parse-error 1 nil 3) (json-end-of-file 1 nil 2) (json-end-of-file 1 nil 3) (json-end-of-file 1 nil 3) (json-end-of-file 1 nil 2) (json-end-of-file 1 nil 3) (json-end-of-file 1 nil 3) (json-end-of-file 1 nil 4) (json-parse-error 1 nil 3) (json-parse-error 1 nil 4)) (json-end-of-file 1 nil 2))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `libxml-parse-xml-region` (`src/xml.c`) requires a well-formed single-
+/// root XML document (rejecting plain text, multiple roots, trailing text,
+/// comment-only documents, and unquoted attributes) and keeps blank-only text
+/// children when they are the sole content of an element (`XML_PARSE_NOBLANKS`).
+/// `libxml-parse-html-region` lowercases HTML element and attribute names.
+#[test]
+fn oracle_libxml_parse_xml_wellformedness_blanks_and_html_case() {
+    let form = r#"(let ((parse-xml (lambda (s)
+                   (with-temp-buffer
+                     (insert s)
+                     (libxml-parse-xml-region (point-min) (point-max)))))
+      (parse-html (lambda (s)
+                    (with-temp-buffer
+                      (insert s)
+                      (libxml-parse-html-region (point-min) (point-max))))))
+  (list
+   (funcall parse-xml "")
+   (funcall parse-xml "not xml")
+   (funcall parse-xml "<a/><b/>")
+   (funcall parse-xml "<a></a>trailing")
+   (funcall parse-xml "<a b=1/>")
+   (funcall parse-xml "<!--c-->")
+   (funcall parse-xml "<a> </a>")
+   (funcall parse-xml "<a>\n</a>")
+   (funcall parse-xml "<a> <b></b> </a>")
+   (funcall parse-xml "<a><!--c--> </a>")
+   (funcall parse-xml "<a> <b> </b> </a>")
+   (funcall parse-xml "<a> <?p?> </a>")
+   (funcall parse-xml "<a> <![CDATA[]]> </a>")
+   (funcall parse-xml "<p>Hello <b>x</b> <i>y</i></p>")
+   (funcall parse-xml "<a>x<!--c--> </a>")
+   (funcall parse-xml "<p><b>x</b> <i>y</i> tail</p>")
+   (funcall parse-xml "<a><![CDATA[x]]> <b/></a>")
+   (funcall parse-xml "<a><![CDATA[]]><![CDATA[x]]></a>")
+   (funcall parse-xml "<a xml:space=\"default\"><b/>x<c/> <d/></a>")
+   (funcall parse-xml "<a xml:space=\"preserve\"> <b/> </a>")
+   (funcall parse-xml "<a xml:space=\"preserve\"><b xml:space=\"default\"> <c/> </b></a>")
+   (funcall parse-html "<BR>")
+   (funcall parse-html "<DIV CLASS=\"X\"><BR></DIV>")
+   (funcall parse-html "<p id=first ID=second>")
+   (funcall parse-html "<p ID=first id=second>")
+   (funcall parse-html "<p class=a CLASS=b>")))"#;
+    let expect = expect_test::expect![[
+        r#""OK (nil nil nil nil nil nil (a nil \" \") (a nil \"\\n\") (a nil (b nil)) (a nil (comment nil \"c\")) (a nil (b nil \" \")) (a nil nil) (a nil \"\") (p nil \"Hello \" (b nil \"x\") \" \" (i nil \"y\")) (a nil \"x\" (comment nil \"c\") \" \") (p nil (b nil \"x\") (i nil \"y\") \" tail\") (a nil \"x\" (b nil)) (a nil \"\" \"x\") (a ((space . \"default\")) (b nil) \"x\" (c nil) (d nil)) (a ((space . \"preserve\")) \" \" (b nil) \" \") (a ((space . \"preserve\")) (b ((space . \"default\")) (c nil))) (html nil (body nil (br nil))) (html nil (body nil (div ((class . \"X\")) (br nil)))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((class . \"a\"))))))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fzlib_decompress_region` (`src/decompress.c:277-335`) uses a single-
+/// member `inflateInit2(&stream, MAX_WBITS + 32)` pass: trailing bytes
+/// (including concatenated gzip members) are ignored after the first
+/// `Z_STREAM_END`, and with `ALLOW-PARTIAL` the region is always replaced with
+/// whatever output was produced while returning remaining `stream.avail_in`.
+#[test]
+fn oracle_zlib_decompress_region_single_member_and_partial() {
+    let form = r#"(let* (;; gzip("hello")
+       (gz-hello (unibyte-string
+                  #x1f #x8b #x08 #x00 #x00 #x00 #x00 #x00 #x00 #x03
+                  #xcb #x48 #xcd #xc9 #xc9 #x07 #x00 #x86 #xa6 #x10
+                  #x36 #x05 #x00 #x00 #x00))
+       ;; gzip("aa")
+       (gz-aa (unibyte-string
+               #x1f #x8b #x08 #x00 #x00 #x00 #x00 #x00 #x02 #xff
+               #x4b #x4c #x04 #x00 #xd7 #x19 #x8a #x07 #x02 #x00 #x00 #x00))
+       ;; gzip("bb")
+       (gz-bb (unibyte-string
+               #x1f #x8b #x08 #x00 #x00 #x00 #x00 #x00 #x02 #xff
+               #x4b #x4a #x02 #x00 #xae #x1b #xae #xb5 #x02 #x00 #x00 #x00))
+       ;; zlib("hello")
+       (zl-hello (unibyte-string
+                  #x78 #x9c #xcb #x48 #xcd #xc9 #xc9 #x07 #x00 #x06 #x2c #x02 #x15))
+       (gz-hello-bad-crc (let ((copy (copy-sequence gz-hello)))
+                           (aset copy 17 #x00)
+                           copy))
+       (gz-hello-bad-isize (let ((copy (copy-sequence gz-hello)))
+                             (aset copy 21 #x99)
+                             copy))
+       (run (lambda (bytes partial)
+              (with-temp-buffer
+                (set-buffer-multibyte nil)
+                (insert bytes)
+                (let ((ret (zlib-decompress-region (point-min) (point-max) partial)))
+                  (list ret (buffer-string)))))))
+  (list
+   (funcall run "" nil)
+   (funcall run "" t)
+   (funcall run "x" t)
+   (funcall run "ab" t)
+   (funcall run "xxxx" t)
+   (funcall run (concat gz-hello "TRAIL") nil)
+   (funcall run (concat gz-hello gz-hello) nil)
+   (funcall run (concat gz-aa gz-bb) nil)
+   (funcall run (substring gz-hello 0 1) t)
+   (funcall run (substring gz-hello 0 2) t)
+   (funcall run (substring gz-hello 0 3) t)
+   (funcall run (substring gz-hello 0 4) t)
+   (funcall run (substring gz-hello 0 10) t)
+   (funcall run (substring gz-hello 0 (- (length gz-hello) 2)) t)
+   (funcall run gz-hello-bad-crc t)
+   (funcall run (concat gz-hello-bad-crc "TRAIL") t)
+   (funcall run (substring gz-hello-bad-crc 0 21) t)
+   (funcall run gz-hello-bad-isize t)
+   (funcall run (concat gz-hello-bad-isize "TRAIL") t)
+   (funcall run (substring zl-hello 0 1) t)
+   (funcall run (substring zl-hello 0 2) t)
+   (funcall run (substring zl-hello 0 3) t)
+   (funcall run (unibyte-string #x1f #x8b #x09 #x00 #x00 #x00 #x00 #x00 #x00 #x00) t)
+   (funcall run (unibyte-string #x1f #x8b #x08 #xe0 #x00 #x00 #x00 #x00 #x00 #x00) t)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((nil \"\") (0 \"\") (0 \"\") (0 \"\") (2 \"\") (t \"hello\") (t \"hello\") (t \"aa\") (0 \"\") (0 \"\") (0 \"\") (0 \"\") (0 \"\") (0 \"hello\") (4 \"hello\") (9 \"hello\") (0 \"hello\") (0 \"hello\") (5 \"hello\") (0 \"\") (0 \"\") (0 \"\") (6 \"\") (6 \"\"))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `print_object` (`src/print.c:2110-2124`) prints SQLite databases as
+/// `#<sqlite db=%p name=%s>` and statements as
+/// `#<sqlite db=%p stmt=%p name=%s>`, with in-memory databases named
+/// `:memory:<N>`, file databases named by expanded path, and `db` cleared to
+/// NULL (`(nil)` on glibc / `0x0` elsewhere) on `sqlite-close` and
+/// `sqlite-finalize`.
+#[test]
+fn oracle_sqlite_printed_representation_and_lifecycle() {
+    let form = r#"(let* ((d1 (sqlite-open))
+       (d2 (sqlite-open nil))
+       (s1 (sqlite-select d1 "select 1" nil 'set))
+       (p-d1 (prin1-to-string d1))
+       (p-d2 (prin1-to-string d2))
+       (p-s1 (prin1-to-string s1))
+       (_ (sqlite-finalize s1))
+       (p-s1-fin (prin1-to-string s1))
+       (_ (sqlite-close d1))
+       (p-d1-cls (prin1-to-string d1))
+       (_ (sqlite-close d2))
+       (tmp (make-temp-file "neomacs-sqlite-print-"))
+       (d3 (sqlite-open tmp))
+       (p-d3 (prin1-to-string d3)))
+  (unwind-protect
+      (let* ((re-db "^#<sqlite db=\\(0x[0-9a-f]+\\) name=:memory:\\([0-9]+\\)>$")
+             (re-stmt "^#<sqlite db=\\(0x[0-9a-f]+\\) stmt=\\(0x[0-9a-f]+\\) name=:memory:\\([0-9]+\\)>$")
+             (re-stmt-fin "^#<sqlite db=\\((nil)\\|0x0\\) stmt=\\(0x[0-9a-f]+\\) name=:memory:\\([0-9]+\\)>$")
+             (re-db-cls "^#<sqlite db=\\((nil)\\|0x0\\) name=:memory:\\([0-9]+\\)>$")
+             (d1-ok (string-match re-db p-d1))
+             (d1-ptr (and d1-ok (match-string 1 p-d1)))
+             (d1-num (and d1-ok (string-to-number (match-string 2 p-d1))))
+             (d2-ok (string-match re-db p-d2))
+             (d2-num (and d2-ok (string-to-number (match-string 2 p-d2))))
+             (s1-ok (string-match re-stmt p-s1))
+             (s1-db-ptr (and s1-ok (match-string 1 p-s1)))
+             (s1-stmt-ptr (and s1-ok (match-string 2 p-s1)))
+             (s1-num (and s1-ok (string-to-number (match-string 3 p-s1))))
+             (s1-fin-ok (string-match re-stmt-fin p-s1-fin))
+             (s1-fin-stmt-ptr (and s1-fin-ok (match-string 2 p-s1-fin)))
+             (d1-cls-ok (string-match re-db-cls p-d1-cls))
+             (d3-ok (string-match (concat "^#<sqlite db=0x[0-9a-f]+ name=" (regexp-quote (expand-file-name tmp)) ">$") p-d3)))
+        (list
+         (and d1-ok t)
+         (and d2-ok (= d2-num (1+ d1-num)))
+         (and s1-ok (equal s1-db-ptr d1-ptr) (= s1-num d1-num))
+         (and s1-fin-ok (equal s1-fin-stmt-ptr s1-stmt-ptr))
+         (and d1-cls-ok t)
+         (and d3-ok t)))
+    (when d3 (sqlite-close d3))
+    (ignore-errors (delete-file tmp))))"#;
+    let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
