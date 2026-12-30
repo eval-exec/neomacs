@@ -1693,6 +1693,12 @@ fn complete_pending_network_connect_with_tls(
             sentinel,
             gnutls_boot_parameters,
         } => {
+            // Keep application writes deferred while `ENCODE_FILE` hooks run
+            // inside `parse_make_network_tls_parameters`, so no plaintext
+            // bytes can reach the raw TCP socket before TLS starts.
+            if let Some(proc) = eval.processes_mut().get_mut(id) {
+                proc.set_tls_handshake_owner(TlsHandshakeOwner::BlockingOnStack);
+            }
             let tls_parameters = {
                 let mut roots =
                     neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
@@ -1716,6 +1722,8 @@ fn complete_pending_network_connect_with_tls(
                     "make-network-process",
                     signal_gnutls_boot_error,
                 )?;
+            } else if let Some(proc) = eval.processes_mut().get_mut(id) {
+                proc.set_tls_handshake_owner(TlsHandshakeOwner::None);
             }
             eval.processes_mut().register_socket_fd(id).ok();
             Ok(PendingNetworkConnectCompletion::Connected { sentinel })
@@ -5876,9 +5884,9 @@ impl SystemProcessExt for ProcessManager {
         let Some(proc) = self.get(id) else {
             return Ok(ProcessWriteFlush::NoSource);
         };
-        if proc.gnutls_initstage == GnutlsInitStage::HandshakeTried
-            && proc.tls_handshake_owner() != TlsHandshakeOwner::None
-        {
+        // Never flush queued application data onto the raw socket while a TLS
+        // handshake is being prepared or is in progress.
+        if proc.tls_handshake_owner() != TlsHandshakeOwner::None {
             return Ok(ProcessWriteFlush::Blocked);
         }
         if self.write_queue_is_empty(id) {

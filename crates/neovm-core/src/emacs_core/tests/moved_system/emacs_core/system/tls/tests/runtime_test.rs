@@ -405,6 +405,63 @@ fn gnutls_boot_parameters_encode_trust_files_with_file_name_coding_system() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn gnutls_boot_parameters_survive_gc_and_plist_mutation_during_trustfile_encoding() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::emacs_core::load_boot::create_bootstrap_evaluator_cached()
+        .expect("cached bootstrap evaluator");
+    ctx.eval_str(
+        r#"(progn
+             (defvar tls-gc-proplist nil)
+             (defvar tls-gc-runs 0)
+             (defun tls-gc-pre-write (_from _to)
+               (setq tls-gc-runs (1+ tls-gc-runs))
+               (when (consp tls-gc-proplist)
+                 (setcdr (cdr tls-gc-proplist) nil))
+               (garbage-collect)
+               nil)
+             (define-coding-system 'tls-gc-utf-8
+               "UTF-8 coding that detaches proplist and triggers GC"
+               :coding-type 'utf-8
+               :mnemonic ?G
+               :pre-write-conversion 'tls-gc-pre-write))"#,
+    )
+    .expect("coding hook setup");
+    ctx.set_variable("file-name-coding-system", Value::symbol("tls-gc-utf-8"));
+    let proplist = Value::list(vec![
+        Value::keyword(":hostname"),
+        Value::string("example.org"),
+        Value::keyword(":trustfiles"),
+        Value::list(vec![
+            Value::string("/first-\u{00e9}.pem"),
+            Value::string("/second-\u{00e9}.pem"),
+        ]),
+        Value::keyword(":complete-negotiation"),
+        Value::T,
+    ]);
+    ctx.set_variable("tls-gc-proplist", proplist);
+
+    let parameters =
+        parse_gnutls_boot_parameters(&mut ctx, Value::symbol("gnutls-x509pki"), proplist)
+            .expect("detached trustfiles and complete-negotiation must survive GC");
+    assert_eq!(
+        ctx.visible_variable_value_or_nil("tls-gc-runs"),
+        Value::fixnum(2)
+    );
+    assert_eq!(
+        parameters.client_for_test().trust_roots_for_test(),
+        &TlsTrustRoots::DefaultPlusFiles(vec![
+            crate::emacs_core::fileio::EncodedOsPath::from_encoded_bytes(
+                "/first-\u{00e9}.pem".as_bytes()
+            ),
+            crate::emacs_core::fileio::EncodedOsPath::from_encoded_bytes(
+                "/second-\u{00e9}.pem".as_bytes()
+            ),
+        ])
+    );
+}
+
 #[test]
 fn gnutls_boot_parameters_reject_non_string_trust_file_entries() {
     crate::test_utils::init_test_tracing();

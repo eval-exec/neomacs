@@ -2828,6 +2828,17 @@ pub(crate) fn builtin_make_network_process(
     } else {
         None
     };
+    // Keep newly allocated `contact` and `plist_val` (along with the caller's
+    // arguments and process name properties) rooted across `ENCODE_FILE` hooks
+    // in `parse_make_network_tls_parameters` and subsequent buffer creation
+    // until the new process owns them.
+    let mut network_roots =
+        neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
+    network_roots.root_slice(args);
+    network_roots.root_value(contact);
+    network_roots.root_value(plist_val);
+    network_roots.root_string_properties(&name);
+    let eval = network_roots.context();
     let tls_parameters = parse_make_network_tls_parameters(eval, tls_parameters_val)?;
 
     // Resolve :buffer to a buffer name (creating buffer if needed).

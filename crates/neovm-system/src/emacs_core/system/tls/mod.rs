@@ -134,11 +134,22 @@ fn parse_trust_files(
         };
         // GNU `Fgnutls_boot` (`src/gnutls.c:2147`) encodes each trustfile
         // through `ENCODE_FILE` before handing it to the TLS library.
-        files.push(crate::emacs_core::fileio::EncodedOsPath::encode(
-            roots.context(),
-            &filename,
-        )?);
-        tail = tail.cons_cdr();
+        // Root `tail` in a per-step scope across `ENCODE_FILE`: a Lisp coding
+        // hook can detach `:trustfiles` from `proplist` and run GC before we
+        // read `tail.cons_cdr()`.
+        let next = {
+            let mut step_roots =
+                neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(
+                    roots.context(),
+                );
+            step_roots.root_value(tail);
+            files.push(crate::emacs_core::fileio::EncodedOsPath::encode(
+                step_roots.context(),
+                &filename,
+            )?);
+            tail.cons_cdr()
+        };
+        tail = next;
     }
     Ok(files)
 }
@@ -183,6 +194,7 @@ pub(crate) fn parse_gnutls_boot_parameters(
             vec![Value::symbol("listp"), proplist],
         ));
     };
+    roots.root_slice(&items);
 
     let Some(hostname) = plist_first(&items, ":hostname", mode).and_then(|v| {
         v.as_lisp_string()
@@ -195,14 +207,14 @@ pub(crate) fn parse_gnutls_boot_parameters(
             )],
         ));
     };
+    let complete_negotiation =
+        plist_first(&items, ":complete-negotiation", mode).is_some_and(|v| !v.is_nil());
     let trust_files = parse_trust_files(&mut roots, &items, mode)?;
     let trust_roots = if trust_files.is_empty() {
         TlsTrustRoots::Default
     } else {
         TlsTrustRoots::DefaultPlusFiles(trust_files)
     };
-    let complete_negotiation =
-        plist_first(&items, ":complete-negotiation", mode).is_some_and(|v| !v.is_nil());
 
     Ok(GnutlsBootParameters {
         credential_type,
