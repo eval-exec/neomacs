@@ -10,9 +10,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::fileio::{
-    NativeFileRoots, find_file_name_handler_lisp_for_eval, lisp_file_name_to_path_buf,
-};
+use super::fileio::{EncodedOsPath, NativeFileRoots, find_file_name_handler_lisp_for_eval};
 use neovm_value::error::{EvalResult, Flow, FlowKind, FlowResultExt, signal};
 use neovm_value::value::{Value, ValueKind};
 
@@ -216,7 +214,7 @@ fn make_lock_file_name(
         // Preserve the existing bootstrap fallback before files.el is loaded.
         let string = eval.expect_lisp_string(expanded)?;
         return Ok(
-            fallback_make_lock_file_name(&lisp_file_name_to_path_buf(string))
+            fallback_make_lock_file_name(&EncodedOsPath::from_gnu_raw_ssdata(string))
                 .map(NativeLockFileName::Bootstrap),
         );
     }
@@ -248,14 +246,11 @@ impl NativeLockFileName {
                 // retained NOCOPY alias may since have changed; GNU consumes
                 // SSDATA here, without revalidating (filelock.c:297,396,504).
                 // Preserve the actual Value and truncate only the OS bytes.
-                if let Some(end) = string.as_bytes().iter().position(|byte| *byte == 0) {
-                    let prefix = neovm_value::heap_types::LispString::from_unibyte(
-                        string.as_bytes()[..end].to_vec(),
-                    );
-                    lisp_file_name_to_path_buf(&prefix)
-                } else {
-                    lisp_file_name_to_path_buf(string)
-                }
+                let bytes = match string.as_bytes().iter().position(|byte| *byte == 0) {
+                    Some(end) => &string.as_bytes()[..end],
+                    None => string.as_bytes(),
+                };
+                EncodedOsPath::from_encoded_bytes(bytes).into_path_buf()
             }
             Self::Bootstrap(path) => path.clone(),
         }

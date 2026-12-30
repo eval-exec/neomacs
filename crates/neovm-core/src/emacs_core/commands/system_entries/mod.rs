@@ -90,9 +90,12 @@ pub(crate) fn builtin_redirect_debugging_output(
 
 pub(crate) fn builtin_module_load(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("module-load", &args, 1)?;
-    let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(
+    // GNU `Fmodule_load` (`src/emacs-module.c:1221`) passes `SSDATA (file)`
+    // straight to `dynlib_open`; `lread.c` encodes before calling `module-load`.
+    let path = crate::emacs_core::fileio::EncodedOsPath::from_gnu_raw_ssdata(
         ctx.expect_lisp_string(args[0])?,
-    );
+    )
+    .into_path_buf();
     crate::emacs_core::dynamic_module::load_module(ctx, path)
 }
 
@@ -127,19 +130,33 @@ pub(crate) fn builtin_dump_emacs_portable(
         ));
     }
 
-    let expanded_lisp = crate::emacs_core::fileio::expand_file_name_lisp(
-        ctx.expect_lisp_string(args[0])?,
-        crate::emacs_core::fileio::default_directory_lisp_in_state(
-            ctx.variables(),
-            &[],
-            &ctx.edit.buffers,
-        )
-        .as_ref(),
-    );
-    let dump_path_buf =
-        neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(&expanded_lisp);
+    // GNU `Fdump_emacs_portable` (`src/pdumper.c:4118-4120`):
+    //   CHECK_STRING (filename);
+    //   filename = Fexpand_file_name (filename, Qnil);
+    //   filename = ENCODE_FILE (filename);
+    ctx.expect_lisp_string(args[0])?;
+    let (expanded_lisp, dump_path_buf) = {
+        let mut roots =
+            neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(ctx);
+        roots.root_value(args[0]);
+        let expanded = crate::emacs_core::fileio::builtin_expand_file_name(
+            roots.context(),
+            &[args[0], Value::NIL],
+        )?;
+        roots.root_value(expanded);
+        let expanded_lisp = roots.context().expect_lisp_string(expanded)?.clone();
+        let encoded =
+            crate::emacs_core::fileio::EncodedOsPath::encode(roots.context(), &expanded_lisp)?;
+        // Copy raw bytes + multibyteness without text-property GC pointers so
+        // the diagnostic string stays lossless across the exact GC below.
+        let error_filename = if expanded_lisp.is_multibyte() {
+            neovm_value::heap_types::LispString::from_emacs_bytes(expanded_lisp.as_bytes().to_vec())
+        } else {
+            neovm_value::heap_types::LispString::from_unibyte(expanded_lisp.as_bytes().to_vec())
+        };
+        (error_filename, encoded)
+    };
     let dump_path = dump_path_buf.as_path();
-    let expanded_path = dump_path.display().to_string();
     let is_final_dump = dump_path
         .file_name()
         .and_then(|name| name.to_str())
@@ -239,7 +256,7 @@ pub(crate) fn builtin_dump_emacs_portable(
             crate::emacs_core::fileio::signal_file_action_error_value(
                 source,
                 phase.action(),
-                Value::string(expanded_path),
+                Value::heap_string(expanded_lisp),
             )
         }
         // Neomacs-specific writer failures (section layout, fingerprint,
@@ -248,7 +265,7 @@ pub(crate) fn builtin_dump_emacs_portable(
             LispCondition::FileError,
             vec![
                 Value::string("dump-emacs-portable"),
-                Value::string(expanded_path),
+                Value::heap_string(expanded_lisp),
                 Value::string(other.to_string()),
             ],
         ),

@@ -35,7 +35,7 @@ use neovm_value::value::{Value, ValueKind, VecLikeType, eq_value};
 // (stage-4 K2 oracleb batch 4); the names the remaining system callers use
 // resolve through these re-exports.
 pub use neovm_eval::emacs_core::eval::data::file_coding::{
-    WriteCodingFallback, coding_system_value_to_name, coding_system_value_to_symbol,
+    EncodedOsPath, WriteCodingFallback, coding_system_value_to_name, coding_system_value_to_symbol,
     decode_file_name_lisp, encode_file_name_lisp, encode_file_path,
     resolve_write_coding_system_symbol,
 };
@@ -63,9 +63,9 @@ mod sys;
 mod write_annotations;
 mod write_coding;
 
-use expanded_name::{
-    ExpandedFileName, FileOperation, NameExpansion, call_file_handler, operate_on_file,
-};
+use expanded_name::{ExpandedFileName, NameExpansion, call_file_handler, operate_on_file};
+#[doc(hidden)]
+pub use expanded_name::{ExpandedFileOperation, FileOperation, expand_file_operation};
 use live_tail::LiveTail;
 use local_copy::{CopyOwnership, CopyPermissions, CopyTimestamps, LocalCopy};
 use neovm_text::encoding::CarriageReturn;
@@ -76,12 +76,6 @@ use write_coding::{WriteCodingRequest, choose_write_coding_system};
 // ===========================================================================
 // Path operations (pure, no evaluator needed)
 // ===========================================================================
-
-/// Convert a Lisp file-name string to an OS path at the real filesystem boundary.
-///
-/// The implementation lives in the edit layer, which owns the value-layer
-/// string type this conversion binds; the system layer re-exports it.
-pub use neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf;
 
 use neovm_edit::emacs_core::edit_host::EditHost;
 #[cfg(any(test, feature = "test-support"))]
@@ -140,6 +134,7 @@ pub fn file_truename(filename: &str, default_dir: Option<&str>) -> String {
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 fn file_truename_lisp_inner(
+    eval: &mut Context,
     filename: &neovm_value::heap_types::LispString,
     default_dir: &neovm_value::heap_types::LispString,
     remaining_links: &mut i64,
@@ -173,6 +168,7 @@ fn file_truename_lisp_inner(
                 dir = cached;
             } else {
                 let new = lisp_file_name_as_directory(&file_truename_lisp_inner(
+                    eval,
                     &dirfile,
                     &default_dir,
                     remaining_links,
@@ -196,7 +192,8 @@ fn file_truename_lisp_inner(
         }
 
         filename = concat_file_name_lisp(&dir, &filename_no_dir);
-        match read_symlink_target(&lisp_file_name_to_path_buf(&filename)) {
+        let os_path = EncodedOsPath::encode(eval, &filename)?;
+        match read_symlink_target(&os_path) {
             Some(target) => {
                 filename = lisp_files_splice_dirname_file(&dir, &target);
             }
@@ -207,6 +204,7 @@ fn file_truename_lisp_inner(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 fn file_truename_lisp(
+    eval: &mut Context,
     filename: &neovm_value::heap_types::LispString,
     default_dir: Option<&neovm_value::heap_types::LispString>,
 ) -> Result<neovm_value::heap_types::LispString, Flow> {
@@ -215,7 +213,13 @@ fn file_truename_lisp(
         .unwrap_or_else(fallback_root_default_directory);
     let mut remaining_links = 100;
     let mut prev_dirs = HashMap::new();
-    file_truename_lisp_inner(filename, &default_dir, &mut remaining_links, &mut prev_dirs)
+    file_truename_lisp_inner(
+        eval,
+        filename,
+        &default_dir,
+        &mut remaining_links,
+        &mut prev_dirs,
+    )
 }
 
 /// Return the directory part of FILENAME, or None if there is no directory part.
@@ -376,7 +380,7 @@ pub fn file_regular_p(filename: &str) -> bool {
 #[cfg(any(test, feature = "test-support"))]
 pub fn file_symlink_p(filename: &str) -> bool {
     let lisp = file_name_lisp_from_bytes(filename.as_bytes().to_vec(), !filename.is_ascii());
-    read_symlink_target(&lisp_file_name_to_path_buf(&lisp)).is_some()
+    read_symlink_target(&EncodedOsPath::from_gnu_raw_ssdata(&lisp)).is_some()
 }
 
 pub(crate) fn file_symlink_target_lisp(
@@ -581,7 +585,7 @@ fn write_bytes_to_file_with_mode(
 #[doc(hidden)]
 pub struct DirectoryNameSource {
     reader: sys::DirectoryNameReader,
-    path: PathBuf,
+    path: EncodedOsPath,
 }
 
 impl DirectoryNameSource {
@@ -601,7 +605,7 @@ impl DirectoryNameSource {
     /// The path of an entry `next_name` returned. It uses the directory that
     /// was opened, because encoding the name again could give another one.
     pub fn entry_path(&self, raw_name: &LispString) -> PathBuf {
-        self.path.join(lisp_file_name_to_path_buf(raw_name))
+        self.path.join_encoded_bytes(raw_name.as_bytes())
     }
 
     pub fn next_name(&mut self, ctx: &mut Context) -> Result<Option<LispString>, Flow> {
@@ -1307,9 +1311,9 @@ fn temp_file_absolute_prefix(
     prefix: &neovm_value::heap_types::LispString,
 ) -> neovm_value::heap_types::LispString {
     // A non-absolute PREFIX is resolved against `temporary-file-directory`;
-    // `lisp_file_name_to_path_buf().is_absolute()` mirrors the old
-    // `Path::new(prefix).is_absolute()` check while keeping raw bytes intact.
-    if lisp_file_name_to_path_buf(prefix).is_absolute() {
+    // lexical `is_absolute()` mirrors the old `Path::new(prefix).is_absolute()`
+    // check while keeping raw bytes intact.
+    if EncodedOsPath::from_gnu_raw_ssdata(prefix).is_absolute() {
         prefix.clone()
     } else {
         lisp_file_name_as_directory(temp_dir).concat(prefix)
@@ -1395,7 +1399,7 @@ fn make_temp_file_internal_impl(
         let nonce =
             neovm_value::heap_types::LispString::from_unibyte(make_temp_name_suffix().into_bytes());
         let candidate = encoded_prefix.concat(&nonce).concat(&encoded_suffix);
-        let candidate_path = lisp_file_name_to_path_buf(&candidate);
+        let candidate_path = EncodedOsPath::from_encoded_bytes(candidate.as_bytes());
         let candidate_display = neovm_value::emacs_char::to_utf8_lossy(candidate.as_bytes());
 
         // GNU `Fmake_temp_file_internal` (`src/fileio.c:795-805`) creates the
@@ -1501,7 +1505,7 @@ fn split_nearby_temp_prefix(
     neovm_value::heap_types::LispString,
     neovm_value::heap_types::LispString,
 )> {
-    let path = lisp_file_name_to_path_buf(prefix);
+    let path = EncodedOsPath::from_gnu_raw_ssdata(prefix);
     if !path.is_absolute() {
         return None;
     }
@@ -1885,6 +1889,7 @@ pub(crate) fn builtin_file_truename(eval: &mut Context, args: &[Value]) -> EvalR
 
     let default_dir = default_directory_lisp_for_eval(eval);
     Ok(Value::heap_string(file_truename_lisp(
+        eval,
         &filename,
         default_dir.as_ref(),
     )?))
@@ -3072,11 +3077,11 @@ fn signal_trash_error(err: sys::TrashError, action: &str, path: Value) -> Flow {
 pub(crate) fn builtin_system_move_file_to_trash(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("system-move-file-to-trash", args, 1)?;
     let mut filename = args[0];
-    let mut operation = "delete-file";
+    let mut operation = FileOperation::DeleteFile;
     if builtin_file_directory_p(eval, &[filename])?.is_truthy()
         && builtin_file_symlink_p(eval, &[filename])?.is_nil()
     {
-        operation = "delete-directory";
+        operation = FileOperation::DeleteDirectory;
         filename = builtin_directory_file_name(eval, &[filename])?;
     }
     match expand_file_operation(eval, operation, &[filename], 1)? {
@@ -3827,44 +3832,6 @@ pub fn dispatch_file_handler(
 /// operation.  The local arm owns the expanded filename so a caller cannot
 /// accidentally resume with its original, unresolved argument after handler
 /// lookup says no.
-#[doc(hidden)]
-pub enum ExpandedFileOperation {
-    Handled(Value),
-    Local { expanded_filename: Value },
-}
-
-/// Mirror GNU's per-operation preamble: run `Fexpand_file_name` first (which
-/// can dispatch the expand-file-name magic handler), then invoke the operation
-/// handler with the expanded name and its full DEFUN arglist padded to `arity`.
-#[doc(hidden)]
-pub fn expand_file_operation(
-    eval: &mut Context,
-    operation_name: &str,
-    args: &[Value],
-    arity: usize,
-) -> Result<ExpandedFileOperation, neovm_value::error::Flow> {
-    let first = args
-        .first()
-        .expect("file operation arity must be validated before expansion");
-    debug_assert!(first.as_lisp_string().is_some());
-    let expanded = builtin_expand_file_name(eval, &[*first, Value::NIL])?;
-    let mut call = Vec::with_capacity(arity.max(args.len()));
-    call.push(expanded);
-    call.extend_from_slice(&args[1..]);
-    while call.len() < arity {
-        call.push(Value::NIL);
-    }
-    Ok(
-        if let Some(result) = dispatch_file_handler(eval, operation_name, &call)? {
-            ExpandedFileOperation::Handled(result)
-        } else {
-            ExpandedFileOperation::Local {
-                expanded_filename: expanded,
-            }
-        },
-    )
-}
-
 /// `(directory-files DIRECTORY &optional FULL MATCH NOSORT COUNT)`
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
@@ -3880,7 +3847,7 @@ pub(crate) fn builtin_directory_files(eval: &mut Context, args: &[Value]) -> Eva
         ));
     }
     expect_lisp_string_strict(&args[0])?;
-    let dir = match expand_file_operation(eval, "directory-files", &args, 5)? {
+    let dir = match expand_file_operation(eval, FileOperation::DirectoryFiles, args, 5)? {
         ExpandedFileOperation::Handled(result) => return Ok(result),
         ExpandedFileOperation::Local { expanded_filename } => {
             expect_lisp_filename_string_strict(&expanded_filename)?
@@ -6094,8 +6061,9 @@ pub(crate) fn builtin_insert_file_contents(
             eval,
             Value::heap_string(resolved.clone()),
         )?);
-    let native_path =
-        lisp_file_name_to_path_buf(&expect_lisp_string_strict(encoded_filename.as_ref())?);
+    let native_path = EncodedOsPath::from_encoded_bytes(
+        expect_lisp_string_strict(encoded_filename.as_ref())?.as_bytes(),
+    );
     current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
     let read_end = requested_end.unwrap_or(i64::MAX).max(begin);
     let budget = if read_end > begin {

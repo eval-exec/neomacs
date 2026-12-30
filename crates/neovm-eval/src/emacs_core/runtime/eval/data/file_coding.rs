@@ -80,13 +80,99 @@ pub fn encode_file_name_lisp(
         .clone())
 }
 
-/// [`encode_file_name_lisp`] as the path a system call takes.
+/// An OS filesystem path ready to cross the platform syscall boundary.
+///
+/// There is intentionally no raw `&LispString -> PathBuf` conversion at the
+/// boundary: callers must either encode a Lisp file name through GNU's
+/// `ENCODE_FILE` (`file-name-coding-system`, via [`Self::encode`]), wrap bytes
+/// that already came from `ENCODE_FILE` or the OS
+/// ([`Self::from_encoded_bytes`]), or explicitly opt into one of GNU's
+/// documented raw-`SSDATA` seams ([`Self::from_gnu_raw_ssdata`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EncodedOsPath(std::path::PathBuf);
+
+impl EncodedOsPath {
+    /// Encode a Lisp file name through GNU `ENCODE_FILE`
+    /// (`file-name-coding-system`), refusing embedded NUL bytes.
+    ///
+    /// May run Lisp coding-system conversion hooks; callers must keep any live
+    /// Lisp values rooted across this call.
+    pub fn encode(
+        eval: &mut crate::emacs_core::eval::Context,
+        filename: &LispString,
+    ) -> Result<Self, neovm_value::error::Flow> {
+        encode_file_name_lisp(eval, filename)
+            .map(|encoded| Self::from_encoded_bytes(encoded.as_bytes()))
+    }
+
+    /// Wrap bytes that already crossed GNU `ENCODE_FILE` or were returned by
+    /// the operating system (for example directory entry names or pre-encoded
+    /// temp-file candidates).
+    #[must_use]
+    pub fn from_encoded_bytes(bytes: &[u8]) -> Self {
+        Self(neovm_edit::emacs_core::file_name::os_path_from_encoded_bytes(bytes))
+    }
+
+    /// Wrap a Lisp string's raw `SSDATA` bytes for GNU seams that deliberately
+    /// bypass `ENCODE_FILE` (such as `module-load` at `src/emacs-module.c:1221`,
+    /// `AF_LOCAL` socket addresses at `src/process.c:4114-4118, 2767`,
+    /// `kill-emacs` auto-save unlink at `src/emacs.c:3036-3037`, and
+    /// bootstrap-without-`Context` fallbacks).
+    #[must_use]
+    pub fn from_gnu_raw_ssdata(filename: &LispString) -> Self {
+        Self(neovm_edit::emacs_core::file_name::os_path_from_encoded_bytes(filename.as_bytes()))
+    }
+
+    #[must_use]
+    pub fn as_path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn into_path_buf(self) -> std::path::PathBuf {
+        self.0
+    }
+
+    /// Join raw OS entry bytes onto this encoded directory path.
+    #[must_use]
+    pub fn join_encoded_bytes(&self, entry_bytes: &[u8]) -> std::path::PathBuf {
+        self.0
+            .join(neovm_edit::emacs_core::file_name::os_path_from_encoded_bytes(entry_bytes))
+    }
+}
+
+impl std::ops::Deref for EncodedOsPath {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for EncodedOsPath {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for EncodedOsPath {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.0.as_os_str()
+    }
+}
+
+impl From<EncodedOsPath> for std::path::PathBuf {
+    fn from(path: EncodedOsPath) -> Self {
+        path.0
+    }
+}
+
+/// [`encode_file_name_lisp`] as the typed OS path a system call takes.
 pub fn encode_file_path(
     eval: &mut crate::emacs_core::eval::Context,
     filename: &neovm_value::heap_types::LispString,
-) -> Result<std::path::PathBuf, neovm_value::error::Flow> {
-    encode_file_name_lisp(eval, filename)
-        .map(|encoded| neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(&encoded))
+) -> Result<EncodedOsPath, neovm_value::error::Flow> {
+    EncodedOsPath::encode(eval, filename)
 }
 
 /// Typed fallback for operations that share GNU's write-coding precedence but

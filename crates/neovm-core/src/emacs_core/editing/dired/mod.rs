@@ -460,8 +460,8 @@ pub(crate) fn builtin_directory_files_and_attributes(
     expect_lisp_string("directory-files-and-attributes", &args[0])?;
     let dir = match super::fileio::expand_file_operation(
         eval,
-        "directory-files-and-attributes",
-        &args,
+        super::fileio::FileOperation::DirectoryFilesAndAttributes,
+        args,
         6,
     )? {
         super::fileio::ExpandedFileOperation::Handled(result) => return Ok(result),
@@ -570,7 +570,9 @@ fn directory_files_and_attributes_from_reader(
 
             let full_path = concat_dir_entry_lisp(&dir_with_slash, &name);
             // GNU looks the entry up by the bytes the directory gave.
-            let entry_path = dir_path.join(super::fileio::lisp_file_name_to_path_buf(&raw_name));
+            let entry_path = dir_path.join(super::fileio::EncodedOsPath::from_encoded_bytes(
+                raw_name.as_bytes(),
+            ));
             // GNU dired.c:314-320 fetches metadata before COUNT and skips nil.
             // Error data uses the decoded entry name, not the full display name.
             let Some(attrs) = build_file_attributes_with_metadata(

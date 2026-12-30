@@ -19,7 +19,7 @@ use super::super::directory_stream::{DirectoryNextError, DirectoryStream};
 #[cfg(not(target_vendor = "apple"))]
 use super::super::local_copy::LocalCopy;
 use super::super::{
-    FileTimeSymlinks, LstatFileIdentity, lisp_file_name_to_path_buf, signal_file_action_error_value,
+    EncodedOsPath, FileTimeSymlinks, LstatFileIdentity, signal_file_action_error_value,
 };
 
 fn path_to_cstring(path: &Path) -> Result<CString, std::ffi::NulError> {
@@ -390,8 +390,11 @@ pub(in super::super) fn symlink_attempt(
         reason = "GNU make-symbolic-link primitive: creates the user-named symlink with GNU semantics; not the artifact publication seam."
     )]
     Some(
-        std::os::unix::fs::symlink(lisp_file_name_to_path_buf(target), link_path)
-            .map_err(|err| Errno::from_io(&err)),
+        std::os::unix::fs::symlink(
+            EncodedOsPath::from_encoded_bytes(target.as_bytes()),
+            link_path,
+        )
+        .map_err(|err| Errno::from_io(&err)),
     )
 }
 

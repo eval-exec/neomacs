@@ -342,3 +342,40 @@ fn oracle_call_process_and_make_process_encode_executable_paths_iso_8859_1() {
         expect![[r#""OK ((9) (0 \"iso-ok\") (0 \"iso-ok\") \"iso-ok\")""#]],
     );
 }
+
+/// GNU `Fdump_emacs_portable` (`src/pdumper.c:4118-4120`) expands FILENAME via
+/// `Fexpand_file_name (filename, Qnil)` (honoring `file-name-handler-alist` and
+/// rejecting embedded NULs) and then encodes it with `ENCODE_FILE`
+/// (`file-name-coding-system`).
+#[cfg(unix)]
+#[test]
+fn oracle_dump_emacs_portable_expands_and_encodes_filename() {
+    assert_oracle_parity_expect(
+        r#"(progn
+             (defun fne-dump-throw (_from _to)
+               (throw 'saw-encode (buffer-string)))
+             (define-coding-system 'fne-dump-utf8
+               "Throw on dump-emacs-portable ENCODE_FILE"
+               :coding-type 'utf-8
+               :mnemonic ?D
+               :pre-write-conversion 'fne-dump-throw)
+             (list
+              (let ((file-name-handler-alist
+                     (list (cons "\\`fake-dump:"
+                                 (lambda (op &rest args)
+                                   (if (eq op 'expand-file-name)
+                                       (throw 'saw-expand (cons op args))
+                                     (apply op args)))))))
+                (catch 'saw-expand
+                  (dump-emacs-portable "fake-dump:out.pdmp")))
+              (condition-case err
+                  (dump-emacs-portable (concat "/tmp/bad" (string 0) ".pdmp"))
+                (error (car err)))
+              (let ((file-name-coding-system 'fne-dump-utf8))
+                (catch 'saw-encode
+                  (dump-emacs-portable "/tmp/caf\u00e9-dump.pdmp")))))"#,
+        expect![[
+            r#""OK ((expand-file-name \"fake-dump:out.pdmp\" nil) wrong-type-argument \"/tmp/café-dump.pdmp\")""#
+        ]],
+    );
+}

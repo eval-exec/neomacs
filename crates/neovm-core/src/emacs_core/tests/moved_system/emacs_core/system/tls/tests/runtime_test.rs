@@ -307,13 +307,14 @@ fn rustls_backend_advertises_conservative_gnutls_compatibility() {
 #[test]
 fn gnutls_boot_parameters_parse_x509_hostname() {
     crate::test_utils::init_test_tracing();
+    let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
     let parameters = parse_gnutls_boot_parameters(
+        &mut ctx,
         Value::symbol("gnutls-x509pki"),
         Value::list(vec![
             Value::keyword(":hostname"),
             Value::string("example.org"),
         ]),
-        neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("valid parameters");
     assert_eq!(
@@ -333,7 +334,9 @@ fn gnutls_boot_parameters_parse_x509_hostname() {
 #[test]
 fn gnutls_boot_parameters_preserve_trust_files_as_additional_roots() {
     crate::test_utils::init_test_tracing();
+    let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
     let parameters = parse_gnutls_boot_parameters(
+        &mut ctx,
         Value::symbol("gnutls-x509pki"),
         Value::list(vec![
             Value::keyword(":hostname"),
@@ -344,15 +347,117 @@ fn gnutls_boot_parameters_preserve_trust_files_as_additional_roots() {
                 Value::string("/second.pem"),
             ]),
         ]),
-        neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("valid trust files");
 
     assert_eq!(
         parameters.client_for_test().trust_roots_for_test(),
         &TlsTrustRoots::DefaultPlusFiles(vec![
-            PathBuf::from("/first.pem"),
-            PathBuf::from("/second.pem"),
+            crate::emacs_core::fileio::EncodedOsPath::from_encoded_bytes(b"/first.pem"),
+            crate::emacs_core::fileio::EncodedOsPath::from_encoded_bytes(b"/second.pem"),
+        ])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn gnutls_boot_parameters_encode_trust_files_with_file_name_coding_system() {
+    use std::os::unix::ffi::OsStrExt;
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
+    ctx.set_variable("file-name-coding-system", Value::symbol("iso-8859-1"));
+    let parameters = parse_gnutls_boot_parameters(
+        &mut ctx,
+        Value::symbol("gnutls-x509pki"),
+        Value::list(vec![
+            Value::keyword(":hostname"),
+            Value::string("example.org"),
+            Value::keyword(":trustfiles"),
+            Value::list(vec![Value::string("/café.pem")]),
+        ]),
+    )
+    .expect("latin-1 trustfile must encode through ENCODE_FILE");
+
+    let TlsTrustRoots::DefaultPlusFiles(files) =
+        parameters.client_for_test().trust_roots_for_test()
+    else {
+        panic!("expected DefaultPlusFiles");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].as_os_str().as_bytes(), b"/caf\xe9.pem");
+
+    // Embedded NUL must be rejected by ENCODE_FILE just like GNU `gnutls.c:2147`.
+    let nul_path = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
+        b"/bad\0.pem".to_vec(),
+    ));
+    assert!(
+        parse_gnutls_boot_parameters(
+            &mut ctx,
+            Value::symbol("gnutls-x509pki"),
+            Value::list(vec![
+                Value::keyword(":hostname"),
+                Value::string("example.org"),
+                Value::keyword(":trustfiles"),
+                Value::list(vec![nul_path]),
+            ]),
+        )
+        .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn gnutls_boot_parameters_survive_gc_and_plist_mutation_during_trustfile_encoding() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::emacs_core::load_boot::create_bootstrap_evaluator_cached()
+        .expect("cached bootstrap evaluator");
+    ctx.eval_str(
+        r#"(progn
+             (defvar tls-gc-proplist nil)
+             (defvar tls-gc-runs 0)
+             (defun tls-gc-pre-write (_from _to)
+               (setq tls-gc-runs (1+ tls-gc-runs))
+               (when (consp tls-gc-proplist)
+                 (setcdr (cdr tls-gc-proplist) nil))
+               (garbage-collect)
+               nil)
+             (define-coding-system 'tls-gc-utf-8
+               "UTF-8 coding that detaches proplist and triggers GC"
+               :coding-type 'utf-8
+               :mnemonic ?G
+               :pre-write-conversion 'tls-gc-pre-write))"#,
+    )
+    .expect("coding hook setup");
+    ctx.set_variable("file-name-coding-system", Value::symbol("tls-gc-utf-8"));
+    let proplist = Value::list(vec![
+        Value::keyword(":hostname"),
+        Value::string("example.org"),
+        Value::keyword(":trustfiles"),
+        Value::list(vec![
+            Value::string("/first-\u{00e9}.pem"),
+            Value::string("/second-\u{00e9}.pem"),
+        ]),
+        Value::keyword(":complete-negotiation"),
+        Value::T,
+    ]);
+    ctx.set_variable("tls-gc-proplist", proplist);
+
+    let parameters =
+        parse_gnutls_boot_parameters(&mut ctx, Value::symbol("gnutls-x509pki"), proplist)
+            .expect("detached trustfiles and complete-negotiation must survive GC");
+    assert_eq!(
+        ctx.visible_variable_value_or_nil("tls-gc-runs"),
+        Value::fixnum(2)
+    );
+    assert_eq!(
+        parameters.client_for_test().trust_roots_for_test(),
+        &TlsTrustRoots::DefaultPlusFiles(vec![
+            crate::emacs_core::fileio::EncodedOsPath::from_encoded_bytes(
+                "/first-\u{00e9}.pem".as_bytes()
+            ),
+            crate::emacs_core::fileio::EncodedOsPath::from_encoded_bytes(
+                "/second-\u{00e9}.pem".as_bytes()
+            ),
         ])
     );
 }
@@ -360,7 +465,9 @@ fn gnutls_boot_parameters_preserve_trust_files_as_additional_roots() {
 #[test]
 fn gnutls_boot_parameters_reject_non_string_trust_file_entries() {
     crate::test_utils::init_test_tracing();
+    let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
     let error = parse_gnutls_boot_parameters(
+        &mut ctx,
         Value::symbol("gnutls-x509pki"),
         Value::list(vec![
             Value::keyword(":hostname"),
@@ -368,7 +475,6 @@ fn gnutls_boot_parameters_reject_non_string_trust_file_entries() {
             Value::keyword(":trustfiles"),
             Value::list(vec![Value::fixnum(1)]),
         ]),
-        neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap_err();
 
@@ -383,8 +489,12 @@ fn gnutls_boot_parameters_reject_non_string_trust_file_entries() {
 
 #[test]
 fn rustls_root_store_adds_certificates_from_explicit_trust_files() {
-    let certificate =
-        crate::test_utils::workspace_root().join("test/lisp/net/network-stream-resources/cert.pem");
+    let certificate = crate::emacs_core::fileio::EncodedOsPath::from_encoded_bytes(
+        crate::test_utils::workspace_root()
+            .join("test/lisp/net/network-stream-resources/cert.pem")
+            .as_os_str()
+            .as_encoded_bytes(),
+    );
     let default_roots = rustls_root_store(&TlsTrustRoots::Default).expect("default roots");
     let augmented_roots = rustls_root_store(&TlsTrustRoots::DefaultPlusFiles(vec![certificate]))
         .expect("explicit PEM root");
@@ -395,12 +505,9 @@ fn rustls_root_store_adds_certificates_from_explicit_trust_files() {
 #[test]
 fn gnutls_boot_parameters_validate_gnu_argument_shape() {
     crate::test_utils::init_test_tracing();
-    let type_error = parse_gnutls_boot_parameters(
-        Value::fixnum(1),
-        Value::NIL,
-        neovm_value::tagged::value::SymbolMode::Bare,
-    )
-    .unwrap_err();
+    let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
+    let type_error =
+        parse_gnutls_boot_parameters(&mut ctx, Value::fixnum(1), Value::NIL).unwrap_err();
     match type_error.into_kind() {
         neovm_value::error::FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -409,12 +516,9 @@ fn gnutls_boot_parameters_validate_gnu_argument_shape() {
         other => panic!("expected wrong-type-argument, got {other:?}"),
     }
 
-    let list_error = parse_gnutls_boot_parameters(
-        Value::symbol("gnutls-x509pki"),
-        Value::fixnum(1),
-        neovm_value::tagged::value::SymbolMode::Bare,
-    )
-    .unwrap_err();
+    let list_error =
+        parse_gnutls_boot_parameters(&mut ctx, Value::symbol("gnutls-x509pki"), Value::fixnum(1))
+            .unwrap_err();
     match list_error.into_kind() {
         neovm_value::error::FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -423,12 +527,9 @@ fn gnutls_boot_parameters_validate_gnu_argument_shape() {
         other => panic!("expected wrong-type-argument, got {other:?}"),
     }
 
-    let hostname_error = parse_gnutls_boot_parameters(
-        Value::symbol("gnutls-x509pki"),
-        Value::NIL,
-        neovm_value::tagged::value::SymbolMode::Bare,
-    )
-    .unwrap_err();
+    let hostname_error =
+        parse_gnutls_boot_parameters(&mut ctx, Value::symbol("gnutls-x509pki"), Value::NIL)
+            .unwrap_err();
     match hostname_error.into_kind() {
         neovm_value::error::FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -651,7 +752,12 @@ pub(super) mod loopback;
 #[test]
 fn tls_backend_verifies_the_peer_before_exposing_encrypted_output() {
     use neovm_system::emacs_core::tls::{RustlsBackend, TlsClientBackend, TlsHandshakeProgress};
-    let ca = loopback::resources().join("ca.pem");
+    let ca = crate::emacs_core::fileio::EncodedOsPath::from_encoded_bytes(
+        loopback::resources()
+            .join("ca.pem")
+            .as_os_str()
+            .as_encoded_bytes(),
+    );
     for (hostname, trust_roots, accepted) in [
         (
             "localhost",
@@ -825,7 +931,6 @@ fn tls_backend_keeps_final_handshake_writes_pending_until_flushed() {
 #[test]
 fn positioned_tls_credentials_and_plist_keys_follow_symbol_policy() {
     // GNU gnutls.c:2021 CHECK_SYMBOL and 2036 plist_get/EQ.
-    use neovm_value::tagged::value::SymbolMode;
     let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
     // SAFETY: test-only owner-thread heap setup through the non-swappable mutable accessor contract; the view is used in place for allocation/policy and is never swapped or moved across Worlds.
     let credential = unsafe { ctx.tagged_heap_mut() }
@@ -834,13 +939,13 @@ fn positioned_tls_credentials_and_plist_keys_follow_symbol_policy() {
     let hostname = unsafe { ctx.tagged_heap_mut() }
         .alloc_symbol_with_pos(Value::keyword(":hostname"), Value::fixnum(5));
     let proplist = Value::list(vec![hostname, Value::string("example.org")]);
-    assert!(parse_gnutls_boot_parameters(credential, proplist, SymbolMode::Bare).is_err());
+    ctx.set_variable("symbols-with-pos-enabled", Value::NIL);
+    assert!(parse_gnutls_boot_parameters(&mut ctx, credential, proplist).is_err());
     assert!(
-        parse_gnutls_boot_parameters(Value::symbol("gnutls-x509pki"), proplist, SymbolMode::Bare)
-            .is_err()
+        parse_gnutls_boot_parameters(&mut ctx, Value::symbol("gnutls-x509pki"), proplist).is_err()
     );
-    let parameters =
-        parse_gnutls_boot_parameters(credential, proplist, SymbolMode::Positioned).unwrap();
+    ctx.set_variable("symbols-with-pos-enabled", Value::T);
+    let parameters = parse_gnutls_boot_parameters(&mut ctx, credential, proplist).unwrap();
     assert_eq!(
         parameters.client_for_test().hostname_for_test(),
         "example.org"

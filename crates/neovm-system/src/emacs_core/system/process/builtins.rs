@@ -379,7 +379,7 @@ pub(crate) fn builtin_gnutls_boot(
 ) -> EvalResult {
     expect_args("gnutls-boot", &args, 3)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(&eval.processes(), &args[0])?;
-    let parameters = parse_gnutls_boot_parameters(args[1], args[2], eval.symbol_mode())?;
+    let parameters = parse_gnutls_boot_parameters(eval, args[1], args[2])?;
     // GNU `Fgnutls_boot` (`src/gnutls.c:2083`) calls `emacs_gnutls_deinit`
     // before allocating fresh credentials on any process that already has an
     // active TLS session (both stage 9 `Ready` and stage 8 non-blocking
@@ -2292,7 +2292,8 @@ pub(super) fn connect_local_socket_process(
                 vec![Value::string("Service name too long")],
             ));
         }
-        let service_path = crate::emacs_core::fileio::lisp_file_name_to_path_buf(service_string);
+        let service_path =
+            crate::emacs_core::fileio::EncodedOsPath::from_gnu_raw_ssdata(service_string);
         if !host_value.is_nil() {
             contact = process_contact_plist_put(contact, ProcessKeyword::Host.value(), Value::NIL)?;
         }
@@ -2397,7 +2398,7 @@ pub(super) fn connect_local_socket_process(
                 proc.plist = plist_val;
                 proc.thread = current_thread_handle(threads);
                 proc.datagram_address = service_path_value;
-                proc.datagram_unix_path = Some(service_path);
+                proc.datagram_unix_path = Some(service_path.into_path_buf());
                 if !filter_val.is_nil() {
                     proc.filter = filter_val;
                     proc.childp = process_contact_plist_put(
@@ -2572,7 +2573,7 @@ pub(super) fn connect_local_socket_process(
                         network_socket_io_error("Cannot identify server socket", error)
                     })?;
                     proc.set_unix_listener_path(Some((
-                        service_path.clone(),
+                        service_path.to_path_buf(),
                         metadata.dev(),
                         metadata.ino(),
                     )));
@@ -2827,7 +2828,18 @@ pub(crate) fn builtin_make_network_process(
     } else {
         None
     };
-    let tls_parameters = parse_make_network_tls_parameters(tls_parameters_val, eval.symbol_mode())?;
+    // Keep newly allocated `contact` and `plist_val` (along with the caller's
+    // arguments and process name properties) rooted across `ENCODE_FILE` hooks
+    // in `parse_make_network_tls_parameters` and subsequent buffer creation
+    // until the new process owns them.
+    let mut network_roots =
+        neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
+    network_roots.root_slice(args);
+    network_roots.root_value(contact);
+    network_roots.root_value(plist_val);
+    network_roots.root_string_properties(&name);
+    let eval = network_roots.context();
+    let tls_parameters = parse_make_network_tls_parameters(eval, tls_parameters_val)?;
 
     // Resolve :buffer to a buffer name (creating buffer if needed).
     let buffer = if !buffer_val.is_nil() {

@@ -632,7 +632,7 @@ pub(super) fn lisp_bytes_to_os_string(bytes: &[u8], _multibyte: bool) -> OsStrin
     // Issue #131: on Unix the OS path is the string's bytes verbatim — for a
     // unibyte string those are the raw bytes, for a multibyte string they are the
     // Emacs internal encoding (valid UTF-8 for ordinary text), matching the
-    // byte-faithful boundary in `fileio::lisp_file_name_to_path_buf`. A raw
+    // byte-faithful boundary in `fileio::EncodedOsPath`. A raw
     // eight-bit byte therefore reaches the kernel as itself rather than as an
     // in-Unicode storage sentinel.
     std::cfg_select! {
@@ -1666,8 +1666,8 @@ pub(super) enum ProcessWriteInterest {
 }
 
 pub(super) fn parse_make_network_tls_parameters(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     value: Value,
-    mode: SymbolMode,
 ) -> Result<Option<super::super::tls::GnutlsBootParameters>, Flow> {
     if value.is_nil() {
         return Ok(None);
@@ -1681,7 +1681,69 @@ pub(super) fn parse_make_network_tls_parameters(
     let Some((&credential_type, rest)) = items.split_first() else {
         return Ok(None);
     };
-    parse_gnutls_boot_parameters(credential_type, Value::list(rest.to_vec()), mode).map(Some)
+    parse_gnutls_boot_parameters(eval, credential_type, Value::list(rest.to_vec())).map(Some)
+}
+
+fn ensure_process_output_descriptor(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    id: ProcessId,
+) -> Result<(), Flow> {
+    if eval
+        .processes()
+        .get_any(id)
+        .is_some_and(|proc| proc.encoding_state.coding().is_some())
+    {
+        return Ok(());
+    }
+    eval.setup_process_output_descriptor(id)
+}
+
+fn complete_pending_network_connect_with_tls(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    id: ProcessId,
+) -> Result<PendingNetworkConnectCompletion, Flow> {
+    match eval.processes_mut().complete_pending_network_connect(id)? {
+        PendingNetworkConnectCompletion::ConnectedPendingTls {
+            sentinel,
+            gnutls_boot_parameters,
+        } => {
+            // Keep application writes deferred while `ENCODE_FILE` hooks run
+            // inside `parse_make_network_tls_parameters`, so no plaintext
+            // bytes can reach the raw TCP socket before TLS starts.
+            if let Some(proc) = eval.processes_mut().get_mut(id) {
+                proc.set_tls_handshake_owner(TlsHandshakeOwner::BlockingOnStack);
+            }
+            let tls_parameters = {
+                let mut roots =
+                    neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
+                roots.root_value(sentinel);
+                roots.root_value(gnutls_boot_parameters);
+                parse_make_network_tls_parameters(roots.context(), gnutls_boot_parameters)
+            }
+            .map_err(|flow| {
+                eval.processes_mut().delete_process(id);
+                flow
+            })?;
+            if let Some(parameters) = tls_parameters {
+                if let Some(proc) = eval.processes_mut().get_mut(id) {
+                    proc.gnutls_boot_parameters = Value::NIL;
+                }
+                begin_process_tls::<RustlsBackend>(
+                    eval.processes_mut(),
+                    id,
+                    &parameters.client,
+                    TlsHandshakeOwner::BlockingOnStack,
+                    "make-network-process",
+                    signal_gnutls_boot_error,
+                )?;
+            } else if let Some(proc) = eval.processes_mut().get_mut(id) {
+                proc.set_tls_handshake_owner(TlsHandshakeOwner::None);
+            }
+            eval.processes_mut().register_socket_fd(id).ok();
+            Ok(PendingNetworkConnectCompletion::Connected { sentinel })
+        }
+        other => Ok(other),
+    }
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -3101,8 +3163,17 @@ pub(super) enum PendingNetworkConnectStart {
 pub(super) enum PendingNetworkConnectCompletion {
     None,
     Retrying,
-    Connected { sentinel: Value },
-    Failed { sentinel: Value, code: i32 },
+    Connected {
+        sentinel: Value,
+    },
+    ConnectedPendingTls {
+        sentinel: Value,
+        gnutls_boot_parameters: Value,
+    },
+    Failed {
+        sentinel: Value,
+        code: i32,
+    },
     DnsFailed,
 }
 
@@ -4102,7 +4173,6 @@ pub(super) trait SystemProcessInternalExt {
     fn complete_pending_network_connect(
         &mut self,
         id: ProcessId,
-        mode: SymbolMode,
     ) -> Result<PendingNetworkConnectCompletion, Flow>;
     fn complete_pending_dns_network_connect(
         &mut self,
@@ -5173,7 +5243,9 @@ impl SystemProcessExt for ProcessManager {
             return ProcessBytesRead::NoSource;
         };
 
-        if proc.gnutls_initstage == GnutlsInitStage::HandshakeTried {
+        if proc.gnutls_initstage == GnutlsInitStage::HandshakeTried
+            || proc.tls_handshake_owner() != TlsHandshakeOwner::None
+        {
             return ProcessBytesRead::WouldBlock;
         }
         let read_len = process_read_buffer_len(proc);
@@ -5828,9 +5900,9 @@ impl SystemProcessExt for ProcessManager {
         let Some(proc) = self.get(id) else {
             return Ok(ProcessWriteFlush::NoSource);
         };
-        if proc.gnutls_initstage == GnutlsInitStage::HandshakeTried
-            && proc.tls_handshake_owner() != TlsHandshakeOwner::None
-        {
+        // Never flush queued application data onto the raw socket while a TLS
+        // handshake is being prepared or is in progress.
+        if proc.tls_handshake_owner() != TlsHandshakeOwner::None {
             return Ok(ProcessWriteFlush::Blocked);
         }
         if self.write_queue_is_empty(id) {
@@ -6545,7 +6617,6 @@ impl SystemProcessInternalExt
     fn complete_pending_network_connect(
         &mut self,
         id: ProcessId,
-        mode: SymbolMode,
     ) -> Result<PendingNetworkConnectCompletion, Flow> {
         let Some(proc) = self.get(id) else {
             return Ok(PendingNetworkConnectCompletion::None);
@@ -6652,31 +6723,16 @@ impl SystemProcessInternalExt
         let has_preinstalled_tls = self
             .get(id)
             .is_some_and(|proc| proc.live_io().tls_stream().is_some());
-        if !has_preinstalled_tls {
-            let tls_parameters = self
+        if !has_preinstalled_tls
+            && let Some(gnutls_boot_parameters) = self
                 .get(id)
                 .map(|proc| proc.gnutls_boot_parameters)
                 .filter(|parameters| !parameters.is_nil())
-                .map(|parameters| parse_make_network_tls_parameters(parameters, mode))
-                .transpose()
-                .map_err(|flow| {
-                    self.delete_process(id);
-                    flow
-                })?
-                .flatten();
-            if let Some(parameters) = tls_parameters {
-                if let Some(proc) = self.get_mut(id) {
-                    proc.gnutls_boot_parameters = Value::NIL;
-                }
-                begin_process_tls::<RustlsBackend>(
-                    self,
-                    id,
-                    &parameters.client,
-                    TlsHandshakeOwner::BlockingOnStack,
-                    "make-network-process",
-                    signal_gnutls_boot_error,
-                )?;
-            }
+        {
+            return Ok(PendingNetworkConnectCompletion::ConnectedPendingTls {
+                sentinel,
+                gnutls_boot_parameters,
+            });
         }
         self.register_socket_fd(id).ok();
         Ok(PendingNetworkConnectCompletion::Connected { sentinel })
@@ -7725,12 +7781,11 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             return Err(signal("error", vec![Value::string("Process not found")]));
         }
 
-        // A reentrant timer/filter cannot drive a suspended on-stack blocking
-        // TLS handshake.  Retain application data until verification succeeds,
-        // then flush it.
+        // A reentrant timer/filter/coding-hook cannot drive an on-stack
+        // blocking TLS preparation or handshake.  Retain application data
+        // until verification succeeds, then flush it.
         if self.processes().get(id).is_some_and(|process| {
-            process.gnutls_initstage == GnutlsInitStage::HandshakeTried
-                && process.tls_handshake_owner() == TlsHandshakeOwner::BlockingOnStack
+            process.tls_handshake_owner() == TlsHandshakeOwner::BlockingOnStack
         }) {
             return Ok(());
         }
@@ -8406,12 +8461,9 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                 .get(pid)
                 .is_some_and(process_pending_connect_ready_for_poll)
             {
-                match {
-                    let mode = self.symbol_mode();
-                    self.processes_mut()
-                        .complete_pending_network_connect(pid, mode)?
-                } {
-                    PendingNetworkConnectCompletion::None => {}
+                match complete_pending_network_connect_with_tls(self, pid)? {
+                    PendingNetworkConnectCompletion::None
+                    | PendingNetworkConnectCompletion::ConnectedPendingTls { .. } => {}
                     PendingNetworkConnectCompletion::Retrying => {
                         outcome.record_serviced();
                     }
@@ -8421,11 +8473,11 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                                 && proc.tls_handshake_owner() == TlsHandshakeOwner::NonBlockingAsync
                         });
                         if deferred_async_tls {
-                            self.setup_process_output_descriptor(pid)?;
+                            ensure_process_output_descriptor(self, pid)?;
                             outcome.record_serviced();
                         } else {
                             self.finish_connected_tls_before_sentinel(pid, sentinel)?;
-                            self.setup_process_output_descriptor(pid)?;
+                            ensure_process_output_descriptor(self, pid)?;
                             outcome.record_serviced();
                             self.run_process_sentinel_callback(pid, sentinel, "open\n")?;
                         }
@@ -8605,12 +8657,9 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
 
         let writable_processes = request.ready_processes(events.writable_processes_ref().to_vec());
         for pid in writable_processes {
-            match {
-                let mode = self.symbol_mode();
-                self.processes_mut()
-                    .complete_pending_network_connect(pid, mode)?
-            } {
-                PendingNetworkConnectCompletion::None => {}
+            match complete_pending_network_connect_with_tls(self, pid)? {
+                PendingNetworkConnectCompletion::None
+                | PendingNetworkConnectCompletion::ConnectedPendingTls { .. } => {}
                 PendingNetworkConnectCompletion::Retrying => {
                     outcome.record_serviced();
                 }
@@ -8620,11 +8669,11 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                             && proc.tls_handshake_owner() == TlsHandshakeOwner::NonBlockingAsync
                     });
                     if deferred_async_tls {
-                        self.setup_process_output_descriptor(pid)?;
+                        ensure_process_output_descriptor(self, pid)?;
                         outcome.record_serviced();
                     } else {
                         self.finish_connected_tls_before_sentinel(pid, sentinel)?;
-                        self.setup_process_output_descriptor(pid)?;
+                        ensure_process_output_descriptor(self, pid)?;
                         // GNU services :nowait completion inside the wait and
                         // keeps waiting (only read bytes complete the wait).
                         outcome.record_serviced();
@@ -9204,12 +9253,9 @@ impl ProcessContextInternalExt for neovm_eval::emacs_core::eval::Context {
                 .get(pid)
                 .is_some_and(process_has_ready_async_dns)
             {
-                match {
-                    let mode = self.symbol_mode();
-                    self.processes_mut()
-                        .complete_pending_network_connect(pid, mode)?
-                } {
-                    PendingNetworkConnectCompletion::None => {}
+                match complete_pending_network_connect_with_tls(self, pid)? {
+                    PendingNetworkConnectCompletion::None
+                    | PendingNetworkConnectCompletion::ConnectedPendingTls { .. } => {}
                     PendingNetworkConnectCompletion::Retrying => {
                         outcome.record_serviced();
                     }
@@ -9219,11 +9265,11 @@ impl ProcessContextInternalExt for neovm_eval::emacs_core::eval::Context {
                                 && proc.tls_handshake_owner() == TlsHandshakeOwner::NonBlockingAsync
                         });
                         if deferred_async_tls {
-                            self.setup_process_output_descriptor(pid)?;
+                            ensure_process_output_descriptor(self, pid)?;
                             outcome.record_serviced();
                         } else {
                             self.finish_connected_tls_before_sentinel(pid, sentinel)?;
-                            self.setup_process_output_descriptor(pid)?;
+                            ensure_process_output_descriptor(self, pid)?;
                             outcome.record_serviced();
                             self.run_process_sentinel_callback(pid, sentinel, "open\n")?;
                         }
