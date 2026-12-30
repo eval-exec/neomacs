@@ -502,7 +502,7 @@ pub(crate) fn composition_width_for_property(
     buffer: &neovm_edit::buffer::Buffer,
     charpos1: i64,
     width_env: neovm_edit::buffer::composition::CompositionWidthEnv,
-) -> Option<(i64, i64)> {
+) -> Option<neovm_edit::buffer::composition::CompositionMetrics> {
     install_substrate_seams();
     let (length, components, mod_func, registered) = composition_parts_any(prop)?;
     if length <= 0 {
@@ -520,7 +520,10 @@ pub(crate) fn composition_width_for_property(
             },
             |entry| entry.width,
         );
-        return Some((width, length));
+        return Some(neovm_edit::buffer::composition::CompositionMetrics {
+            width,
+            char_len: length,
+        });
     }
     // Form-A: validate and compute width via `get_composition_id`, register
     // (rewrite in place to Form-B), and return the canonical registered width.
@@ -530,7 +533,10 @@ pub(crate) fn composition_width_for_property(
     let relative_p = composition_relative_p(components);
     let (_, entry) =
         composition_register_prop(prop, key, length, mod_func, relative_p, initial_width);
-    Some((entry.width, length))
+    Some(neovm_edit::buffer::composition::CompositionMetrics {
+        width: entry.width,
+        char_len: length,
+    })
 }
 
 /// Borrow `string`'s text-property table if it carries any non-nil
