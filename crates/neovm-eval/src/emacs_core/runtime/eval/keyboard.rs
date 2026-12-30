@@ -7509,40 +7509,50 @@ impl crate::emacs_core::eval::Context {
                 let dispatch_res = if let Some((prev_fid, target_fid, target_buf, target_point)) =
                     target_selection
                 {
+                    let prev_buf = self.edit.buffers.current_buffer_id();
+                    let run_on_target_frame =
+                        |ctx: &mut Self| -> Result<bool, neovm_value::error::Flow> {
+                            let switched_frame = ctx.frames.select_frame(target_fid);
+                            if switched_frame
+                                && let Some(byte_pos) = ctx
+                                    .edit
+                                    .buffers
+                                    .get(target_buf)
+                                    .map(|b| b.lisp_pos_to_emacs_byte_pos(target_point))
+                            {
+                                let _ = ctx
+                                    .buffer_manager_view_mut()
+                                    .goto_buffer_emacs_byte_pos(target_buf, byte_pos);
+                            }
+                            let res = ctx.execute_special_event_if_bound(event);
+                            if switched_frame && let Some(prev_fid) = prev_fid {
+                                let _ = ctx.frames.select_frame(prev_fid);
+                            }
+                            res
+                        };
                     let mut outer_excursion = super::specpdl::ExcursionScope::enter(self);
                     let inner_outcome = {
                         let ctx = outer_excursion.context();
-                        let switched_frame = ctx.frames.select_frame(target_fid);
-                        let res = if switched_frame {
+                        // When `target_buf` differs from `prev_buf`, switch
+                        // buffers and enter the inner excursion BEFORE
+                        // selecting `target_fid` so the inner excursion never
+                        // associates `target_buf`'s pre-load point with
+                        // `target_fid`'s window. When `target_buf == prev_buf`,
+                        // `outer_excursion` already preserves the shared
+                        // buffer's point.
+                        if prev_buf != Some(target_buf) {
                             let _ = ctx.select_current_buffer(
                                 target_buf,
                                 neovm_edit::buffer::BufferRecording::Unrecorded,
                             );
                             let mut inner_excursion = super::specpdl::ExcursionScope::enter(ctx);
-                            let handler_res = {
-                                let ctx = inner_excursion.context();
-                                if let Some(byte_pos) = ctx
-                                    .edit
-                                    .buffers
-                                    .get(target_buf)
-                                    .map(|b| b.lisp_pos_to_emacs_byte_pos(target_point))
-                                {
-                                    let _ = ctx
-                                        .buffer_manager_view_mut()
-                                        .goto_buffer_emacs_byte_pos(target_buf, byte_pos);
-                                }
-                                ctx.execute_special_event_if_bound(event)
-                            };
+                            let handler_res = run_on_target_frame(inner_excursion.context());
                             inner_excursion
                                 .finish(handler_res.map(Value::bool_val))
                                 .map(|v| v.is_truthy())
                         } else {
-                            ctx.execute_special_event_if_bound(event)
-                        };
-                        if switched_frame && let Some(prev_fid) = prev_fid {
-                            let _ = ctx.frames.select_frame(prev_fid);
+                            run_on_target_frame(ctx)
                         }
-                        res
                     };
                     outer_excursion
                         .finish(inner_outcome.map(Value::bool_val))
