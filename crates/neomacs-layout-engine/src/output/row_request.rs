@@ -37,11 +37,6 @@ pub(crate) struct OutputRowMetricsRequest {
     ascent_px: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OutputCurrentRowDecorationRequest {
-    MarkTruncatedLeft,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) enum OutputRowLifecycleRequest {
     Begin(OutputRowBeginRequest),
@@ -64,7 +59,6 @@ pub(crate) enum OutputRowLifecycleRequest {
         col: u16,
         style: CursorStyle,
     },
-    CurrentDecoration(OutputCurrentRowDecorationRequest),
 }
 
 pub(crate) trait DisplayCurrentRowMutation {
@@ -237,9 +231,5 @@ impl OutputRowLifecycleRequest {
 
     pub(crate) fn cursor(row: usize, col: u16, style: CursorStyle) -> Self {
         Self::Cursor { row, col, style }
-    }
-
-    pub(crate) fn current_decoration(decoration: OutputCurrentRowDecorationRequest) -> Self {
-        Self::CurrentDecoration(decoration)
     }
 }

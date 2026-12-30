@@ -6,7 +6,9 @@
 //! point projection, truncation markers, and line-number placement are owned
 //! by the caller, which applies this crop before finalizing or caching a row.
 
-use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphRow, HiddenLineEnd};
+use neomacs_display_protocol::glyph_matrix::{
+    Glyph, GlyphArea, GlyphProvenance, GlyphRow, GlyphType, HiddenLineEnd,
+};
 use std::ops::Range;
 
 /// An admitted logical advance that produced no TEXT primitive. Boundaries
@@ -30,7 +32,7 @@ pub(crate) struct GraphicalHscrollCrop {
     pub(crate) removed_advance_px: f32,
     pub(crate) first_retained_hidden_px: f32,
     /// Set when no text of the line stays visible.
-    pub(crate) hidden_line_end: HiddenLineEnd,
+    pub(crate) hidden_line_end: Option<HiddenLineEnd>,
 }
 
 impl GraphicalHscrollRowClip {
@@ -51,6 +53,12 @@ impl GraphicalHscrollRowClip {
     ) -> GraphicalHscrollCrop {
         let text = &row.glyphs[GlyphArea::Text.index()];
         let start = self.protected_text_glyphs.min(text.len());
+        // What redisplay puts after the line's end is no text of the line.
+        let text_end = start
+            + text[start..]
+                .iter()
+                .take_while(|glyph| !follows_line_end(glyph))
+                .count();
         let mut end = start;
         let mut advance = 0.0;
         let mut last_advance = 0.0;
@@ -58,7 +66,7 @@ impl GraphicalHscrollRowClip {
             .iter()
             .filter(|gap| gap.before_text_glyph >= start)
             .peekable();
-        for (index, glyph) in text.iter().enumerate().skip(start) {
+        for (index, glyph) in text[..text_end].iter().enumerate().skip(start) {
             while let Some(gap) = gaps.next_if(|gap| gap.before_text_glyph <= index) {
                 advance += gap.width_px;
             }
@@ -77,27 +85,23 @@ impl GraphicalHscrollRowClip {
             last_advance = glyph_advance;
             end = index + 1;
         }
-        if end == text.len() {
-            for gap in gaps.filter(|gap| gap.before_text_glyph <= text.len()) {
+        if end == text_end {
+            for gap in gaps.filter(|gap| gap.before_text_glyph <= text_end) {
                 advance += gap.width_px;
             }
         }
         GraphicalHscrollCrop {
             fully_hidden_text_range: start..end,
             removed_advance_px: advance,
-            first_retained_hidden_px: if end < text.len() {
+            first_retained_hidden_px: if end < text_end {
                 (self.scroll_px - advance).max(0.0)
             } else {
                 0.0
             },
-            hidden_line_end: if end == text.len() {
-                HiddenLineEnd {
-                    gap_px: (self.scroll_px - advance).max(0.0),
-                    last_advance_px: last_advance,
-                }
-            } else {
-                HiddenLineEnd::default()
-            },
+            hidden_line_end: (end == text_end).then(|| HiddenLineEnd {
+                gap_px: (self.scroll_px - advance).max(0.0),
+                last_advance_px: last_advance,
+            }),
         }
     }
 
@@ -112,17 +116,56 @@ impl GraphicalHscrollRowClip {
         if self.scroll_px == 0.0 {
             return crop;
         }
-        row.glyphs[GlyphArea::Text.index()].drain(crop.fully_hidden_text_range.clone());
+        let text = &mut row.glyphs[GlyphArea::Text.index()];
+        text.drain(crop.fully_hidden_text_range.clone());
+        if let Some(line_end) = crop.hidden_line_end {
+            // GNU takes the end of such a line for the first visible column
+            // (src/xdisp.c:25923-25935), so its fill starts there.
+            self.trim_fill(text, line_end.gap_px);
+        }
         if self.protected_text_glyphs == 0 {
             // A logical advance with no primitive does not paint a blank gap.
             // GNU only offsets a retained glyph that intersects the boundary.
             row.pixel_x = -crop.first_retained_hidden_px;
+            // A row whose first glyph came after a jump over hidden text was
+            // started at that glyph's column.
+            row.start_col = 0;
         }
         // The caller finalizes this working row after cropping; preserve
         // physical metrics and source bounds, and recompute its content hash.
         row.hash = 0;
         crop
     }
+
+    /// Take `hidden_px` off the start of what follows the line's end.
+    fn trim_fill(self, text: &mut Vec<Glyph>, mut hidden_px: f32) {
+        let start = self.protected_text_glyphs;
+        while hidden_px > 0.0 {
+            let Some(first) = text.get_mut(start) else {
+                return;
+            };
+            let advance = first.materialized_pixel_advance(self.char_width);
+            if advance > hidden_px
+                && let GlyphType::Stretch { width_cols } = &mut first.glyph_type
+            {
+                let hidden_cols = (hidden_px / self.char_width).round() as u16;
+                *width_cols = width_cols.saturating_sub(hidden_cols).max(1);
+                first.pixel_width = advance - hidden_px;
+                return;
+            }
+            hidden_px -= advance;
+            text.remove(start);
+        }
+    }
+}
+
+/// Whether redisplay put `glyph` after the end of the line: the cell of the
+/// newline and the fill of an extended face.
+fn follows_line_end(glyph: &Glyph) -> bool {
+    matches!(
+        glyph.provenance,
+        GlyphProvenance::LineEnd | GlyphProvenance::EmptyLineNewline { .. }
+    )
 }
 
 #[cfg(test)]
@@ -243,6 +286,9 @@ mod tests {
             [(0, 0, 8.0, 0..0), (0, 1, 16.0, 0..1), (1, 2, 16.0, 1..2)]
         {
             let mut row = row_with_advances(&[8.0, 8.0, 8.0, 8.0]);
+            if protected == 0 {
+                row.start_col = 12;
+            }
             let gaps = [DisplayRowGlyphlessAdvance {
                 before_text_glyph: boundary,
                 width_px: 100.0,
@@ -250,7 +296,7 @@ mod tests {
             let crop = GraphicalHscrollRowClip::new(scroll, protected, 8.0).apply(&mut row, &gaps);
             assert_eq!(crop.fully_hidden_text_range, expected_range);
             assert_eq!(crop.first_retained_hidden_px, 0.0);
-            assert_eq!(row.pixel_x, 0.0);
+            assert_eq!((row.pixel_x, row.start_col), (0.0, 0));
         }
 
         // A later gap must not affect a primitive intersecting the boundary.
@@ -264,6 +310,31 @@ mod tests {
         );
         assert_eq!(crop.fully_hidden_text_range, 0..0);
         assert_eq!(row.pixel_x, -8.0);
+    }
+
+    #[test]
+    fn the_fill_of_a_hidden_line_starts_at_the_window_edge() {
+        let mut row = row_with_advances(&[8.0, 8.0]);
+        let text = &mut row.glyphs[GlyphArea::Text.index()];
+        let mut newline = Glyph::char(' ', FaceId::new(0), 2).with_pixel_width(8.0);
+        newline.provenance = GlyphProvenance::LineEnd;
+        let mut fill = newline.clone();
+        fill.glyph_type = GlyphType::Stretch { width_cols: 10 };
+        fill.pixel_width = 80.0;
+        text.extend([newline, fill]);
+        let crop = GraphicalHscrollRowClip::new(40.0, 0, 8.0).apply(&mut row, &[]);
+        assert_eq!(
+            crop.hidden_line_end,
+            Some(HiddenLineEnd {
+                gap_px: 24.0,
+                last_advance_px: 8.0
+            })
+        );
+        let text = &row.glyphs[GlyphArea::Text.index()];
+        assert_eq!(text.len(), 1);
+        assert_eq!(text[0].glyph_type, GlyphType::Stretch { width_cols: 8 });
+        assert_eq!(text[0].pixel_width, 64.0);
+        assert_eq!(row.pixel_x, 0.0);
     }
 
     #[test]

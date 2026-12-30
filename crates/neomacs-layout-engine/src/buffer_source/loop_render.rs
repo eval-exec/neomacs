@@ -7,15 +7,31 @@ use crate::buffer_source::render::{
     BufferSourceRenderRequest, emit_nested_source_visual_wrap_with_break, emit_word_wrap_rewind,
 };
 use crate::buffer_source::row_lifecycle::{
-    BufferSourceHscrollSkipRenderContext, BufferSourceInvisibleTextRenderContext,
-    BufferSourceInvisibleTextRenderOutcome, LongLineHscrollJump,
+    BufferSourceInvisibleTextRenderContext, BufferSourceInvisibleTextRenderOutcome,
+    LongLineHscrollJump,
 };
 use crate::buffer_source::row_prelude::BufferSourceRowPreludeRequestContext;
 use crate::buffer_source::walk::*;
+use crate::display_cursor::{
+    CapturedCursorInfo, CapturedCursorPlacement, CapturedCursorSlotWidth,
+    capture_cursor_approximation,
+};
 use crate::display_row::face_state::DisplayRowActiveFaceState;
-use crate::display_row::transition::DisplayRowTransitionContinuation;
+use crate::display_row::hscroll_clip::DisplayRowGlyphlessAdvance;
+use crate::display_row::lisp_string::DisplayRowPrefixRequest;
 use crate::neovm_bridge::LayoutBufferView;
 use crate::types::WindowParams;
+
+/// What the row that starts a line does about the text left of the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineHscrollStart {
+    /// The row takes its text from where the walk stands.
+    Ready,
+    /// The walk jumped over hidden text and stands somewhere else now.
+    Jumped,
+    /// The jump ends beyond the text that was read.
+    NeedsMoreText,
+}
 
 /// Numeric result owned by one exclusive source walk; it carries no buffer or
 /// Lisp references and introduces no shared mutable state between mutators.
@@ -78,13 +94,18 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             if loop_context.glyph_matrix_capacity_exhausted(&self.row_build.row_geometry) {
                 return BufferSourceVisibleLoopOutcome::GlyphMatrixCapacityExhausted;
             }
-            self.begin_canonical_graphical_hscroll_if_needed(
+            match self.begin_line_hscroll(
                 source_walk,
+                loop_context,
                 row_prelude_context,
                 text,
                 params,
                 active_face_state,
-            );
+            ) {
+                LineHscrollStart::Ready => {}
+                LineHscrollStart::Jumped => continue,
+                LineHscrollStart::NeedsMoreText => break,
+            }
             self.render_row_prelude(row_prelude_context, params, active_face_state, buffer);
             if let Some(deferred) = self.invisible_text_checkpoint.take_deferred_ellipsis() {
                 if let BufferSourceInvisibleTextRenderOutcome::EllipsisContinuesOnNextRow(
@@ -168,21 +189,6 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         continue;
                     }
                 }
-            }
-
-            if self.row_carryover.hscroll_skip.should_skip() {
-                if self
-                    .render_hscroll_skip_for_context(
-                        loop_context,
-                        source_walk,
-                        text,
-                        active_face_state,
-                    )
-                    .should_break()
-                {
-                    break;
-                }
-                continue;
             }
 
             self.render_face_checkpoint_for_context(
@@ -362,54 +368,52 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 .current_row_is_visible(loop_context.row_visibility_limit())
         {
             self.row_carryover.line_numbers.mark_beyond_accessible_end();
+            // No text is left here, so there is nothing to jump over.
+            self.begin_line_hscroll(
+                source_walk,
+                loop_context,
+                row_prelude_context,
+                text,
+                params,
+                active_face_state,
+            );
             self.render_row_prelude(row_prelude_context, params, active_face_state, buffer);
         }
         BufferSourceVisibleLoopOutcome::Complete
     }
 
-    /// Graphical hscroll uses the ordinary source dispatcher and its owned
-    /// pushed-string sessions. The complete working row survives until final
-    /// shaping and newline resolution; publication clips only afterward.
-    /// Terminal rows retain their categorical cell/marker implementation.
-    fn begin_canonical_graphical_hscroll_if_needed<'request, B: LayoutBufferView>(
+    /// Lay the row that starts a line out from the line's start, left of the
+    /// window by the columns it is scrolled. The complete working row survives
+    /// until final shaping and newline resolution; publication crops it.
+    fn begin_line_hscroll<'request, B: LayoutBufferView>(
         &mut self,
         source_walk: &BufferSourceWalk<'request, B>,
+        loop_context: BufferSourceLoopRequestContext,
         row_prelude_context: BufferSourceRowPreludeRequestContext,
         text: &'request [u8],
         params: &WindowParams,
         active_face_state: &DisplayRowActiveFaceState,
-    ) {
-        if !self
-            .source_render
-            .measurement_mode()
-            .uses_concrete_font_geometry()
-            || !self.row_carryover.hscroll_skip.should_skip()
-            || self.row_carryover.hscroll_skip.consumed_columns() != 0
-        {
-            return;
+    ) -> LineHscrollStart {
+        let Some(columns) = self.row_carryover.hscroll.pending() else {
+            return LineHscrollStart::Ready;
+        };
+        let line_start = self.progress.source_position();
+        let jump = source_walk.long_line_hscroll_jump(
+            text,
+            line_start,
+            columns,
+            params.query_target.map(|target| target.get()),
+        );
+        if let LongLineHscrollJump::NeedsMoreText(slice_end) = jump {
+            self.progress.apply_source_position(slice_end);
+            return LineHscrollStart::NeedsMoreText;
         }
-
-        // Preserve GNU's deliberate far-hscroll shortcut before admitting any
-        // source primitive. Probe a copy; the existing skip arm owns applying
-        // that jump and its truncation boundary exactly once.
-        let mut jump_probe = *self.row_carryover.hscroll_skip;
-        if !matches!(
-            source_walk.try_long_line_hscroll_jump(
-                text,
-                self.progress.source_position(),
-                &mut jump_probe,
-                params.query_target.map(|target| target.get()),
-            ),
-            LongLineHscrollJump::NotApplicable
-        ) {
-            return;
-        }
+        self.row_carryover.hscroll.take_pending();
 
         // Line numbers are structural TEXT_AREA content. GNU produces them
         // after the hidden-source walk; protect their already-owned glyphs.
         // Line-/wrap-prefix strings, on the other hand, use the shifted pen.
         self.render_pending_line_number_prefix(row_prelude_context);
-        let columns = self.row_carryover.hscroll_skip.configured_columns().max(0) as usize;
         row_prelude_context.begin_canonical_graphical_hscroll(
             &mut self.source_render,
             &mut self.progress.visual_row_progress(),
@@ -420,12 +424,70 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             params,
             columns,
         );
+        // GNU records `row->start` before it moves over the hidden columns
+        // (src/xdisp.c:25857), so the row starts where the line does.
         self.source_render.output_emitter().note_row_hscroll_start(
-            neovm_core::buffer::LispCharPos1::new(self.progress.charpos().saturating_add(1)),
+            neovm_core::buffer::LispCharPos1::new(line_start.charpos().saturating_add(1)),
         );
-        // Normal replacement contexts read the configured offset through this
-        // state, while the raw-character skipper stays out of the source path.
-        self.row_carryover.hscroll_skip.complete_hidden_line();
+
+        // `fast_move_it_horizontally` counts one column for each character it
+        // passes. For a line that ends left of the window GNU takes "arbitrary
+        // value < first_visible_x" as the end, one column short of it
+        // (src/xdisp.c:25906-25922).
+        let (landing, passed_columns) = match jump {
+            LongLineHscrollJump::WindowEdge(landing) => (landing, columns.get()),
+            LongLineHscrollJump::LineEnd(landing) => (landing, columns.get() - 1),
+            LongLineHscrollJump::NotApplicable | LongLineHscrollJump::NeedsMoreText(_) => {
+                return LineHscrollStart::Ready;
+            }
+        };
+        self.pass_hidden_columns(passed_columns, params.char_width.max(1.0));
+        // The jump also passes the line prefix by: GNU calls
+        // `handle_line_prefix` only when it does not move over hidden text.
+        *self.row_carryover.prefix_request = DisplayRowPrefixRequest::None;
+        self.progress.apply_source_position(landing);
+        let point = loop_context.point_charpos();
+        if self.row_source_start.covers(point)
+            && point < landing.charpos()
+            && self.cursor_info.is_missing()
+        {
+            // GNU keeps the cursor of a line whose point is hidden on the
+            // line's first visible cell.
+            let edge = self.progress.row_position();
+            capture_cursor_approximation(
+                self.cursor_info,
+                CapturedCursorInfo::from_active_face_state(
+                    active_face_state,
+                    CapturedCursorPlacement::from_row_text_position(
+                        self.row_build.row_geometry.text_position(edge.x_px(), 0, 0),
+                        CapturedCursorSlotWidth::FaceChar,
+                        false,
+                    ),
+                ),
+            );
+        }
+        LineHscrollStart::Jumped
+    }
+
+    /// Move the pen over columns that no glyph stands for.
+    fn pass_hidden_columns(&mut self, columns: u32, char_width: f32) {
+        let width_px = columns as f32 * char_width;
+        let (x, col) = self.progress.row_progress_mut().coordinates_mut();
+        *x += width_px;
+        *col += columns as usize;
+        let before_text_glyph = self
+            .source_render
+            .capture_glyph_checkpoint()
+            .text_glyph_count();
+        self.source_render
+            .output_emitter()
+            .note_hscroll_glyphless_advances(
+                self.row_build.row_geometry.row(),
+                &[DisplayRowGlyphlessAdvance {
+                    before_text_glyph,
+                    width_px,
+                }],
+            );
     }
 
     /// An owned pushed-string session can start another row without returning
@@ -438,8 +500,8 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         buffer: &B,
     ) {
         self.render_pending_line_number_prefix(context);
-        if self.row_carryover.hscroll_skip.should_skip()
-            && context.begin_canonical_graphical_hscroll(
+        if let Some(columns) = self.row_carryover.hscroll.take_pending() {
+            context.begin_canonical_graphical_hscroll(
                 &mut self.source_render,
                 &mut self.progress.visual_row_progress(),
                 self.row_build.row_geometry,
@@ -447,10 +509,8 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 active_face_state,
                 self.face_ids,
                 params,
-                self.row_carryover.hscroll_skip.configured_columns().max(0) as usize,
-            )
-        {
-            self.row_carryover.hscroll_skip.complete_hidden_line();
+                columns,
+            );
         }
         self.render_row_prelude(context, params, active_face_state, buffer);
     }
@@ -605,29 +665,6 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         buffer: &B,
     ) -> BufferSourceInvisibleTextRenderOutcome {
         request.render_at_checkpoint_and_apply(source_walk, buffer, self.reborrow())
-    }
-
-    fn render_hscroll_skip_for_context<'request, B: LayoutBufferView>(
-        &mut self,
-        loop_context: BufferSourceLoopRequestContext,
-        source_walk: &mut BufferSourceWalk<'_, B>,
-        text: &'request [u8],
-        active_face_state: &'request DisplayRowActiveFaceState,
-    ) -> DisplayRowTransitionContinuation
-    where
-        'surface: 'request,
-    {
-        let request =
-            loop_context.hscroll_skip_request(text, self.surface.append_surface, active_face_state);
-        self.render_hscroll_skip(source_walk, request)
-    }
-
-    fn render_hscroll_skip<B: LayoutBufferView>(
-        &mut self,
-        source_walk: &mut BufferSourceWalk<'_, B>,
-        request: BufferSourceHscrollSkipRenderContext<'_>,
-    ) -> DisplayRowTransitionContinuation {
-        request.render_next_and_apply(source_walk, self.reborrow())
     }
 
     #[inline]

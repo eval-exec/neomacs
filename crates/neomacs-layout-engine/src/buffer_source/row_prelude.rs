@@ -17,6 +17,8 @@ use crate::display_row::walk_state::{
 use crate::display_source_progress::DisplaySourceVisualRowProgress;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::types::{DisplayLineNumbersMode, WindowParams};
+use neomacs_display_protocol::glyph_matrix::TextGeometryUnits;
+use std::num::NonZeroU32;
 
 /// The buffer-owned decoration emitted when a display-only source starts a
 /// continuation row without advancing the logical buffer line.
@@ -74,17 +76,13 @@ impl BufferSourceRowPreludeRequestContext {
         active_face: &DisplayRowActiveFaceState,
         face_ids: &FrameFaceAttempt,
         params: &WindowParams,
-        configured_columns: usize,
-    ) -> bool {
-        if configured_columns == 0
-            || !source_render
-                .measurement_mode()
-                .uses_concrete_font_geometry()
-            || source_render
-                .output_emitter()
-                .has_canonical_graphical_hscroll(row_geometry.row())
+        columns: NonZeroU32,
+    ) {
+        if source_render
+            .output_emitter()
+            .has_canonical_graphical_hscroll(row_geometry.row())
         {
-            return false;
+            return;
         }
         let settings = source_render
             .output_emitter()
@@ -105,12 +103,20 @@ impl BufferSourceRowPreludeRequestContext {
                 })
                 .flatten();
             (
-                configured_columns as f32 * params.char_width.max(1.0),
-                configured_columns,
+                columns.get() as f32 * params.char_width.max(1.0),
+                columns.get() as usize,
                 params.char_width.max(1.0),
                 marker,
             )
         });
+        let units = if source_render
+            .measurement_mode()
+            .uses_concrete_font_geometry()
+        {
+            TextGeometryUnits::Pixels
+        } else {
+            TextGeometryUnits::TerminalCells
+        };
         let protected = source_render.capture_glyph_checkpoint().text_glyph_count();
         source_render
             .output_emitter()
@@ -126,9 +132,9 @@ impl BufferSourceRowPreludeRequestContext {
                 marker,
                 params.left_fringe_width,
                 params.right_fringe_width,
+                units,
             );
         progress.begin_canonical_hscroll(scroll_px);
-        true
     }
 
     pub(crate) fn new(

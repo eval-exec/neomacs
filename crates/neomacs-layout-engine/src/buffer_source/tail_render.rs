@@ -447,16 +447,6 @@ where
             eob_cursor_row: BufferSourceEobCursorRow::Unchanged,
         };
     }
-    // An empty last line ends before the skip has taken a step in it.
-    if row_carryover.hscroll_skip.should_skip()
-        && row_geometry.is_within_row_limit(loop_context.row_limit())
-    {
-        source_render.mark_hidden_line_end(
-            row_carryover
-                .hscroll_skip
-                .hidden_line_end(tail_context.params.char_width),
-        );
-    }
     let boundary = if text.last() == Some(&b'\n')
         && row_source_start.covers(charpos)
         && !row_source_start.covers(charpos.saturating_sub(1))

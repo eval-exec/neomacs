@@ -19,7 +19,6 @@ use crate::display_row::append_context::{
 };
 use crate::display_row::builder::{
     DisplayRowGlyphCheckpoint, DisplayRowPosition, DisplayRowVerticalMetrics,
-    DisplayRowWriteMetrics,
 };
 use crate::display_row::face_environment::WindowFaces;
 use crate::display_row::face_state::{
@@ -39,7 +38,6 @@ use crate::display_row::render_state::{
 use crate::display_row::replacement::DisplayPropertyReplacementRowRenderRequest;
 use crate::display_row::source_state::DisplayRowSourceState;
 use crate::display_row::text_output::TextRowOutput;
-use crate::display_row::walk_state::HorizontalScrollVisibleRemainder;
 use crate::display_row::{
     DisplayRowRenderContext, DisplayRowRenderExecutor, DisplayRowRenderer,
     DisplayRowSourceFragmentFrame, DisplayRowSourceRenderRequest,
@@ -54,19 +52,15 @@ use crate::display_source_resolver::{
     resolve_display_string_base_face_with_realizer,
 };
 use crate::display_spec::DisplayFringeSide;
-use crate::display_text_output_install::TextWindowRowDecorationRequest;
 use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::{FaceCacheSpeculationMark, FaceResolver, LayoutBufferView, ResolvedFace};
 use crate::types::WindowParams;
 use crate::window_output::{
     DisplayTextRowGeometryTransition, DisplayTextRowTransition, TextWindowOutputTarget,
-    WindowOutputEmitter, install_text_window_row_decoration_request,
-    transition_text_window_row_with_limit,
+    WindowOutputEmitter, transition_text_window_row_with_limit,
 };
-use neomacs_display_protocol::glyph_matrix::{
-    FringeBitmapInfo, GlyphArea, GlyphProvenance, GlyphRow, GlyphType, HiddenLineEnd,
-};
+use neomacs_display_protocol::glyph_matrix::{FringeBitmapInfo, GlyphArea, GlyphRow, GlyphType};
 use neomacs_display_protocol::types::Color;
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::emacs_core::Context;
@@ -82,17 +76,6 @@ impl DisplayCurrentRowMutation for MarkVisualContinuation {
 
     fn apply(self, row: &mut GlyphRow) {
         row.continued = true;
-    }
-}
-
-/// Record how far to the left of the window the line ended.
-struct MarkHiddenLineEnd(HiddenLineEnd);
-
-impl DisplayCurrentRowMutation for MarkHiddenLineEnd {
-    type Output = ();
-
-    fn apply(self, row: &mut GlyphRow) {
-        row.hidden_line_end = self.0;
     }
 }
 
@@ -183,91 +166,6 @@ impl DisplayCurrentRowMutation for TakeGlyphAreaMutation {
 struct AppendGlyphAreaMutation {
     area: GlyphArea,
     glyphs: Vec<neomacs_display_protocol::glyph_matrix::Glyph>,
-}
-
-/// Apply GNU `insert_left_trunc_glyphs` to an eagerly materialized display
-/// line-number prefix.
-///
-/// The hscroll marker is rendered through the normal synthetic-text path and
-/// is therefore the final TEXT_AREA glyph.  GNU's matrix operation replaces
-/// the prefix's leading glyph with that marker; it neither appends a column
-/// nor changes the source walk's body position.
-struct InstallLeadingHscrollMarkerFromTailMutation;
-
-struct InstallTrailingHscrollMarkerMutation;
-
-impl DisplayCurrentRowMutation for InstallTrailingHscrollMarkerMutation {
-    type Output = ();
-
-    fn apply(self, row: &mut GlyphRow) {
-        if let Some(last) = row.glyphs[GlyphArea::Text.index()].last_mut() {
-            last.provenance = GlyphProvenance::LeftTruncation;
-        }
-    }
-}
-
-impl DisplayCurrentRowMutation for InstallLeadingHscrollMarkerFromTailMutation {
-    type Output = ();
-
-    fn apply(self, row: &mut GlyphRow) -> Self::Output {
-        let text = &mut row.glyphs[GlyphArea::Text.index()];
-        let Some(mut marker) = text.pop() else {
-            return;
-        };
-        if let Some(first) = text.first_mut() {
-            // Replacing a structural prefix preserves that role; replacing source
-            // text instead retains LeftTruncation and counts toward body columns.
-            marker.provenance = first.provenance;
-            *first = marker;
-        }
-    }
-}
-
-/// Materialize the source-owned part of an item that remains visible after
-/// the hscroll boundary.  GNU does this while producing the boundary item;
-/// Neomacs' skip phase has already consumed that item, so the matrix mutation
-/// keeps its clipped representation and source provenance atomic.
-struct AppendHscrollVisibleRemainderMutation {
-    remainder: HorizontalScrollVisibleRemainder,
-    face_id: FaceId,
-    charpos: usize,
-    char_width: f32,
-}
-
-impl DisplayCurrentRowMutation for AppendHscrollVisibleRemainderMutation {
-    type Output = DisplayRowWriteMetrics;
-
-    fn apply(self, row: &mut GlyphRow) -> Self::Output {
-        let columns = self.remainder.columns();
-        let pixel_width = self.char_width.max(1.0) * columns as f32;
-        let provenance = GlyphProvenance::buffer(self.charpos);
-        match self.remainder {
-            HorizontalScrollVisibleRemainder::None => {}
-            HorizontalScrollVisibleRemainder::BlankColumns(columns) => {
-                crate::glyph_row_writer::push_stretch_to_area(
-                    row,
-                    GlyphArea::Text.index(),
-                    columns,
-                    self.face_id,
-                    pixel_width,
-                    0.0,
-                    0.0,
-                    provenance,
-                );
-            }
-            HorizontalScrollVisibleRemainder::WholeWideGlyph { ch, .. } => {
-                crate::glyph_row_writer::push_wide_char_to_area(
-                    row,
-                    GlyphArea::Text.index(),
-                    ch,
-                    self.face_id,
-                    provenance,
-                    pixel_width,
-                );
-            }
-        }
-        DisplayRowWriteMetrics::new(pixel_width, columns)
-    }
 }
 
 struct FirstTextGlyphAfterCheckpointMutation {
@@ -993,10 +891,6 @@ impl<'a> TextRowOutputRenderState<'a> {
         )
     }
 
-    pub(crate) fn install_row_decoration(self, request: TextWindowRowDecorationRequest) {
-        install_text_window_row_decoration_request(self.output, request);
-    }
-
     fn insert_resolved_face(&mut self, face: &crate::frame_face_arena::ResolvedFrameFace) {
         self.output.install_resolved_face(face, None);
     }
@@ -1215,12 +1109,6 @@ pub(crate) struct TextRowSourceRenderState<
 }
 
 impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS> {
-    pub(crate) fn mark_hidden_line_end(&mut self, end: HiddenLineEnd) {
-        self.output_render
-            .current_row_output()
-            .apply_current_row_mutation(MarkHiddenLineEnd(end));
-    }
-
     pub(crate) fn image_font_context_for_face(
         &mut self,
         face: &ResolvedFace,
@@ -2075,56 +1963,6 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
             self.output_render
                 .finish_current_text_row_render(output, result),
         )
-    }
-
-    pub(crate) fn mark_current_text_row_truncated_left(&mut self) {
-        self.output_render()
-            .install_row_decoration(TextWindowRowDecorationRequest::MarkCurrentTruncatedLeft);
-        self.output_render
-            .current_row_output()
-            .apply_current_row_mutation(InstallTrailingHscrollMarkerMutation)
-            .expect("hscroll marker installation requires a current text row");
-    }
-
-    /// Move the just-rendered synthetic hscroll marker over the first glyph of
-    /// the structural line-number prefix, matching GNU's post-layout matrix
-    /// overwrite.  The mutation owns both the removal and replacement so no
-    /// caller can observe an invalid intermediate glyph row.
-    pub(crate) fn install_leading_hscroll_marker_from_tail(&mut self) {
-        self.output_render
-            .current_row_output()
-            .apply_current_row_mutation(InstallLeadingHscrollMarkerFromTailMutation)
-            .expect("hscroll marker installation requires a current text row");
-    }
-
-    pub(crate) fn move_text_output_to(
-        &mut self,
-        row_geometry: &DisplayRowGeometryState,
-        position: DisplayRowPosition,
-    ) {
-        self.output_render
-            .move_text_output_to(row_geometry, position);
-    }
-
-    pub(crate) fn append_hscroll_visible_remainder(
-        &mut self,
-        remainder: HorizontalScrollVisibleRemainder,
-        face_id: FaceId,
-        charpos: usize,
-        char_width: f32,
-        start: DisplayRowPosition,
-    ) -> DisplayRowPosition {
-        let metrics = self
-            .output_render
-            .current_row_output()
-            .apply_current_row_mutation(AppendHscrollVisibleRemainderMutation {
-                remainder,
-                face_id,
-                charpos,
-                char_width,
-            })
-            .expect("hscroll boundary remainder requires a current text row");
-        start.advance_by(metrics)
     }
 
     /// Fill the current row's background from the current pen `x` to the

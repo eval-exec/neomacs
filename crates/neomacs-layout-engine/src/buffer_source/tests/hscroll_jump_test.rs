@@ -1,19 +1,18 @@
 //! GNU's long-line hscroll jump (`src/xdisp.c:25896-25920`).
 //!
 //! `fast_move_it_horizontally` seats the iterator at the first visible
-//! boundary in one step. The work the shortcut removes is the per-character
-//! skip, so that is what this test counts.
+//! boundary in one step.
 
-use super::super::row_lifecycle::{
-    LongLineHscrollJump, consume_hscroll_skip_from_position, hscroll_skip_char_steps,
-    long_line_hscroll_jump, reset_hscroll_skip_char_steps,
-};
-use crate::display_row::walk_state::{HorizontalScrollSkipState, HorizontalScrollTruncationTarget};
+use super::super::row_lifecycle::{LongLineHscrollJump, long_line_hscroll_jump};
 use crate::display_source::DisplaySourceTextPosition;
 use crate::neovm_bridge::LayoutBufferView;
-use crate::types::LineWrapMode;
 use neovm_core::buffer::{Buffer, BufferId, EmacsBytePos, EmacsByteRange};
 use neovm_core::emacs_core::Value;
+use std::num::NonZeroU32;
+
+fn columns(columns: usize) -> NonZeroU32 {
+    NonZeroU32::new(columns as u32).expect("the window is scrolled")
+}
 
 /// A buffer holding one ASCII line of `len` characters and no newline, with
 /// redisplay's long-line flag set as `redisplay_window` would set it.
@@ -28,74 +27,33 @@ fn long_ascii_buffer(len: usize) -> Buffer {
     buffer
 }
 
-/// Per-character skip steps one hscrolled truncated row spends with `len`
-/// characters skipped.
-fn skip_work(len: usize) -> usize {
-    let buffer = long_ascii_buffer(len);
-    let text_len = buffer.layout_total_emacs_byte_len().get();
-    let mut text = Vec::with_capacity(text_len);
-    buffer.layout_copy_emacs_byte_range_to(
-        EmacsByteRange::new(EmacsBytePos::ZERO, EmacsBytePos::new(text_len)),
-        &mut text,
-    );
-    let mut skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        len as i32,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
-    let mut position = DisplaySourceTextPosition::new(0, 0);
-    reset_hscroll_skip_char_steps();
-    // The same choice the row renderer makes: jump when GNU would, else
-    // consume one character and retry.
-    loop {
-        match long_line_hscroll_jump(&text, position, &mut skip, &buffer, 0, None) {
-            LongLineHscrollJump::Jumped(jumped) => {
-                position = jumped;
-                break;
-            }
-            LongLineHscrollJump::NeedsMoreText(_) => {
-                panic!("full-line slice must not request more text");
-            }
-            LongLineHscrollJump::NotApplicable => {}
-        }
-        let Some(action) = consume_hscroll_skip_from_position(
-            &text,
-            &mut position,
-            &mut skip,
-            8,
-            &buffer,
-            0,
-            None,
-            None,
-        ) else {
-            break;
-        };
-        if action.is_line_break() {
-            break;
-        }
-    }
-    assert_eq!(
-        position.charpos() as usize,
-        len,
-        "the jump must land exactly at the hscroll boundary"
-    );
-    hscroll_skip_char_steps()
-}
-
-/// GNU's shortcut replaces the character walk, so the per-character work must
-/// not grow with how far the window is hscrolled.
+/// The jump lands at the edge of the window however long the line is, without
+/// a walk over the characters before it.
 #[test]
-fn hscroll_skip_work_is_flat_as_the_line_grows() {
-    let short = skip_work(200_000);
-    let long = skip_work(400_000);
-    assert_eq!(
-        long, short,
-        "hscroll skip work must not grow with the line: {short} -> {long}"
-    );
-    assert!(
-        short <= 1,
-        "the long-line jump must skip the character walk: {short} characters consumed"
-    );
+fn long_line_hscroll_jump_lands_at_the_window_edge() {
+    for len in [200_000, 400_000] {
+        let buffer = long_ascii_buffer(len);
+        let mut text = Vec::with_capacity(len);
+        buffer.layout_copy_emacs_byte_range_to(
+            EmacsByteRange::new(EmacsBytePos::ZERO, EmacsBytePos::new(len)),
+            &mut text,
+        );
+        let jump = |columns| {
+            let start = DisplaySourceTextPosition::new(0, 0);
+            long_line_hscroll_jump(&text, start, columns, &buffer, 0, None)
+        };
+        assert_eq!(
+            jump(columns(len - 80)),
+            LongLineHscrollJump::WindowEdge(DisplaySourceTextPosition::new(
+                len - 80,
+                len as i64 - 80
+            )),
+        );
+        assert_eq!(
+            jump(columns(len)),
+            LongLineHscrollJump::LineEnd(DisplaySourceTextPosition::new(len, len as i64)),
+        );
+    }
 }
 
 /// Regression: `auto-composition-mode` is on by default in Emacs and sets a
@@ -146,24 +104,19 @@ fn long_line_hscroll_jump_fires_under_bounded_auto_composition_capture() {
         EmacsByteRange::new(EmacsBytePos::ZERO, EmacsBytePos::new(text_len)),
         &mut text,
     );
-    let mut skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        199_920,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
     let position = DisplaySourceTextPosition::new(0, 0);
-    let outcome = long_line_hscroll_jump(&text, position, &mut skip, &snapshot, 0, None);
+    let outcome = long_line_hscroll_jump(&text, position, columns(199_920), &snapshot, 0, None);
     assert_eq!(
         outcome,
-        LongLineHscrollJump::Jumped(DisplaySourceTextPosition::new(199_920, 199_920)),
+        LongLineHscrollJump::WindowEdge(DisplaySourceTextPosition::new(199_920, 199_920)),
         "long_line_hscroll_jump must still jump when automatic_composition_capture_end is set"
     );
 }
 
 /// Regression: when the hscroll target lies past the current bounded viewport
 /// slice, `long_line_hscroll_jump` must return `NeedsMoreText` so the walk
-/// grows its read budget in O(1) instead of falling back to per-character
-/// `consume_hscroll_skip`. When the target is strictly inside the slice before
+/// grows its read budget in O(1) instead of laying the line out from its
+/// start. When the target is strictly inside the slice before
 /// any newline, it jumps directly without needing the full line.
 #[test]
 fn long_line_hscroll_jump_handles_bounded_slice_without_walking() {
@@ -175,16 +128,11 @@ fn long_line_hscroll_jump_handles_bounded_slice_without_walking() {
     );
 
     // Target beyond slice: must request more text immediately.
-    let mut far_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        199_920,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
     assert_eq!(
         long_line_hscroll_jump(
             &short_slice,
             DisplaySourceTextPosition::new(0, 0),
-            &mut far_skip,
+            columns(199_920),
             &buffer,
             0,
             None,
@@ -193,20 +141,15 @@ fn long_line_hscroll_jump_handles_bounded_slice_without_walking() {
     );
 
     // Target strictly inside slice with no preceding newline: jumps immediately.
-    let mut near_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        20_000,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
     assert_eq!(
         long_line_hscroll_jump(
             &short_slice,
             DisplaySourceTextPosition::new(0, 0),
-            &mut near_skip,
+            columns(20_000),
             &buffer,
             0,
             None,
         ),
-        LongLineHscrollJump::Jumped(DisplaySourceTextPosition::new(20_000, 20_000)),
+        LongLineHscrollJump::WindowEdge(DisplaySourceTextPosition::new(20_000, 20_000)),
     );
 }

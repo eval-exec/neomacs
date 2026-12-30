@@ -670,6 +670,11 @@ impl WindowRowGeometry {
         }
     }
 
+    /// Where the walk stood when the current row began.
+    pub(super) fn current_row_walk_start(&self) -> Option<LispCharPos1> {
+        self.current_row_progress.as_ref()?.walk_start
+    }
+
     /// Record where this row's WALK began, for a row whose first drawn glyph is
     /// not its first position.
     ///
@@ -938,9 +943,16 @@ impl WindowRowGeometry {
         );
     }
 
-    /// A position hidden by the hscroll, at the x GNU's iterator reports for
-    /// it (left of the text area); see
-    /// `WindowOutputEmitter::push_text_hidden_display_point`.
+    /// Publish a position the hscroll hides, at its x left of the text area
+    /// (GNU `pos_visible_p` on an hscrolled line).  Unlike a drawn glyph it
+    /// is not the row's first or last display position: the row still starts
+    /// at its line start and ends at its last drawn glyph.
+    ///
+    /// `line_x` is relative to the text area's left edge, not to the content
+    /// origin: GNU's iterator has not produced a line number while it skips
+    /// the hscrolled columns, so the reported x carries no gutter (GNU 31.1:
+    /// -24 with or without `display-line-numbers' for a position three
+    /// columns left of the hscroll).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push_text_hidden_display_point(
         &mut self,

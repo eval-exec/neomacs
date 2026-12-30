@@ -182,10 +182,10 @@ fn the_first_column_of_a_numbered_line_precedes_its_number() {
 fn a_line_scrolled_out_of_view_ends_left_of_the_text() {
     let hidden = |mut line: Line, gap_px: f32, last_advance_px: f32| {
         line.row.glyphs[GlyphArea::Text.index()].clear();
-        line.row.hidden_line_end = HiddenLineEnd {
+        line.row.hidden_line_end = Some(HiddenLineEnd {
             gap_px,
             last_advance_px,
-        };
+        });
         line.start = line.end;
         line
     };

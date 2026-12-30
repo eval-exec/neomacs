@@ -370,8 +370,8 @@ fn walk_setup_initializes_source_position_and_geometry_state() {
 fn walk_setup_applies_hscroll_prefix_and_reserved_surface_policy() {
     let setup = setup_request().into_setup();
 
-    assert!(setup.hscroll_skip.should_skip());
-    assert_eq!(setup.hscroll_skip.consumed_columns(), 0);
+    assert!(setup.hscroll.pending().is_some());
+    assert_eq!(setup.hscroll.applied_columns(), 0);
     assert!(setup.prefix_request.is_requested());
     assert_eq!(setup.text_append_surface.content_x(), 24.0);
     assert_eq!(setup.text_append_surface.right_edge(), 164.0);

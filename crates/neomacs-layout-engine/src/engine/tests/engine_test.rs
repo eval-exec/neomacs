@@ -485,12 +485,8 @@ fn word_wrap_render_state_records_candidates_only_when_wrap_is_allowed() {
 #[test]
 fn text_row_transition_state_policy_applies_line_break_state_updates() {
     let mut line_numbers = LineNumberRenderState::new(true, 3, 5);
-    let mut hscroll = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        4,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
-    hscroll.consume_display_item(HorizontalScrollDisplayItem::glyph('界', 2));
+    let mut hscroll = LineHscroll::new(LineWrapMode::Truncate, 4);
+    hscroll.take_pending();
     let mut word_wrap = WordWrapRenderState::new(true);
     word_wrap.allow_after_current_char(' ');
     word_wrap.record_candidate(
@@ -528,7 +524,7 @@ fn text_row_transition_state_policy_applies_line_break_state_updates() {
     assert_eq!(col, 0);
     assert_eq!(prefix_request, DisplayRowPrefixRequest::Line);
     assert_eq!(line_numbers.current_line(), 4);
-    assert_eq!(hscroll.consumed_columns(), 0);
+    assert_eq!(hscroll.applied_columns(), 0);
     assert!(!word_wrap.candidate().is_available());
     assert_eq!(trailing.start_marker(), DisplayRowStartMarker::Inactive);
 }
@@ -536,12 +532,8 @@ fn text_row_transition_state_policy_applies_line_break_state_updates() {
 #[test]
 fn text_row_transition_state_policy_applies_character_wrap_state_updates() {
     let mut line_numbers = LineNumberRenderState::new(true, 3, 5);
-    let mut hscroll = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        4,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
-    hscroll.consume_display_item(HorizontalScrollDisplayItem::glyph('界', 2));
+    let mut hscroll = LineHscroll::new(LineWrapMode::Truncate, 4);
+    hscroll.take_pending();
     let mut word_wrap = WordWrapRenderState::new(true);
     word_wrap.allow_after_current_char(' ');
     word_wrap.record_candidate(
@@ -573,7 +565,7 @@ fn text_row_transition_state_policy_applies_character_wrap_state_updates() {
         crate::display_row::walk_state::TextRowTransitionPrefixAction::Wrap
     );
     assert_eq!(line_numbers.current_line(), 3);
-    assert_eq!(hscroll.consumed_columns(), 2);
+    assert_eq!(hscroll.applied_columns(), 4);
     assert_eq!(word_wrap.candidate().byte_idx(), 7);
     word_wrap.record_candidate(
         'b',
@@ -1162,97 +1154,23 @@ fn overlay_string_render_source_exposes_typed_render_inputs() {
 }
 
 #[test]
-fn horizontal_scroll_skip_state_consumes_and_resets_remaining_columns() {
-    let mut state = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        5,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+fn each_line_takes_the_columns_left_of_the_window_once() {
+    let mut hscroll = LineHscroll::new(LineWrapMode::Truncate, 5);
+    assert_eq!(hscroll.applied_columns(), 0);
+    assert_eq!(hscroll.take_pending(), std::num::NonZeroU32::new(5));
+    assert_eq!(hscroll.applied_columns(), 5);
+    assert_eq!(hscroll.take_pending(), None);
 
-    assert!(state.should_skip());
-    assert_eq!(state.consumed_columns(), 0);
+    hscroll.reset_line();
+    assert_eq!(hscroll.applied_columns(), 0);
+    assert_eq!(hscroll.take_pending(), std::num::NonZeroU32::new(5));
 
-    state.consume_display_item(HorizontalScrollDisplayItem::glyph('界', 2));
-
-    assert!(state.should_skip());
-    assert_eq!(state.consumed_columns(), 2);
-
-    state.consume_display_item(HorizontalScrollDisplayItem::tab(9));
-
-    assert!(!state.should_skip());
-    assert_eq!(state.consumed_columns(), 5);
-
-    state.reset_line();
-
-    assert!(state.should_skip());
-    assert_eq!(state.consumed_columns(), 0);
-    assert!(
-        !HorizontalScrollSkipState::new(
-            LineWrapMode::Wrap,
-            5,
-            HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph
-        )
-        .should_skip()
-    );
-}
-
-#[test]
-fn horizontal_scroll_line_number_target_completes_at_exact_boundary() {
-    let mut state = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        5,
-        HorizontalScrollTruncationTarget::LineNumberPrefix,
-    );
-
-    assert_eq!(
-        state.consume_display_item(HorizontalScrollDisplayItem::tab(5)),
-        HscrollConsumedTextDisposition::InstallLeftTruncation {
-            target: HorizontalScrollTruncationTarget::LineNumberPrefix,
-            visible_remainder: HorizontalScrollVisibleRemainder::None,
-        }
-    );
-    assert!(!state.should_skip());
-    assert_eq!(state.consumed_columns(), 5);
-}
-
-#[test]
-fn horizontal_scroll_line_number_target_survives_crossing_boundary() {
-    let mut state = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        5,
-        HorizontalScrollTruncationTarget::LineNumberPrefix,
-    );
-
-    assert_eq!(
-        state.consume_display_item(HorizontalScrollDisplayItem::tab(8)),
-        HscrollConsumedTextDisposition::InstallLeftTruncation {
-            target: HorizontalScrollTruncationTarget::LineNumberPrefix,
-            visible_remainder: HorizontalScrollVisibleRemainder::BlankColumns(3),
-        }
-    );
-    assert!(!state.should_skip());
-    assert_eq!(state.consumed_columns(), 5);
-}
-
-#[test]
-fn horizontal_scroll_line_number_target_retains_crossing_wide_glyph() {
-    let mut state = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        1,
-        HorizontalScrollTruncationTarget::LineNumberPrefix,
-    );
-
-    assert_eq!(
-        state.consume_display_item(HorizontalScrollDisplayItem::glyph('界', 2)),
-        HscrollConsumedTextDisposition::InstallLeftTruncation {
-            target: HorizontalScrollTruncationTarget::LineNumberPrefix,
-            visible_remainder: HorizontalScrollVisibleRemainder::WholeWideGlyph {
-                ch: '界',
-                columns: 2,
-            },
-        }
-    );
-    assert!(!state.should_skip());
+    for unscrolled in [
+        LineHscroll::new(LineWrapMode::Truncate, 0),
+        LineHscroll::new(LineWrapMode::Wrap, 5),
+    ] {
+        assert_eq!(unscrolled, LineHscroll::None);
+    }
 }
 
 #[test]
@@ -1551,61 +1469,6 @@ fn captured_cursor_info_builds_display_box_from_active_face_state() {
     assert_eq!(cursor.display_row_offset, 2);
     assert_eq!(cursor.slot_width, Some(42.0));
     assert!(cursor.stretch_like);
-}
-
-#[test]
-fn captured_cursor_info_builds_line_break_from_active_face_state() {
-    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
-    let resolver = crate::neovm_bridge::FaceResolver::new(
-        eval.face_table(),
-        0x00FFFFFF,
-        0x00000000,
-        14.0,
-        None,
-    );
-    let mut face = resolver.default_face().clone();
-    face.bg = 0x00445566;
-    let mut font_metrics = None;
-    let measured = DisplayRowMeasurementPolicy::for_mode(DisplayRowMeasurementMode::LogicalCells)
-        .measured_face(
-            FaceId::new(9),
-            &face,
-            None,
-            7.5,
-            crate::display_row::metrics::DisplayRowFallbackMetrics {
-                char_width: 7.5,
-                row_height: 18.0,
-                ascent: 13.0,
-            },
-            FrameFonts::of_optional(&mut font_metrics),
-        );
-    let active_face = DisplayRowActiveFaceState::new(face, measured);
-
-    let cursor = CapturedCursorInfo::line_break_from_active_face_state(
-        &active_face,
-        CapturedCursorPlacement {
-            x: 21.0,
-            y: 34.0,
-            byte_idx: 5,
-            col: 3,
-            display_row_offset: 2,
-            slot_width: CapturedCursorSlotWidth::FaceChar,
-            stretch_like: false,
-        },
-        24.0,
-    );
-
-    assert_eq!(cursor.x, 21.0);
-    assert_eq!(cursor.y, 34.0);
-    assert_eq!(cursor.face_w, 7.5);
-    assert_eq!(cursor.face_h, 24.0);
-    assert_eq!(cursor.face_ascent, 13.0);
-    assert_eq!(cursor.bg, Color::from_pixel(0x00445566));
-    assert_eq!(cursor.byte_idx, 5);
-    assert_eq!(cursor.col, 3);
-    assert_eq!(cursor.display_row_offset, 2);
-    assert_eq!(cursor.slot_width, Some(7.5));
-    assert!(!cursor.stretch_like);
 }
 
 #[test]
@@ -9420,7 +9283,7 @@ fn selective_display_carriage_return_at_eob_without_newline_reaches_zv() {
 #[test]
 fn layout_frame_rust_lays_out_hscroll() {
     // Window hscroll>0 on a truncated long line: the walk skips leading columns
-    // BEFORE consuming the source (render_hscroll_skip), so sourcing is bypassed
+    // BEFORE consuming the source (render_hscroll), so sourcing is bypassed
     // for the skipped span.
     let text = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ\n";
     let buf_setup = |buffer: &mut neovm_core::buffer::Buffer, _buf_id: BufferId, _text: &str| {
@@ -9437,7 +9300,7 @@ fn layout_frame_rust_lays_out_hscroll() {
 }
 
 #[test]
-fn hscroll_skips_the_same_left_columns_on_every_line_not_only_the_first() {
+fn hscrolls_the_same_left_columns_on_every_line_not_only_the_first() {
     // Ledger 201, row 2.  GNU models horizontal scrolling as a COORDINATE, not a
     // consumable budget: `init_iterator` sets `it->first_visible_x` once from
     // `w->hscroll` for the whole window, and every row `display_line` produces
@@ -9445,8 +9308,8 @@ fn hscroll_skips_the_same_left_columns_on_every_line_not_only_the_first() {
     // Nothing is consumed, so nothing has to be reset between buffer lines, and a
     // hscrolled truncating window shows EVERY line shifted by the same amount.
     //
-    // This port models it as `HorizontalScrollSkipState`, a per-window budget the
-    // row walk consumes and therefore has to reset at each buffer line.  The
+    // Here the row that starts a line takes the columns (`LineHscroll`), so they
+    // have to be pending again at each buffer line.  The
     // invariant asserted here is the one GNU gets for free: the first buffer
     // position DRAWN on a row sits the same number of columns into its line on
     // every row, and every such row is left-truncated.
@@ -15414,6 +15277,9 @@ fn implemented_text_backends_match_hscroll_cursor_and_position_output() {
         "the row starts where its WALK started, which is the line start at every \
          hscroll, and ends at the EOB insertion boundary"
     );
+    // GNU's iterator does not know the mark: with "abcdefgh" at hscroll 5,
+    // `posn-at-point` on the `f` under it answers (6 (0 . 0)), and
+    // `vertical-motion` to column 0 stops there (GNU 31.1, a text terminal).
     let marker_slot = baseline
         .points
         .iter()
@@ -15423,10 +15289,10 @@ fn implemented_text_backends_match_hscroll_cursor_and_position_output() {
         (marker_slot.buffer_pos, marker_slot.role),
         (
             LispCharPos1::new(4),
-            neovm_core::window::DisplayPointRole::OverlaidMarker
+            neovm_core::window::DisplayPointRole::Glyph
         ),
-        "column 0 is the `$`, which stands in for `d` -- the character it \
-         overlays -- and is not a drawn glyph"
+        "column 0 is the `$`, and the position there is that of `d`, the \
+         character it overlays"
     );
 
     for kind in implemented_text_backends() {
@@ -19968,7 +19834,7 @@ fn declarative_surface_channel0_resolves_image_and_video_sources() {
 }
 
 #[test]
-fn layout_frame_rust_captures_cursor_inside_hscroll_skipped_text_without_rescan() {
+fn layout_frame_rust_captures_cursor_inside_hscrollped_text_without_rescan() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buf_id = eval
         .buffer_manager()

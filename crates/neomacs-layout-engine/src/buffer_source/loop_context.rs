@@ -1,10 +1,9 @@
 //! Buffer text loop request builders.
 
 use crate::buffer_source::row_lifecycle::{
-    BufferSourceEndOfBufferTailRenderContext, BufferSourceHscrollSkipRenderContext,
-    BufferSourceInvisibleTextRenderContext, BufferSourceLineBreakRenderContext,
-    BufferSourceLineBreakRenderRequest, BufferSourceSelectiveDisplayTailRenderContext,
-    BufferSourceSelectiveDisplayTailRenderRequest,
+    BufferSourceEndOfBufferTailRenderContext, BufferSourceInvisibleTextRenderContext,
+    BufferSourceLineBreakRenderContext, BufferSourceLineBreakRenderRequest,
+    BufferSourceSelectiveDisplayTailRenderContext, BufferSourceSelectiveDisplayTailRenderRequest,
 };
 use crate::display_row::append_context::DisplayRowAppendSurface;
 use crate::display_row::face_state::DisplayRowActiveFaceState;
@@ -187,29 +186,6 @@ impl BufferSourceLoopRequestContext {
             active_face_state,
             glyph_y_offset,
             self.metrics,
-        )
-    }
-
-    pub(crate) fn hscroll_skip_request<'a>(
-        self,
-        text: &'a [u8],
-        append_surface: &'a DisplayRowAppendSurface,
-        active_face_state: &'a DisplayRowActiveFaceState,
-    ) -> BufferSourceHscrollSkipRenderContext<'a> {
-        BufferSourceHscrollSkipRenderContext::new(
-            text,
-            self.tab_width,
-            self.content_x,
-            append_surface,
-            active_face_state,
-            self.metrics,
-            self.point_charpos,
-            self.query_target,
-            self.has_prefix,
-            self.row_geometry_defaults,
-            self.display_text_row_base,
-            self.max_rows,
-            self.row_limit,
         )
     }
 

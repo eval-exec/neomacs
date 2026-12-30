@@ -25,8 +25,6 @@ use crate::output::install_request::{
     OutputFrameIdentityInstallRequest, OutputFrameStateInstallRequest,
     OutputWindowMetadataInstallRequest,
 };
-#[cfg(test)]
-use crate::output::row_request::OutputCurrentRowDecorationRequest;
 use crate::output::row_request::{
     DisplayCurrentRowMutation, DisplayWindowRowMutation, DisplayWindowRowsMutation,
     OutputRowLifecycleRequest,
@@ -490,13 +488,6 @@ impl DisplayOutputBuilder {
     #[cfg(test)]
     pub(crate) fn set_output_row_cursor(&mut self, row: usize, col: u16, style: CursorStyle) {
         self.install_output_row_lifecycle(OutputRowLifecycleRequest::cursor(row, col, style));
-    }
-
-    #[cfg(test)]
-    pub(crate) fn mark_current_output_row_truncated_left(&mut self) {
-        self.install_output_row_lifecycle(OutputRowLifecycleRequest::current_decoration(
-            OutputCurrentRowDecorationRequest::MarkTruncatedLeft,
-        ));
     }
 
     pub(crate) fn apply_current_window_row_mutation<M>(
