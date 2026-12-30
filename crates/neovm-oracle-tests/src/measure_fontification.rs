@@ -528,3 +528,54 @@ fn oracle_line_pixel_height_bounds_truncated_line_tail_at_max_newline_distance()
     let expect = expect_test::expect![[r##""OK ((1 579 579) (1 801 801))""##]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// `line-pixel-height` derives its visible screen-line start AFTER the initial
+/// `fontification-functions` call at `PT` (both when the hook hides or reveals
+/// a preceding newline, even while another buffer is current), and the
+/// truncated-tail shortcut suppresses trailing `point-max` overlays on later
+/// lines.
+#[test]
+fn oracle_line_pixel_height_post_fontify_visibility_and_truncated_eob_overlay() {
+    let form = r##"(progn
+  (defvar lph-case-flag nil)
+  (defun lph-hook-hide ()
+    (setq lph-case-flag nil)
+    (switch-to-buffer (generate-new-buffer "lph-hook-hide"))
+    (setq-local bidi-display-reordering nil)
+    (insert "ab\ncd\n")
+    (put-text-property 1 2 'display '(when (progn (setq lph-case-flag t) t) "A"))
+    (goto-char 5)
+    (setq-local fontification-functions
+                (list (lambda (pos)
+                        (when (= pos 5)
+                          (put-text-property 3 4 'invisible t))
+                        (put-text-property (point-min) (point-max) 'fontified t))))
+    (list (with-temp-buffer (line-pixel-height)) lph-case-flag))
+  (defun lph-hook-reveal ()
+    (setq lph-case-flag nil)
+    (switch-to-buffer (generate-new-buffer "lph-hook-reveal"))
+    (setq-local bidi-display-reordering nil)
+    (insert "ab\ncd\n")
+    (put-text-property 3 4 'invisible t)
+    (put-text-property 1 2 'display '(when (progn (setq lph-case-flag t) t) "A"))
+    (goto-char 5)
+    (setq-local fontification-functions
+                (list (lambda (pos)
+                        (when (= pos 5)
+                          (remove-text-properties 3 4 '(invisible nil)))
+                        (put-text-property (point-min) (point-max) 'fontified t))))
+    (list (with-temp-buffer (line-pixel-height)) lph-case-flag))
+  (defun lph-trunc-eob-ov ()
+    (setq lph-case-flag nil)
+    (switch-to-buffer (generate-new-buffer "lph-trunc-eob"))
+    (setq-local truncate-lines t)
+    (insert (make-string 800 ?a) "\nsecond\n")
+    (let ((ov (make-overlay (point-max) (point-max))))
+      (overlay-put ov 'before-string
+                   (propertize "E" 'display '(when (progn (setq lph-case-flag t) t) "E"))))
+    (goto-char (point-min))
+    (list (line-pixel-height) lph-case-flag))
+  (list (lph-hook-hide) (lph-hook-reveal) (lph-trunc-eob-ov)))"##;
+    let expect = expect_test::expect![[r##""OK ((1 t) (1 nil) (1 nil))""##]];
+    assert_oracle_parity_expect(form, expect);
+}

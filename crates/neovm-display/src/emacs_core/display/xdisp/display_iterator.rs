@@ -201,6 +201,26 @@ impl DisplayStopIterator {
         let origin_not_after_buffer_newline = range.from <= accessible_start
             || buf.emacs_byte_at_pos(EmacsBytePos::new(range.from.get() - 1)) != Some(b'\n');
         let prop_env = MeasurePropEnv::read(eval, request.buffer_id);
+        // GNU `Fline_pixel_height` (`src/xdisp.c:1565-1569`) runs `start_display`
+        // (initial fontification at `PT`) BEFORE `move_it_by_lines (&it, 0)` ->
+        // `back_to_previous_visible_line_start`. Recomputing `line_start` here
+        // guarantees `current-buffer` is the window's buffer and reflects any
+        // `invisible` properties added or removed by that hook.
+        let range = if request.mode == DisplayStopMode::ScreenLineHeight {
+            let line_start = eval
+                .edit
+                .buffers
+                .get(request.buffer_id)
+                .map_or(range.line_start, |buf| {
+                    visible_display_line_start_byte(eval, buf, range.from, &prop_env)
+                });
+            MeasuredRange {
+                line_start,
+                ..range
+            }
+        } else {
+            range
+        };
         let spacing_base = request.cell.height.max(1.0);
         let spacing_value = eval
             .edit
@@ -361,6 +381,7 @@ impl DisplayStopIterator {
                 }
                 TruncatedTailScan::Counting(_) => {
                     if self.can_skip_truncated_tail_to_newline(eval) {
+                        state.crossed_display_line = true;
                         return Ok(None);
                     }
                     self.truncated_tail = TruncatedTailScan::ScanToNewline;
@@ -925,13 +946,11 @@ pub(super) fn walk_non_gui_line_pixel_height(
             line_wrap,
         )
     });
-    let prop_env = MeasurePropEnv::read(eval, buffer_id);
     let Some(range) = eval.edit.buffers.get(buffer_id).map(|buf| {
         let from = buf.point_emacs_byte_pos();
-        let line_start = visible_display_line_start_byte(eval, buf, from, &prop_env);
         let to = buf.accessible_emacs_byte_region().end();
         MeasuredRange {
-            line_start,
+            line_start: from,
             from,
             to,
         }
