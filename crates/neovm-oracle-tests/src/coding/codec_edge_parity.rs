@@ -109,6 +109,24 @@ fn oracle_char_charset_unencodable_and_terminal_coding_validation_parity() {
      :short-name "PI" :dimension 1 :chars 96 :code-space [32 127]
      :iso-final-char ?~ :code-offset #x1F600)
    (char-charset #x1F600 'iso-2022-7bit))
+ (let ((id 223) (ch #xffff))
+   (while (aref emacs-mule-charset-table id) (setq id (1- id)))
+   (let ((before (char-charset ch 'emacs-mule)))
+     (define-charset 'neovm-mule-overlap "overlap"
+       :dimension 1 :code-space [33 126] :code-offset ch :emacs-mule-id id)
+     (let ((after-def (char-charset ch 'emacs-mule)))
+       (set-charset-priority 'neovm-mule-overlap)
+       (list before after-def (char-charset ch 'emacs-mule)))))
+ (let ((ch #x1f680))
+   (define-charset 'neovm-iso-supp "supp"
+     :dimension 1 :chars 96 :code-space [32 127]
+     :iso-final-char ?} :code-offset ch :supplementary-p t)
+   (define-charset 'neovm-iso-ord "ord"
+     :dimension 1 :chars 96 :code-space [32 127]
+     :iso-final-char ?{ :code-offset ch)
+   (let ((before-prio (char-charset ch 'iso-2022-7bit)))
+     (set-charset-priority 'ascii)
+     (list before-prio (char-charset ch 'iso-2022-7bit))))
  (condition-case err (char-charset ?中 'unicode) (error err))
  (condition-case err (char-charset ?A 42) (error err))
  (with-temp-buffer
@@ -126,7 +144,7 @@ fn oracle_char_charset_unencodable_and_terminal_coding_validation_parity() {
  (condition-case err (set-keyboard-coding-system-internal 'utf-8 "tty") (error err)))
 "#;
     let expect = expect_test::expect![[
-        r#""OK (unicode chinese-gb2312 nil unicode-bmp unicode-bmp nil nil ascii unicode unicode (coding-system-error ascii) (ascii nil) (latin-iso8859-2 latin-iso8859-2) latin-iso8859-1 neovm-post-iso (coding-system-error unicode) (wrong-type-argument symbolp 42) (args-out-of-range t (0 3)) nil (wrong-type-argument wholenump bad) nil (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p 0) (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\"))""#
+        r#""OK (unicode chinese-gb2312 nil unicode-bmp unicode-bmp nil nil ascii unicode unicode (coding-system-error ascii) (ascii nil) (latin-iso8859-2 latin-iso8859-2) latin-iso8859-1 neovm-post-iso (mule-unicode-e000-ffff mule-unicode-e000-ffff neovm-mule-overlap) (neovm-iso-supp neovm-iso-ord) (coding-system-error unicode) (wrong-type-argument symbolp 42) (args-out-of-range t (0 3)) nil (wrong-type-argument wholenump bad) nil (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p 0) (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\"))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
