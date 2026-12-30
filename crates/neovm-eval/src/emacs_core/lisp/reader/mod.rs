@@ -341,7 +341,6 @@ pub struct MinibufferSessionUnwind {
     pub saved_minibuffer_history_variable: Value,
     pub saved_minibuffer_history_position: Value,
     pub saved_command_keys: Vec<Value>,
-    pub saved_raw_command_keys: Vec<Value>,
     pub disposition: MinibufferExitDisposition,
 }
 
@@ -360,7 +359,6 @@ impl MinibufferSessionUnwind {
         saved_minibuffer_history_variable: Value,
         saved_minibuffer_history_position: Value,
         saved_command_keys: Vec<Value>,
-        saved_raw_command_keys: Vec<Value>,
     ) -> Self {
         Self {
             minibuf_id,
@@ -371,7 +369,6 @@ impl MinibufferSessionUnwind {
             saved_minibuffer_history_variable,
             saved_minibuffer_history_position,
             saved_command_keys,
-            saved_raw_command_keys,
             disposition: MinibufferExitDisposition::Pending,
         }
     }
@@ -387,9 +384,6 @@ impl MinibufferSessionUnwind {
         visit(self.saved_minibuffer_history_variable);
         visit(self.saved_minibuffer_history_position);
         for key in self.saved_command_keys.iter().copied() {
-            visit(key);
-        }
-        for key in self.saved_raw_command_keys.iter().copied() {
             visit(key);
         }
     }
@@ -976,9 +970,10 @@ pub trait KeyboardInputRuntime {
     fn record_input_event(&mut self, event: Value);
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     fn record_nonmenu_input_event(&mut self, event: Value);
-    fn set_read_command_keys(&mut self, keys: Vec<Value>);
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    fn clear_read_command_keys(&mut self);
+    /// Record EVENT as a command key if the command has none yet: the rule of
+    /// GNU `read_char` for an event that it reads again
+    /// (src/keyboard.c:3363-3380).
+    fn record_reread_command_key(&mut self, event: Value);
     fn read_command_keys(&self) -> &[Value];
     fn has_input_receiver(&self) -> bool;
     fn is_executing_keyboard_macro(&self) -> bool;
@@ -1028,12 +1023,8 @@ impl KeyboardInputRuntime for super::eval::Context {
         super::eval::Context::record_nonmenu_input_event(self, event);
     }
 
-    fn set_read_command_keys(&mut self, keys: Vec<Value>) {
-        super::eval::Context::set_read_command_keys(self, keys);
-    }
-
-    fn clear_read_command_keys(&mut self) {
-        super::eval::Context::clear_read_command_keys(self);
+    fn record_reread_command_key(&mut self, event: Value) {
+        super::eval::Context::record_reread_command_key(self, event);
     }
 
     fn read_command_keys(&self) -> &[Value] {

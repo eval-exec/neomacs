@@ -26732,6 +26732,9 @@ fn command_loop_idle_timeout_triggers_auto_save_hook() {
              ;; test observes the hook boundary, not filesystem mechanics.
              (rename-buffer " command-loop-idle-auto-save")
              (setq neo-idle-auto-save-hook-count 0)
+             ;; GNU's `read_char` saves on idle only when INTERACTIVE
+             ;; (src/keyboard.c:2932), never in batch.
+             (setq noninteractive nil)
              (setq auto-save-interval 0)
              (setq auto-save-timeout 1)
              (setq auto-save-hook

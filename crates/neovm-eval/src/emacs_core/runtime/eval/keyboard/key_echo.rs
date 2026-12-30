@@ -191,7 +191,7 @@ impl Context {
         {
             return Ok(false);
         }
-        Ok(!self.command_loop.read_command_keys().is_empty()
+        Ok(!self.command_loop.command_keys().all().is_empty()
             || self.prefix_command_echo()?.is_some())
     }
 
@@ -225,7 +225,7 @@ impl Context {
             (None, Some(prefix)) => prefix,
             (None, None) => empty(),
         };
-        for key in self.command_loop.read_command_keys().to_vec() {
+        for key in self.command_loop.command_keys().all().to_vec() {
             if !self.is_mouse_movement(key) {
                 text = self.key_echo_with_key(&text, key)?;
             }

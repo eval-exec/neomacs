@@ -1619,7 +1619,7 @@ fn r6_c2_core_interrupt_for_input_event_overwrites_main_owned_cg_press() {
 }
 
 /// #18052 r6 Finding C1 (real `keyboard.rs::read_key_sequence_with_options` path):
-/// Drives the real rejected-menu branch (`down-mouse-3` -> `x-popup-menu` -> `nil`
+/// Drives the real rejected-menu branch (`down-mouse-3` -> a menu without a display -> `nil`
 /// -> `KeySequenceReadOutcome::MenuRejected`) while Main owns
 /// 1 undrained `C-g` press under `inhibit-quit = t`. Verifies the real path
 /// consumes the undrained press and counts exactly 1 `force_quit_count` (a raw
@@ -1634,10 +1634,9 @@ fn r6_c1_real_read_key_sequence_rejected_menu_overwrites_owned_cg() {
              (setq menu-prompting t)
              (defvar r6-c1-popup-called 0)
              (setq r6-c1-popup-called 0)
-             (fset 'x-popup-menu
-                   (lambda (_pos _menu)
-                     (setq r6-c1-popup-called (1+ r6-c1-popup-called))
-                     nil))
+             (add-hook 'x-pre-popup-menu-hook
+                       (lambda ()
+                         (setq r6-c1-popup-called (1+ r6-c1-popup-called))))
              (define-key global-map [down-mouse-3]
                (let ((m (make-sparse-keymap "R6C1")))
                  (define-key m [item] '("Item" . ignore))
@@ -1668,7 +1667,7 @@ fn r6_c1_real_read_key_sequence_rejected_menu_overwrites_owned_cg() {
         ctx.eval_str("r6-c1-popup-called")
             .expect("read r6-c1-popup-called"),
         neovm_value::value::Value::fixnum(1),
-        "r6 C1: test must have traversed keyboard.rs's real x-popup-menu rejected-menu branch"
+        "r6 C1: test must have traversed keyboard.rs's real rejected-menu branch"
     );
     assert_eq!(
         ctx.quit_requested.observe().pending,

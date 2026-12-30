@@ -30,20 +30,35 @@ pub enum KeySequenceBufferSelection {
     SelectedWindow,
 }
 
+/// What a key-sequence read does with the keys that Lisp can ask for: the
+/// command keys (`this-command-keys`) and the raw keys
+/// (`this-single-command-raw-keys`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeySequenceRecording {
+    /// Both start over with this sequence: GNU `read_key_sequence_vs` with a
+    /// nil CONTINUE-ECHO (keyboard.c:11919-11932).  `read-key` relies on it:
+    /// its idle timer throws as soon as `(this-command-keys-vector)` is
+    /// non-empty.
+    StartOver,
+    /// The sequence adds to the command keys, and the raw keys start over:
+    /// GNU `command_loop_1`, which emptied the command keys when the last
+    /// command ended, and a non-nil CONTINUE-ECHO.
+    ContinueCommand,
+    /// The sequence adds to both, because it is read in the middle of
+    /// another one: GNU `read_menu_command`, for menus on a terminal.
+    WithinSequence,
+    /// The sequence is recorded nowhere: it carries what a window system's
+    /// own menu reported, which GNU does not read as keys.
+    Unrecorded,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReadKeySequenceOptions {
     pub buffer_selection: KeySequenceBufferSelection,
     pub prompt: Value,
     pub dont_downcase_last: bool,
     pub can_return_switch_frame: bool,
-    /// GNU `read_key_sequence_vs` CONTINUE-ECHO argument (keyboard.c:11904).
-    /// When false (the common case, and the default for the command loop and
-    /// for `read-key`), the committed `this-command-keys` of the *previous*
-    /// sequence is cleared at entry so the freshly read sequence starts from
-    /// scratch (keyboard.c:11919-11923). When true (e.g.
-    /// `(read-key-sequence-vector PROMPT t ...)`), the new events are appended
-    /// to the existing `this-command-keys` instead.
-    pub continue_echo: bool,
+    pub recording: KeySequenceRecording,
 }
 
 impl ReadKeySequenceOptions {
@@ -51,10 +66,12 @@ impl ReadKeySequenceOptions {
         Self {
             buffer_selection: KeySequenceBufferSelection::SelectedWindow,
             can_return_switch_frame: true,
+            recording: KeySequenceRecording::ContinueCommand,
             ..Self::default()
         }
     }
 
+    /// The options of `read-key-sequence` and `read-key-sequence-vector`.
     pub fn new(
         prompt: Value,
         continue_echo: bool,
@@ -66,7 +83,11 @@ impl ReadKeySequenceOptions {
             prompt,
             dont_downcase_last,
             can_return_switch_frame,
-            continue_echo,
+            recording: if continue_echo {
+                KeySequenceRecording::ContinueCommand
+            } else {
+                KeySequenceRecording::StartOver
+            },
         }
     }
 }
@@ -78,7 +99,7 @@ impl Default for ReadKeySequenceOptions {
             prompt: Value::NIL,
             dont_downcase_last: false,
             can_return_switch_frame: false,
-            continue_echo: false,
+            recording: KeySequenceRecording::StartOver,
         }
     }
 }

@@ -5169,12 +5169,10 @@ impl KeyboardInputRuntime for BlockingKeySequenceRuntime {
 
     fn record_nonmenu_input_event(&mut self, _event: Value) {}
 
-    fn set_read_command_keys(&mut self, keys: Vec<Value>) {
-        self.read_command_keys = keys;
-    }
-
-    fn clear_read_command_keys(&mut self) {
-        self.read_command_keys.clear();
+    fn record_reread_command_key(&mut self, event: Value) {
+        if self.read_command_keys.is_empty() {
+            self.read_command_keys.push(event);
+        }
     }
 
     fn read_command_keys(&self) -> &[Value] {

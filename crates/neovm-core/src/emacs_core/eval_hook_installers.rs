@@ -206,6 +206,7 @@ static CANONICAL_DISPLAY_SERVICE: DisplayServiceHooks = DisplayServiceHooks {
     permits_compositor_pixel_scroll: display_permits_compositor_pixel_scroll,
     redisplay_buffer_layout_inputs: display_redisplay_buffer_layout_inputs,
     raise_frame: crate::emacs_core::window_cmds::raise_frame,
+    popup_menu: crate::emacs_core::display::popup_menu,
 };
 
 static CANONICAL_FILE_NOTIFY_QUERIES: FileNotifyHostQueries = FileNotifyHostQueries {

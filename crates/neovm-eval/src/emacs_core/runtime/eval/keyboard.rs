@@ -32,8 +32,8 @@ mod unread;
 pub use keysym::{native_key_android, native_key_macos, native_key_windows};
 
 pub(crate) use neovm_value::system_vocab::input::{
-    ExecutingKbdMacroRuntimeSnapshot, KeySequenceBufferSelection, ReadKeySequenceOptions,
-    TtyInputDecoding,
+    ExecutingKbdMacroRuntimeSnapshot, KeySequenceBufferSelection, KeySequenceRecording,
+    ReadKeySequenceOptions, TtyInputDecoding,
 };
 pub(crate) use unread::UnreadCommandEvent;
 
@@ -66,14 +66,14 @@ pub(crate) trait FatalSignalShutdown {
 // Command-loop and keyboard state lives in the evaluator data module
 // (stage-4 W2/E6b); these re-exports keep the historical keyboard paths.
 pub(crate) use crate::emacs_core::eval::data::command_loop::{
-    AUTO_SAVE_TIMEOUT, COMMAND_EXECUTE, ECHO_KEYSTROKES, ECHO_KEYSTROKES_HELP, EXECUTING_KBD_MACRO,
-    HELP_CHAR, HELP_EVENT_LIST, INPUT_METHOD_FUNCTION, INTERNAL_TIMER_START_IDLE,
-    KEY_TRANSLATION_MAP, KeyEchoContinuation, KeyEchoState, KeyboardRuntime, LAST_INPUT_EVENT,
-    LAST_NONMENU_EVENT, LastMouseClick, MouseEventPayload, MousePressState, NonmacroInputEvent,
-    PREFIX_HELP_COMMAND, PresentedMouseObservation, SPECIAL_EVENT_MAP, SuspendedKeyReaderState,
-    THIS_COMMAND_KEYS_SHIFT_TRANSLATED, TRANSLATE_UPPER_CASE_KEY_BINDINGS, UNDEFINED_SYMBOL,
-    UNREAD_INPUT_METHOD_EVENTS, UNREAD_POST_INPUT_METHOD_EVENTS, help_event_echo_suffix,
-    num_nonmacro_input_events_symbol,
+    AUTO_SAVE_TIMEOUT, COMMAND_EXECUTE, CommandKeys, ECHO_KEYSTROKES, ECHO_KEYSTROKES_HELP,
+    EXECUTING_KBD_MACRO, HELP_CHAR, HELP_EVENT_LIST, INPUT_METHOD_FUNCTION,
+    INTERNAL_TIMER_START_IDLE, KEY_TRANSLATION_MAP, KeyEchoContinuation, KeyEchoState,
+    KeyboardRuntime, LAST_INPUT_EVENT, LAST_NONMENU_EVENT, LastMouseClick, MouseEventPayload,
+    MousePressState, NonmacroInputEvent, PREFIX_HELP_COMMAND, PresentedMouseObservation,
+    SPECIAL_EVENT_MAP, SuspendedKeyReaderState, THIS_COMMAND_KEYS_SHIFT_TRANSLATED,
+    TRANSLATE_UPPER_CASE_KEY_BINDINGS, UNDEFINED_SYMBOL, UNREAD_INPUT_METHOD_EVENTS,
+    UNREAD_POST_INPUT_METHOD_EVENTS, help_event_echo_suffix, num_nonmacro_input_events_symbol,
 };
 pub use crate::emacs_core::eval::data::command_loop::{
     CommandLoop, KBoard, PrefixArg, PresentedMouseArea, PresentedMouseTarget,
@@ -959,24 +959,6 @@ impl IdleTransitionPolicy {
     }
 }
 
-/// Who publishes the command key for an event entering a key sequence.
-#[derive(Clone, Copy, Debug)]
-enum KeySequenceKeyPublication {
-    /// The sequence publishes it, as `read_key_sequence` does for the event
-    /// its own read returned.
-    Publish,
-    /// The sequence publishes the key that the user chose in a menu, as GNU
-    /// `record_menu_key` does (src/keyboard.c:3426-3447). It ends the echo.
-    PublishMenuSelection,
-    /// The nested `read_char` that read it already applied GNU's
-    /// `add_command_key` rule (src/keyboard.c:3363-3380).
-    PublishedByReadChar,
-    /// The read returned nil instead of an event. The nil ends the sequence
-    /// but is no command key, because `read_char` leaves before
-    /// `add_command_key` (src/keyboard.c:2921-2931).
-    NoEvent,
-}
-
 /// Typed outcome of reading a key sequence, mirroring GNU `read_key_sequence`
 /// (`src/keyboard.c:10960-11934`) without boolean side-channels or empty-vec
 /// sentinels.
@@ -1013,9 +995,12 @@ enum MouseMenuPrompt {
     Selected(Value),
 }
 
+/// Whether GNU `read_char` records an event as a command key:
+/// `!reread || this_command_key_count == 0` (src/keyboard.c:3363-3380).
 #[derive(Clone, Copy, Debug)]
 enum CommandKeyRecording {
     Append,
+    /// The event is read again, and it was recorded the first time.
     AppendIfEmpty,
 }
 
@@ -1054,7 +1039,23 @@ impl ReadCharEvent {
     }
 
     #[doc(hidden)]
-    pub fn unread_command(unread: UnreadCommandEvent) -> Self {
+    pub fn unread_command(unread: UnreadCommandEvent, arrival: UnreadEventArrival) -> Self {
+        match (arrival, unread) {
+            (UnreadEventArrival::BeforeInputWait, unread) => Self::reread_command(unread),
+            (
+                UnreadEventArrival::DuringInputWait,
+                UnreadCommandEvent::Fresh(event) | UnreadCommandEvent::Reread(event),
+            ) => Self::fresh_input_method_candidate(event),
+            (UnreadEventArrival::DuringInputWait, UnreadCommandEvent::AlreadyRecorded(event)) => {
+                Self {
+                    input_history: InputHistoryRecording::AlreadyRecorded,
+                    ..Self::fresh_input_method_candidate(event)
+                }
+            }
+        }
+    }
+
+    fn reread_command(unread: UnreadCommandEvent) -> Self {
         match unread {
             UnreadCommandEvent::Fresh(event) => Self {
                 // The t wrapper changes command-key bookkeeping, but still
@@ -3732,6 +3733,18 @@ struct MousePosnDescriptor {
     metrics: MousePosnMetrics,
 }
 
+/// When `read_char` finds an event in `unread-command-events`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnreadEventArrival {
+    /// Before it waits for input, or while it waits to echo or to save: the
+    /// event is read again (GNU `read_char`, src/keyboard.c:2599 and 2992).
+    BeforeInputWait,
+    /// While it waits for input, from a timer or a process filter: GNU
+    /// `kbd_buffer_get_event` returns the event like a typed one
+    /// (src/keyboard.c:4076, 4166).
+    DuringInputWait,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum QueuedEventPopPolicy {
     /// Pop any queued event, including asynchronous background special events
@@ -4399,15 +4412,17 @@ impl crate::emacs_core::eval::Context {
             return Ok(MouseMenuPrompt::MenusOff);
         }
         // keyboard.c:10115: `x_popup_menu_1 (prev_event, get_keymap (map, 0,
-        // 1))`.  `map` is already a resolved keymap here, and the subr owns
-        // the modal session.  The subr returns the selection as the event
+        // 1))`, not the Lisp function, which would start the raw keys over
+        // (src/menu.c:1479).  `map` is already a resolved keymap here.  The
+        // menu returns the selection as the event
         // path -- `(choose)' for a top-level item, `(parent child)' from a
         // submenu -- which is GNU's `value' list shape.
-        let value = self.funcall_general(Value::symbol("x-popup-menu"), vec![prev_event, map])?;
+        let value = super::hooks_proof::display::popup_menu(self, prev_event, map)?;
         if value.is_nil() {
             return Ok(MouseMenuPrompt::Rejected);
         }
         if !value.is_cons() {
+            self.record_menu_key(value);
             return Ok(MouseMenuPrompt::Selected(value));
         }
         // GNU keyboard.c:10117-10141: return the first event of the path,
@@ -4421,15 +4436,14 @@ impl crate::emacs_core::eval::Context {
         let selection = value.cons_car();
         let root_scope = self.save_specpdl_roots();
         self.push_specpdl_root(value);
+        self.record_menu_key(selection);
         let mut tail = value.cons_cdr();
         let mut unread_events = Vec::new();
         while tail.is_cons() {
             let event = tail.cons_car();
             self.push_specpdl_root(event);
-            // record_menu_key (keyboard.c:3432-3447): record each tail
-            // event now; the reread below does not record it again.
-            self.record_input_event_history(event);
-            self.accept_input_event(event);
+            // Each event is recorded now; reading it again does not.
+            self.record_menu_key(event);
             unread_events.push(if event.is_symbol(mode) || event.is_fixnum() {
                 Value::cons(event, Value::symbol("disabled"))
             } else {
@@ -4451,6 +4465,15 @@ impl crate::emacs_core::eval::Context {
         }
         self.restore_specpdl_roots(root_scope);
         Ok(MouseMenuPrompt::Selected(selection))
+    }
+
+    /// GNU `record_menu_key` (src/keyboard.c:3426-3447): a key that the user
+    /// chose in a menu is a command key, and it ends the echo.
+    fn record_menu_key(&mut self, event: Value) {
+        self.record_input_event_history(event);
+        self.command_loop.keyboard.kboard.key_echo_continuation = KeyEchoContinuation::Ends;
+        self.publish_command_key(event);
+        self.accept_input_event(event);
     }
 
     /// GNU read_char's undo of the marker `read_char_x_menu_prompt` puts on
@@ -5973,9 +5996,7 @@ impl crate::emacs_core::eval::Context {
                 // retain GNU's separate immediate-echo string, so the equivalent
                 // terminal-cell effect is to finish the transient echo-area
                 // message at this reader boundary.
-                this.begin_key_sequence_read(options.continue_echo);
-                this.command_loop
-                    .set_command_key_sequences(Vec::new(), Vec::new());
+                this.begin_key_sequence_read(options.recording);
                 this.clear_key_echo_message()?;
                 return Ok(CommandKeySequenceRead::End(
                     CommandKeySequenceEnd::KeyboardMacroIteration,
@@ -6045,15 +6066,13 @@ impl crate::emacs_core::eval::Context {
     /// once above that dispatch rather than repeated in each branch.
     ///
     /// * `reset_key_sequence` clears the in-progress accumulator (GNU `t = 0`).
-    /// * CONTINUE-ECHO nil also clears the COMMITTED `this-command-keys`
+    /// * RECORDING says which of the keys recorded so far this read forgets.
+    ///   A read with CONTINUE-ECHO nil forgets the command keys
     ///   (`this_command_key_count = 0; this_single_command_key_start = 0;`,
-    ///   keyboard.c:11919-11923), so the sequence starts fresh.  neomacs's
-    ///   `reset_key_sequence` alone would leave `command_keys`/`raw_command_keys`
-    ///   in place, and a command's internal `read-key` (subr.el) — which reads
-    ///   with CONTINUE-ECHO nil and arms an idle timer that throws as soon as
-    ///   `(this-command-keys-vector)` is non-empty (subr.el:3648-3665) — would
-    ///   observe the STALE invoking sequence and return that key immediately
-    ///   instead of waiting for the next keystroke (neomacs#187).
+    ///   keyboard.c:11919-11923).  Otherwise a command's internal `read-key`
+    ///   (subr.el), whose idle timer throws as soon as
+    ///   `(this-command-keys-vector)` is non-empty (subr.el:3648-3665), would
+    ///   return the invoking key at once (neomacs#187).
     /// * `last_nonmenu_event = Qnil` (keyboard.c:11054).  The variable holds the
     ///   key of the sequence CURRENTLY being read, assigned further down
     ///   (keyboard.c:11668-11673); it is not a durable record of the last key
@@ -6063,59 +6082,79 @@ impl crate::emacs_core::eval::Context {
     ///   prompt when `(listp last-nonmenu-event)`, so a leftover integer turns a
     ///   silent GNU `imenu` into a minibuffer prompt.
     #[doc(hidden)]
-    pub fn begin_key_sequence_read(&mut self, continue_echo: bool) {
+    pub fn begin_key_sequence_read(&mut self, recording: KeySequenceRecording) {
         self.command_loop.reset_key_sequence();
-        if !continue_echo {
-            self.clear_read_command_keys();
+        match recording {
+            KeySequenceRecording::StartOver => {
+                self.restart_command_keys();
+                self.restart_raw_keys();
+            }
+            KeySequenceRecording::ContinueCommand => self.restart_raw_keys(),
+            KeySequenceRecording::WithinSequence | KeySequenceRecording::Unrecorded => {}
         }
-        // GNU `read_key_sequence_vs` resets `raw_keybuf_count` on every
-        // entry, independently of CONTINUE-ECHO retaining this_command_keys.
-        self.command_loop.clear_raw_command_keys();
+        if recording != KeySequenceRecording::Unrecorded {
+            self.command_loop.command_keys_mut().begin_sequence();
+        }
         self.key_reader_scopes
-            .begin_key_sequence_publication(&self.command_loop.keyboard.kboard.command_keys);
+            .begin_key_sequence_publication(recording, self.command_loop.command_keys().all());
         self.assign_by_id(LAST_NONMENU_EVENT.id(), Value::NIL);
     }
 
-    /// Publish one fresh input event of the active key sequence.
-    ///
-    /// GNU `read_char`/`raw_keybuf` append to keyboard-wide publication while
-    /// the current invocation records its own published positions so a later
-    /// translation replay can restore the invoking consumption point without
-    /// touching plain publication.
-    fn push_key_sequence_input_event(
-        &mut self,
-        event: Value,
-        publication: KeySequenceKeyPublication,
-    ) {
-        match publication {
-            KeySequenceKeyPublication::Publish => {
+    /// GNU `read_char`'s step for a command key (src/keyboard.c:3363-3380):
+    /// record EVENT and let the echo go on, unless the event is read again
+    /// and the command has keys already.
+    fn record_read_command_key(&mut self, event: Value, recording: CommandKeyRecording) {
+        match recording {
+            CommandKeyRecording::AppendIfEmpty if !self.command_loop.command_keys().is_empty() => {}
+            CommandKeyRecording::Append | CommandKeyRecording::AppendIfEmpty => {
                 self.let_key_echo_go_on(event);
-                self.command_loop
-                    .keyboard
-                    .push_key_sequence_input_event(event);
-            }
-            KeySequenceKeyPublication::PublishMenuSelection => {
-                self.command_loop.keyboard.kboard.key_echo_continuation = KeyEchoContinuation::Ends;
-                self.command_loop
-                    .keyboard
-                    .push_key_sequence_input_event(event);
-            }
-            KeySequenceKeyPublication::PublishedByReadChar => self
-                .command_loop
-                .keyboard
-                .kboard
-                .current_key_sequence
-                .push_input_event(event),
-            KeySequenceKeyPublication::NoEvent => {
-                self.command_loop
-                    .keyboard
-                    .kboard
-                    .current_key_sequence
-                    .push_input_event(event);
-                return;
+                self.publish_command_key(event);
             }
         }
+    }
+
+    /// GNU `add_command_key` for the key-sequence read in progress.
+    ///
+    /// The command keys belong to the keyboard, so they grow by EVENT even
+    /// after a nested read changed them. The invocation remembers what it
+    /// published itself, so that a translation can publish it anew.
+    fn publish_command_key(&mut self, event: Value) {
+        self.command_loop.command_keys_mut().push(event);
         self.key_reader_scopes.record_published_command_key(event);
+    }
+
+    /// Enter EVENT, which `read_key_sequence` just read, into the sequence
+    /// and into the raw keys (GNU `src/keyboard.c:11381-11386`).
+    fn enter_key_sequence_event(
+        &mut self,
+        event: Value,
+        recording: KeySequenceRecording,
+    ) -> Result<(), neovm_value::error::Flow> {
+        self.command_loop
+            .keyboard
+            .kboard
+            .current_key_sequence
+            .push_input_event(event);
+        if recording == KeySequenceRecording::Unrecorded {
+            return Ok(());
+        }
+        self.mark_single_command_keys();
+        // "Copy the event, in case it gets modified by side-effect by some
+        // remapping function (bug#30955)."  The sequence keeps EVENT alive.
+        let raw = if event.is_cons() {
+            crate::emacs_core::builtins::builtin_copy_sequence_1(self, event)?
+        } else {
+            event
+        };
+        self.command_loop.keyboard.raw_keys_mut().push(raw);
+        Ok(())
+    }
+
+    /// The sequence being read is the last part of the command keys.
+    fn mark_single_command_keys(&mut self) {
+        let keyboard = &mut self.command_loop.keyboard.kboard;
+        let length = keyboard.current_key_sequence.translated_events().len();
+        keyboard.command_keys.sequence_has_length(length);
     }
 
     /// Whether `read_key_sequence` holds back the selection event EVENT
@@ -6182,42 +6221,33 @@ impl crate::emacs_core::eval::Context {
         {
             return;
         }
-        if let Some(published) = self
+        let published = self
             .key_reader_scopes
-            .rewrite_published_command_keys(&old_translated, &events)
-        {
-            self.command_loop.keyboard.kboard.command_keys = published;
-        } else {
-            let shared_prefix = old_translated
-                .iter()
-                .zip(events.iter())
-                .take_while(|(old, new)| old == new)
-                .count()
-                .min(self.command_loop.keyboard.kboard.command_keys.len());
-            self.command_loop
-                .keyboard
-                .kboard
-                .command_keys
-                .truncate(shared_prefix);
-            self.command_loop
-                .keyboard
-                .kboard
-                .command_keys
-                .extend_from_slice(&events[shared_prefix..]);
-        }
+            .rewrite_published_command_keys(&old_translated, &events);
         self.command_loop
             .keyboard
             .kboard
             .current_key_sequence
             .replace_translated_events(events);
+        if let Some(published) = published {
+            self.command_loop.command_keys_mut().restore_keys(published);
+            self.mark_single_command_keys();
+        }
     }
 
-    /// Replace the keybuf after an undefined-mouse-event drop.
-    fn rewrite_key_sequence_events(&mut self, events: Vec<Value>) {
+    /// Take the undefined mouse event at the end of the sequence back, so that
+    /// EVENTS are left. GNU replays them from the first key on
+    /// (src/keyboard.c:11722-11770), which leaves the raw keys alone.
+    fn drop_undefined_mouse_event(&mut self, events: Vec<Value>) {
+        self.rewrite_key_sequence_translation(
+            events.clone(),
+            KeySequenceTranslationApplication::Applied,
+        );
         self.command_loop
             .keyboard
-            .rewrite_key_sequence_events(events.clone());
-        self.key_reader_scopes.reset_published_command_keys(&events);
+            .kboard
+            .current_key_sequence
+            .replace_events(events);
     }
 
     /// Run `body` with a key-reader scope active.
@@ -6302,7 +6332,7 @@ impl crate::emacs_core::eval::Context {
         };
 
         self.sync_keyboard_terminal_owner();
-        self.begin_key_sequence_read(options.continue_echo);
+        self.begin_key_sequence_read(options.recording);
 
         // GNU `read_key_sequence` shows PROMPT as the start of the echo, so
         // `describe-key` asks before and while the user types the key
@@ -6350,8 +6380,6 @@ impl crate::emacs_core::eval::Context {
                 if self.command_input_kbd_macro_iteration_is_exhausted() {
                     self.restore_delayed_selection_event(&mut delayed_selection_event);
                     self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
-                    self.command_loop
-                        .set_command_key_sequences(Vec::new(), Vec::new());
                     return Ok(KeySequenceReadOutcome::KeyboardMacroIterationEnd);
                 }
                 let read_event = match self.read_char_event_with_timeout_for_key_sequence() {
@@ -6363,8 +6391,6 @@ impl crate::emacs_core::eval::Context {
                         // forever after queued events are exhausted.
                         self.restore_delayed_selection_event(&mut delayed_selection_event);
                         self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
-                        self.command_loop
-                            .set_command_key_sequences(Vec::new(), Vec::new());
                         return Ok(KeySequenceReadOutcome::InputEnd);
                     }
                     Err(err) => {
@@ -6446,7 +6472,7 @@ impl crate::emacs_core::eval::Context {
                 // character while this help was still shown.
                 // `read_key_sequence` then defers a selection event, as it
                 // does after any `read_char`.
-                let (input_history, publication) = if self.help_form_takes_event(&emacs_event) {
+                let input_history = if self.help_form_takes_event(&emacs_event) {
                     self.record_key_sequence_last_input_event(
                         emacs_event,
                         read_event.input_history,
@@ -6474,12 +6500,20 @@ impl crate::emacs_core::eval::Context {
                         tracing::debug!("read_key_sequence: deferring selection event after help");
                         continue;
                     }
-                    (
-                        InputHistoryRecording::AlreadyRecorded,
-                        KeySequenceKeyPublication::PublishedByReadChar,
-                    )
+                    if self
+                        .command_loop
+                        .keyboard
+                        .recorded_command_keys_since(keys_local_start)
+                    {
+                        self.key_reader_scopes
+                            .record_published_command_key(emacs_event);
+                    }
+                    InputHistoryRecording::AlreadyRecorded
                 } else {
-                    (read_event.input_history, KeySequenceKeyPublication::Publish)
+                    if options.recording != KeySequenceRecording::Unrecorded {
+                        self.record_read_command_key(emacs_event, read_event.command_key_recording);
+                    }
+                    read_event.input_history
                 };
 
                 // Timers/process filters can display another buffer during
@@ -6498,7 +6532,11 @@ impl crate::emacs_core::eval::Context {
                 {
                     self.sync_current_buffer_to_selected_window();
                 }
-                self.push_key_sequence_input_event(emacs_event, publication);
+                if let Err(err) = self.enter_key_sequence_event(emacs_event, options.recording) {
+                    self.restore_delayed_selection_event(&mut delayed_selection_event);
+                    self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
+                    return Err(err);
+                }
 
                 self.record_key_sequence_last_input_event(emacs_event, input_history);
 
@@ -6732,7 +6770,7 @@ impl crate::emacs_core::eval::Context {
                                 "read_key_sequence: dropping undefined mouse event and retaining {}",
                                 crate::emacs_core::print::diagnostic_values(&retained_events)
                             );
-                            self.rewrite_key_sequence_events(retained_events);
+                            self.drop_undefined_mouse_event(retained_events);
                             shift_translation = None;
                             continue;
                         }
@@ -6842,10 +6880,6 @@ impl crate::emacs_core::eval::Context {
                 // terminal sent for them.
                 self.update_key_echo()?;
                 self.echo_keys_before_mouse_menu()?;
-                let menu_prompt_command_keys =
-                    self.command_loop.keyboard.kboard.command_keys.clone();
-                let menu_prompt_raw_command_keys =
-                    self.command_loop.keyboard.kboard.raw_command_keys.clone();
                 match self.read_char_x_menu_prompt(prefix_keymap)? {
                     // GNU: the user rejected the menu, so `read_char` returns
                     // Qt and `read_key_sequence` returns -1
@@ -6854,10 +6888,6 @@ impl crate::emacs_core::eval::Context {
                     MouseMenuPrompt::Rejected => {
                         self.restore_delayed_selection_event(&mut delayed_selection_event);
                         self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
-                        // this_command_key_count = 0 (keyboard.c:1439-1440),
-                        // done here once for both consumers of the -1 result.
-                        self.command_loop
-                            .set_command_key_sequences(Vec::new(), Vec::new());
                         return Ok(KeySequenceReadOutcome::MenuRejected);
                     }
                     // GNU: `read_char` returns the selected event; back in
@@ -6870,29 +6900,16 @@ impl crate::emacs_core::eval::Context {
                     // passes over the completed sequence without reading
                     // another event.
                     MouseMenuPrompt::Selected(selection) => {
-                        // The popup's internal modal read publishes its
-                        // `menu-selection` input event. GNU returns the selected
-                        // key path instead, so restore the invoking publication
-                        // before publishing the selection event.
-                        self.command_loop.keyboard.kboard.command_keys = menu_prompt_command_keys;
-                        self.command_loop.keyboard.kboard.raw_command_keys =
-                            menu_prompt_raw_command_keys;
-                        self.push_key_sequence_input_event(
-                            selection,
-                            KeySequenceKeyPublication::PublishMenuSelection,
-                        );
-                        self.record_input_event_history(selection);
-                        self.accept_input_event(selection);
+                        self.enter_key_sequence_event(selection, options.recording)?;
                         menu_event_in_sequence = true;
                         replay_current_sequence = true;
                     }
                     // The nil key goes through the lookup of the next
-                    // iteration, which finds the sequence undefined.
+                    // iteration, which finds the sequence undefined. It is a
+                    // raw key but no command key: GNU `read_char` leaves
+                    // before `add_command_key` (src/keyboard.c:2921-2931).
                     MouseMenuPrompt::MenusOff => {
-                        self.push_key_sequence_input_event(
-                            Value::NIL,
-                            KeySequenceKeyPublication::NoEvent,
-                        );
+                        self.enter_key_sequence_event(Value::NIL, options.recording)?;
                         replay_current_sequence = true;
                     }
                     // The nested popup never ran, so the accumulator is
@@ -7118,6 +7135,7 @@ impl crate::emacs_core::eval::Context {
         &mut self,
         idle_policy: IdleTransitionPolicy,
         policy: QueuedEventPopPolicy,
+        arrival: UnreadEventArrival,
     ) -> Result<QueuedReadCharEvent, neovm_value::error::Flow> {
         use crate::emacs_core::eval::data::command_loop::QueuedUnreadEventPriority;
 
@@ -7128,7 +7146,7 @@ impl crate::emacs_core::eval::Context {
         }
         if let Some(event) = self.take_unread_command_event() {
             return Ok(QueuedReadCharEvent::Event(ReadCharEvent::unread_command(
-                event,
+                event, arrival,
             )));
         }
         if let Some(event) = self.pop_unread_input_method_event_unrecorded() {
@@ -8825,6 +8843,7 @@ impl crate::emacs_core::eval::Context {
         let mut pass_cause = ReadCharPassCause::Other;
         let mut preliminary_redisplay_done = false;
         let mut consecutive_background_specials = 0usize;
+        let mut unread_arrival = UnreadEventArrival::BeforeInputWait;
 
         loop {
             use crate::emacs_core::eval::data::command_loop::QueuedUnreadEventPriority;
@@ -8869,7 +8888,7 @@ impl crate::emacs_core::eval::Context {
             } else {
                 QueuedEventPopPolicy::IncludeBackgroundSpecial
             };
-            match self.pop_queued_read_char_event(idle_policy, pop_policy)? {
+            match self.pop_queued_read_char_event(idle_policy, pop_policy, unread_arrival)? {
                 QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
                 QueuedReadCharEvent::HandledInternally(priority) => {
                     if priority == QueuedUnreadEventPriority::BackgroundSpecial {
@@ -8905,6 +8924,7 @@ impl crate::emacs_core::eval::Context {
                         match self.pop_queued_read_char_event(
                             idle_policy,
                             QueuedEventPopPolicy::ForegroundOnly,
+                            unread_arrival,
                         )? {
                             QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
                             QueuedReadCharEvent::HandledInternally(_) => {
@@ -8990,6 +9010,7 @@ impl crate::emacs_core::eval::Context {
             match self.pop_queued_read_char_event(
                 idle_policy,
                 QueuedEventPopPolicy::IncludeBackgroundSpecial,
+                unread_arrival,
             )? {
                 QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
                 QueuedReadCharEvent::HandledInternally(priority) => {
@@ -9065,6 +9086,28 @@ impl crate::emacs_core::eval::Context {
             // wait path and return EOF (`Ok(None)`) once no wake source remains.
             idle_policy.start_idle(self);
 
+            // `auto-save-timeout` is not a Lisp idle timer. GNU computes it
+            // inside `read_char`, then folds the resulting `sit_for` deadline
+            // into the same input/process/timer wait. Keep one fixed deadline
+            // across ordinary timer and process wakeups so background activity
+            // cannot postpone auto-save forever.  GNU does this only under
+            // `INTERACTIVE` (src/keyboard.c:2932).
+            if command_input
+                && idle_auto_save_deadline.is_none()
+                && self.keyboard_input_is_interactive()
+            {
+                idle_auto_save_deadline = self
+                    .command_idle_auto_save_delay()
+                    .and_then(|delay| std::time::Instant::now().checked_add(delay));
+            }
+            // GNU waits for the echo and the auto-save first, and only then for
+            // the input itself.
+            unread_arrival = if key_echo_deadline.is_none() && idle_auto_save_deadline.is_none() {
+                UnreadEventArrival::DuringInputWait
+            } else {
+                UnreadEventArrival::BeforeInputWait
+            };
+
             let detached_eof_timer_deadline = if deadline.is_none()
                 && self.host_input_mode() == super::host_input::HostInputMode::DetachedEof
                 && !crate::emacs_core::builtins::has_active_file_notify_watches()
@@ -9096,16 +9139,6 @@ impl crate::emacs_core::eval::Context {
                 None
             };
 
-            // `auto-save-timeout` is not a Lisp idle timer. GNU computes it
-            // inside `read_char`, then folds the resulting `sit_for` deadline
-            // into the same input/process/timer wait. Keep one fixed deadline
-            // across ordinary timer and process wakeups so background activity
-            // cannot postpone auto-save forever.
-            if command_input && idle_auto_save_deadline.is_none() {
-                idle_auto_save_deadline = self
-                    .command_idle_auto_save_delay()
-                    .and_then(|delay| std::time::Instant::now().checked_add(delay));
-            }
             let display_idle_deadline =
                 self.display_idle_maintenance_deadline(command_input, timeout.is_some())?;
             let wait_deadline = [
@@ -9328,21 +9361,7 @@ impl crate::emacs_core::eval::Context {
             let roots = this.save_vm_roots();
             this.push_vm_frame_root(read_event.event);
             if timeout.is_none() {
-                match read_event.command_key_recording {
-                    CommandKeyRecording::Append => this
-                        .command_loop
-                        .keyboard
-                        .kboard
-                        .append_read_command_key(read_event.event),
-                    CommandKeyRecording::AppendIfEmpty
-                        if this.command_loop.read_command_keys().is_empty() =>
-                    {
-                        this.command_loop
-                            .set_read_command_keys(vec![read_event.event]);
-                    }
-                    CommandKeyRecording::AppendIfEmpty => {}
-                }
-                this.let_key_echo_go_on(read_event.event);
+                this.record_read_command_key(read_event.event, read_event.command_key_recording);
                 this.update_key_echo()?;
             }
             // GNU `read_char` (src/keyboard.c:3385) updates `last_input_event` for
@@ -11610,34 +11629,60 @@ impl crate::emacs_core::eval::Context {
         self.command_loop.clear_recent_input_events();
     }
 
-    #[doc(hidden)]
-    pub fn set_command_key_sequences(&mut self, translated: Vec<Value>, raw: Vec<Value>) {
-        self.command_loop.set_command_key_sequences(translated, raw);
-    }
-
-    #[doc(hidden)]
-    pub fn set_translated_command_keys(&mut self, keys: Vec<Value>) {
-        self.command_loop.set_translated_command_keys(keys);
-    }
-
+    /// Make KEYS the keys of the current command.
     #[doc(hidden)]
     pub fn set_read_command_keys(&mut self, keys: Vec<Value>) {
-        self.command_loop.set_read_command_keys(keys);
+        self.command_loop.command_keys_mut().replace(keys);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn clear_read_command_keys(&mut self) {
-        self.command_loop.clear_read_command_keys();
+    pub fn set_command_key_sequences(&mut self, translated: Vec<Value>, raw: Vec<Value>) {
+        self.set_read_command_keys(translated);
+        self.restart_raw_keys();
+        for event in raw {
+            self.command_loop.keyboard.raw_keys_mut().push(event);
+        }
+    }
+
+    /// Forget the command keys, as GNU does when a command ends.
+    #[doc(hidden)]
+    pub fn restart_command_keys(&mut self) {
+        self.command_loop.command_keys_mut().restart();
+    }
+
+    /// Put back the command keys that a minibuffer saved.
+    #[doc(hidden)]
+    pub fn restore_command_keys(&mut self, keys: Vec<Value>) {
+        self.command_loop.command_keys_mut().restore_keys(keys);
+    }
+
+    /// Record EVENT as a command key if the command has none yet.
+    #[doc(hidden)]
+    pub fn record_reread_command_key(&mut self, event: Value) {
+        self.record_read_command_key(event, CommandKeyRecording::AppendIfEmpty);
     }
 
     #[doc(hidden)]
     pub fn read_command_keys(&self) -> &[Value] {
-        self.command_loop.read_command_keys()
+        self.command_loop.command_keys().all()
+    }
+
+    /// The keys of the last key sequence of the current command.
+    #[doc(hidden)]
+    pub fn single_command_keys(&self) -> &[Value] {
+        self.command_loop.command_keys().single()
     }
 
     #[doc(hidden)]
     pub fn read_raw_command_keys(&self) -> &[Value] {
-        self.command_loop.read_raw_command_keys()
+        self.command_loop.keyboard.raw_keys().events()
+    }
+
+    /// GNU `init_raw_keybuf_count` (src/keyboard.c:10554).
+    #[doc(hidden)]
+    pub fn restart_raw_keys(&mut self) {
+        self.command_loop.keyboard.raw_keys_mut().start_over();
     }
 
     /// GNU `!NILP (KVAR (current_kboard, defining_kbd_macro))`: the
@@ -11827,7 +11872,7 @@ impl crate::emacs_core::eval::Context {
 
     #[doc(hidden)]
     pub fn clear_command_key_state(&mut self, keep_record: bool) {
-        self.clear_read_command_keys();
+        self.command_loop.command_keys_mut().forget_keys();
         if !keep_record {
             self.clear_recent_input_events();
         }
@@ -11859,7 +11904,7 @@ impl crate::emacs_core::eval::Context {
             pos += len;
             idx += 1;
         }
-        self.set_command_key_sequences(translated, Vec::new());
+        self.set_read_command_keys(translated);
         Ok(())
     }
 }
@@ -12048,6 +12093,12 @@ mod key_reader_scope_tests {
     use super::*;
     use std::panic::AssertUnwindSafe;
 
+    fn read_key(ctx: &mut crate::emacs_core::Context, key: Value) {
+        ctx.record_read_command_key(key, CommandKeyRecording::Append);
+        ctx.enter_key_sequence_event(key, KeySequenceRecording::ContinueCommand)
+            .expect("a plain key enters the sequence");
+    }
+
     #[test]
     fn key_reader_scope_restores_enclosing_reader_on_panic() {
         let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
@@ -12057,11 +12108,7 @@ mod key_reader_scope_tests {
             .kboard
             .current_key_sequence
             .push_input_event(Value::fixnum(1));
-        ctx.command_loop
-            .keyboard
-            .kboard
-            .command_keys
-            .push(Value::fixnum(1));
+        ctx.publish_command_key(Value::fixnum(1));
 
         let outer_scope = ctx
             .key_reader_scopes
@@ -12076,17 +12123,11 @@ mod key_reader_scope_tests {
                     .push_input_event(Value::fixnum(2));
                 // Nested reads publish globally; no unwind may roll back the
                 // keyboard-wide command-key publication.
+                inner.publish_command_key(Value::fixnum(2));
                 inner
                     .command_loop
                     .keyboard
-                    .kboard
-                    .command_keys
-                    .push(Value::fixnum(2));
-                inner
-                    .command_loop
-                    .keyboard
-                    .kboard
-                    .raw_command_keys
+                    .raw_keys_mut()
                     .push(Value::fixnum(2));
                 panic!("injected panic inside key reader scope");
             })
@@ -12101,13 +12142,10 @@ mod key_reader_scope_tests {
             &[Value::fixnum(1)]
         );
         assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(1), Value::fixnum(2)]
+            ctx.read_command_keys(),
+            &[Value::fixnum(1), Value::fixnum(2)]
         );
-        assert_eq!(
-            ctx.command_loop.keyboard.kboard.raw_command_keys,
-            vec![Value::fixnum(2)]
-        );
+        assert_eq!(ctx.read_raw_command_keys(), &[Value::fixnum(2)]);
         assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
         let fresh_scope = ctx
             .key_reader_scopes
@@ -12124,11 +12162,7 @@ mod key_reader_scope_tests {
             .kboard
             .current_key_sequence
             .push_input_event(Value::fixnum(1));
-        ctx.command_loop
-            .keyboard
-            .kboard
-            .command_keys
-            .push(Value::fixnum(1));
+        ctx.publish_command_key(Value::fixnum(1));
 
         let outer_scope = ctx
             .key_reader_scopes
@@ -12142,19 +12176,13 @@ mod key_reader_scope_tests {
                 .push_input_event(Value::fixnum(2));
             // GNU `read-key-sequence` with CONTINUE-ECHO nil clears the
             // published command keys at entry and records its own event.
-            inner.command_loop.keyboard.kboard.command_keys.clear();
+            inner.restart_command_keys();
+            inner.publish_command_key(Value::fixnum(97));
+            inner.restart_raw_keys();
             inner
                 .command_loop
                 .keyboard
-                .kboard
-                .command_keys
-                .push(Value::fixnum(97));
-            inner.command_loop.keyboard.kboard.raw_command_keys.clear();
-            inner
-                .command_loop
-                .keyboard
-                .kboard
-                .raw_command_keys
+                .raw_keys_mut()
                 .push(Value::fixnum(97));
         });
         // The nested reader's in-progress accumulator is discarded and the
@@ -12167,18 +12195,12 @@ mod key_reader_scope_tests {
                 .raw_events(),
             &[Value::fixnum(1)]
         );
-        assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(97)]
-        );
-        assert_eq!(
-            ctx.command_loop.keyboard.kboard.raw_command_keys,
-            vec![Value::fixnum(97)]
-        );
+        assert_eq!(ctx.read_command_keys(), &[Value::fixnum(97)]);
+        assert_eq!(ctx.read_raw_command_keys(), &[Value::fixnum(97)]);
 
         // The outer reader's next fresh event appends to the published keys
         // without overwriting them from its restored accumulator.
-        ctx.push_key_sequence_input_event(Value::fixnum(98), KeySequenceKeyPublication::Publish);
+        read_key(&mut ctx, Value::fixnum(98));
         assert_eq!(
             ctx.command_loop
                 .keyboard
@@ -12188,12 +12210,12 @@ mod key_reader_scope_tests {
             &[Value::fixnum(1), Value::fixnum(98)]
         );
         assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(97), Value::fixnum(98)]
+            ctx.read_command_keys(),
+            &[Value::fixnum(97), Value::fixnum(98)]
         );
         assert_eq!(
-            ctx.command_loop.keyboard.kboard.raw_command_keys,
-            vec![Value::fixnum(97), Value::fixnum(98)]
+            ctx.read_raw_command_keys(),
+            &[Value::fixnum(97), Value::fixnum(98)]
         );
         assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
     }
@@ -12250,45 +12272,33 @@ mod key_reader_scope_tests {
         let outer_scope = ctx
             .key_reader_scopes
             .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
-        ctx.begin_key_sequence_read(false);
-        ctx.push_key_sequence_input_event(Value::fixnum(1), KeySequenceKeyPublication::Publish);
-        ctx.push_key_sequence_input_event(Value::fixnum(2), KeySequenceKeyPublication::Publish);
+        ctx.begin_key_sequence_read(KeySequenceRecording::StartOver);
+        read_key(&mut ctx, Value::fixnum(1));
+        read_key(&mut ctx, Value::fixnum(2));
         assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(1), Value::fixnum(2)]
+            ctx.read_command_keys(),
+            &[Value::fixnum(1), Value::fixnum(2)]
         );
 
         // Translation callback's nested read clears and republishes the
         // keyboard-wide keys, while the outer accumulator stays `[1, 2]`.
         ctx.with_key_reader_scope(|inner| {
-            inner.begin_key_sequence_read(false);
-            inner.push_key_sequence_input_event(
-                Value::fixnum(97),
-                KeySequenceKeyPublication::Publish,
-            );
+            inner.begin_key_sequence_read(KeySequenceRecording::StartOver);
+            read_key(inner, Value::fixnum(97));
         });
-        assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(97)]
-        );
-        assert_eq!(
-            ctx.command_loop.keyboard.kboard.raw_command_keys,
-            vec![Value::fixnum(97)]
-        );
+        assert_eq!(ctx.read_command_keys(), &[Value::fixnum(97)]);
+        assert_eq!(ctx.read_raw_command_keys(), &[Value::fixnum(97)]);
 
         ctx.rewrite_key_sequence_translation(
             vec![Value::fixnum(1), Value::fixnum(99)],
             KeySequenceTranslationApplication::Applied,
         );
         assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(1), Value::fixnum(99)]
+            ctx.read_command_keys(),
+            &[Value::fixnum(1), Value::fixnum(99)]
         );
         // Translation replay does not rewrite GNU's raw_keybuf publication.
-        assert_eq!(
-            ctx.command_loop.keyboard.kboard.raw_command_keys,
-            vec![Value::fixnum(97)]
-        );
+        assert_eq!(ctx.read_raw_command_keys(), &[Value::fixnum(97)]);
         assert_eq!(
             ctx.command_loop
                 .keyboard
@@ -12307,9 +12317,9 @@ mod key_reader_scope_tests {
         let outer_scope = ctx
             .key_reader_scopes
             .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
-        ctx.begin_key_sequence_read(false);
-        ctx.push_key_sequence_input_event(Value::fixnum(1), KeySequenceKeyPublication::Publish);
-        ctx.push_key_sequence_input_event(Value::fixnum(5), KeySequenceKeyPublication::Publish);
+        ctx.begin_key_sequence_read(KeySequenceRecording::StartOver);
+        read_key(&mut ctx, Value::fixnum(1));
+        read_key(&mut ctx, Value::fixnum(5));
         ctx.command_loop
             .keyboard
             .rewrite_key_sequence_mouse_fallback(vec![Value::fixnum(1), Value::fixnum(6)]);
@@ -12318,8 +12328,8 @@ mod key_reader_scope_tests {
             KeySequenceTranslationApplication::Applied,
         );
         assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(1), Value::fixnum(5), Value::fixnum(7)]
+            ctx.read_command_keys(),
+            &[Value::fixnum(1), Value::fixnum(5), Value::fixnum(7)]
         );
         assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
     }
@@ -12328,19 +12338,19 @@ mod key_reader_scope_tests {
     fn translation_rewrite_keeps_continue_echo_baseline_prefix() {
         let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
         let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
-        ctx.command_loop.keyboard.kboard.command_keys = vec![Value::fixnum(100)];
+        ctx.set_read_command_keys(vec![Value::fixnum(100)]);
         let outer_scope = ctx
             .key_reader_scopes
             .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
-        ctx.begin_key_sequence_read(true);
-        ctx.push_key_sequence_input_event(Value::fixnum(1), KeySequenceKeyPublication::Publish);
+        ctx.begin_key_sequence_read(KeySequenceRecording::ContinueCommand);
+        read_key(&mut ctx, Value::fixnum(1));
         ctx.rewrite_key_sequence_translation(
             vec![Value::fixnum(2)],
             KeySequenceTranslationApplication::Applied,
         );
         assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(100), Value::fixnum(2)]
+            ctx.read_command_keys(),
+            &[Value::fixnum(100), Value::fixnum(2)]
         );
         assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
     }
@@ -12352,30 +12362,21 @@ mod key_reader_scope_tests {
         let outer_scope = ctx
             .key_reader_scopes
             .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
-        ctx.begin_key_sequence_read(false);
-        ctx.push_key_sequence_input_event(Value::fixnum(98), KeySequenceKeyPublication::Publish);
+        ctx.begin_key_sequence_read(KeySequenceRecording::StartOver);
+        read_key(&mut ctx, Value::fixnum(98));
 
         ctx.with_key_reader_scope(|inner| {
-            inner.begin_key_sequence_read(false);
-            inner.push_key_sequence_input_event(
-                Value::fixnum(97),
-                KeySequenceKeyPublication::Publish,
-            );
+            inner.begin_key_sequence_read(KeySequenceRecording::StartOver);
+            read_key(inner, Value::fixnum(97));
         });
-        assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(97)]
-        );
+        assert_eq!(ctx.read_command_keys(), &[Value::fixnum(97)]);
 
         // A not-applied map leaves the ordinary nested publication visible.
         ctx.rewrite_key_sequence_translation(
             vec![Value::fixnum(98)],
             KeySequenceTranslationApplication::NotApplied,
         );
-        assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(97)]
-        );
+        assert_eq!(ctx.read_command_keys(), &[Value::fixnum(97)]);
 
         // An applied translation replays its publication even when the
         // translated event list compares equal to the accumulator.
@@ -12383,14 +12384,8 @@ mod key_reader_scope_tests {
             vec![Value::fixnum(98)],
             KeySequenceTranslationApplication::Applied,
         );
-        assert_eq!(
-            ctx.command_loop.keyboard.kboard.command_keys,
-            vec![Value::fixnum(98)]
-        );
-        assert_eq!(
-            ctx.command_loop.keyboard.kboard.raw_command_keys,
-            vec![Value::fixnum(97)]
-        );
+        assert_eq!(ctx.read_command_keys(), &[Value::fixnum(98)]);
+        assert_eq!(ctx.read_raw_command_keys(), &[Value::fixnum(97)]);
         assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
     }
 

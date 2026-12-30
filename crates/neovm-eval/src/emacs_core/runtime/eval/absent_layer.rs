@@ -976,6 +976,10 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::display_service.raise_frame");
             }
 
+            pub(crate) fn display_service_popup_menu(ctx: &mut Context, position: Value, menu: Value) -> EvalResult {
+                absent_layer_panic("ABSENT-LAYER display::display_service.popup_menu");
+            }
+
             pub(crate) fn file_notify_expand_file_name(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER system::file_notify.expand_file_name");
             }

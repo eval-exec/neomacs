@@ -1753,7 +1753,7 @@ fn clear_this_command_keys_clears_read_key_context() {
 }
 
 #[test]
-fn set_this_command_keys_clears_raw_sequence_history() {
+fn set_this_command_keys_leaves_the_raw_keys_alone() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.set_command_key_sequences(
@@ -1784,7 +1784,7 @@ fn set_this_command_keys_clears_raw_sequence_history() {
     match raw.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = raw.as_vector_data().unwrap().clone();
-            assert!(items.is_empty());
+            assert_eq!(items.as_slice(), &[Value::fixnum('z' as i64)]);
         }
         other => panic!("expected vector, got {other:?}"),
     }

@@ -115,13 +115,14 @@ pub fn builtin_this_single_command_keys_impl(
     Ok(single_command_key_vector_in_state(read_command_keys))
 }
 
-/// `(this-single-command-keys)` -> vector of keys that invoked current command.
+/// `(this-single-command-keys)` -> vector of the keys of the last key
+/// sequence, without what came before it in the same command.
 #[doc(hidden)]
 pub fn builtin_this_single_command_keys(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    builtin_this_single_command_keys_impl(eval.read_command_keys(), args)
+    builtin_this_single_command_keys_impl(eval.single_command_keys(), args)
 }
 
 /// `current-time-list` selects the timestamp representation (GNU

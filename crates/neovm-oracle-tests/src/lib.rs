@@ -70,6 +70,7 @@ mod clear_string_semantics;
 mod closure;
 mod coding;
 mod combine_and_quote_strings_semantics;
+mod command_key_records;
 mod command_loop_keyboard_semantics;
 mod command_modes;
 mod commandp_functionp_advanced;

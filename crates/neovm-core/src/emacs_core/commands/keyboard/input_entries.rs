@@ -323,8 +323,8 @@ pub(crate) fn builtin_read_char_in_runtime(
     if let Some(event) = runtime.pop_unread_command_event() {
         let event = runtime.read_char_help_form(event)?;
         if let Some(n) = event_to_int(&event) {
-            if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
-                runtime.set_read_command_keys(vec![event]);
+            if seconds_is_nil_or_omitted {
+                runtime.record_reread_command_key(event);
             }
             return Ok(Some(Value::fixnum(n)));
         }
@@ -485,8 +485,8 @@ pub(crate) fn finish_read_char_interactive_in_runtime(
     };
     let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
     if let Some(n) = event_to_int(&event) {
-        if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
-            runtime.set_read_command_keys(vec![event]);
+        if seconds_is_nil_or_omitted {
+            runtime.record_reread_command_key(event);
         }
         return Ok(Value::fixnum(n));
     }
@@ -532,7 +532,7 @@ pub(crate) fn builtin_read_key(eval: &mut Context, args: &[Value]) -> EvalResult
     }
 
     // 3. Batch mode: no input
-    eval.clear_read_command_keys();
+    eval.restart_command_keys();
     Ok(Value::NIL)
 }
 
@@ -631,8 +631,8 @@ pub(crate) fn finish_read_event_interactive_in_runtime(
         return Ok(Value::NIL);
     };
     let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
-    if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
-        runtime.set_read_command_keys(vec![event]);
+    if seconds_is_nil_or_omitted {
+        runtime.record_reread_command_key(event);
     }
     if let Some(n) = event_to_int(&event) {
         return Ok(Value::fixnum(n));
@@ -677,8 +677,8 @@ pub(crate) fn finish_read_char_exclusive_interactive_in_runtime(
         };
         let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
         if let Some(n) = event_to_int(&event) {
-            if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
-                runtime.set_read_command_keys(vec![event]);
+            if seconds_is_nil_or_omitted {
+                runtime.record_reread_command_key(event);
             }
             return Ok(Value::fixnum(n));
         }
@@ -703,8 +703,8 @@ pub(crate) fn builtin_read_event_in_runtime(
 
     if let Some(event) = runtime.pop_unread_command_event() {
         let event = runtime.read_char_help_form(event)?;
-        if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
-            runtime.set_read_command_keys(vec![event]);
+        if seconds_is_nil_or_omitted {
+            runtime.record_reread_command_key(event);
         }
         if let Some(n) = event_to_int(&event) {
             return Ok(Some(Value::fixnum(n)));
@@ -734,8 +734,8 @@ pub(crate) fn builtin_read_char_exclusive_in_runtime(
     while let Some(event) = runtime.pop_unread_command_event() {
         let event = runtime.read_char_help_form(event)?;
         if let Some(n) = event_to_int(&event) {
-            if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
-                runtime.set_read_command_keys(vec![event]);
+            if seconds_is_nil_or_omitted {
+                runtime.record_reread_command_key(event);
             }
             return Ok(Some(Value::fixnum(n)));
         }

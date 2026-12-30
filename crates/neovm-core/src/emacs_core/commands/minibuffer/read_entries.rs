@@ -1093,7 +1093,6 @@ pub(crate) fn finish_read_from_minibuffer_in_eval_with_setup(
     // following `read-key` sees the minibuffer's terminating RET and fires its
     // idle-timer probe early.
     let saved_command_keys = shared.read_command_keys().to_vec();
-    let saved_raw_command_keys = shared.read_raw_command_keys().to_vec();
     let saved_minibuffer_history_variable = shared.builtin_var_value_by_name("minibuffer-history-variable")
         .unwrap_or(Value::from_sym_id(intern("minibuffer-history")));
     let saved_minibuffer_history_position = shared.builtin_var_value_by_name("minibuffer-history-position")
@@ -1113,7 +1112,6 @@ pub(crate) fn finish_read_from_minibuffer_in_eval_with_setup(
     ]
     .into_iter()
     .chain(saved_command_keys.iter().copied())
-    .chain(saved_raw_command_keys.iter().copied())
     {
         shared.push_specpdl_root(saved);
     }
@@ -1178,7 +1176,6 @@ pub(crate) fn finish_read_from_minibuffer_in_eval_with_setup(
         saved_minibuffer_history_variable,
         saved_minibuffer_history_position,
         saved_command_keys,
-        saved_raw_command_keys,
     );
     let session_token = shared.record_native_unwind(
         crate::emacs_core::eval::NativeUnwindAction::MinibufferSession {

@@ -1,6 +1,6 @@
 //! Ownership of the outer key reader while Lisp runs an input method.
 
-use super::{KBoard, KeyEchoContinuation, KeyEchoState, SuspendedKeyReaderState};
+use super::{CommandKeys, KBoard, KeyEchoContinuation, KeyEchoState, SuspendedKeyReaderState};
 use crate::emacs_core::eval::Context;
 use neovm_value::{error::EvalResult, value::Value};
 
@@ -10,14 +10,13 @@ use neovm_value::{error::EvalResult, value::Value};
 /// (`src/keyboard.c:3268-3315`) explicitly treats the command-key publication
 /// and echo ownership as dynamically bound state: it clears
 /// `this_command_keys` and echoing before calling the Lisp function, then
-/// restores the saved keys, echo string and prompt afterward, calling
-/// `echo_now` when immediate echo was active. The in-progress key-sequence
-/// accumulator is still reader-local and is suspended separately through
-/// `SuspendedKeyReaderState`.
+/// restores the saved keys and their start, echo string and prompt afterward,
+/// calling `echo_now` when immediate echo was active. The in-progress
+/// key-sequence accumulator is still reader-local and is suspended separately
+/// through `SuspendedKeyReaderState`.
 #[must_use = "restore the input method snapshot after the function returns"]
 struct InputMethodKeyboardSnapshot {
-    command_keys: Vec<Value>,
-    raw_command_keys: Vec<Value>,
+    command_keys: CommandKeys,
     echo: KeyEchoState,
     echo_continuation: KeyEchoContinuation,
 }
@@ -26,14 +25,13 @@ impl InputMethodKeyboardSnapshot {
     fn take(keyboard: &mut KBoard) -> Self {
         Self {
             command_keys: std::mem::take(&mut keyboard.command_keys),
-            raw_command_keys: std::mem::take(&mut keyboard.raw_command_keys),
             echo: std::mem::take(&mut keyboard.key_echo_state),
             echo_continuation: std::mem::take(&mut keyboard.key_echo_continuation),
         }
     }
 
     fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
-        for event in self.command_keys.iter().chain(&self.raw_command_keys) {
+        for event in self.command_keys.all() {
             visit(*event);
         }
         neovm_value::gc_trace::GcTrace::trace_roots_with(&self.echo, visit);
@@ -41,7 +39,6 @@ impl InputMethodKeyboardSnapshot {
 
     fn restore(self, keyboard: &mut KBoard) {
         keyboard.command_keys = self.command_keys;
-        keyboard.raw_command_keys = self.raw_command_keys;
         keyboard.key_echo_state = self.echo;
         keyboard.key_echo_continuation = self.echo_continuation;
     }

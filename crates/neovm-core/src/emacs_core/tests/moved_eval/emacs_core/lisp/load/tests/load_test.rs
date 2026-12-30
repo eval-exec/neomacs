@@ -5353,8 +5353,11 @@ fn bootstrap_builtin_read_key_sequence_follows_unread_help_map_prefix() {
         .expect("read C-h i key sequence");
 
     assert_eq!(result, Value::string("\u{8}i"));
+    // An event that is read again is a command key only if there is none yet
+    // (GNU `read_char`, src/keyboard.c:3363).
+    assert_eq!(eval.read_command_keys(), &[Value::fixnum(8)]);
     assert_eq!(
-        eval.read_command_keys(),
+        eval.read_raw_command_keys(),
         &[Value::fixnum(8), Value::fixnum('i' as i64)]
     );
     assert_eq!(eval.peek_unread_command_event(), None);

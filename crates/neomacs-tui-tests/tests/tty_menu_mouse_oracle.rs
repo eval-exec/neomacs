@@ -32,6 +32,22 @@ const FIXTURE: &str = r#";;; -*- lexical-binding: t -*-
 (define-key global-map [down-mouse-3] (choose pick))
 (define-key global-map [down-mouse-2] (choose long))
 (define-key global-map [C-down-mouse-3] (choose lines))
+(defun key-heads (keys)
+  (mapcar (lambda (key) (if (consp key) (car key) key)) (append keys nil)))
+(defun say-keys ()
+  (interactive)
+  (message nil)
+  (message "keys %S" (list (key-heads (this-command-keys-vector))
+                           (key-heads (this-single-command-keys))
+                           (key-heads (this-single-command-raw-keys)))))
+(defvar say (make-sparse-keymap "Say"))
+(define-key say [other] '(menu-item "Other" say-keys))
+(define-key say [keys] '(menu-item "Keys" say-keys))
+(define-key global-map [C-down-mouse-1] 'say-keys)
+(define-key global-map [C-mouse-1] 'ignore)
+(define-key global-map [M-down-mouse-1] say)
+(define-key global-map [M-down-mouse-3]
+  (lambda (event) (interactive "e") (x-popup-menu event pick) (say-keys)))
 (global-set-key [mode-line mouse-1]
   (lambda (event) (interactive "e") (message "mode line of %s" (posn-window (event-end event)))))
 "#;
@@ -270,4 +286,31 @@ fn a_click_on_the_mode_line_is_not_a_click_in_the_text() {
         &[press(0, 140, 49), release(0, 140, 49)],
         "mode line of #<window",
     )]);
+}
+
+/// The keys that a command can ask for (`this-command-keys-vector`,
+/// `this-single-command-keys`, `this-single-command-raw-keys`). The raw keys
+/// are the bytes that the terminal sent, and GNU reads the keys that move
+/// through a terminal menu in the middle of the command's own sequence.
+#[test]
+fn a_command_can_ask_for_the_keys_of_a_click_and_of_a_menu() {
+    const META: u8 = 8;
+    const CONTROL: u8 = 16;
+    assert_same_choices_say(&[
+        (
+            "a click",
+            &[press(CONTROL, 20, 8)],
+            "keys ((C-down-mouse-1)",
+        ),
+        (
+            "an item of a menu that belongs to the click",
+            &[press(META, 20, 8), DOWN.to_vec(), RET.to_vec()],
+            "keys (",
+        ),
+        (
+            "a menu that the command shows",
+            &[press(META + 2, 20, 8), DOWN.repeat(2), RET.to_vec()],
+            "keys (",
+        ),
+    ]);
 }

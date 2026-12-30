@@ -25,6 +25,7 @@ use neovm_value::error::{EvalResult, Flow, signal};
 pub(crate) use neovm_value::error::{expect_args, expect_args_range, expect_max_args};
 use neovm_value::intern::WellKnown;
 use neovm_value::intern::intern;
+use neovm_value::system_vocab::input::KeySequenceRecording;
 use neovm_value::value::*;
 use strum::{EnumString, IntoStaticStr};
 
@@ -2668,6 +2669,16 @@ enum MenuChange {
 }
 
 impl SessionMenu<'_> {
+    /// GNU reads the keys that move through a terminal menu with
+    /// `read_menu_command`, in the middle of whatever opened the menu.  A
+    /// window system runs its menu without any key of the editor.
+    fn key_recording(&self) -> KeySequenceRecording {
+        match self {
+            Self::Toolkit { .. } => KeySequenceRecording::Unrecorded,
+            Self::Terminal { .. } => KeySequenceRecording::WithinSequence,
+        }
+    }
+
     fn presentation(&self) -> MenuPresentation {
         match self {
             Self::Toolkit { presentation, .. } => MenuPresentation::Toolkit(presentation.clone()),
@@ -2954,7 +2965,7 @@ impl PopupSession<'_> {
             // GNU `read_menu_command` calls the ordinary `read_key_sequence`:
             // input clears the previous logical echo message even though the TTY
             // menu keeps ordinary redisplay inhibited while it owns the screen.
-            let (keys, binding) = read_popup_menu_key_sequence(ctx)?;
+            let (keys, binding) = read_popup_menu_key_sequence(ctx, self.menu.key_recording())?;
             if matches!(self.menu, SessionMenu::Terminal { .. })
                 && ctx.frame_manager().selected_frame().map(|frame| frame.id) != menu_frame
             {
@@ -3310,7 +3321,10 @@ fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> 
 /// exits with the key still queued, the command loop reads it next as
 /// `keyboard-quit`, and its `cmd_error` echoes "Quit".
 /// Read navigation in the selected buffer and root its values across unwinding.
-fn read_popup_menu_key_sequence(ctx: &mut Context) -> Result<(Vec<Value>, Value), Flow> {
+fn read_popup_menu_key_sequence(
+    ctx: &mut Context,
+    recording: KeySequenceRecording,
+) -> Result<(Vec<Value>, Value), Flow> {
     let count = ctx.specpdl().len();
     ctx.try_specbind_or_unwind_to(count, neovm_value::intern::intern("inhibit-quit"), Value::T)?;
     // The keys that move through a menu are not echoed.
@@ -3322,6 +3336,7 @@ fn read_popup_menu_key_sequence(ctx: &mut Context) -> Result<(Vec<Value>, Value)
         .read_key_sequence_with_options(neovm_value::system_vocab::input::ReadKeySequenceOptions {
             buffer_selection:
                 neovm_value::system_vocab::input::KeySequenceBufferSelection::SelectedWindow,
+            recording,
             ..Default::default()
         })
         .map(|(keys, binding)| (keys, binding.executed()));
@@ -3354,7 +3369,7 @@ fn read_popup_menu_key_sequence(ctx: &mut Context) -> Result<(Vec<Value>, Value)
 pub(crate) fn read_popup_menu_key_sequence_for_test(
     ctx: &mut Context,
 ) -> Result<(Vec<Value>, Value), Flow> {
-    read_popup_menu_key_sequence(ctx)
+    read_popup_menu_key_sequence(ctx, KeySequenceRecording::WithinSequence)
 }
 
 fn popup_menu_entry_selectable(entries: &[PopupMenuEntry], index: usize) -> bool {
@@ -3565,9 +3580,16 @@ fn validate_popup_menu(ctx: &mut Context, position: &Value, menu: &Value) -> Res
 #[doc(hidden)]
 pub fn builtin_x_popup_menu(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("x-popup-menu", &args, 2)?;
-    let position = args[0];
-    let menu = args[1];
+    // `init_raw_keybuf_count ()` (src/menu.c:1479).
+    ctx.restart_raw_keys();
+    popup_menu(ctx, args[0], args[1])
+}
 
+/// GNU `x_popup_menu_1` (src/menu.c:1129): the menu of `x-popup-menu` and of
+/// a key sequence that a mouse event started.  The second keeps the raw keys
+/// that it has read.
+#[doc(hidden)]
+pub fn popup_menu(ctx: &mut Context, position: Value, menu: Value) -> EvalResult {
     if ctx.has_popup_host_route() && ctx.has_host_input() && !position.is_nil() {
         // Every MENU shape GNU accepts is decoded (and validated) by the
         // interactive path now; the batch entry below remains the
