@@ -4887,6 +4887,44 @@ fn parent_frame_change_preserves_policy_and_resumes_failed_host_transitions() {
     );
 }
 
+/// The insets belong to the window. The next window reports its own only when
+/// it has some.
+#[test]
+fn new_child_frame_drops_the_insets_of_its_old_window() {
+    use neovm_value::display_vocab::NativeFrameInsets;
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let [root, moved] = ["root", "moved"].map(|name| {
+        let id = ev.frame_manager_mut().create_frame(name, 800, 500, scratch);
+        let frame = ev.frame_manager_mut().get_mut(id).expect("gui frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.native_frame_insets = NativeFrameInsets::new(0, 32, 0, 0);
+        id
+    });
+    ev.frame_manager_mut().select_frame(root);
+    ev.set_display_host(Box::new(RecordingDisplayHost::new()));
+    crate::emacs_core::frame::builtin_modify_frame_parameters(
+        &mut ev,
+        &[
+            Value::make_frame(moved.0),
+            Value::list(vec![Value::cons(
+                Value::symbol("parent-frame"),
+                Value::make_frame(root.0),
+            )]),
+        ],
+    )
+    .expect("make a child frame");
+    let insets = |id| {
+        ev.frame_manager()
+            .get(id)
+            .expect("frame")
+            .native_frame_insets
+    };
+    assert_eq!(insets(moved), NativeFrameInsets::ZERO);
+    assert_eq!(insets(root), NativeFrameInsets::new(0, 32, 0, 0));
+}
+
 /// GNU `store_frame_param` (`src/frame.c:3939-3943`).
 #[test]
 fn parent_frame_has_to_be_a_live_frame() {
