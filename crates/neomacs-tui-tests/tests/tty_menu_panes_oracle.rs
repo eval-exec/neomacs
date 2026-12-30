@@ -93,6 +93,18 @@ fn look(screen: &vt100::Screen, row: u16, column: u16) -> impl PartialEq + std::
     })
 }
 
+/// The first cell that does not look alike. The menu bars depend on the window
+/// system an editor was built for.
+fn first_difference(gnu: &vt100::Screen, neo: &vt100::Screen) -> Option<(u16, u16)> {
+    (1..24)
+        .flat_map(|row| (0..100).map(move |column| (row, column)))
+        .find(|&(row, column)| look(gnu, row, column) != look(neo, row, column))
+}
+
+fn cursor(screen: &vt100::Screen) -> ((u16, u16), bool) {
+    (screen.cursor_position(), screen.hide_cursor())
+}
+
 /// Send each input and compare the whole screen after it.
 fn assert_same_steps(steps: &[(&str, &[u8])]) {
     let directory = tempfile::tempdir().expect("fixture directory");
@@ -114,14 +126,12 @@ fn assert_same_steps(steps: &[(&str, &[u8])]) {
     let mut failures = Vec::new();
     for (step, input) in steps {
         send_both_raw(&mut gnu, &mut neo, input);
-        std::thread::sleep(Duration::from_millis(400));
-        read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+        read_answers(&mut gnu, &mut neo, |gnu, neo| {
+            let (gnu, neo) = (gnu.screen(), neo.screen());
+            cursor(gnu) == cursor(neo) && first_difference(gnu, neo).is_none()
+        });
         let (gnu, neo) = (gnu.screen(), neo.screen());
-        // The menu bars depend on the window system an editor was built for.
-        let different = (1..24)
-            .flat_map(|row| (0..100).map(move |column| (row, column)))
-            .find(|&(row, column)| look(gnu, row, column) != look(neo, row, column));
-        let cursor = |screen: &vt100::Screen| (screen.cursor_position(), screen.hide_cursor());
+        let different = first_difference(gnu, neo);
         if different.is_some() || cursor(gnu) != cursor(neo) {
             failures.push(format!(
                 "== {step}: first different cell {different:?}, cursor GNU {:?} Neomacs {:?}\nGNU:\n{}\nNeomacs:\n{}",

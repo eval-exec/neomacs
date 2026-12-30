@@ -5,7 +5,6 @@
 
 use crate::support::*;
 use neomacs_tui_tests::TuiSession;
-use std::time::Duration;
 
 const FIXTURE: &str = r#";;; -*- lexical-binding: t -*-
 (setq inhibit-startup-screen t)
@@ -96,14 +95,36 @@ fn assert_same_choices(scenarios: &[(&str, &[Vec<u8>], &str)]) {
     assert_same_choices_say(&scenarios);
 }
 
+/// Whether the echo area starts with SAID.
+fn says(session: &TuiSession, said: &str) -> bool {
+    session
+        .text_grid()
+        .last()
+        .is_some_and(|row| row.starts_with(said))
+}
+
+/// Read until the menu bars show HEADING, and compare them. The items below
+/// a heading depend on the window system that the editor was built for.
+fn assert_same_menu_bar(gnu: &mut TuiSession, neo: &mut TuiSession, heading: &str, step: &str) {
+    let bar = |session: &TuiSession| session.text_grid().swap_remove(0);
+    read_answers(gnu, neo, |gnu, neo| {
+        bar(gnu).contains(heading) && bar(gnu) == bar(neo)
+    });
+    let gnu_bar = bar(gnu);
+    assert!(gnu_bar.contains(heading), "GNU, {step}: {gnu_bar:?}");
+    assert_eq!(bar(neo), gnu_bar, "{step}");
+}
+
 /// Like [`assert_same_choices`], but check how the echo area starts.
 fn assert_same_choices_say(scenarios: &[(&str, &[Vec<u8>], &str)]) {
     let (mut gnu, mut neo, _directory) = boot_with_menus();
     for (name, steps, said) in scenarios {
         for (index, input) in steps.iter().enumerate() {
             send_both_raw(&mut gnu, &mut neo, input);
-            std::thread::sleep(Duration::from_millis(400));
-            read_both(&mut gnu, &mut neo, Duration::from_millis(200));
+            let is_last = index + 1 == steps.len();
+            read_answers(&mut gnu, &mut neo, |gnu, neo| {
+                (!is_last || says(gnu, said)) && gnu.text_grid() == neo.text_grid()
+            });
             assert_eq!(
                 neo.text_grid(),
                 gnu.text_grid(),
@@ -111,9 +132,7 @@ fn assert_same_choices_say(scenarios: &[(&str, &[Vec<u8>], &str)]) {
             );
         }
         assert!(
-            gnu.text_grid()
-                .last()
-                .is_some_and(|row| row.starts_with(said)),
+            says(&gnu, said),
             "{name}: GNU must say {said:?}: {:?}",
             gnu.text_grid()
         );
@@ -180,11 +199,7 @@ fn the_arrows_go_around_the_menu_bar() {
         ("RIGHT", "Edit >"),
     ] {
         send_both(&mut gnu, &mut neo, keys);
-        std::thread::sleep(Duration::from_millis(500));
-        read_both(&mut gnu, &mut neo, Duration::from_millis(300));
-        let gnu_bar = gnu.text_grid().swap_remove(0);
-        assert!(gnu_bar.contains(heading), "GNU after {keys}: {gnu_bar:?}");
-        assert_eq!(neo.text_grid()[0], gnu_bar, "after {keys}");
+        assert_same_menu_bar(&mut gnu, &mut neo, heading, &format!("after {keys}"));
     }
 }
 
@@ -262,16 +277,11 @@ fn a_click_on_the_menu_bar_opens_the_menu_under_the_mouse() {
     ] {
         send_both_raw(&mut gnu, &mut neo, &press(0, column, 1));
         send_both_raw(&mut gnu, &mut neo, &release(0, column, 1));
-        std::thread::sleep(Duration::from_millis(500));
-        read_both(&mut gnu, &mut neo, Duration::from_millis(300));
-        // The items below the heading depend on the window system that the
-        // editor was built for.
-        let gnu_bar = gnu.text_grid().swap_remove(0);
-        assert!(gnu_bar.contains(heading), "GNU, {name}: {gnu_bar:?}");
-        assert_eq!(neo.text_grid()[0], gnu_bar, "{name}");
+        assert_same_menu_bar(&mut gnu, &mut neo, heading, name);
         send_both_raw(&mut gnu, &mut neo, b"\x07");
-        std::thread::sleep(Duration::from_millis(300));
-        read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+        read_answers(&mut gnu, &mut neo, |gnu, neo| {
+            gnu.text_grid() == neo.text_grid()
+        });
         assert_eq!(neo.text_grid(), gnu.text_grid(), "after closing: {name}");
     }
 }
