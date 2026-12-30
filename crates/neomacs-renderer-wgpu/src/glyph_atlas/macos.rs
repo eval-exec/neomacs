@@ -126,6 +126,8 @@ impl BackingKey {
 
 #[derive(Default)]
 pub(super) struct NativeRasterizer {
+    /// Kept by `clear()`: it is a preference, not a cache.
+    antialias: TextAntialias,
     // Independently pinned collection faces can map the same file at different
     // addresses. File-backed faces share one zero-copy `CFData` per `(path, len)`
     // and in-memory faces intern by content hash + byte comparison. `clear()`
@@ -141,7 +143,26 @@ pub(super) struct NativeRasterizer {
     fonts: FxHashMap<CoreTextFontKey, CFRetained<CTFont>>,
 }
 
+/// Whether glyph edges are smoothed (`ns-antialias-text`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextAntialias {
+    #[default]
+    On,
+    Off,
+}
+
+impl TextAntialias {
+    pub fn from_enabled(enabled: bool) -> Self {
+        if enabled { Self::On } else { Self::Off }
+    }
+}
+
 impl NativeRasterizer {
+    /// Returns whether masks made so far are out of date.
+    pub(super) fn set_antialias(&mut self, antialias: TextAntialias) -> bool {
+        std::mem::replace(&mut self.antialias, antialias) != antialias
+    }
+
     pub(super) fn clear(&mut self) {
         self.fonts.clear();
         self.sources.clear();
@@ -194,13 +215,18 @@ impl NativeRasterizer {
         if !size.is_finite() || size <= 0.0 || size > 8192.0 {
             return None;
         }
-        let plan = GlyphSynthesisPlan::from_request(key.flags, synthesis);
+        let mut plan = GlyphSynthesisPlan::from_request(key.flags, synthesis);
         let font_axes = extract_swash_variation_axes(face);
         let variations = resolve_variation_coords(
             &font_axes,
             explicit_variations,
             plan.weight_fallback(key.font_weight.0),
         );
+        // GNU leaves synthetic bold out of text that is not antialiased
+        // (`src/macfont.m:3023`).
+        if self.antialias == TextAntialias::Off {
+            plan.bold = BoldSynthesis::None;
+        }
         // Zero-copy CoreFoundation backing retaining `source`'s `Arc<Font>`.
         let backing = &mut self.backing;
         let base = self
@@ -220,7 +246,7 @@ impl NativeRasterizer {
             .fonts
             .entry(font_key)
             .or_insert_with_key(|entry_key| instantiate_ct_font(base, size, &entry_key.variations));
-        rasterize(font, key, plan, polarity)
+        rasterize(font, key, plan, polarity, self.antialias)
     }
 }
 
@@ -436,6 +462,7 @@ fn rasterize(
     key: CacheKey,
     plan: GlyphSynthesisPlan,
     polarity: MaskPolarity,
+    antialias: TextAntialias,
 ) -> Option<RasterGlyphImage> {
     let mut glyph = key.glyph_id;
     // SAFETY: one live glyph, no per-glyph output array, count is one.
@@ -534,7 +561,7 @@ fn rasterize(
             CGImageByteOrderInfo::Order32Big.0 | CGImageAlphaInfo::NoneSkipLast.0,
         )
     }?;
-    CGContext::set_should_antialias(Some(&context), true);
+    CGContext::set_should_antialias(Some(&context), antialias == TextAntialias::On);
     // GNU draws on screen without touching these flags, so the window context
     // keeps its default smoothing, which is what this adapter must reproduce.
     CGContext::set_allows_font_smoothing(Some(&context), true);

@@ -8,6 +8,8 @@ mod bitmap_fonts;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::TextAntialias;
 pub mod pages;
 pub mod types;
 mod variations;
@@ -2753,6 +2755,14 @@ impl WgpuGlyphAtlas {
         options: neomacs_font_materializer::fontconfig::SurfaceFontOptions,
     ) {
         if self.native_rasterizer.set_surface_options(options) {
+            self.clear();
+        }
+    }
+
+    /// Smooth glyph edges or not. A change drops the masks made so far.
+    #[cfg(target_os = "macos")]
+    pub fn set_text_antialias(&mut self, antialias: TextAntialias) {
+        if self.native_rasterizer.set_antialias(antialias) {
             self.clear();
         }
     }
