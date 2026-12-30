@@ -5947,7 +5947,23 @@ pub(crate) fn builtin_insert_file_contents(
     expect_max_args("insert-file-contents", &args, 5)?;
 
     let visit = args.get(1).is_some_and(|v| v.is_truthy());
-    let replace_requested = args.get(4).is_some_and(|v| !v.is_nil());
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum InsertFileReplaceMode {
+        None,
+        IfRegular,
+        Always,
+    }
+    let replace_mode = match args.get(4) {
+        None => InsertFileReplaceMode::None,
+        Some(v) if v.is_nil() => InsertFileReplaceMode::None,
+        // GNU `Finsert_file_contents` (`src/fileio.c:4263`) tests identity
+        // (`EQ (replace, Qif_regular)`), not symbol name.
+        Some(v) if neovm_value::value::eq_value(v, &Value::symbol("if-regular")) => {
+            InsertFileReplaceMode::IfRegular
+        }
+        Some(_) => InsertFileReplaceMode::Always,
+    };
+    let replace_requested = replace_mode != InsertFileReplaceMode::None;
     // GNU saves this before filename callbacks; preparation may set it even
     // when the retained descriptor subsequently yields no bytes.
     let old_deactivate_mark = RetainedLispValue::from(
@@ -6115,14 +6131,28 @@ pub(crate) fn builtin_insert_file_contents(
                 ));
             }
             let regular = metadata.is_file();
-            if ordinary_insert && !regular && args.get(2).is_some_and(|value| !value.is_nil()) {
-                return Err(signal(
-                    LispCondition::FileError,
-                    vec![
-                        Value::string("can use a start position only in a regular file"),
-                        Value::heap_string(resolved.clone()),
-                    ],
-                ));
+            // GNU `Finsert_file_contents` (`src/fileio.c:4259-4281`): reject
+            // non-regular files for `visit`, non-`if-regular` `replace`, and
+            // explicit `beg` positions.
+            if !regular {
+                if visit || replace_mode == InsertFileReplaceMode::Always {
+                    return Err(signal(
+                        LispCondition::FileError,
+                        vec![
+                            Value::string("not a regular file"),
+                            Value::heap_string(resolved.clone()),
+                        ],
+                    ));
+                }
+                if args.get(2).is_some_and(|value| !value.is_nil()) {
+                    return Err(signal(
+                        LispCondition::FileError,
+                        vec![
+                            Value::string("can use a start position only in a regular file"),
+                            Value::heap_string(resolved.clone()),
+                        ],
+                    ));
+                }
             }
             let current_buffer_was_empty = eval
                 .edit
