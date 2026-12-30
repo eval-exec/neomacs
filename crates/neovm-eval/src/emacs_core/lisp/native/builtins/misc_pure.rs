@@ -832,7 +832,7 @@ pub fn builtin_daemon_initialized(ctx: &mut super::eval::Context, args: &[Value]
         .daemon
         .as_mut()
         .ok_or_else(|| error("This function can only be called if emacs is run as a daemon"))?;
-    if daemon.initialized {
+    if daemon.is_initialized() {
         return Err(error("The daemon has already been initialized"));
     }
     if !after_init {
@@ -840,9 +840,10 @@ pub fn builtin_daemon_initialized(ctx: &mut super::eval::Context, args: &[Value]
             "This function can only be called after loading the init files",
         ));
     }
-    daemon.initialized = true;
-    if let Some(mut notify) = daemon.notify.take() {
-        notify().map_err(|message| error(&message))?;
+    daemon.phase = super::eval::DaemonLifecyclePhase::Running;
+    if let Some(notify) = daemon.notify.as_mut() {
+        notify(super::eval::DaemonLifecycleEvent::Initialized)
+            .map_err(|message| error(&message))?;
     }
     Ok(Value::T)
 }

@@ -397,7 +397,7 @@ impl CommandLoopHost for Context {
                 if self
                     .daemon()
                     .as_ref()
-                    .is_some_and(|daemon| !daemon.initialized)
+                    .is_some_and(|daemon| !daemon.is_initialized())
                 {
                     // A display-free startup cannot enter an interactive
                     // debugger to report a failed init/server/action. Retire
