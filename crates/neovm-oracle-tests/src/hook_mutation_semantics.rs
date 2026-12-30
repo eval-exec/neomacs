@@ -310,3 +310,72 @@ fn oracle_add_hook_local_permanent_hook_property() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_run_hooks_walks_live_cons_and_lazy_default_value() {
+    // GNU `run_hook_with_args` (`src/eval.c:3023-3061`) walks cons cells live
+    // without pre-snapshotting or signaling `circular-list`, and resolves
+    // `Fdefault_value` lazily only when `t` is encountered.
+    let form = r#"
+(progn
+  (defvar neomacs--oracle-live-hook nil)
+  (unwind-protect
+      (list
+       ;; 1. Live `setcdr` on current cell replaces remaining callbacks.
+       (let ((log nil))
+         (setq neomacs--oracle-live-hook
+               (list (lambda ()
+                       (push 'first log)
+                       (setcdr neomacs--oracle-live-hook
+                               (list (lambda () (push 'spliced log)))))
+                     (lambda () (push 'second log))))
+         (run-hooks 'neomacs--oracle-live-hook)
+         (nreverse log))
+       ;; 2. `setq-default` before `t` in a buffer-local hook is observed lazily.
+       (let ((log nil))
+         (with-temp-buffer
+           (setq-default neomacs--oracle-live-hook
+                         (list (lambda () (push 'early-global log))))
+           (setq-local neomacs--oracle-live-hook
+                       (list (lambda ()
+                               (push 'local log)
+                               (setq-default neomacs--oracle-live-hook
+                                             (list (lambda () (push 'late-global log)))))
+                             t))
+           (run-hooks 'neomacs--oracle-live-hook))
+         (nreverse log))
+       ;; 3. Void `default-value` signals `void-variable` only when `t` is reached.
+       (let ((log nil))
+         (with-temp-buffer
+           (makunbound 'neomacs--oracle-live-void-hook)
+           (set (make-local-variable 'neomacs--oracle-live-void-hook)
+                (list (lambda () (push 'local-ran log)) t))
+           (condition-case err
+               (progn (run-hooks 'neomacs--oracle-live-void-hook) 'ok)
+             (error (list err (nreverse log))))))
+       ;; 4. Circular hook terminates cleanly under `run-hook-with-args-until-success`.
+       (let ((count 0) (cell nil))
+         (setq cell (list (lambda ()
+                            (setq count (1+ count))
+                            (if (>= count 3) 'stopped nil))))
+         (setcdr cell cell)
+         (setq neomacs--oracle-live-hook cell)
+         (list (run-hook-with-args-until-success 'neomacs--oracle-live-hook) count))
+       ;; 5. Global hook containing `t` runs `default-value` (skipping inner `t`).
+       (let ((log nil))
+         (setq-default neomacs--oracle-live-hook
+                       (list (lambda () (push 1 log))
+                             t
+                             (lambda () (push 2 log))))
+         (run-hooks 'neomacs--oracle-live-hook)
+         (nreverse log)))
+    (setq-default neomacs--oracle-live-hook nil)
+    (makunbound 'neomacs--oracle-live-hook)
+    (makunbound 'neomacs--oracle-live-void-hook)))
+"#;
+
+    let expect = expect_test::expect![[
+        r#""OK ((first spliced) (local late-global) ((void-variable neomacs--oracle-live-void-hook) (local-ran)) (stopped 3) (1 1 2 2))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
