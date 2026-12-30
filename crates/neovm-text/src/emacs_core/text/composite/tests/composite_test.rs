@@ -214,7 +214,7 @@ fn composition_display_text_treats_tabs_as_padding_markers() {
         Value::fixnum('A' as i64),
         Value::fixnum('\t' as i64),
     ]);
-    let id = composition_assign_id(&components, true);
+    let (id, _) = composition_assign_id(&components, true, 1);
     let property = Value::list(vec![Value::fixnum(id), Value::fixnum(1), components]);
 
     let display = composition_display_text_for_property(property).expect("valid composition");

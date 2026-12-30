@@ -217,25 +217,31 @@ pub(crate) fn compose_string_internal(args: &[Value]) -> EvalResult {
     Ok(args[0])
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RegisteredComposition {
+    relative_p: bool,
+    width: i64,
+}
+
 thread_local! {
     /// Mirrors GNU's `composition_hash_table` (dedup: component chars -> id) plus
-    /// the `relative_p` slice of `composition_table` (id -> method). The id
+    /// the `(relative_p, width)` fields of `composition_table[id]`. The id
     /// counter is GNU's `n_compositions`. Keyed on the component char codes so
-    /// there is no GC interaction; `relative_by_id[id]` lets a later
-    /// `find-composition`/decode of a registered (Form-B) property recover the
-    /// `relative-p` it can no longer infer from the bare components vector.
+    /// there is no GC interaction; `entries[id]` lets a later
+    /// `find-composition`/`string-width` of a registered (Form-B) property
+    /// recover the cached `relative-p` and `width` recorded at registration.
     static COMPOSITION_REGISTRY: std::cell::RefCell<CompositionRegistry> =
         std::cell::RefCell::new(CompositionRegistry {
             next_id: 0,
             dedup: std::collections::HashMap::new(),
-            relative_by_id: Vec::new(),
+            entries: Vec::new(),
         });
 }
 
 struct CompositionRegistry {
     next_id: i64,
     dedup: std::collections::HashMap<Vec<i64>, i64>,
-    relative_by_id: Vec<bool>,
+    entries: Vec<RegisteredComposition>,
 }
 
 /// The component char codes of a key vector, or None if any element is not a
@@ -250,36 +256,45 @@ fn composition_key_codes(key: &Value) -> Option<Vec<i64>> {
     Some(codes)
 }
 
-/// GNU `get_composition_id` id assignment: reuse the id of an identical
-/// composition (same component chars) else allocate the next id, recording its
-/// `relative-p` (method) for later decode.
-fn composition_assign_id(key: &Value, relative_p: bool) -> i64 {
+/// GNU `get_composition_id` id assignment: reuse the id (and its cached
+/// `(relative_p, width)`) of an identical composition (same component chars)
+/// else allocate the next id, recording its `(relative_p, width)` in
+/// `composition_table`.
+fn composition_assign_id(
+    key: &Value,
+    relative_p: bool,
+    width: i64,
+) -> (i64, RegisteredComposition) {
     let codes = composition_key_codes(key);
     COMPOSITION_REGISTRY.with(|reg| {
         let mut reg = reg.borrow_mut();
         if let Some(codes) = &codes
             && let Some(&id) = reg.dedup.get(codes)
         {
-            return id;
+            let entry = reg
+                .entries
+                .get(id as usize)
+                .copied()
+                .unwrap_or(RegisteredComposition { relative_p, width });
+            return (id, entry);
         }
         let id = reg.next_id;
         reg.next_id += 1;
         if let Some(codes) = codes {
             reg.dedup.insert(codes, id);
         }
-        reg.relative_by_id.push(relative_p);
-        id
+        let entry = RegisteredComposition { relative_p, width };
+        reg.entries.push(entry);
+        (id, entry)
     })
 }
 
+fn composition_lookup_entry(id: i64) -> Option<RegisteredComposition> {
+    COMPOSITION_REGISTRY.with(|reg| reg.borrow().entries.get(id as usize).copied())
+}
+
 fn composition_lookup_relative(id: i64) -> bool {
-    COMPOSITION_REGISTRY.with(|reg| {
-        reg.borrow()
-            .relative_by_id
-            .get(id as usize)
-            .copied()
-            .unwrap_or(true)
-    })
+    composition_lookup_entry(id).map_or(true, |entry| entry.relative_p)
 }
 
 /// Decode either composition form into `(length, components-or-vec, mod-func,
@@ -445,8 +460,9 @@ fn composition_register_prop(
     length: i64,
     mod_func: Value,
     relative_p: bool,
-) -> i64 {
-    let id = composition_assign_id(&key, relative_p);
+    width: i64,
+) -> (i64, RegisteredComposition) {
+    let (id, entry) = composition_assign_id(&key, relative_p, width);
     let saved = save_scratch_gc_roots();
     push_scratch_gc_root(key);
     push_scratch_gc_root(mod_func);
@@ -454,7 +470,7 @@ fn composition_register_prop(
     prop.set_car(Value::fixnum(id));
     prop.set_cdr(new_cdr);
     restore_scratch_gc_roots(saved);
-    id
+    (id, entry)
 }
 
 /// The `composition` property symbol, interned once.
@@ -492,27 +508,27 @@ pub(crate) fn composition_width_for_property(
         return None;
     }
     if let Some(id) = registered {
-        // Already Form-B: `components` is the registered components vector.
-        let width = if composition_lookup_relative(id) {
-            composition_relative_width(&components, None)
-        } else {
-            composition_rule_based_width(&components, None)
-        };
+        // Already Form-B: return the cached `composition_table[id]->width`.
+        let width = composition_lookup_entry(id).map_or_else(
+            || {
+                if composition_lookup_relative(id) {
+                    composition_relative_width(&components, None)
+                } else {
+                    composition_rule_based_width(&components, None)
+                }
+            },
+            |entry| entry.width,
+        );
         return Some((width, length));
     }
-    // Form-A: validate via `get_composition_id`, register (rewrite in place to
-    // Form-B), and compute width using the canonical registered method so
-    // repeated queries stay consistent even when two forms share a registry ID.
+    // Form-A: validate and compute width via `get_composition_id`, register
+    // (rewrite in place to Form-B), and return the canonical registered width.
     let key = composition_components_key(buffers, components, Value::NIL, charpos1, length);
-    let _ = composition_get_id_width(components, &key, None)?;
+    let initial_width = composition_get_id_width(components, &key, None)?;
     let relative_p = composition_relative_p(components);
-    let id = composition_register_prop(prop, key, length, mod_func, relative_p);
-    let width = if composition_lookup_relative(id) {
-        composition_relative_width(&key, None)
-    } else {
-        composition_rule_based_width(&key, None)
-    };
-    Some((width, length))
+    let (_, entry) =
+        composition_register_prop(prop, key, length, mod_func, relative_p, initial_width);
+    Some((entry.width, length))
 }
 
 /// Borrow `string`'s text-property table if it carries any non-nil
@@ -571,21 +587,23 @@ pub fn string_composition_width_at(
         return None;
     }
     let width = if let Some(id) = registered {
-        if composition_lookup_relative(id) {
-            composition_relative_width(&components, char_width_table)
-        } else {
-            composition_rule_based_width(&components, char_width_table)
-        }
+        composition_lookup_entry(id).map_or_else(
+            || {
+                if composition_lookup_relative(id) {
+                    composition_relative_width(&components, char_width_table)
+                } else {
+                    composition_rule_based_width(&components, char_width_table)
+                }
+            },
+            |entry| entry.width,
+        )
     } else {
-        let key = composition_components_key(buffers, components, string, start_i64, length);
-        let _ = composition_get_id_width(components, &key, char_width_table)?;
+        let key = composition_components_key(buffers, components, string, char_pos as i64, length);
+        let initial_width = composition_get_id_width(components, &key, char_width_table)?;
         let relative_p = composition_relative_p(components);
-        let id = composition_register_prop(prop, key, length, mod_func, relative_p);
-        if composition_lookup_relative(id) {
-            composition_relative_width(&key, char_width_table)
-        } else {
-            composition_rule_based_width(&key, char_width_table)
-        }
+        let (_, entry) =
+            composition_register_prop(prop, key, length, mod_func, relative_p, initial_width);
+        entry.width
     };
     Some((width.max(0) as usize, end.get()))
 }
@@ -663,13 +681,14 @@ fn composition_components_key(
     }
 }
 
-/// GNU `CHARACTER_WIDTH` (buffer.h): display columns of a single character. A
-/// TAB inside a composition counts as 1 (see `get_composition_id`). When a live
-/// `char-width-table` is supplied, consults it via `char_width_in_table`.
+/// GNU `CHARACTER_WIDTH` (`src/buffer.h:1708-1722`): display columns of a
+/// single character. A TAB inside a composition counts as 1 (see
+/// `get_composition_id`), printable ASCII (`0x20..0x7F`) always has fixed
+/// width 1, and non-ASCII characters consult the live `char-width-table`.
 fn composition_char_width(code: i64, char_width_table: Option<Value>) -> i64 {
-    if code == 9 {
+    if code == 9 || (0x20..0x7f).contains(&code) {
         1
-    } else if (0..=0x3F_FFFF).contains(&code) {
+    } else if (0x80..=0x3F_FFFF).contains(&code) {
         crate::encoding::char_width_in_table(char_width_table, code as u32) as i64
     } else {
         crate::encoding::char_width_for_code_with_display_table(code, None) as i64
@@ -2705,16 +2724,19 @@ fn find_composition_internal_in_pass<H: TextHost>(
     let (length, components, mod_func, registered) =
         composition_parts_any(prop).expect("valid composition decodes");
     let (key, relative_p, width) = if let Some(id) = registered {
-        // Already Form-B: components is the registered vector; relative-p was
-        // recorded at registration (it cannot be inferred from the bare vector).
-        // GNU caches the width in `composition_table[id]`; recompute it from the
-        // stored method + key, which is equivalent.
-        let relative_p = composition_lookup_relative(id);
-        let width = if relative_p {
-            composition_relative_width(&components, None)
-        } else {
-            composition_rule_based_width(&components, None)
-        };
+        // Already Form-B: return cached `composition_table[id]` metadata.
+        let (relative_p, width) = composition_lookup_entry(id).map_or_else(
+            || {
+                let rel = composition_lookup_relative(id);
+                let w = if rel {
+                    composition_relative_width(&components, None)
+                } else {
+                    composition_rule_based_width(&components, None)
+                };
+                (rel, w)
+            },
+            |entry| (entry.relative_p, entry.width),
+        );
         (components, relative_p, width)
     } else {
         let relative_p = composition_relative_p(components);
@@ -2724,17 +2746,12 @@ fn find_composition_internal_in_pass<H: TextHost>(
         // invalid composition (e.g. an even-length rule vector). On -1 the detail
         // `tail` is nil, so only `(FROM TO)` is returned and PROP is not
         // registered.
-        let Some(_) = composition_get_id_width(components, &key, None) else {
+        let Some(initial_width) = composition_get_id_width(components, &key, None) else {
             return Ok(Value::list(vec![Value::fixnum(start), Value::fixnum(end)]));
         };
-        let id = composition_register_prop(prop, key, length, mod_func, relative_p);
-        let canonical_rel = composition_lookup_relative(id);
-        let width = if canonical_rel {
-            composition_relative_width(&key, None)
-        } else {
-            composition_rule_based_width(&key, None)
-        };
-        (key, canonical_rel, width)
+        let (_, entry) =
+            composition_register_prop(prop, key, length, mod_func, relative_p, initial_width);
+        (key, entry.relative_p, entry.width)
     };
     Ok(Value::list(vec![
         Value::fixnum(start),
@@ -3150,7 +3167,7 @@ pub fn world_state_placeholder() -> Box<dyn std::any::Any> {
     Box::new(CompositionRegistry {
         next_id: 0,
         dedup: std::collections::HashMap::new(),
-        relative_by_id: Vec::new(),
+        entries: Vec::new(),
     })
 }
 

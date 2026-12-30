@@ -10087,8 +10087,15 @@ fn visual_step_in_snapshot(
     let next_row = cur.row + row_delta;
     let next_stops = visual_row_stops(snapshot, next_row);
     match step {
-        VisualStepDirection::Right => next_stops.first().map(|p| p.buffer_pos),
-        VisualStepDirection::Left => next_stops.last().map(|p| p.buffer_pos),
+        VisualStepDirection::Right => next_stops
+            .iter()
+            .find(|p| p.buffer_pos != pt)
+            .map(|p| p.buffer_pos),
+        VisualStepDirection::Left => next_stops
+            .iter()
+            .rev()
+            .find(|p| p.buffer_pos != pt)
+            .map(|p| p.buffer_pos),
     }
 }
 
@@ -10166,12 +10173,15 @@ pub fn builtin_move_point_visually(
 
     // Prefer the fresh rendered visual glyph order when the selected window is
     // displaying `buf_id`, so RTL runs inside LTR paragraphs (and vice versa)
-    // move strictly along displayed screen coordinates. Use viewport freshness
-    // so consecutive visual steps reuse the still-valid rendered glyph rows
-    // even as `point` moves across the line.
+    // move strictly along displayed screen coordinates. Use the point-insensitive
+    // motion snapshot query so consecutive visual moves reuse the still-valid
+    // rendered glyph rows even as `point` advances across the line.
     let snapshot_target = if let Some((fid, wid, win_buf_id)) = selected_target
         && win_buf_id == buf_id
-        && let Some(snapshot) = eval.fresh_viewport_display_snapshot(fid, wid, buf_id)
+        && let Some(current) =
+            eval.window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        && let Some(snapshot) =
+            eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &current)
     {
         visual_step_in_snapshot(
             &snapshot,

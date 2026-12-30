@@ -3844,9 +3844,13 @@ pub fn builtin_string_width(ctx: &mut super::eval::Context, args: &[Value]) -> E
                 )
             {
                 width += comp_width;
-                let next_char = comp_end.max(char_idx + 1);
+                let next_char = comp_end.max(char_idx + 1).min(total_chars);
+                while char_idx < next_char && byte_idx < data.len() {
+                    let (_, bytes) = next_format_unit(data, byte_idx, encoding);
+                    char_idx += 1;
+                    byte_idx += bytes;
+                }
                 char_idx = next_char;
-                byte_idx = ls.char_to_byte_pos(next_char.min(total_chars));
             } else {
                 let (code, bytes) = next_format_unit(data, byte_idx, encoding);
                 width += policy.width(code);

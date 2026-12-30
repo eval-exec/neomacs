@@ -7939,11 +7939,15 @@ fn test_move_point_visually_follows_rendered_bidi_visual_order() {
         })
         .collect();
     points.sort_by_key(|p| p.buffer_pos);
+    let freshness = eval
+        .window_display_snapshot_freshness_at_live_point(frame_id, selected_window, buf_id)
+        .expect("snapshot freshness");
     {
         let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
         frame.commit_redisplay_cache_for_test(vec![crate::window::WindowDisplaySnapshot {
             point_rows: None,
             window_id: selected_window,
+            layout_freshness: Some(freshness),
             rows: vec![crate::window::DisplayRowSnapshot {
                 row: 0,
                 y: 0,

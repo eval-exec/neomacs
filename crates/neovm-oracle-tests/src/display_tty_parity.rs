@@ -33,12 +33,28 @@ fn oracle_display_face_tty_string_width_and_image_cache_parity() {
            (compose-string-internal s 0 1)
            (string-width s)))
      (set-char-table-range char-width-table ?界 old)))
+ (let ((s (copy-sequence "a国")))
+   (compose-string-internal s 1 2)
+   (put-text-property 0 1 'composition (get-text-property 1 'composition s) s)
+   (string-width s 1 2))
+ (let ((s (copy-sequence "a界")))
+   (compose-string-internal s 1 2)
+   (put-text-property 0 1 'composition (get-text-property 1 'composition s) s)
+   (string-width s 1 2))
+ (let ((old (char-table-range char-width-table ?q)))
+   (unwind-protect
+       (progn
+         (set-char-table-range char-width-table ?q 5)
+         (let ((s (copy-sequence "q")))
+           (compose-string-internal s 0 1)
+           (string-width s)))
+     (set-char-table-range char-width-table ?q old)))
  (condition-case err (clear-image-cache t) (error err))
  (condition-case err (clear-image-cache "x") (error err))
  (condition-case err (clear-image-cache nil) (error err)))
 "#;
     let expect = expect_test::expect![[
-        r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] t t t nil ((normal-erase-is-backspace . 0) (keyboard-coding-saved-meta-mode t)) t t 2 2 (2 1 1) (1 1 1) 5 nil nil (error \"Window system frame should be used\"))""#
+        r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] t t t nil ((normal-erase-is-backspace . 0) (keyboard-coding-saved-meta-mode t)) t t 2 2 (2 1 1) (1 1 1) 5 2 5 1 nil nil (error \"Window system frame should be used\"))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
