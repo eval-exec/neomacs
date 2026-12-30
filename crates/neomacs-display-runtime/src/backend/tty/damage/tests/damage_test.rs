@@ -10,9 +10,11 @@ fn painted(silent: bool, text: &str) -> TtyRif {
     for (col, ch) in text.chars().enumerate() {
         rif.desired.set(0, col, ch, CellAttrs::default(), false);
     }
-    rif.cursor_visible = true;
-    rif.cursor_row = 1;
-    rif.cursor_col = 2;
+    rif.cursor = TerminalCursorState::Visible {
+        row: 1,
+        col: 2,
+        shape: TerminalCursorShape::Block,
+    };
     rif.diff_and_render();
     rif.take_output();
     rif
@@ -24,12 +26,10 @@ fn repaint(rif: &mut TtyRif, text: &str, cursor: Option<(u16, u16)>, shape: Term
     for (col, ch) in text.chars().enumerate() {
         rif.desired.set(0, col, ch, CellAttrs::default(), false);
     }
-    rif.cursor_visible = cursor.is_some();
-    if let Some((row, col)) = cursor {
-        rif.cursor_row = row;
-        rif.cursor_col = col;
-    }
-    rif.cursor_shape = shape;
+    rif.cursor = match cursor {
+        Some((row, col)) => TerminalCursorState::Visible { row, col, shape },
+        None => TerminalCursorState::Hidden,
+    };
     rif.diff_and_render();
 }
 

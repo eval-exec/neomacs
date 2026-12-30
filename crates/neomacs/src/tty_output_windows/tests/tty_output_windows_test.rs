@@ -1,7 +1,8 @@
 use super::*;
 use neomacs_display_protocol::TerminalColor;
-use neomacs_display_protocol::menu::TerminalMenuCell;
-use neomacs_display_runtime::backend::tty::rif::menu::TtyCellRun;
+use neomacs_display_protocol::menu::{
+    TerminalMenuCell, TerminalMenuGlyph, TerminalMenuPicture, TerminalMenuRow,
+};
 
 /// Owns a process-private Windows console allocated specifically for one test.
 ///
@@ -171,21 +172,31 @@ fn native_legacy_console_restores_the_original_screen_and_mode() {
         )
         .unwrap();
     painter
-        .finish(Some((0, 1, TerminalCursorShape::Block)))
+        .finish(TerminalCursorState::Visible {
+            row: 0,
+            col: 1,
+            shape: TerminalCursorShape::Block,
+        })
         .unwrap();
     for (shape, expected) in [
         (TerminalCursorShape::Block, 99),
         (TerminalCursorShape::Underline, 25),
         (TerminalCursorShape::Bar, 99),
     ] {
-        painter.finish(Some((0, 1, shape))).unwrap();
+        painter
+            .finish(TerminalCursorState::Visible {
+                row: 0,
+                col: 1,
+                shape,
+            })
+            .unwrap();
         assert_eq!(
             cursor_info::get(session.screen()).unwrap(),
             (expected, true)
         );
     }
     painter.begin(80, 24).unwrap();
-    painter.finish(None).unwrap();
+    painter.finish(TerminalCursorState::Hidden).unwrap();
     assert!(!cursor_info::get(session.screen()).unwrap().1);
     let window = session
         .alternate
@@ -279,20 +290,30 @@ fn a_menu_has_its_colors_on_a_vt_console() {
         bold: true,
         ..CellAttrs::default()
     };
-    let cells = " One ".chars().map(|ch| {
-        let mut cell = TtyCell::default();
-        cell.set_ch(ch);
-        cell.set_attrs(attrs);
-        cell
-    });
-    let runs = [TtyCellRun {
-        row: 4,
-        col: 9,
-        cells: cells.collect(),
-    }];
-    let bytes = vt_menu(&runs, TerminalMenuCell { row: 4, column: 9 });
-    let text = String::from_utf8(bytes).unwrap();
-    assert!(text.starts_with("\x1b[?25l\x1b[5;10H"), "{text:?}");
+    let picture = TerminalMenuPicture {
+        rows: vec![TerminalMenuRow {
+            start: TerminalMenuCell { row: 4, column: 9 },
+            glyphs: " One "
+                .chars()
+                .map(|base| TerminalMenuGlyph {
+                    base,
+                    marks: String::new(),
+                    columns: 1,
+                })
+                .collect(),
+            attrs,
+        }],
+        cursor: TerminalMenuCell { row: 4, column: 9 },
+    };
+    let mut rif = TtyRif::new(80, 24);
+    rif.diff_and_render();
+    let _ = rif.take_output();
+    rif.set_menu_overlay(&picture);
+    rif.diff_and_render();
+    let text = String::from_utf8(rif.take_output()).unwrap();
+    assert!(text.contains("\x1b[?25l"), "{text:?}");
     assert!(text.contains("38;2;1;2;3"), "{text:?}");
-    assert!(text.ends_with(" One \x1b[0m\x1b[5;10H"), "{text:?}");
+    assert!(text.contains(" One "), "{text:?}");
+    assert!(text.contains("\x1b[5;10H"), "{text:?}");
+    assert!(!text.contains("\x1b[?25h"), "{text:?}");
 }

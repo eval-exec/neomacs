@@ -3,13 +3,11 @@
 use super::super::tty_init;
 use crossterm::Command;
 use crossterm_winapi::{Console, ConsoleMode, ScreenBuffer};
-use neomacs_display_protocol::menu::TerminalMenuCell;
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
-use neomacs_display_runtime::backend::tty::rif::menu::TtyCellRun;
-use neomacs_display_runtime::backend::tty::rif::painter::{
-    CellOutput, TtyPainter, encode_cells_with,
+use neomacs_display_runtime::backend::tty::rif::painter::TtyPainter;
+use neomacs_display_runtime::backend::tty::rif::{
+    CellAttrs, TerminalCursorShape, TerminalCursorState, TtyCell, TtyRif,
 };
-use neomacs_display_runtime::backend::tty::rif::{CellAttrs, TerminalCursorShape, TtyCell, TtyRif};
 use neovm_core::emacs_core::terminal::w32bell::{MessageBeep, message_beep};
 use neovm_core::emacs_core::terminal::w32console::{
     W32VirtualTerminalMode, w32_console_legacy_char_attr,
@@ -300,21 +298,27 @@ impl TtyPainter for LegacyPainter<'_> {
     fn row(&mut self, row: usize, cells: &[TtyCell]) -> io::Result<()> {
         self.session.write_cells(row, 0, cells)
     }
-    fn finish(&mut self, cursor: Option<(u16, u16, TerminalCursorShape)>) -> io::Result<()> {
+    fn finish(&mut self, cursor: TerminalCursorState) -> io::Result<()> {
         let default_attributes =
             w32_console_legacy_char_attr().unwrap_or(self.session.original_attributes);
         self.session
             .console()
             .set_text_attribute(default_attributes)?;
-        if let Some((row, col, shape)) = cursor {
-            self.session.move_to(usize::from(row), usize::from(col))?;
-            // Legacy consoles specify horizontal cursor height, not a vertical
-            // bar. Use GNU's nearly full-cell block for that fallback.
-            let size = match shape {
-                TerminalCursorShape::Underline => 25,
-                TerminalCursorShape::Block | TerminalCursorShape::Bar => 99,
-            };
-            cursor_info::set(self.session.screen(), size, true)?;
+        match cursor {
+            TerminalCursorState::Hidden => {}
+            TerminalCursorState::HiddenAt { row, col } => {
+                self.session.move_to(usize::from(row), usize::from(col))?;
+            }
+            TerminalCursorState::Visible { row, col, shape } => {
+                self.session.move_to(usize::from(row), usize::from(col))?;
+                // Legacy consoles specify horizontal cursor height, not a vertical
+                // bar. Use GNU's nearly full-cell block for that fallback.
+                let size = match shape {
+                    TerminalCursorShape::Underline => 25,
+                    TerminalCursorShape::Block | TerminalCursorShape::Bar => 99,
+                };
+                cursor_info::set(self.session.screen(), size, true)?;
+            }
         }
         Ok(())
     }
@@ -373,41 +377,6 @@ pub(crate) fn ring_bell() -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
-}
-
-pub(crate) fn draw_menu(runs: &[TtyCellRun], cursor: TerminalMenuCell) -> io::Result<()> {
-    with_session(|session| {
-        if session.vt {
-            session
-                .console()
-                .write_char_buffer(&vt_menu(runs, cursor))?;
-            return Ok(());
-        }
-        cursor_info::set(session.screen(), 99, false)?;
-        let default_attributes =
-            w32_console_legacy_char_attr().unwrap_or(session.original_attributes);
-        let drawn = runs
-            .iter()
-            .try_for_each(|run| session.write_cells(run.row, run.col, &run.cells));
-        let restored = session.console().set_text_attribute(default_attributes);
-        drawn.and(restored)?;
-        session.move_to(cursor.row, cursor.column)
-    })
-}
-
-/// The bytes that draw a menu on a console that processes escape sequences.
-fn vt_menu(runs: &[TtyCellRun], cursor: TerminalMenuCell) -> Vec<u8> {
-    let caps = TtyAttributeCapabilities::full_with_color_cells(16_777_216);
-    let mut bytes = b"\x1b[?25l".to_vec();
-    let goto = |row: usize, col: usize| format!("\x1b[{};{}H", row + 1, col + 1).into_bytes();
-    for TtyCellRun { row, col, cells } in runs {
-        bytes.extend(goto(*row, *col));
-        encode_cells_with(cells, &caps, |part| match part {
-            CellOutput::Control(part) | CellOutput::Text(part) => bytes.extend_from_slice(part),
-        });
-    }
-    bytes.extend(goto(cursor.row, cursor.column));
-    bytes
 }
 
 #[cfg(test)]
