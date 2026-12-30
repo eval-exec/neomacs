@@ -664,18 +664,24 @@ fn composition_components_key(
         ValueKind::Cons => Value::vector(list_to_vec(&components).unwrap_or_default()),
         _ if components.is_vector() => components,
         _ => {
-            // nil components: decode only the composed `[start, start + nchars)` span.
+            // nil components: decode only the composed `[start, start + nchars)` span,
+            // preserving `lisp_string_char_codes`'s declared-character decoding (and
+            // bounded zero-tail for declared multibyte strings whose `schars` exceeds
+            // their byte payload).
             let codes: Vec<u32> = if let Some(text) = string.as_lisp_string() {
-                let count = nchars.max(0) as usize;
+                let from = start.max(0) as usize;
+                let to = ((start + nchars).max(0) as usize).min(text.schars());
+                let count = to.saturating_sub(from);
                 let mut out = Vec::with_capacity(count);
                 let bytes = text.as_bytes();
-                let mut bpos =
-                    byte_start.unwrap_or_else(|| text.char_to_byte_pos(start.max(0) as usize));
+                let mut bpos = byte_start.unwrap_or_else(|| text.char_to_byte_pos(from));
                 if text.is_multibyte() {
-                    while out.len() < count && bpos < bytes.len() {
-                        let (ch, len) = neovm_value::emacs_char::string_char(&bytes[bpos..]);
+                    for _ in 0..count {
+                        let tail = bytes.get(bpos..).unwrap_or_default();
+                        let (ch, len) =
+                            neovm_value::heap_types::decode_declared_multibyte_char(tail);
                         out.push(ch.code());
-                        bpos += len.max(1);
+                        bpos += len;
                     }
                 } else {
                     let end = bpos.saturating_add(count).min(bytes.len());

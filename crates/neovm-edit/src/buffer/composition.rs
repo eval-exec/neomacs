@@ -127,6 +127,11 @@ pub struct CompositionWidthEnv {
     pub control_char_width: ControlCharWidth,
 }
 
+/// Callback computing `(width, length)` for a stored `composition` property
+/// at 1-based buffer position `charpos1` under live `CompositionWidthEnv`.
+pub type CompositionWidthFn =
+    fn(Value, &BufferManager, i64, CompositionWidthEnv) -> Option<(i64, i64)>;
+
 #[doc(hidden)]
 pub struct CompositionSeams {
     pub(crate) spans: fn(&Buffer, Value, &str, usize, SymbolMode) -> Vec<AutomaticCompositionSpan>,
@@ -136,7 +141,7 @@ pub struct CompositionSeams {
     /// Width and character length of the composition whose property value is
     /// PROP at 1-based position CHARPOS1 (GNU `get_composition_id`); the
     /// caller resolves the property itself.
-    pub(crate) width: fn(Value, &BufferManager, i64, CompositionWidthEnv) -> Option<(i64, i64)>,
+    pub(crate) width: CompositionWidthFn,
 }
 
 impl CompositionSeams {
@@ -200,7 +205,7 @@ impl CompositionSeams {
         spans: fn(&Buffer, Value, &str, usize, SymbolMode) -> Vec<AutomaticCompositionSpan>,
         ascii_no_rules: fn(Value, SymbolMode) -> bool,
         composition_symbol: fn() -> Value,
-        width: fn(Value, &BufferManager, i64, CompositionWidthEnv) -> Option<(i64, i64)>,
+        width: CompositionWidthFn,
     ) -> Self {
         Self {
             spans,
