@@ -11,8 +11,8 @@
 //! and terminal geometry must be given GNU's `CHARACTER_WIDTH` function.
 
 use super::{
-    Glyph, GlyphArea, GlyphRow, GlyphType, ResolvedBidiDirection, TerminalCharWidths,
-    terminal_glyph_cells, terminal_text_area_cells,
+    Glyph, GlyphArea, GlyphProvenance, GlyphRow, GlyphType, ResolvedBidiDirection,
+    TerminalCharWidths, terminal_glyph_cells, terminal_text_area_cells,
 };
 use crate::types::Rect;
 
@@ -71,6 +71,9 @@ pub struct TextRowGlyph<'row> {
 pub struct TextRowGeometry<'row> {
     row: &'row GlyphRow,
     char_width: f32,
+    /// Left edge of the text area.
+    area_x: f32,
+    area_width: f32,
     origin_x: f32,
     units: TextGeometryUnits,
     /// GNU `CHARACTER_WIDTH`; only read for [`TextGeometryUnits::TerminalCells`].
@@ -138,6 +141,8 @@ impl<'row> TextRowGeometry<'row> {
         Self {
             row,
             char_width,
+            area_x: text_bounds.x,
+            area_width: text_bounds.width,
             origin_x: text_bounds.x + offset,
             units,
             terminal_widths,
@@ -179,6 +184,25 @@ impl<'row> TextRowGeometry<'row> {
                 }
             }
         }
+    }
+
+    /// Where a cursor stands after the last character of a reversed row.
+    ///
+    /// GNU ends every such row with a space for the newline
+    /// (`append_space_for_newline`, src/xdisp.c), drawn left of the text, and
+    /// fills the rest of the line to the left of that space
+    /// (`extend_face_to_end_of_line`). A line-end fill here covers both.
+    pub fn x_at_reversed_row_end(&self) -> f32 {
+        debug_assert!(self.row.reversed_p);
+        let mut text_x = None;
+        self.for_each_glyph(|TextRowGlyph { glyph, x, .. }| {
+            if text_x.is_none() && !matches!(glyph.provenance, GlyphProvenance::LineEnd) {
+                text_x = Some(x);
+            }
+        });
+        // Without text the row ends where it begins, at the right edge.
+        let text_x = text_x.unwrap_or(self.area_x + self.area_width);
+        (text_x - self.char_width).max(self.area_x)
     }
 
     pub fn x_at_glyph(&self, index: VisualTextGlyphIndex) -> Option<f32> {

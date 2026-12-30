@@ -8,7 +8,9 @@ use crate::output::row_request::{
     OutputCompleteRowInstallRequest, OutputCurrentRowDecorationRequest, OutputRowBeginRequest,
     OutputRowLifecycleRequest, OutputRowMetricsRequest,
 };
-use crate::output::window_request::{OutputWindowLifecycleRequest, OutputWindowRowCapacity};
+use crate::output::window_request::{
+    OutputWindowLifecycleRequest, OutputWindowRowCapacity, TerminalBorderColumn,
+};
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::frame_glyphs::PhysCursor;
 use neomacs_display_protocol::glyph_matrix::MatrixRow;
@@ -34,6 +36,7 @@ pub(crate) struct OutputSourceWindowCheckpoint {
     current_row: usize,
     current_bidi_paragraph_directions: ParagraphDirections,
     current_text_geometry_units: TextGeometryUnits,
+    current_terminal_border: TerminalBorderColumn,
 }
 
 /// Completed GNU automatic-mini observation, owned only by this output attempt.
@@ -69,6 +72,7 @@ pub(crate) struct OutputWindowBuildState {
     current_bidi_paragraph_directions: ParagraphDirections,
     /// Terminal-cell or pixel geometry for this window's cursor math.
     current_text_geometry_units: TextGeometryUnits,
+    current_terminal_border: TerminalBorderColumn,
 }
 
 impl OutputWindowBuildState {
@@ -84,6 +88,7 @@ impl OutputWindowBuildState {
             current_row: 0,
             current_bidi_paragraph_directions: ParagraphDirections::default(),
             current_text_geometry_units: TextGeometryUnits::default(),
+            current_terminal_border: TerminalBorderColumn::Absent,
         }
     }
 
@@ -103,6 +108,7 @@ impl OutputWindowBuildState {
             current_row: self.current_row,
             current_bidi_paragraph_directions: self.current_bidi_paragraph_directions,
             current_text_geometry_units: self.current_text_geometry_units,
+            current_terminal_border: self.current_terminal_border,
         }
     }
 
@@ -142,6 +148,7 @@ impl OutputWindowBuildState {
         self.current_row = checkpoint.current_row;
         self.current_bidi_paragraph_directions = checkpoint.current_bidi_paragraph_directions;
         self.current_text_geometry_units = checkpoint.current_text_geometry_units;
+        self.current_terminal_border = checkpoint.current_terminal_border;
     }
 
     /// The window owning the currently open (unpublished) row grid, if any.
@@ -177,6 +184,7 @@ impl OutputWindowBuildState {
         self.current_row = 0;
         self.current_bidi_paragraph_directions = ParagraphDirections::default();
         self.current_text_geometry_units = TextGeometryUnits::default();
+        self.current_terminal_border = TerminalBorderColumn::Absent;
     }
 
     pub(crate) fn install_window_lifecycle(&mut self, request: OutputWindowLifecycleRequest) {
@@ -195,6 +203,7 @@ impl OutputWindowBuildState {
                 self.current_row = 0;
                 self.current_bidi_paragraph_directions = begin.bidi_paragraph_directions;
                 self.current_text_geometry_units = begin.text_geometry_units;
+                self.current_terminal_border = begin.terminal_border;
             }
             OutputWindowLifecycleRequest::End => {
                 if let Some(grid) = self.current_row_grid.take() {
@@ -245,6 +254,20 @@ impl OutputWindowBuildState {
         let grid = self.current_row_grid.as_mut()?;
         let row = grid.row_mut(self.current_row)?;
         Some(f(row))
+    }
+
+    pub(crate) fn set_current_row_paragraph_direction(
+        &mut self,
+        direction: crate::glyph_row_writer::ResolvedRowParagraphDirection,
+    ) {
+        let row = self.current_row;
+        if let Some(slot) = self
+            .current_row_grid
+            .as_mut()
+            .and_then(|grid| grid.pending_paragraph_directions.get_mut(row))
+        {
+            *slot = Some(direction);
+        }
     }
 
     pub(crate) fn resolve_current_row_paragraph_direction(
@@ -319,6 +342,12 @@ impl OutputWindowBuildState {
 
     pub(crate) fn current_window_text_pixel_bounds(&self) -> Rect {
         self.current_text_pixel_bounds
+    }
+
+    /// The part of the text area that a line of text can fill.
+    pub(crate) fn current_window_line_pixel_bounds(&self, char_width: f32) -> Rect {
+        self.current_terminal_border
+            .line_bounds(self.current_text_pixel_bounds, char_width)
     }
 
     pub(crate) fn current_text_geometry_units(&self) -> TextGeometryUnits {

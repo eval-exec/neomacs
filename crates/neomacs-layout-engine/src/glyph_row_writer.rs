@@ -756,6 +756,9 @@ pub(crate) fn reorder_row_bidi_with_direction(
 
     let text = &row.glyphs[GlyphArea::Text.index()];
     if text.is_empty() {
+        // An empty line belongs to a paragraph too: its cursor and its fill
+        // stand at that paragraph's edge.
+        row.reversed_p = paragraph_direction == ParagraphDirection::RightToLeft;
         return None;
     }
 
@@ -784,6 +787,9 @@ pub(crate) fn reorder_row_bidi_with_direction(
 
     let units = collect_bidi_units(text);
     if units.is_empty() {
+        // Only spaces and images: nothing to reorder, but the row still has the
+        // direction of its paragraph.
+        row.reversed_p = paragraph_direction == ParagraphDirection::RightToLeft;
         return None;
     }
 

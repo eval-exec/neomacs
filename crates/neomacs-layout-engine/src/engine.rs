@@ -130,6 +130,7 @@ use crate::incremental_layout::{
 };
 use crate::layout_effect::{LayoutEffect, WindowScrollHookSite};
 use crate::redisplay_fontification::VisibleFontificationCoverage;
+use crate::row_directions::{RowDirections, WindowTextOrigin};
 use crate::viewport_resolution::{
     ContinuationStartMeasurement, ContinuationStartOutcome, ContinuationStartTrigger,
     ForwardViewportMeasurement, ModifiedBeforeStartGate, ViewportDecision,
@@ -5428,6 +5429,7 @@ impl LayoutEngine {
                     WindowReuseChoice::CursorOnly(replay) => Some(replay),
                     WindowReuseChoice::Walk => None,
                 };
+                let body_is_unchanged = cursor_only.is_some();
                 let mut prepared_faces = None;
                 if cursor_only.is_none() {
                     if let Some((replay, faces, sources)) = self.prepared_viewports.replay(
@@ -5646,6 +5648,35 @@ impl LayoutEngine {
                             cursor_only = Some(replay);
                             prepared_faces = Some(faces);
                             scroll = None;
+                        }
+                    }
+                }
+                // An edit above a row, or another window start, can turn the
+                // paragraph of a row whose own text is the same.
+                if !body_is_unchanged {
+                    let origin = WindowTextOrigin::of_params(params);
+                    let page_holds = cursor_only.as_ref().is_none_or(|replay| {
+                        let start = usize::try_from(replay.window_start).unwrap_or(0);
+                        RowDirections::begin(
+                            evaluator,
+                            WindowTextOrigin {
+                                start: neovm_core::buffer::CharPos0::new(start),
+                                ..origin
+                            },
+                        )
+                        .hold_for(evaluator, replay.body_rows.iter().map(|(_, row)| &**row))
+                    });
+                    let scroll_holds = scroll.as_ref().is_none_or(|replay| {
+                        RowDirections::hold_for_scroll(evaluator, params, replay)
+                    });
+                    if !page_holds || !scroll_holds {
+                        cursor_only = None;
+                        scroll = None;
+                        is_edit = false;
+                        if prepared_faces.take().is_some() {
+                            lisp_ledger
+                                .replay_sources
+                                .remove(&DisplayWindowId::new(params.window_id));
                         }
                     }
                 }
@@ -6074,6 +6105,10 @@ impl LayoutEngine {
                                 } else {
                                     neomacs_display_protocol::glyph_matrix::TextGeometryUnits::TerminalCells
                                 },
+                                terminal_border:
+                                    crate::output::window_request::TerminalBorderColumn::for_window(
+                                        window_geometry.reserve_terminal_right_border_col,
+                                    ),
                                 content_kind: skip.display_snapshot.content_kind,
                             },
                         );
@@ -6496,6 +6531,13 @@ impl LayoutEngine {
                                         evaluator,
                                     );
                                     self.build_scroll_replay(&retry.params, &retry_key, evaluator)
+                                        .filter(|replay| {
+                                            RowDirections::hold_for_scroll(
+                                                evaluator,
+                                                &retry.params,
+                                                replay,
+                                            )
+                                        })
                                 }
                             {
                                 // Edit retries must stay within their Phase A
@@ -7229,9 +7271,7 @@ impl LayoutEngine {
                         .drain(..)
                         .find(|snapshot| snapshot.window_id() == target)
                         .map(WindowPresentationSnapshot::into_display_snapshot);
-                    if window_system.is_some()
-                        && let Some(snapshot) = &mut geometry
-                    {
+                    if let Some(snapshot) = &mut geometry {
                         snapshot.shown_rows = self
                             .frame_output
                             .window_rows(target.0 as i64)
@@ -7943,13 +7983,11 @@ impl LayoutEngine {
                 &mut self.window_snapshots,
             );
         }
-        if window_system.is_some() {
-            shown_rows::publish(
-                &frame_display_state,
-                &frame_params,
-                &mut self.window_snapshots,
-            );
-        }
+        shown_rows::publish(
+            &frame_display_state,
+            &frame_params,
+            &mut self.window_snapshots,
+        );
 
         // NOTE: GlyphMatrix vs FrameGlyphBuffer character count validation removed.
         // FrameGlyphBuffer no longer receives glyph output; the DisplayOutputBuilder
@@ -11245,6 +11283,7 @@ impl LayoutEngine {
             && let Some(replay) = {
                 let curr_key = RetainedWindowKey::from_params(params, *layout_box, evaluator);
                 self.build_scroll_replay(params, &curr_key, evaluator)
+                    .filter(|replay| RowDirections::hold_for_scroll(evaluator, params, replay))
             }
             && Self::scroll_replay_faces_admitted(
                 &replay,

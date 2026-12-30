@@ -14,7 +14,7 @@
 //! # Usage
 //!
 //! ```rust
-//! use neomacs_display::core::bidi::{resolve_levels, reorder_visual, apply_mirroring, BidiDir};
+//! use neomacs_display_protocol::bidi::{resolve_levels, reorder_visual, apply_mirroring, BidiDir};
 //!
 //! let text = "Hello \u{05E9}\u{05DC}\u{05D5}\u{05DD}";
 //! let levels = resolve_levels(text, BidiDir::Auto);

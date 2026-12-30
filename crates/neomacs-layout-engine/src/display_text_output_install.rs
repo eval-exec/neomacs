@@ -39,6 +39,7 @@ pub(crate) struct DisplayOutputTextWindowBeginInstallRequest {
     row_capacity: crate::output::window_request::OutputWindowRowCapacity,
     bidi_paragraph_directions: crate::bidi::ParagraphDirections,
     text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
+    terminal_border: crate::output::window_request::TerminalBorderColumn,
     content_kind: neovm_core::window::SnapshotContentKind,
 }
 
@@ -88,6 +89,7 @@ impl DisplayOutputTextWindowBeginInstallRequest {
             bidi_paragraph_directions: crate::bidi::ParagraphDirections::default(),
             text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits::default(
             ),
+            terminal_border: crate::output::window_request::TerminalBorderColumn::Absent,
             content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
@@ -105,6 +107,14 @@ impl DisplayOutputTextWindowBeginInstallRequest {
         units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
     ) -> Self {
         self.text_geometry_units = units;
+        self
+    }
+
+    pub(crate) fn with_terminal_border(
+        mut self,
+        border: crate::output::window_request::TerminalBorderColumn,
+    ) -> Self {
+        self.terminal_border = border;
         self
     }
 
@@ -138,7 +148,8 @@ impl DisplayOutputTextWindowBeginInstallRequest {
             .with_row_capacity(self.row_capacity)
             .with_content_kind(self.content_kind)
             .with_bidi_paragraph_directions(self.bidi_paragraph_directions)
-            .with_text_geometry_units(self.text_geometry_units),
+            .with_text_geometry_units(self.text_geometry_units)
+            .with_terminal_border(self.terminal_border),
         );
     }
 }

@@ -1277,14 +1277,13 @@ pub(crate) fn trim_display_row_text_to_columns(
     }
 }
 
-pub(crate) fn pop_display_row_trailing_text_char(row: &mut GlyphRow, ch: char) -> Option<Glyph> {
-    if row.glyphs[GlyphArea::Text.index()].last().is_some_and(
-        |glyph| matches!(glyph.glyph_type, GlyphType::Char { ch: glyph_ch } if glyph_ch == ch),
-    ) {
-        row.glyphs[GlyphArea::Text.index()].pop()
-    } else {
-        None
-    }
+/// Take the `$` of a truncated row off its end. A `$` of the text itself is
+/// not that mark.
+pub(crate) fn pop_display_row_truncation_mark(row: &mut GlyphRow) -> Option<Glyph> {
+    row.glyphs[GlyphArea::Text.index()].pop_if(|glyph| {
+        matches!(glyph.provenance, GlyphProvenance::Mark)
+            && matches!(glyph.glyph_type, GlyphType::Char { ch: '$' })
+    })
 }
 
 pub(crate) fn apply_display_row_source_slot_bounds(

@@ -823,6 +823,9 @@ where
             &geometry,
             layout_box,
             walk_rows,
+            crate::output::window_request::TerminalBorderColumn::for_window(
+                reserve_right_border_col,
+            ),
             &walk_setup,
         )
         .with_position_publication(position_publication)

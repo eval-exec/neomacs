@@ -8729,6 +8729,13 @@ fn buffer_text_window_terminal_right_border_request_pads_blank_rows_and_preserve
     for ch in "ABCD$".chars() {
         write_char_to_current_row_with_width(&mut builder, ch, FaceId::new(0), 0, 8.0);
     }
+    builder
+        .edit_current_row_for_test(|row| {
+            let mark = row.glyphs[GlyphArea::Text.index()].last_mut();
+            mark.expect("the mark").provenance =
+                neomacs_display_protocol::glyph_matrix::GlyphProvenance::Mark;
+        })
+        .expect("current row");
     builder.end_row();
     builder.begin_row(2, GlyphRowRole::Text);
     write_char_to_current_row_with_width(&mut builder, 'Z', FaceId::new(0), 0, 8.0);
@@ -8785,6 +8792,13 @@ fn buffer_text_window_terminal_right_border_request_pads_blank_rows_and_preserve
             .iter()
             .all(|glyph| glyph.face_id == FaceId::new(0)),
         "right-border padding after text must keep the default face"
+    );
+    assert!(
+        matrix.rows[2].glyphs[GlyphArea::Text.index()][1..]
+            .iter()
+            .all(|glyph| glyph.provenance
+                == neomacs_display_protocol::glyph_matrix::GlyphProvenance::LineEnd),
+        "the cursor at the end of the line stands before the padding"
     );
     assert!(!matrix.rows[1].displays_text);
     for row in 0..3 {

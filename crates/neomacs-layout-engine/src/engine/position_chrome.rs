@@ -170,6 +170,7 @@ impl MeasuredPositionChrome {
                 } else {
                     neomacs_display_protocol::glyph_matrix::TextGeometryUnits::TerminalCells
                 },
+                terminal_border: crate::output::window_request::TerminalBorderColumn::Absent,
                 content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
             },
         );

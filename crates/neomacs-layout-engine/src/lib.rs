@@ -8,7 +8,7 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 pub(crate) mod attempt_freshness;
-pub mod bidi;
+pub use neomacs_display_protocol::bidi;
 pub(crate) mod buffer_source;
 pub mod composition;
 pub(crate) mod coords;
@@ -62,6 +62,7 @@ pub(crate) mod output;
 pub(crate) mod pass_records;
 pub(crate) mod presentation;
 pub(crate) mod redisplay_fontification;
+pub(crate) mod row_directions;
 pub(crate) mod row_layout;
 pub(crate) mod scroll_policy;
 pub(crate) mod string_property_snapshot;

@@ -2481,8 +2481,22 @@ impl TtyRif {
                     // GUI derives from `reversed_p` and fill the lead cells
                     // below.
                     if glyph_row.reversed_p {
-                        let area_cells =
-                            (geometry.bounds().width / char_width).round().max(0.0) as i64;
+                        // The border of a window beside another one takes the
+                        // last cell of its text area.
+                        let text_right = match area_layout.placement(GlyphArea::RightMargin) {
+                            GlyphAreaPlacement::Structural(margin)
+                                if !glyph_row.glyphs[GlyphArea::RightMargin.index()].is_empty() =>
+                            {
+                                geometry.bounds().right().min(margin.bounds().x)
+                            }
+                            GlyphAreaPlacement::Structural(_)
+                            | GlyphAreaPlacement::FollowingPreviousArea => {
+                                geometry.bounds().right()
+                            }
+                        };
+                        let area_cells = ((text_right - geometry.bounds().x) / char_width)
+                            .round()
+                            .max(0.0) as i64;
                         let used_cells = text_area_terminal_cells(area_glyphs) as i64;
                         col = col.saturating_add((area_cells - used_cells).max(0));
                     }

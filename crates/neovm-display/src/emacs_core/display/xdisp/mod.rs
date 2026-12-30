@@ -102,6 +102,7 @@ pub(crate) fn next_unfontified_position_for_test(
     next_unfontified_position(ctx, pos, end, mode)
 }
 
+use super::bidi_paragraph;
 pub(crate) use super::invisibility::{Invisibility, text_prop_means_invisible};
 use crate::window::display::WindowDisplayContextExt;
 use crate::window::{
@@ -7648,31 +7649,54 @@ fn invisibility_elides_source_for(
 /// matching GNU's own `single_display_spec_string_p` shortcut (the text was
 /// already displayed, so the condition was non-nil).
 pub(crate) fn display_prop_replacing_p(spec: Value, frame_window_p: bool) -> bool {
-    let mut replacing = false;
+    display_prop_replacement(spec, frame_window_p).is_some()
+}
+
+/// What a replacing `display` value puts in the place of the text it covers.
+/// GNU `handle_single_display_spec` answers 1 or 2 for the two cases.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextReplacement {
+    /// A string, an image, a fringe bitmap, or anything in a margin.
+    Object,
+    /// `(space ...)` in the text area.
+    Stretch,
+}
+
+/// [`display_prop_replacing_p`] with the kind of the replacement.
+pub(crate) fn display_prop_replacement(
+    spec: Value,
+    frame_window_p: bool,
+) -> Option<TextReplacement> {
+    let mut replacement = None;
     // The shape decode (single spec / list of specs / vector of specs, minus a
     // `(disable-eval …)` wrapper) lives in ONE place -- see `display_spec`.
     let specs = display_spec::DisplayPropertySpecs::of(spec);
     specs.for_each(|single| {
-        if display_single_spec_replacing_p(single, specs.eval, frame_window_p) {
-            replacing = true;
-            return ControlFlow::Break(());
+        replacement = display_single_spec_replacement(single, specs.eval, frame_window_p);
+        match replacement {
+            Some(_) => ControlFlow::Break(()),
+            None => ControlFlow::Continue(()),
         }
-        ControlFlow::Continue(())
     });
-    replacing
+    replacement
 }
 
 /// Replacing-determination for a *single* `display` spec, mirroring the
 /// `it == NULL` paths of GNU `xdisp.c:handle_single_display_spec`. The head
 /// taxonomy comes from [`display_spec::display_spec_kind`], so this reads as the
 /// decision alone. `eval` is the policy of the `display` value SPEC belongs to.
-fn display_single_spec_replacing_p(
+fn display_single_spec_replacement(
     spec: Value,
     eval: display_spec::DisplayEval,
     frame_window_p: bool,
-) -> bool {
-    match display_spec::display_spec_kind(spec, eval).replaces_text(frame_window_p) {
-        Some(replacing) => replacing,
+) -> Option<TextReplacement> {
+    let kind = display_spec::display_spec_kind(spec, eval);
+    match kind.replaces_text(frame_window_p) {
+        Some(true) if kind == display_spec::DisplaySpecKind::Space => {
+            Some(TextReplacement::Stretch)
+        }
+        Some(true) => Some(TextReplacement::Object),
+        Some(false) => None,
         // `(when FORM . VALUE)`: a nil FORM disables the spec; otherwise the
         // decision is VALUE's. Resolved structurally rather than evaluated -- see
         // the note on `display_prop_replacing_p`. Under `disable-eval` GNU takes
@@ -7687,12 +7711,18 @@ fn display_single_spec_replacing_p(
                     display_spec::DisplayEval::Enabled => !form.is_nil(),
                     display_spec::DisplayEval::Disabled => form.is_t(),
                 };
-                holds && display_single_spec_replacing_p(value, eval, frame_window_p)
+                if holds {
+                    display_single_spec_replacement(value, eval, frame_window_p)
+                } else {
+                    None
+                }
             }
             // `((margin AREA) VALUE)`: replacing iff VALUE is itself replacing
-            // (typically a string). An AREA GNU rejects displays nothing.
+            // (typically a string). An AREA GNU rejects displays nothing. The
+            // text leaves nothing behind in the text area, not even a stretch.
             None => display_spec::display_spec_margin_value(spec)
-                .is_some_and(|value| display_single_spec_replacing_p(value, eval, frame_window_p)),
+                .and_then(|value| display_single_spec_replacement(value, eval, frame_window_p))
+                .map(|_| TextReplacement::Object),
         },
     }
 }
@@ -9391,115 +9421,15 @@ pub fn builtin_lookup_image_map(args: &[Value]) -> EvalResult {
     Ok(Value::NIL)
 }
 
-/// (current-bidi-paragraph-direction &optional BUFFER) -> symbol
+/// `(current-bidi-paragraph-direction &optional BUFFER)`
 ///
-/// Get the bidi paragraph direction. Returns the symbol 'left-to-right.
-/// A UTF-8 lead byte / ASCII byte (GNU `CHAR_HEAD_P`): not a `0x80..=0xBF`
-/// continuation byte.
-fn bidi_is_char_head(byte: u8) -> bool {
-    !(0x80..=0xBF).contains(&byte)
-}
-
-/// Byte position of the beginning of the line containing `pos`.
-fn bidi_line_bol(buf: &Buffer, mut pos: usize, begv: usize) -> usize {
-    while pos > begv {
-        if buf.emacs_byte_at_pos(EmacsBytePos::new(pos - 1)) == Some(b'\n') {
-            break;
-        }
-        pos -= 1;
-    }
-    pos
-}
-
-/// Byte position of the newline (or ZV) ending the line containing `pos`.
-fn bidi_line_eol(buf: &Buffer, mut pos: usize, zv: usize) -> usize {
-    while pos < zv {
-        if buf.emacs_byte_at_pos(EmacsBytePos::new(pos)) == Some(b'\n') {
-            break;
-        }
-        pos += 1;
-    }
-    pos
-}
-
-/// Whether `[bol, eol)` contains only whitespace — a bidi paragraph separator
-/// (the default `bidi-paragraph-separate-re` is an empty/whitespace-only line).
-fn bidi_line_blank(buf: &Buffer, bol: usize, eol: usize) -> bool {
-    let mut b = bol;
-    while b < eol {
-        match buf.emacs_byte_at_pos(EmacsBytePos::new(b)) {
-            Some(b' ') | Some(b'\t') | Some(0x0c) => b += 1,
-            _ => return false,
-        }
-    }
-    true
-}
-
-/// Start (byte) of the bidi paragraph containing `point`, mirroring GNU's
-/// `bidi_paragraph_init` / `Fcurrent_bidi_paragraph_direction`: from point
-/// (stepped back from end of buffer, and off a trailing whitespace-only line),
-/// walk back across consecutive non-blank lines to the line after the previous
-/// blank line (or BEGV). A single newline does not separate paragraphs.
-fn bidi_paragraph_start(buf: &Buffer, point: usize, begv: usize, zv: usize) -> usize {
-    let mut pos = point;
-    if pos >= zv && pos > begv {
-        pos -= 1;
-        while pos > begv
-            && !bidi_is_char_head(buf.emacs_byte_at_pos(EmacsBytePos::new(pos)).unwrap_or(0))
-        {
-            pos -= 1;
-        }
-    }
-    let mut start = bidi_line_bol(buf, pos, begv);
-    // If point sits on a blank line, use the previous non-blank line's paragraph.
-    let eol = bidi_line_eol(buf, start, zv);
-    if start > begv && bidi_line_blank(buf, start, eol) {
-        while start > begv {
-            let prev_bol = bidi_line_bol(buf, start - 1, begv);
-            let blank = bidi_line_blank(buf, prev_bol, start - 1);
-            start = prev_bol;
-            if !blank {
-                break;
-            }
-        }
-    }
-    // Walk back to the paragraph start over consecutive non-blank lines.
-    while start > begv {
-        let prev_eol = start - 1;
-        let prev_bol = bidi_line_bol(buf, prev_eol, begv);
-        if bidi_line_blank(buf, prev_bol, prev_eol) {
-            break;
-        }
-        start = prev_bol;
-    }
-    start
-}
-
-fn bidi_buffer_var(
-    ctx: &neovm_eval::emacs_core::eval::Context,
-    buf_id: BufferId,
-    name: &str,
-) -> Value {
-    // `bidi-display-reordering` / `bidi-paragraph-direction` are per-buffer slot
-    // variables (BUFFER_OBJFWD), so read the slot directly (like indent.rs),
-    // falling back to a buffer-local binding then the global value.
-    if let Some(buf) = ctx.edit.buffers.get(buf_id) {
-        if let Some(info) = neovm_edit::buffer::buffer::lookup_buffer_slot(name) {
-            return buf.slots()[info.offset.index()];
-        }
-        if let Some(value) = buf.get_buffer_local(name) {
-            return value;
-        }
-    }
-    ctx.builtin_var_value_by_name(name).unwrap_or(Value::NIL)
-}
-
+/// GNU `Fcurrent_bidi_paragraph_direction` (`src/xdisp.c`): the direction of the
+/// paragraph around BUFFER's point.
 #[doc(hidden)]
 pub fn builtin_current_bidi_paragraph_direction(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    let symbol_mode = ctx.symbol_mode();
     expect_args_range("current-bidi-paragraph-direction", &args, 0, 1)?;
     let ltr = Value::symbol("left-to-right");
     let rtl = Value::symbol("right-to-left");
@@ -9528,77 +9458,24 @@ pub fn builtin_current_bidi_paragraph_direction(
         .get(buf_id)
         .map(|b| b.get_multibyte())
         .unwrap_or(false);
-    if bidi_buffer_var(ctx, buf_id, "bidi-display-reordering").is_nil() || !multibyte {
+    if bidi_paragraph::buffer_variable(ctx, buf_id, "bidi-display-reordering").is_nil()
+        || !multibyte
+    {
         return Ok(ltr);
     }
     // An explicit `bidi-paragraph-direction` wins.
-    let para_dir = bidi_buffer_var(ctx, buf_id, "bidi-paragraph-direction");
+    let para_dir = bidi_paragraph::buffer_variable(ctx, buf_id, "bidi-paragraph-direction");
     if !para_dir.is_nil() {
         return Ok(para_dir);
     }
 
-    // Auto-detect: scan the paragraph at point for the first strong character.
-    let (begv, zv, point) = {
-        let Some(buf) = ctx.edit.buffers.get(buf_id) else {
-            return Ok(ltr);
-        };
-        let acc = buf.accessible_emacs_byte_region();
-        (
-            acc.start().get(),
-            acc.end().get(),
-            buf.point_emacs_byte_pos().get(),
-        )
-    };
-    let para_start = {
-        let Some(buf) = ctx.edit.buffers.get(buf_id) else {
-            return Ok(ltr);
-        };
-        bidi_paragraph_start(buf, point, begv, zv)
-    };
-
-    let l = intern("L");
-    let r = intern("R");
-    let al = intern("AL");
-    let mut p = para_start;
-    let mut at_bol = true;
-    while p < zv {
-        let (code, len) = {
-            let Some(buf) = ctx.edit.buffers.get(buf_id) else {
-                break;
-            };
-            // A blank line after the paragraph start ends the paragraph.
-            if at_bol && p > para_start {
-                let eol = bidi_line_eol(buf, p, zv);
-                if bidi_line_blank(buf, p, eol) {
-                    break;
-                }
-            }
-            match buf.char_code_after_emacs_byte_pos(EmacsBytePos::new(p)) {
-                Some(c) => {
-                    let len = buf
-                        .char_after_emacs_byte_len(EmacsBytePos::new(p))
-                        .map(|x| x.get().max(1))
-                        .unwrap_or(1);
-                    (c, len)
-                }
-                None => break,
-            }
-        };
-        if code != b'\n' as u32 {
-            let cls = ctx.funcall_general(
-                Value::symbol("get-char-code-property"),
-                vec![Value::fixnum(code as i64), Value::symbol("bidi-class")],
-            )?;
-            match cls.as_symbol_id(symbol_mode) {
-                Some(s) if s == l => return Ok(ltr),
-                Some(s) if s == r || s == al => return Ok(rtl),
-                _ => {}
-            }
-        }
-        at_bol = code == b'\n' as u32;
-        p += len;
-    }
-    Ok(ltr)
+    let target = bidi_paragraph::DisplayTarget::of_selected_frame(ctx);
+    Ok(
+        match bidi_paragraph::paragraph_direction_at_point(ctx, buf_id, target) {
+            bidi_paragraph::BaseDirection::LeftToRight => ltr,
+            bidi_paragraph::BaseDirection::RightToLeft => rtl,
+        },
+    )
 }
 
 /// `(bidi-resolved-levels &optional PARAGRAPH-DIRECTION)` -> nil
@@ -11148,9 +11025,10 @@ fn live_position_visibility_with_snapshot(
             };
             let (body_row, last_body_y) = snapshot.text_body_position(last_row.row, last_row.y);
             let hscroll_px = window_hscroll.saturating_mul(column_width);
+            let line_start_x = snapshot.visual_x(last_row.row, None, -hscroll_px);
             if beg == end {
                 return Ok(PositionVisibility::Fully {
-                    x: -hscroll_px,
+                    x: line_start_x,
                     y: top_chrome + last_body_y.max(0),
                 });
             }
@@ -11166,7 +11044,7 @@ fn live_position_visibility_with_snapshot(
                     0
                 };
                 return Ok(PositionVisibility::Fully {
-                    x: -hscroll_px,
+                    x: line_start_x,
                     y: top_chrome + last_body_y - ascent,
                 });
             }
@@ -11177,9 +11055,9 @@ fn live_position_visibility_with_snapshot(
                 && let Some(eob_point) = snapshot.point_for_buffer_pos(end)
                 && eob_point.row == last_row.row
             {
-                eob_point.x
+                snapshot.visual_x(last_row.row, Some(end), eob_point.x)
             } else {
-                -hscroll_px
+                line_start_x
             };
             let top = (-last_body_y).max(0);
             let bottom = (last_body_y + last_row.height - body_height).max(0);
@@ -11248,6 +11126,7 @@ fn live_position_visibility_with_snapshot(
                     },
                 )
             });
+            let x = snapshot.visual_x(point.row, target_pos, x);
             let (row, body_y) = snapshot.text_body_position(point.row, point.y);
             let row_height = snapshot
                 .row_metrics(point.row)

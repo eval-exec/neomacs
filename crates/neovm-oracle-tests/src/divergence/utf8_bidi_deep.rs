@@ -97,3 +97,43 @@ fn div_utf8_upcase_region_multibyte() {
         expect,
     );
 }
+
+/// The function answers for the paragraph of point: its first strong
+/// character decides, isolated text does not count, and the buffer's regexps
+/// say where a paragraph starts and ends.
+#[test]
+fn div_utf8_bidi_direction_of_each_line() {
+    crate::common::assert_oracle_parity(
+        r##"
+(let ((lines (lambda (text &optional start separate)
+               (with-temp-buffer
+                 (insert text)
+                 (when start (setq bidi-paragraph-start-re start))
+                 (when separate (setq bidi-paragraph-separate-re separate))
+                 (goto-char (point-min))
+                 (let (out)
+                   (while (not (eobp))
+                     (push (if (eq (current-bidi-paragraph-direction) 'right-to-left) 'r 'l) out)
+                     (forward-line 1))
+                   (push (if (eq (current-bidi-paragraph-direction) 'right-to-left) 'r 'l) out)
+                   (nreverse out))))))
+  (list
+   (funcall lines "שלום abc\nghi\n123\nend\n")
+   (funcall lines "abc\nשלום\n123\n")
+   (funcall lines "123\n...\nשלום\nabc\n")
+   (funcall lines "שלום\nabc\n\n123\n\nabc\nשלום\n\n456\n\nשלום\n")
+   (funcall lines "\n\nשלום\nabc\n")
+   (funcall lines "שלום\n\n  \n\t\n\nabc\n")
+   (funcall lines "שלום\nghi\n123\nabc\n456\n" "^" "^")
+   (funcall lines "שלום\nghi\n* 123\n* abc\nשלום\n" "^\\*" "^$")
+   (funcall lines "abc\n* שלום\nghi\n* 12\n" "^\\*")
+   (funcall lines (concat (string #x2067) "שלום" (string #x2069) " abc\nghi\n"))
+   (funcall lines (concat (string #x2066) "abc" (string #x2069) " שלום\nghi\n"))
+   (funcall lines (concat (string #x200f) "abc\nghi\n"))
+   (funcall lines (concat (string #x200e) "שלום\nghi\n"))
+   (funcall lines (concat (propertize "abc" 'display "xyz") "שלום\nghi\n"))
+   (funcall lines (concat (propertize "abc" 'invisible t) "שלום\nghi\n"))
+   (funcall lines "שלום\nabc\n\f\nabc\n")))
+"##,
+    );
+}

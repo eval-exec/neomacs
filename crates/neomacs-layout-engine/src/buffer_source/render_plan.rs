@@ -607,6 +607,7 @@ impl BufferSourceOutputSetup {
         geometry: &BufferWindowGeometry,
         layout_box: &WindowLayoutBox,
         max_rows: usize,
+        terminal_border: crate::output::window_request::TerminalBorderColumn,
         walk_setup: &BufferSourceWalkSetup,
     ) -> Self {
         let mut setup = Self::new(
@@ -632,7 +633,9 @@ impl BufferSourceOutputSetup {
             .with_source_extent(params.source_extent)
             .with_growing_row_capacity(params.measurement_pixels.is_some())
             .with_content_kind(params.snapshot_content_kind)
+            .with_terminal_border(terminal_border)
             .with_bidi_paragraph_directions(params.bidi_paragraph_directions)
+            .with_text_origin(crate::row_directions::WindowTextOrigin::of_params(params))
             .with_text_geometry_units(if params.window_system {
                 neomacs_display_protocol::glyph_matrix::TextGeometryUnits::Pixels
             } else {

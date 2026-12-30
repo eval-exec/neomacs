@@ -12,6 +12,40 @@ pub(crate) enum OutputWindowRowCapacity {
     Growing,
 }
 
+/// Whether the last cell of the text area belongs to the `|` between this
+/// window and the next one.
+///
+/// `text_pixel_bounds` counts that cell, as GNU's `window_box_width` does. No
+/// text stands on it: GNU takes it from `it->last_visible_x` (src/xdisp.c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TerminalBorderColumn {
+    Absent,
+    Reserved,
+}
+
+impl TerminalBorderColumn {
+    pub(crate) const fn for_window(reserved: bool) -> Self {
+        if reserved {
+            Self::Reserved
+        } else {
+            Self::Absent
+        }
+    }
+
+    /// The part of `text_bounds` that text can stand on.
+    pub(crate) fn line_bounds(self, text_bounds: Rect, char_width: f32) -> Rect {
+        match self {
+            Self::Absent => text_bounds,
+            Self::Reserved => Rect::new(
+                text_bounds.x,
+                text_bounds.y,
+                (text_bounds.width - char_width).max(0.0),
+                text_bounds.height,
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct OutputWindowBeginRequest {
     pub(crate) window_id: u64,
@@ -27,6 +61,7 @@ pub(crate) struct OutputWindowBeginRequest {
     pub(crate) bidi_paragraph_directions: crate::bidi::ParagraphDirections,
     /// Terminal cells or graphical pixels for cursor geometry.
     pub(crate) text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
+    pub(crate) terminal_border: TerminalBorderColumn,
     /// Output detail level (`FullPresentation` vs monospace TTY geometry-only).
     pub(crate) content_kind: neovm_core::window::SnapshotContentKind,
 }
@@ -59,6 +94,7 @@ impl OutputWindowBeginRequest {
             bidi_paragraph_directions: crate::bidi::ParagraphDirections::default(),
             text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits::default(
             ),
+            terminal_border: TerminalBorderColumn::Absent,
             content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
@@ -117,6 +153,16 @@ impl OutputWindowLifecycleRequest {
     ) -> Self {
         match self {
             Self::Begin(request) => Self::Begin(request.with_text_geometry_units(units)),
+            Self::End => Self::End,
+        }
+    }
+
+    pub(crate) fn with_terminal_border(self, border: TerminalBorderColumn) -> Self {
+        match self {
+            Self::Begin(mut request) => {
+                request.terminal_border = border;
+                Self::Begin(request)
+            }
             Self::End => Self::End,
         }
     }

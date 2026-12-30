@@ -5750,6 +5750,39 @@ pub fn looking_at_compiled_with_quit(
     Ok(engine_match.map(|engine_match| engine_match.publish_buffer(buf)))
 }
 
+/// Length in Emacs bytes of COMPILED's match at AT, or `None` when the text
+/// there does not match: GNU `fast_looking_at` (`src/search.c`) on a buffer.
+///
+/// The match may look back to BEGV and forward to ZV, and it leaves the match
+/// data alone.
+#[doc(hidden)]
+pub fn match_len_at_compiled(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    at: EmacsBytePos,
+    match_context: BufferRegexpMatchContext<'_>,
+) -> Option<neovm_edit::buffer::EmacsByteLen> {
+    let accessible = buf.accessible_emacs_byte_region();
+    if at < accessible.start() || at > accessible.end() {
+        return None;
+    }
+    let (base, regs) = re_match_buffer_with_match_context(
+        buf,
+        compiled,
+        accessible.range(),
+        at,
+        match_context,
+        &mut RegexQuitControl::default(),
+    )?;
+    let whole = regs.iter_groups().next().flatten()?;
+    Some(
+        whole
+            .to_buffer_byte_range(base)
+            .end()
+            .saturating_offset_from(at),
+    )
+}
+
 /// [`looking_at_compiled`] into the caller's register storage: `true` when
 /// the pattern matches at point, with the match's registers in OUT for
 /// [`SearchRegisters::publish_buffer_into`]. The match data is published in
