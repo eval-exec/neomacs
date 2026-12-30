@@ -511,3 +511,77 @@ fn a_click_sends_its_press_and_release_and_no_pointer_motion() {
         ]
     );
 }
+
+/// GNU's view answers `acceptsFirstMouse:` with `ns-click-through`
+/// (`src/nsterm.m:7183`): with nil, the click that brings a window forward
+/// reaches the frame neither as a press nor as a release, and the next click
+/// reaches it as usual.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_activating_click_reaches_the_frame_only_with_ns_click_through() {
+    use crate::thread_comm::{InputEvent, PointerAction, ThreadComms};
+    use std::sync::{Arc, Mutex};
+    use winit::{
+        dpi::PhysicalPosition,
+        event::{ElementState, MouseButton, WindowEvent},
+        window::WindowId,
+    };
+
+    for (click_through, expected) in [
+        (true, vec![true, false, true, false]),
+        (false, vec![true, false]),
+    ] {
+        let comms = ThreadComms::new();
+        let (emacs, render) = comms.split();
+        let mut app = RenderApp::new(
+            render,
+            800,
+            600,
+            "test".to_string(),
+            Arc::new(crate::render_thread::ImageRenderState::default()),
+            Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
+            true,
+            #[cfg(feature = "neo-term")]
+            crate::terminal::new_shared_terminals(),
+        );
+        let window_id = WindowId::from_raw(11);
+        app.frame_windows.primary_winit_id = Some(window_id);
+        app.ns_settings.click_through = click_through;
+
+        for activating in [true, false] {
+            for state in [ElementState::Pressed, ElementState::Released] {
+                app.dispatch_pointer_window_event(
+                    window_id,
+                    WindowEvent::PointerButton {
+                        device_id: None,
+                        state,
+                        position: PhysicalPosition::new(202.0, 240.0),
+                        primary: true,
+                        button: MouseButton::Left.into(),
+                        is_macos_activation_click: activating,
+                        timestamp: None,
+                    },
+                )
+                .expect("PointerButton is handled");
+            }
+        }
+
+        let mut presses = Vec::new();
+        while let Ok(event) = emacs.input_rx.try_recv() {
+            let inner = match event {
+                InputEvent::Tracked { event, .. } => *event,
+                other => other,
+            };
+            let inner = match inner {
+                InputEvent::Observed { event, .. } => *event,
+                other => other,
+            };
+            if let InputEvent::PositionedPointer(pointer) = inner
+                && let PointerAction::Button { pressed, .. } = pointer.action
+            {
+                presses.push(pressed);
+            }
+        }
+        assert_eq!(presses, expected, "ns-click-through {click_through}");
+    }
+}
