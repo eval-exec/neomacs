@@ -146,6 +146,33 @@ impl<'ctx, H: TextHost> CharacterWidthPolicy<'ctx, H> {
         }
     }
 
+    #[doc(hidden)]
+    pub fn composition_width_env(&self) -> neovm_edit::buffer::composition::CompositionWidthEnv {
+        let control = self.control.get_or_init(|| {
+            if self
+                .context
+                .eval_symbol_by_id(intern("ctl-arrow"))
+                .ok()
+                .is_none_or(|value| value.is_truthy())
+            {
+                ControlCharacterDisplay::Caret
+            } else {
+                ControlCharacterDisplay::Octal
+            }
+        });
+        neovm_edit::buffer::composition::CompositionWidthEnv {
+            char_width_table: char_width_table_value(self.context),
+            control_char_width: match control {
+                ControlCharacterDisplay::Caret => {
+                    neovm_edit::buffer::composition::ControlCharWidth::Caret
+                }
+                ControlCharacterDisplay::Octal => {
+                    neovm_edit::buffer::composition::ControlCharWidth::Octal
+                }
+            },
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn character_width(&self, code: u32) -> usize {
         match code {

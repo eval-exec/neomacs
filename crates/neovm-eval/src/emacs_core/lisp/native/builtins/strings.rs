@@ -3827,7 +3827,7 @@ pub fn builtin_string_width(ctx: &mut super::eval::Context, args: &[Value]) -> E
         ));
     }
     if let Some(table) = comp_table {
-        let char_width_table = neovm_text::encoding::char_width_table_value(ctx);
+        let width_env = policy.composition_width_env();
         let total_chars = ls.schars();
         let mut width = 0usize;
         let mut char_idx = from;
@@ -3838,8 +3838,9 @@ pub fn builtin_string_width(ctx: &mut super::eval::Context, args: &[Value]) -> E
                     args[0],
                     table,
                     &ctx.edit.buffers,
-                    char_width_table,
+                    width_env,
                     char_idx,
+                    byte_idx,
                     total_chars,
                 )
             {
