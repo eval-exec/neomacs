@@ -3510,6 +3510,73 @@ fn ime_preedit_during_pending_prefix_runs_in_source_frame_and_restores_selection
         .eval_str("(car (read-event))")
         .expect("deferred switch-frame");
     assert_eq!(deferred_switch, Value::symbol("switch-frame"));
+
+    // Also verify two frames showing the SAME buffer at DIFFERENT window points:
+    // deferred preedit from F2 must see F2's window point and restore F1's point.
+    let shared = ev.edit.buffers.create_buffer("*ime-shared-buf*");
+    ev.edit.buffers.set_current(shared);
+    ev.eval_str("(insert \"abcdef\")").expect("insert shared");
+    let sf1 = ev.frame_manager_mut().create_frame("SF1", 80, 24, shared);
+    let sf2 = ev.frame_manager_mut().create_frame("SF2", 80, 24, shared);
+    assert!(ev.frame_manager_mut().select_frame(sf1));
+    ev.eval_str("(goto-char 2)").expect("F1 point = 2");
+    if let Some(f2_win) = ev
+        .frame_manager_mut()
+        .get_mut(sf2)
+        .and_then(|f| f.selected_window_mut())
+        && let crate::window::Window::Leaf { point, .. } = f2_win
+    {
+        *point = crate::buffer::LispCharPos1::new(5);
+    }
+    ev.eval_str_each(
+        r#"(progn
+             (setq test-shared-preedit-point nil)
+             (defalias 'test-prefix-preedit-handler
+               (lambda (_event)
+                 (interactive "e")
+                 (setq test-shared-preedit-point (point)))))"#,
+    );
+    let tx2 = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
+    tx2.send(
+        crate::emacs_core::eval::keyboard::InputEvent::key_press_in_frame(
+            crate::emacs_core::eval::keyboard::KeyEvent::char_with_mods(
+                'x',
+                crate::emacs_core::eval::keyboard::Modifiers::ctrl(),
+            ),
+            sf1.0,
+        ),
+    )
+    .expect("queue C-x on SF1");
+    tx2.send(crate::emacs_core::eval::keyboard::InputEvent::ImePreedit {
+        text: Some("ben".to_string()),
+        cursor_range: Some((3, 3)),
+        emacs_frame_id: sf2.0,
+    })
+    .expect("queue SF2 preedit mid-prefix");
+    tx2.send(
+        crate::emacs_core::eval::keyboard::InputEvent::key_press_in_frame(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+            sf2.0,
+        ),
+    )
+    .expect("queue completion key");
+    drop(tx2);
+
+    let seq2 = ev
+        .eval_str("(read-key-sequence nil)")
+        .expect("read-key-sequence shared");
+    assert_eq!(seq2.as_utf8_str(), Some("\u{18}a"));
+    assert_eq!(
+        ev.eval_str("test-shared-preedit-point")
+            .expect("shared preedit point"),
+        Value::fixnum(5),
+        "deferred preedit must observe SF2's window point (5)"
+    );
+    assert_eq!(
+        ev.eval_str("(point)").expect("restored SF1 point"),
+        Value::fixnum(2),
+        "SF1's buffer point (2) must be restored afterward"
+    );
 }
 
 #[test]

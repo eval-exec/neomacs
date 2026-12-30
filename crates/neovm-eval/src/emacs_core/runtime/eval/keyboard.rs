@@ -7476,23 +7476,53 @@ impl crate::emacs_core::eval::Context {
                 // When `read-key-sequence` deferred a synthesized `switch-frame`
                 // mid-prefix (`frame_already_routed == true`), the selected
                 // frame is still the previous frame. Temporarily select the
-                // event's source frame and its selected window's buffer so
-                // `x-preedit-text` creates its overlay at the focused window's
-                // point, then restore the prior selection while preserving the
-                // deferred `switch-frame`.
+                // event's source frame, its selected window's buffer (via the
+                // central `Context::select_current_buffer` seam, unrecorded),
+                // and that window's point so `x-preedit-text` creates its
+                // overlay in the focused window at the focused window's point,
+                // then restore the prior frame, buffer, and point while
+                // preserving the deferred `switch-frame`.
                 let prev_selection = if frame_already_routed && emacs_frame_id != 0 {
                     let target_fid = neovm_value::display_vocab::FrameId(emacs_frame_id);
                     let current_fid = self.frames.selected_frame().map(|f| f.id);
                     if current_fid != Some(target_fid)
-                        && let Some(target_buf) = self
+                        && let Some((target_buf, target_point)) = self
                             .frames
                             .get(target_fid)
-                            .and_then(|f| f.selected_window()?.buffer_id())
+                            .and_then(|f| f.selected_window())
+                            .and_then(|w| match w {
+                                crate::emacs_core::eval::data::window_state::Window::Leaf {
+                                    buffer_id,
+                                    point,
+                                    ..
+                                } => Some((*buffer_id, *point)),
+                                crate::emacs_core::eval::data::window_state::Window::Internal {
+                                    ..
+                                } => None,
+                            })
                     {
                         let prev_buf = self.edit.buffers.current_buffer_id();
+                        let prev_target_point = self
+                            .edit
+                            .buffers
+                            .get(target_buf)
+                            .map(|b| b.point_emacs_byte_pos());
                         if self.frames.select_frame(target_fid) {
-                            self.edit.buffers.set_current(target_buf);
-                            Some((current_fid, prev_buf))
+                            let _ = self.select_current_buffer(
+                                target_buf,
+                                neovm_edit::buffer::BufferRecording::Unrecorded,
+                            );
+                            if let Some(byte_pos) = self
+                                .edit
+                                .buffers
+                                .get(target_buf)
+                                .map(|b| b.lisp_pos_to_emacs_byte_pos(target_point))
+                            {
+                                let _ = self
+                                    .buffer_manager_view_mut()
+                                    .goto_buffer_emacs_byte_pos(target_buf, byte_pos);
+                            }
+                            Some((current_fid, prev_buf, target_buf, prev_target_point))
                         } else {
                             None
                         }
@@ -7503,12 +7533,20 @@ impl crate::emacs_core::eval::Context {
                     None
                 };
                 let dispatch_res = self.execute_special_event_if_bound(event);
-                if let Some((prev_fid, prev_buf)) = prev_selection {
+                if let Some((prev_fid, prev_buf, target_buf, prev_target_point)) = prev_selection {
+                    if let Some(prev_pt) = prev_target_point {
+                        let _ = self
+                            .buffer_manager_view_mut()
+                            .goto_buffer_emacs_byte_pos(target_buf, prev_pt);
+                    }
                     if let Some(prev_fid) = prev_fid {
                         let _ = self.frames.select_frame(prev_fid);
                     }
                     if let Some(prev_buf) = prev_buf {
-                        self.edit.buffers.set_current(prev_buf);
+                        let _ = self.select_current_buffer(
+                            prev_buf,
+                            neovm_edit::buffer::BufferRecording::Unrecorded,
+                        );
                     }
                 }
                 if dispatch_res? {
