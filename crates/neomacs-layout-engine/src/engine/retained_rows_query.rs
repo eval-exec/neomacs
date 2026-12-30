@@ -1589,14 +1589,23 @@ impl LayoutEngine {
         let prepared = self.prepare_shifted_retained_snapshot(evaluator, frame, window, scope)?;
         let shift_plan =
             self.plan_shifted_retained_scroll(evaluator, frame, window, &prepared, scope)?;
-        let (start_row_idx, row_offset, dy) = match shift_plan {
-            ShiftedRetainedScrollPlan::PureVscroll { dy } => (0usize, 0i64, dy),
+        let (start_row_idx, row_offset, dy, allocation_changed) = match shift_plan {
+            ShiftedRetainedScrollPlan::PureVscroll { dy } => {
+                (0usize, 0i64, dy, prepared.allocation_changed)
+            }
             ShiftedRetainedScrollPlan::ForwardScroll { start_row_idx, dy } => {
-                (start_row_idx, 0i64, dy)
+                (start_row_idx, 0i64, dy, prepared.allocation_changed)
             }
-            ShiftedRetainedScrollPlan::BackwardScroll { prefix_rows, dy } => {
-                (0usize, i64::try_from(prefix_rows).ok()?, dy)
-            }
+            ShiftedRetainedScrollPlan::BackwardScroll {
+                prefix_rows,
+                dy,
+                allocation_changed,
+            } => (
+                0usize,
+                i64::try_from(prefix_rows).ok()?,
+                dy,
+                allocation_changed,
+            ),
         };
 
         let slice = &prepared.body_rows[start_row_idx..];
@@ -1655,7 +1664,28 @@ impl LayoutEngine {
             .rows
             .get(usize::try_from(max_old_row).ok()?)?;
         match scope {
-            ShiftedRetainedQueryScope::Position { target, .. } => {
+            ShiftedRetainedQueryScope::Position { target, params, .. } => {
+                // A truncated Position walk can stop at the target before
+                // a later glyph raises the row height. A retained complete
+                // row can therefore report a clipped bottom target where the
+                // canonical target-prefix walk reports it fully visible.
+                // Do not expand any shifted-row reuse to that boundary when
+                // the allocation check was newly relaxed. Keep the existing
+                // allocation-stable fast paths unchanged; they are outside
+                // this optimization. Other retained rows and targets proven
+                // strictly below the viewport remain eligible.
+                if allocation_changed
+                    && params.wrap_mode == crate::types::LineWrapMode::Truncate
+                    && !params.word_wrap
+                    && last_shifted_y.checked_add(slice[kept_len - 1].height)?
+                        > prepared.body_bottom
+                    && prepared
+                        .published
+                        .point_for_buffer_pos(target)
+                        .is_some_and(|point| point.row == max_old_row)
+                {
+                    return None;
+                }
                 let mut last_row = (*slice[kept_len - 1]).clone();
                 last_row.row = last_row.row.checked_add(row_delta)?;
                 last_row.y = last_shifted_y;
@@ -1878,6 +1908,26 @@ impl LayoutEngine {
 
         let mut point_aligned = current.clone();
         point_aligned.window.point = recorded.window.point;
+        // A pixel-scroll can reallocate the desired glyph matrix when its
+        // clipped first row changes. That allocation is not a position-query
+        // row budget: the query walks source geometry independently of the
+        // presentation matrix. Its numeric capacity does affect line-number
+        // width, so preserve the strict check whenever that field is present.
+        // Keep the row scale and every other layout input pinned. The later
+        // shifted-row coverage and target checks still certify the result.
+        let old_matrix = recorded.window.glyph_matrix_row_scale;
+        let new_matrix = current.window.glyph_matrix_row_scale;
+        if matches!(scope, ShiftedRetainedQueryScope::Position { .. })
+            && is_window_system
+            && !is_minibuffer
+            && !display_line_numbers.enabled()
+            && published.line_number_cols == 0
+            && old_matrix.row_scale() == new_matrix.row_scale()
+            && old_matrix.allocated_rows().is_some()
+            && new_matrix.allocated_rows().is_some()
+        {
+            point_aligned.window.glyph_matrix_row_scale = old_matrix;
+        }
         if matches!(
             edit_relation,
             RetainedEditRelation::EditedStrictlyBelow { .. }
@@ -2011,6 +2061,7 @@ impl LayoutEngine {
             new_top_y,
             point_move_affects_geometry: retained.key.show_trailing_whitespace
                 || composition_break_at_point,
+            allocation_changed: old_matrix != new_matrix,
         })
     }
 
@@ -2173,6 +2224,7 @@ impl LayoutEngine {
                 Some(ShiftedRetainedScrollPlan::BackwardScroll {
                     prefix_rows: prefix.rows,
                     dy,
+                    allocation_changed: prepared.allocation_changed || prefix.allocation_changed,
                 })
             }
         }
@@ -2215,12 +2267,22 @@ struct PreparedShiftedRetainedSnapshot<'a> {
     window_start: neovm_core::buffer::LispCharPos1,
     new_top_y: i64,
     point_move_affects_geometry: bool,
+    allocation_changed: bool,
 }
 
 enum ShiftedRetainedScrollPlan {
-    PureVscroll { dy: i64 },
-    ForwardScroll { start_row_idx: usize, dy: i64 },
-    BackwardScroll { prefix_rows: usize, dy: i64 },
+    PureVscroll {
+        dy: i64,
+    },
+    ForwardScroll {
+        start_row_idx: usize,
+        dy: i64,
+    },
+    BackwardScroll {
+        prefix_rows: usize,
+        dy: i64,
+        allocation_changed: bool,
+    },
 }
 
 /// Next 0-based buffer charpos after `row` / `glyphs`, accounting for
