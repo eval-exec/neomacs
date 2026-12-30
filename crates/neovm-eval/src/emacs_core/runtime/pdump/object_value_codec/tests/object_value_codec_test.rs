@@ -146,6 +146,24 @@ fn heap_object_codec_rejects_bad_tag() {
     assert!(matches!(err, DumpError::ImageFormatError(_)));
 }
 
+#[test]
+fn heap_object_codec_rejects_invalid_font_spec_slot_counts() {
+    let expected = neovm_value::display_vocab::FontSpecSlot::COUNT;
+    for bad_len in [0, expected - 1, expected + 1] {
+        let mut bytes = Vec::new();
+        let bad = DumpHeapObject::FontSpec(vec![DumpValue::Nil; bad_len]);
+        write_heap_object(&mut bytes, &bad).expect("encode malformed font-spec");
+        let mut cursor = Cursor::new(&bytes);
+        let err = cursor
+            .read_heap_object()
+            .expect_err("malformed font-spec slot count must fail decode");
+        assert!(
+            matches!(err, DumpError::ImageFormatError(ref msg) if msg.contains("invalid font-spec slot count")),
+            "expected ImageFormatError for len {bad_len}, got {err:?}"
+        );
+    }
+}
+
 // P6: `Cursor::read_unaligned<T: bytemuck::AnyBitPattern>` rejects types with
 // invalid bit patterns (e.g. `bool`, `char`) at compile time while admitting
 // the integer and float primitives read by the codec.

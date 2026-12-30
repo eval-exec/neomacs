@@ -859,7 +859,17 @@ impl<'a> Cursor<'a> {
                 language: self.read_value()?,
                 source: self.read_value()?,
             }),
-            HEAP_FONT_SPEC => Ok(DumpHeapObject::FontSpec(self.read_values()?)),
+            HEAP_FONT_SPEC => {
+                let slots = self.read_values()?;
+                if slots.len() != neovm_value::display_vocab::FontSpecSlot::COUNT {
+                    return Err(DumpError::ImageFormatError(format!(
+                        "invalid font-spec slot count {}: expected {}",
+                        slots.len(),
+                        neovm_value::display_vocab::FontSpecSlot::COUNT
+                    )));
+                }
+                Ok(DumpHeapObject::FontSpec(slots))
+            }
             HEAP_MARKER => Ok(DumpHeapObject::Marker(self.read_marker()?)),
             HEAP_OVERLAY => Ok(DumpHeapObject::Overlay(self.read_overlay()?)),
             HEAP_BUFFER => Ok(DumpHeapObject::Buffer(DumpBufferId(

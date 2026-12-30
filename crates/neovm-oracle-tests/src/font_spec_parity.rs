@@ -118,3 +118,34 @@ fn oracle_font_face_attributes_and_set_fontset_font_errors() {
     ]];
     assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_font_spec_extra_sorting_multicolon_and_nil_key() {
+    let form = r#"
+(let ((a (font-spec :custom 1 :lang 'en :alpha 2 :zebra 3))
+      (b (font-spec :zebra 3 :alpha 2 :lang 'en :custom 1))
+      (mc (font-spec :family "Mono"))
+      (k (intern "::family"))
+      (ns (font-spec :type 'xft))
+      (bad (font-spec :alpha 1)))
+  (list
+   (prin1-to-string a)
+   (equal a b)
+   (font-get mc k)
+   (font-put mc k 42)
+   (font-get mc k)
+   (font-get mc :family)
+   (prin1-to-string mc)
+   (font-put ns nil 'foo)
+   (font-get ns :type)
+   (font-get ns nil)
+   (prin1-to-string ns)
+   (prin1-to-string (font-spec nil 'foo))
+   (condition-case e (font-put bad 10 3) (error e))))
+"#;
+
+    let expect = expect_test::expect![[
+        r##""OK (\"#<font-spec nil nil nil nil nil nil nil nil nil nil nil nil ((:alpha . 2) (:custom . 1) (:lang . en) (:zebra . 3))>\" t nil 42 42 Mono \"#<font-spec nil nil Mono nil nil nil nil nil nil nil nil nil ((::family . 42))>\" foo xft foo \"#<font-spec xft nil nil nil nil nil nil nil nil nil nil nil ((nil . foo))>\" \"#<font-spec nil nil nil nil nil nil nil nil nil nil nil nil ((nil . foo))>\" (wrong-type-argument stringp 10))""##
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}

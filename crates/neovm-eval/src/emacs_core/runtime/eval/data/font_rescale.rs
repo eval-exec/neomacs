@@ -87,8 +87,8 @@ impl FontRescaleSpec {
                 if pair.is_cons()
                     && pair
                         .cons_car()
-                        .as_bare_symbol_name()
-                        .is_some_and(|k| k.trim_start_matches(':') == prop)
+                        .as_bare_keyword_id()
+                        .is_some_and(|id| resolve_sym(id).strip_prefix(':') == Some(prop))
                 {
                     return !pair.cons_cdr().is_nil();
                 }

@@ -1942,3 +1942,39 @@ fn fontset_font_all_appends_default_fontset_entries_after_base_entries() {
         ],
     );
 }
+
+#[test]
+fn set_fontset_font_full_ascii_font_spec_updates_ascii_fontname() {
+    crate::test_utils::init_test_tracing();
+    reset_fontset_registry();
+    let name = "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-test-ascii".to_string();
+    {
+        let mut slot = registry().write().expect("fontset registry lock");
+        slot.register_fontset(FontNameSpelling::from_utf8(&name), None);
+    }
+    let spec =
+        crate::emacs_core::font::font_spec(&[Value::keyword("family"), Value::string("Monospace")])
+            .expect("font-spec");
+    set_fontset_font(
+        &Value::string(&name),
+        &Value::cons(Value::fixnum(0), Value::fixnum(127)),
+        &spec,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("full ASCII range on named fontset succeeds");
+    let ascii = registry()
+        .read()
+        .expect("fontset registry read lock")
+        .fontsets
+        .get(&fontset_name_spelling(&name))
+        .and_then(|data| data.ascii.as_ref())
+        .map(fontset_name_runtime)
+        .expect("ASCII fontname must be preserved for FontSpec");
+    assert!(
+        ascii.contains("Monospace"),
+        "expected Monospace XLFD ASCII fontname, got {ascii:?}"
+    );
+}

@@ -2082,11 +2082,12 @@ impl FontSpecSlot {
         Self::Avgwidth,
     ];
 
-    /// Map a keyword/property name (with or without leading `:`) to its fixed
-    /// `FontSpecSlot` (`0..12`). Extra properties (`:name`, `:lang`, `:otf`,
-    /// `:script`, custom symbols) return `None` and live in `Self::Extra`.
+    /// Map a single-colon keyword (`:family`) or bare property name (`family`)
+    /// to its fixed `FontSpecSlot` (`0..12`). Multi-colon keys (`::family`) and
+    /// extra properties (`:name`, `:lang`, `:otf`, `:script`, custom symbols)
+    /// return `None` and live in `Self::Extra`.
     pub fn from_keyword_name(name: &str) -> Option<Self> {
-        match name.trim_start_matches(':') {
+        match name.strip_prefix(':').unwrap_or(name) {
             "type" => Some(Self::Type),
             "foundry" => Some(Self::Foundry),
             "family" => Some(Self::Family),

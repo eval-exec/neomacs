@@ -2870,7 +2870,16 @@ impl<'a> LoadDecoder<'a> {
                 );
             }
             DumpHeapObject::FontSpec(slots) => {
-                for (index, dump_slot) in slots.iter().enumerate() {
+                debug_assert_eq!(
+                    slots.len(),
+                    neovm_value::display_vocab::FontSpecSlot::COUNT,
+                    "validated font-spec dump must have exact slot count"
+                );
+                for (index, dump_slot) in slots
+                    .iter()
+                    .take(neovm_value::display_vocab::FontSpecSlot::COUNT)
+                    .enumerate()
+                {
                     let loaded = self.load_value(dump_slot);
                     let _ = value.set_font_spec_slot_index(index, loaded);
                 }

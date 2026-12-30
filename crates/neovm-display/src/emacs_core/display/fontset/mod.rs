@@ -1646,7 +1646,7 @@ fn fontset_has_ascii_entry(fontset_name: &str) -> bool {
 fn ascii_fontname_for_spec(font_spec: &Value) -> Option<FontNameSpelling> {
     match font_spec.kind() {
         ValueKind::String => font_spec.as_lisp_string().map(FontNameSpelling::from),
-        ValueKind::Veclike(VecLikeType::Vector) => {
+        ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::Vector) => {
             let rendered = crate::emacs_core::font::font_xlfd_name(&[*font_spec, Value::NIL])
                 .ok()
                 .filter(|value| value.is_string())

@@ -104,3 +104,23 @@ fn capture_is_per_binding_not_a_process_global() {
     assert!(!outer.is_empty());
     assert!(FontRescaleRules::default().is_empty());
 }
+
+#[test]
+fn plain_symbol_extra_does_not_mask_keyword_rescale_constraint() {
+    crate::test_utils::init_test_tracing();
+    let mut slots = [Value::NIL; FontSpecSlot::COUNT];
+    // Extra alist has plain symbol `(lang . nil)` before `(:lang . en)`.
+    slots[FontSpecSlot::Extra.index()] = cons(
+        cons(Value::symbol("lang"), nil()),
+        cons(cons(Value::keyword("lang"), Value::symbol("en")), nil()),
+    );
+    let spec = Value::make_font_spec(slots);
+    let rules = FontRescaleRules::capture(cons(cons(spec, Value::make_float(2.0)), nil()));
+    let FontRescaleMatcher::Spec(captured) = &rules.rules()[0].matcher else {
+        panic!("expected font-spec matcher");
+    };
+    assert!(
+        captured.lang,
+        "plain symbol `lang` must not hide `:lang` rescale constraint"
+    );
+}
