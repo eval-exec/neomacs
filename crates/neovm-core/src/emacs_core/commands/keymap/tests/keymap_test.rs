@@ -959,7 +959,7 @@ fn for_each_keymap_element_classifies_every_gnu_element_kind() {
 }
 
 #[test]
-fn list_keymap_accessible_descends_into_direct_sparse_parent() {
+fn accessible_keymaps_descend_into_direct_sparse_parent() {
     crate::test_utils::init_test_tracing();
     let parent = make_sparse_list_keymap();
     let prefix_map = make_sparse_list_keymap();
@@ -973,19 +973,15 @@ fn list_keymap_accessible_descends_into_direct_sparse_parent() {
     );
     list_keymap_set_parent(child, parent, crate::tagged::SymbolMode::Bare);
 
-    let mut out = Vec::new();
-    list_keymap_accessible(child, &[], None, &mut out, crate::tagged::SymbolMode::Bare)
+    let maps = accessible_keymaps(child, &[], None, Some(27), crate::tagged::SymbolMode::Bare)
         .expect("accessible keymaps walk");
 
     // GNU `accessible-keymaps` follows the parent (via map_keymap), so the
     // parent's `a` prefix map is listed under [?a]. GNU prints ([] [97]).
-    assert_eq!(out.len(), 2);
-    assert_eq!(out[0].cons_car().as_vector_data().unwrap().len(), 0);
-    let second_prefix = out[1].cons_car();
-    let second_prefix = second_prefix.as_vector_data().unwrap();
-    assert_eq!(second_prefix.len(), 1);
-    assert_eq!(second_prefix.at(0), Value::fixnum('a' as i64));
-    assert!(keymap_value_eq(&out[1].cons_cdr(), &prefix_map));
+    assert_eq!(maps.len(), 2);
+    assert!(maps[0].keys.is_empty());
+    assert_eq!(maps[1].keys, [Value::fixnum('a' as i64)]);
+    assert!(keymap_value_eq(&maps[1].map.as_value(), &prefix_map));
 }
 
 #[test]
@@ -2016,7 +2012,7 @@ fn r5_where_is_caches_autoload_member_flag_with_reverse_index_947() {
 }
 
 #[test]
-fn r6_where_is_stuck_autoload_parent_behind_nil_remap_does_not_rebuild_index_947() {
+fn r6_where_is_stuck_autoload_parent_behind_remap_command_does_not_rebuild_index_947() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let before_builds = eval.interactive().where_is_reverse_index_build_count();
@@ -2024,14 +2020,10 @@ fn r6_where_is_stuck_autoload_parent_behind_nil_remap_does_not_rebuild_index_947
         .eval_str(
             r#"(progn
                  (autoload 'r6-l1-stuck "/nonexistent-r6-l1-947" nil nil 'keymap)
-                 (let ((m (make-sparse-keymap)))
-                   (define-key m "x" 'r6-l1-cmd)
-                   (define-key m [remap] nil)
-                   (set-keymap-parent m (cons 'keymap (list 'r6-l1-stuck)))
-                   (setq r6-l1-map m)
-                   (list (where-is-internal 'r6-l1-cmd r6-l1-map t)
-                         (where-is-internal 'r6-l1-cmd r6-l1-map t)
-                         (where-is-internal 'r6-l1-missing r6-l1-map t))))"#,
+                 (setq r6-l1-map (cons 'keymap (cons '(?x . r6-l1-cmd) (cons '(remap . ignore) 'r6-l1-stuck))))
+                 (list (where-is-internal 'r6-l1-cmd r6-l1-map t)
+                       (where-is-internal 'r6-l1-cmd r6-l1-map t)
+                       (where-is-internal 'r6-l1-missing r6-l1-map t)))"#,
         )
         .expect("eval r6 stuck-true where-is");
     assert_eq!(
@@ -2046,7 +2038,7 @@ fn r6_where_is_stuck_autoload_parent_behind_nil_remap_does_not_rebuild_index_947
     assert_eq!(
         after_builds - before_builds,
         1,
-        "an unreachable autoload parent behind (remap . nil) must not clear/rebuild the reverse index on every call (r5-L1)"
+        "an autoload parent behind (remap . COMMAND) is not reached, so it must not clear/rebuild the reverse index on every call (r5-L1)"
     );
     let stored_map = eval.eval_str("r6-l1-map").expect("r6-l1-map");
     let cached = eval

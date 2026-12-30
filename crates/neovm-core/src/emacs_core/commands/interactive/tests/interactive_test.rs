@@ -5928,9 +5928,9 @@ fn where_is_preference_reuses_one_predeclared_snapshot() {
     crate::test_utils::init_test_tracing();
     let mut obarray = test_ob();
     obarray.set_symbol_value("where-is-preferred-modifier", Value::symbol("control"));
-    let sequences = vec![
-        vec![Value::fixnum(KEY_CHAR_META | i64::from(b'q'))],
-        vec![Value::fixnum(KEY_CHAR_CTRL | i64::from(b'c'))],
+    let sequences = [
+        [Value::fixnum(KEY_CHAR_META | i64::from(b'q'))],
+        [Value::fixnum(KEY_CHAR_CTRL | i64::from(b'c'))],
     ];
 
     let preferred_modifier = WhereIsPreferredModifier::snapshot(
@@ -5939,9 +5939,17 @@ fn where_is_preference_reuses_one_predeclared_snapshot() {
         crate::tagged::SymbolMode::Bare,
     );
     crate::emacs_core::intern::reset_intern_calls();
-    let selected = select_where_is_preferred_sequence(preferred_modifier, &sequences);
+    let preferences = sequences
+        .each_ref()
+        .map(|sequence| where_is_sequence_preference(preferred_modifier, sequence));
 
-    assert_eq!(selected, &sequences[1]);
+    assert_eq!(
+        preferences,
+        [
+            WhereIsSequencePreference::Acceptable,
+            WhereIsSequencePreference::Preferred
+        ]
+    );
     assert_eq!(
         crate::emacs_core::intern::intern_calls(),
         0,

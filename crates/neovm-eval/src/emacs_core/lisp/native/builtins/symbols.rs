@@ -5584,6 +5584,13 @@ fn init_standard_event_symbol(obarray: &mut Obarray, name: &str, kind: Option<&'
     }
 }
 
+/// The name of an event symbol without its modifiers, as GNU
+/// `parse_modifiers` finds it: `mouse-1` for `C-double-down-mouse-1`.
+#[doc(hidden)]
+pub fn event_symbol_base_name(name: &str) -> &str {
+    parse_event_modifiers_gnu(name).1
+}
+
 /// Parse event symbol modifiers matching GNU keyboard.c logic.
 /// Returns (modifier_bitmask, base_event_name).
 fn parse_event_modifiers_gnu(name: &str) -> (u32, &str) {

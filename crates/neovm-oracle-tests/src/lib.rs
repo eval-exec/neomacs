@@ -518,6 +518,7 @@ mod warning_macro_semantics;
 mod when;
 mod when_unless_comprehensive;
 mod where_is_nil_parity;
+mod where_is_order;
 mod r#while;
 mod window_calls_into_lisp;
 mod window_live_geometry;
