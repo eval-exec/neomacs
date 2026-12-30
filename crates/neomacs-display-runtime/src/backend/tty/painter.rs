@@ -1,5 +1,5 @@
 //! Structured output for terminals that cannot consume the ANSI encoder.
-use super::{CellAttrs, PendingPhysicalClear, TerminalCursorShape, TtyCell, TtyRif};
+use super::{CellAttrs, PendingPhysicalClear, TerminalCursorState, TtyCell, TtyRif};
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
 use std::io;
 
@@ -11,7 +11,7 @@ pub trait TtyPainter {
         Ok(())
     }
     fn row(&mut self, row: usize, cells: &[TtyCell]) -> io::Result<()>;
-    fn finish(&mut self, cursor: Option<(u16, u16, TerminalCursorShape)>) -> io::Result<()>;
+    fn finish(&mut self, cursor: TerminalCursorState) -> io::Result<()>;
 }
 
 impl TtyRif {
@@ -20,7 +20,6 @@ impl TtyRif {
     /// the screen model. No ANSI scroll/insert/erase assumptions cross this seam.
     pub fn paint(&mut self, painter: &mut impl TtyPainter) -> io::Result<()> {
         self.drop_verify_shadow();
-        self.note_frame_behind_menu();
         self.frame_stats = super::TtyFrameStats::default();
         let result = (|| {
             painter.begin(self.desired.width, self.desired.height)?;
@@ -49,11 +48,7 @@ impl TtyRif {
                         next.iter().filter(|cell| !cell.padding()).count() as u32;
                 }
             }
-            painter.finish(self.cursor_visible.then_some((
-                self.cursor_row,
-                self.cursor_col,
-                self.cursor_shape,
-            )))
+            painter.finish(self.cursor)
         })();
         if result.is_ok() {
             self.mark_planned_rows_written();

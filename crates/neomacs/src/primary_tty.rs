@@ -23,9 +23,8 @@ impl PrimaryTtyScreen {
 
     pub(crate) fn show_menu(&self, picture: &TerminalMenuPicture) -> Result<(), String> {
         self.with(|rif| {
-            rif.show_menu(picture, |runs| {
-                super::tty_output::draw_menu(runs, picture.cursor)
-            })
+            rif.set_menu_overlay(picture);
+            super::tty_output::render_primary(rif)
         })
         .ok_or("the terminal has no screen yet")?
         .map_err(|error| format!("failed to draw the menu: {error}"))

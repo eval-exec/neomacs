@@ -1,14 +1,12 @@
 //! Terminal output selected before screen operations become ANSI bytes.
 use super::terminal_capabilities::{StringCapability, TerminalCapabilityDatabase};
 use neomacs_display_protocol::bell::BellStyle;
-use neomacs_display_protocol::menu::TerminalMenuCell;
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
-use neomacs_display_runtime::backend::tty::rif::menu::TtyCellRun;
 use neomacs_display_runtime::backend::tty::rif::painter::{
     CellOutput, TtyPainter, encode_cells_with,
 };
 use neomacs_display_runtime::backend::tty::rif::{
-    PendingPhysicalClear, TerminalCursorShape, TtyCell, TtyRif,
+    PendingPhysicalClear, TerminalCursorShape, TerminalCursorState, TtyCell, TtyRif,
 };
 use std::io::{self, Write};
 
@@ -340,26 +338,6 @@ impl Capabilities {
         }
     }
 
-    /// What draws a menu on a terminal of `width` by `height` cells.
-    #[cfg(not(windows))]
-    fn menu(
-        &self,
-        runs: &[TtyCellRun],
-        cursor: TerminalMenuCell,
-        width: usize,
-        height: usize,
-    ) -> io::Result<Output> {
-        let mut output = Output::default();
-        self.append(&mut output, "vi");
-        for TtyCellRun { row, col, cells } in runs {
-            self.goto(&mut output, *row, *col, width, height)?;
-            encode_cells(&mut output, cells, &self.attributes);
-            self.reset_modes(&mut output);
-        }
-        self.goto(&mut output, cursor.row, cursor.column, width, height)?;
-        Ok(output)
-    }
-
     pub(crate) fn enter(&self, height: usize) -> Output {
         self.enter_with(height, &[])
     }
@@ -566,31 +544,43 @@ impl<W: Write> TtyPainter for TerminfoPainter<'_, W> {
         }
         Ok(())
     }
-    fn finish(&mut self, cursor: Option<(u16, u16, TerminalCursorShape)>) -> io::Result<()> {
-        if let Some((row, col, shape)) = cursor {
-            self.caps.goto(
-                &mut self.bytes,
-                usize::from(row),
-                usize::from(col),
-                self.width,
-                self.height,
-            )?;
-            // GNU writes no cursor shape on a terminal (term.c has no
-            // DECSCUSR), so the default `box' cursor leaves the terminal's
-            // own cursor alone; bar and underline are a neomacs addition.
-            // This painter is stateless per frame, so it does not restore
-            // the default when a shape goes back to `box'.
-            if self.caps.ansi {
-                let style = match shape {
-                    TerminalCursorShape::Block => None,
-                    TerminalCursorShape::Underline => Some(4),
-                    TerminalCursorShape::Bar => Some(6),
-                };
-                if let Some(style) = style {
-                    write!(self.bytes, "\x1b[{style} q")?;
-                }
+    fn finish(&mut self, cursor: TerminalCursorState) -> io::Result<()> {
+        match cursor {
+            TerminalCursorState::Hidden => {}
+            TerminalCursorState::HiddenAt { row, col } => {
+                self.caps.goto(
+                    &mut self.bytes,
+                    usize::from(row),
+                    usize::from(col),
+                    self.width,
+                    self.height,
+                )?;
             }
-            self.caps.append(&mut self.bytes, "ve");
+            TerminalCursorState::Visible { row, col, shape } => {
+                self.caps.goto(
+                    &mut self.bytes,
+                    usize::from(row),
+                    usize::from(col),
+                    self.width,
+                    self.height,
+                )?;
+                // GNU writes no cursor shape on a terminal (term.c has no
+                // DECSCUSR), so the default `box' cursor leaves the terminal's
+                // own cursor alone; bar and underline are a neomacs addition.
+                // This painter is stateless per frame, so it does not restore
+                // the default when a shape goes back to `box'.
+                if self.caps.ansi {
+                    let style = match shape {
+                        TerminalCursorShape::Block => None,
+                        TerminalCursorShape::Underline => Some(4),
+                        TerminalCursorShape::Bar => Some(6),
+                    };
+                    if let Some(style) = style {
+                        write!(self.bytes, "\x1b[{style} q")?;
+                    }
+                }
+                self.caps.append(&mut self.bytes, "ve");
+            }
         }
         self.bytes.write_to(self.output, self.caps)
     }
@@ -611,20 +601,17 @@ pub(crate) fn ring_bell(style: BellStyle) -> io::Result<()> {
     }
 }
 
-/// Write the cells of a menu to the primary terminal. GNU `tty_menu_activate`
-/// hides the cursor, but `update_frame_with_menu` (src/dispnew.c) still puts
-/// it on the active item, for screen readers.
-pub(crate) fn draw_menu(runs: &[TtyCellRun], cursor: TerminalMenuCell) -> io::Result<()> {
+/// Render the composited frame (including any active child-frame, tooltip, or
+/// menu overlay layers) to the primary terminal through the single writer.
+pub(crate) fn render_primary(rif: &mut TtyRif) -> io::Result<()> {
     #[cfg(windows)]
     {
-        windows::draw_menu(runs, cursor)
+        windows::render(rif)
     }
     #[cfg(not(windows))]
     {
         let caps = primary().map_err(io::Error::other)?;
-        let (width, height) = super::tty_init::query_terminal_size_cells().unwrap_or((80, 24));
-        caps.menu(runs, cursor, width as usize, height as usize)?
-            .write_to(&mut io::stdout(), caps)
+        render_to(rif, &mut io::stdout(), caps)
     }
 }
 

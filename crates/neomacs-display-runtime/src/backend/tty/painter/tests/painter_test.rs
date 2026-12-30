@@ -28,7 +28,7 @@ impl TtyPainter for Painter {
         self.events.push(PaintEvent::Row);
         Ok(())
     }
-    fn finish(&mut self, _: Option<(u16, u16, TerminalCursorShape)>) -> io::Result<()> {
+    fn finish(&mut self, _: TerminalCursorState) -> io::Result<()> {
         self.events.push(PaintEvent::Finish);
         if self.fail {
             Err(io::Error::other("flush failed"))

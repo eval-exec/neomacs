@@ -1171,7 +1171,7 @@ fn rasterize_frame_tree_hides_a_child_cursor_clipped_off_the_left_edge() {
     let mut rif = TtyRif::new(6, 3);
     rif.rasterize_frame_tree(&root, &[child]);
 
-    assert!(!rif.cursor_visible);
+    assert!(!rif.cursor.is_visible());
 }
 
 #[test]
@@ -1375,10 +1375,14 @@ fn rasterize_tracks_phys_cursor_position() {
     let mut rif = TtyRif::new(10, 5);
     rif.rasterize(&state);
 
-    assert!(rif.cursor_visible);
-    assert_eq!(rif.cursor_row, 0);
-    assert_eq!(rif.cursor_col, 1);
-    assert_eq!(rif.cursor_shape, TerminalCursorShape::Block);
+    assert_eq!(
+        rif.cursor,
+        TerminalCursorState::Visible {
+            row: 0,
+            col: 1,
+            shape: TerminalCursorShape::Block,
+        }
+    );
 }
 
 #[test]
@@ -1429,9 +1433,8 @@ fn rasterize_prefers_phys_cursor_over_matrix_cursor_columns() {
     let mut rif = TtyRif::new(10, 5);
     rif.rasterize(&state);
 
-    assert!(rif.cursor_visible);
-    assert_eq!(rif.cursor_row, 1);
-    assert_eq!(rif.cursor_col, 4);
+    assert!(rif.cursor.is_visible());
+    assert_eq!(rif.cursor.position(), Some((1, 4)));
 }
 
 #[test]
@@ -1521,7 +1524,7 @@ fn rasterize_ignores_matrix_cursor_columns_without_phys_cursor() {
     let mut rif = TtyRif::new(10, 5);
     rif.rasterize(&state);
 
-    assert!(!rif.cursor_visible);
+    assert!(!rif.cursor.is_visible());
 }
 
 #[test]
@@ -1575,9 +1578,8 @@ fn rasterize_keeps_phys_filled_box_cursor_out_of_cell_attrs() {
     assert_eq!(cell.ch(), 'b');
     assert_eq!(cell.attrs().bg, None);
     assert_eq!(cell.attrs().fg, None);
-    assert!(rif.cursor_visible);
-    assert_eq!(rif.cursor_row, 0);
-    assert_eq!(rif.cursor_col, 1);
+    assert!(rif.cursor.is_visible());
+    assert_eq!(rif.cursor.position(), Some((0, 1)));
 }
 
 #[test]
@@ -1609,7 +1611,7 @@ fn rasterize_ignores_nonselected_hollow_cursor_visual_on_tty() {
     let cell = &rif.desired.cells[row_start + 1];
     assert_eq!(cell.ch(), 'y');
     assert!(!cell.attrs().inverse);
-    assert!(!rif.cursor_visible);
+    assert!(!rif.cursor.is_visible());
 }
 
 #[test]
@@ -1654,8 +1656,8 @@ fn rasterize_uses_hardware_bar_shape_for_phys_bar_cursor() {
     let mut rif = TtyRif::new(10, 5);
     rif.rasterize(&state);
 
-    assert!(rif.cursor_visible);
-    assert_eq!(rif.cursor_shape, TerminalCursorShape::Bar);
+    assert!(rif.cursor.is_visible());
+    assert_eq!(rif.cursor.visible_shape(), Some(TerminalCursorShape::Bar));
     assert!(!rif.desired.cells[0].attrs().inverse);
 }
 
@@ -1761,16 +1763,13 @@ fn rasterize_terminal_cursor_comes_from_selected_window_only() {
     rif.rasterize(&state);
 
     assert!(
-        rif.cursor_visible,
+        rif.cursor.is_visible(),
         "TTY filled-box cursor should use the hardware cursor"
     );
     assert_eq!(
-        rif.cursor_row, 0,
-        "cursor row must come from selected (top) window"
-    );
-    assert_eq!(
-        rif.cursor_col, 3,
-        "cursor column must come from selected (top) window — \
+        rif.cursor.position(),
+        Some((0, 3)),
+        "cursor row/column must come from selected (top) window — \
          the non-selected bottom window's hollow cursor at col 7 \
          must NOT move the frame-level cursor geometry"
     );
@@ -1849,9 +1848,12 @@ fn rasterize_terminal_cursor_comes_from_selected_window_regardless_of_order() {
     let mut rif = TtyRif::new(10, 5);
     rif.rasterize(&state);
 
-    assert!(rif.cursor_visible);
-    assert_eq!(rif.cursor_row, 2, "selected window starts at screen row 2");
-    assert_eq!(rif.cursor_col, 2, "cursor col from selected window only");
+    assert!(rif.cursor.is_visible());
+    assert_eq!(
+        rif.cursor.position(),
+        Some((2, 2)),
+        "selected window starts at screen row 2, cursor col from selected window only"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2379,10 +2381,11 @@ fn erase_to_eol_preserves_a_colored_foreground_space_at_the_boundary() {
 fn diff_and_render_emits_hardware_cursor_shape_for_bar_cursor() {
     let mut rif = TtyRif::new(10, 5);
     rif.desired.set(0, 0, 'A', CellAttrs::default(), false);
-    rif.cursor_visible = true;
-    rif.cursor_row = 0;
-    rif.cursor_col = 0;
-    rif.cursor_shape = TerminalCursorShape::Bar;
+    rif.cursor = TerminalCursorState::Visible {
+        row: 0,
+        col: 0,
+        shape: TerminalCursorShape::Bar,
+    };
 
     rif.diff_and_render();
     let output = String::from_utf8(rif.take_output()).expect("utf8 output");
@@ -2653,9 +2656,11 @@ fn second_diff_with_same_content_is_minimal() {
 #[test]
 fn cursor_visible_emits_show_cursor_sequence() {
     let mut rif = TtyRif::new(10, 5);
-    rif.cursor_visible = true;
-    rif.cursor_row = 3;
-    rif.cursor_col = 7;
+    rif.cursor = TerminalCursorState::Visible {
+        row: 3,
+        col: 7,
+        shape: TerminalCursorShape::Block,
+    };
     rif.diff_and_render();
     let output = rif.take_output();
     let s = String::from_utf8_lossy(&output);
@@ -2669,7 +2674,7 @@ fn cursor_visible_emits_show_cursor_sequence() {
 #[test]
 fn cursor_not_visible_omits_show_cursor_sequence() {
     let mut rif = TtyRif::new(10, 5);
-    rif.cursor_visible = false;
+    rif.cursor = TerminalCursorState::Hidden;
     rif.diff_and_render();
     let output = rif.take_output();
     let s = String::from_utf8_lossy(&output);
