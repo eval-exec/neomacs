@@ -1,11 +1,11 @@
-//! Drag-and-drop file transfer state machine for the render thread.
+//! Drag-and-drop transfer state machine for the render thread.
 //!
 //! Coordinates `DragEntered`, `DragPosition`, `DragLeft`, `DragDropped`, and
 //! `DataTransferReceived` across drop-time fetches (X11, macOS, Windows)
 //! and Wayland prefetches that can complete before or after the drop.
 
 use std::collections::HashMap;
-use winit::data_transfer::{DataTransferId, TypedData};
+use winit::data_transfer::{DataTransferId, TypeHint, TypedData};
 use winit::dpi::PhysicalPosition;
 use winit::event_loop::AsyncRequestSerial;
 use winit::window::WindowId;
@@ -19,30 +19,63 @@ pub(super) struct ResolvedDropTarget {
     pub target: PointerTarget,
 }
 
+/// What a drag offers Emacs. A source that offers files usually offers their
+/// names as text too, so files come first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DropKind {
+    Files,
+    Text,
+}
+
+impl DropKind {
+    /// The best kind among the types a source offers, if Emacs accepts any.
+    pub(super) fn offered(has_type: impl Fn(&TypeHint) -> bool) -> Option<Self> {
+        [Self::Files, Self::Text]
+            .into_iter()
+            .find(|kind| has_type(&kind.type_hint()))
+    }
+
+    pub(super) const fn type_hint(self) -> TypeHint {
+        match self {
+            Self::Files => TypeHint::UriList,
+            Self::Text => TypeHint::Plaintext,
+        }
+    }
+}
+
+/// The data of a finished transfer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum DropPayload {
+    Files(Vec<String>),
+    Text(String),
+}
+
 #[derive(Debug, Clone)]
 struct ActiveDrag {
     window_id: WindowId,
     position: Option<PhysicalPosition<f64>>,
+    /// `None` when `DragEntered` was not seen; the drop then asks for files.
+    kind: Option<DropKind>,
     prefetch_serial: Option<AsyncRequestSerial>,
-    cached_paths: Option<Vec<String>>,
+    cached_payload: Option<DropPayload>,
 }
 
 /// Action the render thread must perform after updating [`FileDropState`] on
 /// `WindowEvent::DragDropped`.
 #[derive(Debug)]
 pub(super) enum DropResolution {
-    /// Wayland pre-fetch already completed; emit the returned `FileDrop` event
-    /// immediately (or nothing if the payload held no paths/URIs).
+    /// Wayland pre-fetch already completed; emit the returned drop event
+    /// immediately (or nothing if the payload was empty).
     Ready(Option<InputEvent>),
     /// Wayland pre-fetch is still in flight; the resolved drop target has been
     /// attached to its serial so `DataTransferReceived` will emit the event.
     WaitingOnPrefetch,
     /// No pre-fetch is active (X11, macOS, Windows, or pre-fetch unavailable);
-    /// fetch `TypeHint::UriList` now and register the returned serial.
-    FetchNow,
+    /// fetch this kind now and register the returned serial.
+    FetchNow(DropKind),
 }
 
-/// Tracks active drags and in-flight URI-list fetches on the render thread.
+/// Tracks active drags and in-flight fetches on the render thread.
 #[derive(Debug, Default)]
 pub(super) struct FileDropState {
     active_drags: HashMap<DataTransferId, ActiveDrag>,
@@ -56,6 +89,7 @@ impl FileDropState {
         id: DataTransferId,
         window_id: WindowId,
         position: Option<PhysicalPosition<f64>>,
+        kind: Option<DropKind>,
         prefetch_serial: Option<AsyncRequestSerial>,
     ) {
         if let Some(previous) = self.active_drags.remove(&id)
@@ -71,8 +105,9 @@ impl FileDropState {
             ActiveDrag {
                 window_id,
                 position,
+                kind,
                 prefetch_serial,
-                cached_paths: None,
+                cached_payload: None,
             },
         );
     }
@@ -92,8 +127,9 @@ impl FileDropState {
                 ActiveDrag {
                     window_id,
                     position: Some(position),
+                    kind: None,
                     prefetch_serial: None,
-                    cached_paths: None,
+                    cached_payload: None,
                 },
             );
         }
@@ -125,20 +161,20 @@ impl FileDropState {
         target: ResolvedDropTarget,
     ) -> DropResolution {
         let Some(drag) = self.active_drags.remove(&id) else {
-            return DropResolution::FetchNow;
+            return DropResolution::FetchNow(DropKind::Files);
         };
         if let Some(serial) = drag.prefetch_serial {
             self.prefetch_owners.remove(&serial);
-            if let Some(paths) = drag.cached_paths {
-                return DropResolution::Ready(Self::build_event(paths, target));
+            if let Some(payload) = drag.cached_payload {
+                return DropResolution::Ready(Self::build_event(payload, target));
             }
             self.pending_drop_fetches.insert(serial, target);
             return DropResolution::WaitingOnPrefetch;
         }
-        if let Some(paths) = drag.cached_paths {
-            return DropResolution::Ready(Self::build_event(paths, target));
+        if let Some(payload) = drag.cached_payload {
+            return DropResolution::Ready(Self::build_event(payload, target));
         }
-        DropResolution::FetchNow
+        DropResolution::FetchNow(drag.kind.unwrap_or(DropKind::Files))
     }
 
     pub(super) fn register_drop_fetch(
@@ -152,34 +188,48 @@ impl FileDropState {
     pub(super) fn on_data_transfer_received(
         &mut self,
         serial: AsyncRequestSerial,
-        paths: Vec<String>,
+        payload: DropPayload,
     ) -> Option<InputEvent> {
         if let Some(target) = self.pending_drop_fetches.remove(&serial) {
-            return Self::build_event(paths, target);
+            return Self::build_event(payload, target);
         }
         if let Some(id) = self.prefetch_owners.remove(&serial)
             && let Some(drag) = self.active_drags.get_mut(&id)
         {
-            drag.cached_paths = Some(paths);
+            drag.cached_payload = Some(payload);
         }
         None
     }
 
-    fn build_event(paths: Vec<String>, target: ResolvedDropTarget) -> Option<InputEvent> {
-        if paths.is_empty() {
-            return None;
+    fn build_event(payload: DropPayload, target: ResolvedDropTarget) -> Option<InputEvent> {
+        let ResolvedDropTarget { position, target } = target;
+        match payload {
+            DropPayload::Files(paths) if !paths.is_empty() => Some(InputEvent::FileDrop {
+                paths,
+                position,
+                target,
+            }),
+            DropPayload::Text(text) if !text.is_empty() => Some(InputEvent::TextDrop {
+                text,
+                position,
+                target,
+            }),
+            DropPayload::Files(_) | DropPayload::Text(_) => None,
         }
-        Some(InputEvent::FileDrop {
-            paths,
-            position: target.position,
-            target: target.target,
-        })
+    }
+}
+
+/// Read the payload that was fetched for a drop from winit's `TypedData`.
+pub(super) fn extract_drop_payload(value: &dyn TypedData) -> DropPayload {
+    match value.type_().hint() {
+        Some(TypeHint::Plaintext) => DropPayload::Text(value.try_as_string().unwrap_or_default()),
+        _ => DropPayload::Files(extract_dropped_paths(value)),
     }
 }
 
 /// Extract dropped filesystem paths (or fallback non-comment URIs) from winit's
 /// `TypedData` payload for `TypeHint::UriList`.
-pub(super) fn extract_dropped_paths(value: &dyn TypedData) -> Vec<String> {
+fn extract_dropped_paths(value: &dyn TypedData) -> Vec<String> {
     value
         .try_as_uris()
         .map(dropped_paths_from_uris)
@@ -274,6 +324,7 @@ mod tests {
             id,
             win,
             Some(PhysicalPosition::new(12.0, 24.0)),
+            Some(DropKind::Files),
             Some(serial),
         );
         state.on_drag_position(id, win, PhysicalPosition::new(80.0, 120.0));
@@ -284,7 +335,10 @@ mod tests {
 
         assert!(
             state
-                .on_data_transfer_received(serial, vec!["/tmp/a.txt".to_string()])
+                .on_data_transfer_received(
+                    serial,
+                    DropPayload::Files(vec!["/tmp/a.txt".to_string()])
+                )
                 .is_none()
         );
 
@@ -324,13 +378,14 @@ mod tests {
         let win = WindowId::from_raw(11);
         let serial = AsyncRequestSerial::get();
 
-        state.on_drag_entered(id, win, None, Some(serial));
+        state.on_drag_entered(id, win, None, Some(DropKind::Files), Some(serial));
         assert!(matches!(
             state.on_drag_dropped(id, target(15.0, 25.0, 4)),
             DropResolution::WaitingOnPrefetch
         ));
 
-        let emitted = state.on_data_transfer_received(serial, vec!["/tmp/dir".to_string()]);
+        let emitted = state
+            .on_data_transfer_received(serial, DropPayload::Files(vec!["/tmp/dir".to_string()]));
         match emitted {
             Some(InputEvent::FileDrop {
                 paths, position, ..
@@ -351,18 +406,18 @@ mod tests {
         let win = WindowId::from_raw(12);
         let serial = AsyncRequestSerial::get();
 
-        state.on_drag_entered(id, win, None, None);
+        state.on_drag_entered(id, win, None, Some(DropKind::Files), None);
         state.on_drag_position(id, win, PhysicalPosition::new(30.0, 45.0));
         let drop_target = target(30.0, 45.0, 5);
         assert!(matches!(
             state.on_drag_dropped(id, drop_target),
-            DropResolution::FetchNow
+            DropResolution::FetchNow(DropKind::Files)
         ));
         state.register_drop_fetch(serial, drop_target);
 
         let emitted = state.on_data_transfer_received(
             serial,
-            vec!["/tmp/one.txt".to_string(), "/tmp/two.txt".to_string()],
+            DropPayload::Files(vec!["/tmp/one.txt".to_string(), "/tmp/two.txt".to_string()]),
         );
         match emitted {
             Some(InputEvent::FileDrop {
@@ -382,12 +437,21 @@ mod tests {
         let win = WindowId::from_raw(13);
         let serial = AsyncRequestSerial::get();
 
-        state.on_drag_entered(id, win, Some(PhysicalPosition::new(5.0, 5.0)), Some(serial));
+        state.on_drag_entered(
+            id,
+            win,
+            Some(PhysicalPosition::new(5.0, 5.0)),
+            Some(DropKind::Files),
+            Some(serial),
+        );
         state.on_drag_left(id);
         assert_eq!(state.drag_position(id, win), None);
         assert!(
             state
-                .on_data_transfer_received(serial, vec!["/tmp/ghost.txt".to_string()])
+                .on_data_transfer_received(
+                    serial,
+                    DropPayload::Files(vec!["/tmp/ghost.txt".to_string()])
+                )
                 .is_none()
         );
     }
@@ -399,15 +463,54 @@ mod tests {
         let win = WindowId::from_raw(14);
         let serial = AsyncRequestSerial::get();
 
-        state.on_drag_entered(id, win, None, Some(serial));
+        state.on_drag_entered(id, win, None, Some(DropKind::Files), Some(serial));
         assert!(
             state
-                .on_data_transfer_received(serial, Vec::new())
+                .on_data_transfer_received(serial, DropPayload::Files(Vec::new()))
                 .is_none()
         );
         assert!(matches!(
             state.on_drag_dropped(id, target(1.0, 2.0, 6)),
             DropResolution::Ready(None)
         ));
+    }
+
+    #[test]
+    fn files_win_over_the_text_offered_with_them() {
+        let offered = |hints: &[TypeHint]| DropKind::offered(|hint| hints.contains(hint));
+        assert_eq!(
+            offered(&[TypeHint::Plaintext, TypeHint::UriList]),
+            Some(DropKind::Files)
+        );
+        assert_eq!(offered(&[TypeHint::Plaintext]), Some(DropKind::Text));
+        assert_eq!(offered(&[TypeHint::Html]), None);
+    }
+
+    #[test]
+    fn dropped_text_is_fetched_as_text_and_sent_unchanged() {
+        let mut state = FileDropState::default();
+        let id = DataTransferId::from_raw(6);
+        let win = WindowId::from_raw(15);
+        let serial = AsyncRequestSerial::get();
+        let drop_target = target(7.0, 9.0, 8);
+
+        state.on_drag_entered(id, win, None, Some(DropKind::Text), None);
+        assert!(matches!(
+            state.on_drag_dropped(id, drop_target),
+            DropResolution::FetchNow(DropKind::Text)
+        ));
+        state.register_drop_fetch(serial, drop_target);
+        let text = " two\nlines, caf\u{e9} ".to_owned();
+        match state.on_data_transfer_received(serial, DropPayload::Text(text.clone())) {
+            Some(InputEvent::TextDrop {
+                text: received,
+                position,
+                ..
+            }) => {
+                assert_eq!(received, text);
+                assert_eq!(position.target_frame_id, 8);
+            }
+            other => panic!("expected TextDrop, got {other:?}"),
+        }
     }
 }

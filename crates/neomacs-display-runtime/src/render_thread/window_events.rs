@@ -1049,14 +1049,13 @@ impl RenderApp {
 
             WindowEvent::DragEntered { id, position } => {
                 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
-                use winit::data_transfer::TypeHint;
                 use winit::event_loop::DndAction;
 
-                let has_uri_list = event_loop
-                    .data_transfer(id)
-                    .is_ok_and(|data| data.has_type(&TypeHint::UriList));
+                let kind = event_loop.data_transfer(id).ok().and_then(|data| {
+                    super::file_drop::DropKind::offered(|hint| data.has_type(hint))
+                });
                 let mut prefetch_serial = None;
-                if has_uri_list {
+                if let Some(kind) = kind {
                     let _ = event_loop.set_valid_dnd_actions(id, &[DndAction::Copy]);
                     // Preserve Wayland prefetch while the offer is live.
                     // The transfer can complete on either side of DragDropped.
@@ -1065,11 +1064,11 @@ impl RenderApp {
                     });
                     if is_wayland {
                         prefetch_serial =
-                            event_loop.fetch_data_transfer(id, &TypeHint::UriList).ok();
+                            event_loop.fetch_data_transfer(id, &kind.type_hint()).ok();
                     }
                 }
                 self.file_drops
-                    .on_drag_entered(id, window_id, position, prefetch_serial);
+                    .on_drag_entered(id, window_id, position, kind, prefetch_serial);
             }
             WindowEvent::DragPosition { id, position, .. } => {
                 self.file_drops.on_drag_position(id, window_id, position);
@@ -1090,18 +1089,16 @@ impl RenderApp {
                     }
                     super::file_drop::DropResolution::Ready(None)
                     | super::file_drop::DropResolution::WaitingOnPrefetch => {}
-                    super::file_drop::DropResolution::FetchNow => {
-                        if let Ok(serial) = event_loop
-                            .fetch_data_transfer(id, &winit::data_transfer::TypeHint::UriList)
-                        {
+                    super::file_drop::DropResolution::FetchNow(kind) => {
+                        if let Ok(serial) = event_loop.fetch_data_transfer(id, &kind.type_hint()) {
                             self.file_drops.register_drop_fetch(serial, drop_target);
                         }
                     }
                 }
             }
             WindowEvent::DataTransferReceived { serial, value, .. } => {
-                let paths = super::file_drop::extract_dropped_paths(value.as_ref());
-                if let Some(event) = self.file_drops.on_data_transfer_received(serial, paths) {
+                let payload = super::file_drop::extract_drop_payload(value.as_ref());
+                if let Some(event) = self.file_drops.on_data_transfer_received(serial, payload) {
                     self.comms.send_input(event);
                 }
             }

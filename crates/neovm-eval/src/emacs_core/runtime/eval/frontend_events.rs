@@ -500,6 +500,7 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::TouchEnd { .. }
         | InputEvent::MenuSelection { .. }
         | InputEvent::FileDrop { .. }
+        | InputEvent::TextDrop { .. }
         | InputEvent::ToolBarClick { .. }
         | InputEvent::PresentedPointer { .. }
         | InputEvent::MenuBarClick { .. }
