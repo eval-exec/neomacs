@@ -1157,6 +1157,7 @@ fn unreadable_object(value: Value) -> bool {
             | VecLikeType::Obarray
             | VecLikeType::Terminal
             | VecLikeType::WindowConfiguration
+            | VecLikeType::TsParser
             | VecLikeType::TsNode
             | VecLikeType::TsCompiledQuery
             | VecLikeType::Subr
@@ -2907,6 +2908,23 @@ fn write_value_stateful_inner(
             let wid = value.as_window_id().unwrap();
             write!(out, "#<window {}>", wid).unwrap();
         }
+        ValueKind::Veclike(VecLikeType::TsParser) => {
+            // GNU `print_vectorlike_unreadable` (`src/print.c:2053-2061`):
+            // `#<treesit-parser for LANG>`.
+            out.push_str("#<treesit-parser for ");
+            if let Some(lang) = value
+                .as_treesit_parser_data()
+                .and_then(|slots| slots.get(neovm_text::emacs_core::treesit::PARSER_SLOT_LANGUAGE))
+                .and_then(|sym| sym.as_bare_symbol_id())
+            {
+                let visible_name = neovm_value::intern::resolve_lisp_visible_symbol_name(lang);
+                out.extend_from_slice(&princ_string_bytes(
+                    visible_name.text(),
+                    state.options.princ_string_output(),
+                ));
+            }
+            out.push('>');
+        }
         ValueKind::Veclike(VecLikeType::TsNode) => {
             out.push_str("#<treesit-node>");
         }
@@ -3323,6 +3341,7 @@ impl<'value> LiteralSlots<'value> {
                 | VecLikeType::Obarray
                 | VecLikeType::Terminal
                 | VecLikeType::WindowConfiguration
+                | VecLikeType::TsParser
                 | VecLikeType::TsNode
                 | VecLikeType::TsCompiledQuery
                 | VecLikeType::Subr

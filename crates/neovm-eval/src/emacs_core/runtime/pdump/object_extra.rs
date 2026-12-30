@@ -692,6 +692,7 @@ fn mapped_object_is_self_contained(
                 | VecLikeType::Mutex
                 | VecLikeType::CondVar
                 | VecLikeType::ModuleFunction
+                | VecLikeType::TsParser
                 | VecLikeType::TsNode
                 | VecLikeType::TsCompiledQuery
                 | VecLikeType::Sqlite

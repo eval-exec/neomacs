@@ -579,3 +579,44 @@ b=2
     );
     assert_eq!(run_lisp(&EmacsRuntime::neomacs(), &sandbox, form), gnu);
 }
+
+#[test]
+fn treesit_parser_is_opaque_pseudovector_like_gnu() {
+    let grammar = grammar_case("python").prepare().unwrap();
+    let sandbox = MelpaSandbox::new("treesit-parser-opaque-pvec").unwrap();
+    copy_grammar(&grammar, &sandbox.home().join(".emacs.d/tree-sitter"));
+    let form = concat!(
+        r#"(progn
+ (setq user-emacs-directory "~/.emacs.d/" treesit-extra-load-path nil)
+ (prin1 "#,
+        r###"(with-temp-buffer
+  (insert "x = 1\n")
+  (let ((p1 (treesit-parser-create 'python))
+        (p2 (treesit-parser-create 'python nil t))
+        (fake (record 'treesit-parser 1 'python (current-buffer) nil nil nil nil)))
+    (treesit-parser-set-embed-level p1 2)
+    (list
+     (prin1-to-string p1)
+     (with-output-to-string (princ p1))
+     (type-of p1)
+     (cl-type-of p1)
+     (recordp p1)
+     (vectorp p1)
+     (arrayp p1)
+     (sequencep p1)
+     (treesit-parser-p p1)
+     (treesit-parser-p fake)
+     (equal p1 p1)
+     (equal p1 p2)
+     (treesit-parser-language p1)
+     (treesit-parser-embed-level p1)
+     (treesit-node-type (treesit-parser-root-node p1)))))"###,
+        "))"
+    );
+    let gnu = run_lisp(&EmacsRuntime::gnu_emacs(), &sandbox, form);
+    assert_eq!(
+        gnu,
+        r##"("#<treesit-parser for python>" "#<treesit-parser for python>" treesit-parser treesit-parser nil nil nil nil t nil t nil python 2 "module")"##
+    );
+    assert_eq!(run_lisp(&EmacsRuntime::neomacs(), &sandbox, form), gnu);
+}

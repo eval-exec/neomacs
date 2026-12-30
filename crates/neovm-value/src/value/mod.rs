@@ -3642,6 +3642,16 @@ impl TaggedValue {
         unsafe { with_tagged_heap(|h| h.alloc_record(values)) }
     }
 
+    /// Allocate a native tree-sitter parser with private, GC-traced slots.
+    /// Ordinary Lisp records cannot acquire this pseudovector type.
+    #[doc(hidden)]
+    pub fn make_treesit_parser(values: Vec<Value>) -> Self {
+        // SAFETY: pure arena allocation (`alloc_treesit_parser`); never
+        // collects, sweeps, re-enters `with_tagged_heap`, mints capability
+        // tokens, or mutates existing payloads.
+        unsafe { with_tagged_heap(|h| h.alloc_treesit_parser(values)) }
+    }
+
     /// Allocate a native tree-sitter node with private, GC-traced slots.
     /// Ordinary Lisp records cannot acquire this pseudovector type.
     #[doc(hidden)]
@@ -4074,6 +4084,7 @@ impl TaggedValue {
                 | VecLikeType::Obarray
                 | VecLikeType::Terminal
                 | VecLikeType::WindowConfiguration
+                | VecLikeType::TsParser
                 | VecLikeType::TsNode
                 | VecLikeType::TsCompiledQuery
                 | VecLikeType::Subr
@@ -4150,6 +4161,7 @@ impl TaggedValue {
                 | VecLikeType::Obarray
                 | VecLikeType::Terminal
                 | VecLikeType::WindowConfiguration
+                | VecLikeType::TsParser
                 | VecLikeType::TsNode
                 | VecLikeType::TsCompiledQuery
                 | VecLikeType::Subr
@@ -4862,6 +4874,23 @@ impl TaggedValue {
     ///
     /// Tied to this `Value` place. A later collection does not conflict with
     /// this borrow.
+    /// Borrow the private GC-traced slots of a native tree-sitter parser.
+    ///
+    /// Tied to this `Value` place. A later collection does not conflict with
+    /// this borrow.
+    #[doc(hidden)]
+    pub fn as_treesit_parser_data(&self) -> Option<&LispValueSlice> {
+        let header = self.as_veclike_ptr()?;
+        if unsafe { (*header).type_tag } == VecLikeType::TsParser {
+            // SAFETY: TsParser allocations share the RecordObj storage layout,
+            // selected here only after checking their intrinsic header tag.
+            let ptr = header as *const RecordObj;
+            Some(unsafe { (*ptr).data.as_value_slice() })
+        } else {
+            None
+        }
+    }
+
     #[doc(hidden)]
     pub fn as_treesit_node_data(&self) -> Option<&LispValueSlice> {
         let header = self.as_veclike_ptr()?;
@@ -4964,6 +4993,13 @@ impl TaggedValue {
     /// Update a single record slot through the centralized write path.
     pub fn set_record_slot(self, index: usize, value: Value) -> bool {
         mutate::set_record_slot(self, index, value)
+    }
+
+    /// Update a private slot of a native tree-sitter parser
+    /// (`VecLikeType::TsParser`) through the GC write barrier.
+    #[doc(hidden)]
+    pub fn set_treesit_parser_slot(self, index: usize, value: Value) -> bool {
+        mutate::set_treesit_parser_slot(self, index, value)
     }
 
     /// Update a private slot of a compiled tree-sitter query

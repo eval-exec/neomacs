@@ -1192,6 +1192,7 @@ unsafe extern "C" fn module_type_of(env: *mut emacs_env, arg: emacs_value) -> em
                 VecLikeType::Font => "font-object",
                 VecLikeType::FontSpec => "font-spec",
                 VecLikeType::WindowConfiguration => "window-configuration",
+                VecLikeType::TsParser => "treesit-parser",
                 VecLikeType::TsNode => "treesit-node",
                 VecLikeType::TsCompiledQuery => "treesit-compiled-query",
                 VecLikeType::Overlay => "overlay",

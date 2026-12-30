@@ -514,6 +514,7 @@ unsafe fn object_struct_bytes(header: *const GcHeader) -> usize {
                 VecLikeType::ByteCode => size_of::<ByteCodeObj>(),
                 VecLikeType::Record
                 | VecLikeType::WindowConfiguration
+                | VecLikeType::TsParser
                 | VecLikeType::TsNode
                 | VecLikeType::TsCompiledQuery
                 | VecLikeType::FontSpec => size_of::<RecordObj>(),

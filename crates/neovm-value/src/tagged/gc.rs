@@ -2001,6 +2001,7 @@ impl TaggedHeap {
                         }
                         VecLikeType::Record
                         | VecLikeType::WindowConfiguration
+                        | VecLikeType::TsParser
                         | VecLikeType::TsNode
                         | VecLikeType::TsCompiledQuery
                         | VecLikeType::FontSpec => {
@@ -2199,6 +2200,7 @@ impl TaggedHeap {
                     VecLikeType::Obarray => "obarray",
                     VecLikeType::Terminal => "terminal",
                     VecLikeType::WindowConfiguration => "window-configuration",
+                    VecLikeType::TsParser => "treesit-parser",
                     VecLikeType::TsNode => "treesit-node",
                     VecLikeType::TsCompiledQuery => "treesit-compiled-query",
                     VecLikeType::Subr => "subr",

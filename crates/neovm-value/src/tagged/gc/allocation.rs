@@ -892,6 +892,15 @@ impl TaggedHeap {
         self.alloc_record_like(VecLikeType::WindowConfiguration, items)
     }
 
+    /// Allocate an opaque native tree-sitter parser (`PVEC_TS_PARSER`).
+    ///
+    /// The same record-arena storage retains its private Lisp slots, while
+    /// the immutable native header distinguishes it from Lisp-made records.
+    pub(crate) fn alloc_treesit_parser(&mut self, items: Vec<TaggedValue>) -> TaggedValue {
+        self.add_memory_use_count(MemoryUseCountSlot::VectorCells, items.len() as u64);
+        self.alloc_record_like(VecLikeType::TsParser, items)
+    }
+
     /// Allocate an opaque native tree-sitter node (`PVEC_TS_NODE`).
     ///
     /// The same record-arena storage retains its private Lisp slots, while
@@ -929,6 +938,7 @@ impl TaggedHeap {
             tag,
             VecLikeType::Record
                 | VecLikeType::WindowConfiguration
+                | VecLikeType::TsParser
                 | VecLikeType::TsNode
                 | VecLikeType::TsCompiledQuery
                 | VecLikeType::FontSpec
@@ -1312,6 +1322,7 @@ impl TaggedHeap {
                 }
                 VecLikeType::Record
                 | VecLikeType::WindowConfiguration
+                | VecLikeType::TsParser
                 | VecLikeType::TsNode
                 | VecLikeType::TsCompiledQuery
                 | VecLikeType::FontSpec => {
