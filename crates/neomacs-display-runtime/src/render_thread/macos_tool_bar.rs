@@ -607,7 +607,7 @@ impl MacosToolBarHost {
         };
         let frame_id = snapshot.frame_id;
         let should_show =
-            decorated && snapshot.visible && native.styleMask() != NSWindowStyleMask::Borderless;
+            decorated && snapshot.visible && native.styleMask().contains(NSWindowStyleMask::Titled);
 
         // Decode images first so `self.image_cache` can be updated cleanly.
         let decoded_items: Vec<(&NativeToolBarItem, Retained<NSImage>)> = if should_show {

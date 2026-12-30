@@ -422,6 +422,8 @@ pub enum FrameHostRequest {
         frame: u64,
         style: neomacs_display_protocol::bell::BellStyle,
     },
+    /// The NS window variables, ahead of a request that depends on them.
+    SetNsSettings(neomacs_display_protocol::NsSettings),
     Fullscreen {
         frame: u64,
         fullscreen: FrameFullscreenMode,
@@ -591,6 +593,7 @@ impl FrameHostRequest {
             | Self::SetScrollIndicators(_)
             | Self::SetExtraSpacing { .. }
             | Self::SetModifierPolicy(_)
+            | Self::SetNsSettings(_)
             | Self::CreateShaderSurface(_)
             | Self::SetShaderSurfaceUniform { .. }
             | Self::DestroyShaderSurface(_) => None,

@@ -7,6 +7,16 @@ use winit::dpi::PhysicalPosition;
 use winit::window::UserAttentionType;
 
 impl RenderApp {
+    /// How the next window to become fullscreen covers the screen.
+    pub(super) fn fullscreen_style(&self) -> crate::window_chrome::fullscreen::FullscreenStyle {
+        use crate::window_chrome::fullscreen::FullscreenStyle;
+        #[cfg(target_os = "macos")]
+        if !self.ns_settings.native_fullscreen {
+            return FullscreenStyle::InPlace;
+        }
+        FullscreenStyle::Native
+    }
+
     pub(super) fn refresh_frame_opacity(&mut self) {
         // Never hold this CPU lock across GPU work or callback-capable code.
         let controls = self
@@ -191,10 +201,15 @@ impl RenderApp {
                         .apply(emacs_frame_id, window.as_ref(), None);
                 }
             }
+            #[cfg(target_os = "macos")]
+            WindowCommand::SetNsSettings(settings) => self.adopt_ns_settings(settings),
             WindowCommand::SetWindowFullscreen { frame, mode } => {
                 let emacs_frame_id = frame.raw_id();
-                if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
-                    window_state.set_fullscreen_mode(mode);
+                let style = self.fullscreen_style();
+                if let Some(window_state) =
+                    self.frame_windows
+                        .set_fullscreen_mode(emacs_frame_id, mode, style)
+                {
                     let target_fid = window_state.render.emacs_frame_id;
                     window_state.observe_and_publish_fullscreen(
                         &self.comms,

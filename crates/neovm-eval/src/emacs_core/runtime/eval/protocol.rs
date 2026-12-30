@@ -888,6 +888,14 @@ pub trait DisplayHost {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// Publish the NS window variables now, so that a following request sees
+    /// the values that were current when Lisp made it.
+    fn set_ns_settings(
+        &mut self,
+        _settings: neomacs_display_protocol::NsSettings,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     fn set_gui_frame_fullscreen(
         &mut self,
         _frame_id: FrameId,

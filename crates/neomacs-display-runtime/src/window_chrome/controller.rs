@@ -258,7 +258,7 @@ impl WindowChromeController {
         decorated: bool,
         transparent_titlebar: Option<bool>,
     ) -> ContentInsets {
-        if window.fullscreen().is_some() {
+        if super::fullscreen::is_fullscreen(window) {
             return ContentInsets::default();
         }
         match Self::policy(decorated, transparent_titlebar) {

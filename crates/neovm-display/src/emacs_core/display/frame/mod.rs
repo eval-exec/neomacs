@@ -3454,6 +3454,7 @@ fn modify_frame_parameters_rooted(
                                         });
                                     if is_top_level_gui {
                                         eval.sync_pending_resize_events();
+                                        eval.publish_ns_settings()?;
                                         eval.frame_host(neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Fullscreen {
                                             frame: fid.0,
                                             fullscreen: neovm_eval::emacs_core::eval::frame_host::fullscreen_mode(fullscreen),

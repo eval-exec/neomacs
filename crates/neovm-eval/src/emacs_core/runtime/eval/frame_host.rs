@@ -138,6 +138,7 @@ pub(crate) fn perform_frame_host(
             host.set_gui_frame_pointer_visible(FrameId(frame), visible)
         }
         FrameHostRequest::RingBell { frame, style } => host.ring_gui_bell(FrameId(frame), style),
+        FrameHostRequest::SetNsSettings(settings) => host.set_ns_settings(settings),
         FrameHostRequest::Fullscreen { frame, fullscreen } => {
             host.set_gui_frame_fullscreen(FrameId(frame), fullscreen_from_mode(fullscreen))
         }
@@ -622,6 +623,17 @@ pub enum FrameHostOutcome {
 }
 
 impl Context {
+    /// Send the current NS window variables ahead of a request that depends on
+    /// them. GNU reads the C globals while it performs such a request, so a
+    /// `let` around the request decides (`src/nsterm.m:8958`).
+    pub fn publish_ns_settings(&mut self) -> Result<(), Flow> {
+        use crate::platform_surface::{PlatformSurface, platform_surface};
+        if platform_surface() == PlatformSurface::Ns {
+            self.frame_host(FrameHostRequest::SetNsSettings(self.ns_settings()))?;
+        }
+        Ok(())
+    }
+
     /// Classify how this owner reaches the session's `DisplayHost` without
     /// borrowing `self` (`PARALLEL-IN-HOSTED-r6` §2.3).
     #[doc(hidden)]
