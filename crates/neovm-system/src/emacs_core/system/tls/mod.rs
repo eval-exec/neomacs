@@ -61,7 +61,7 @@ pub(crate) struct GnutlsBootParameters {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) enum TlsTrustRoots {
     Default,
-    DefaultPlusFiles(Vec<PathBuf>),
+    DefaultPlusFiles(Vec<crate::emacs_core::fileio::EncodedOsPath>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,17 +120,24 @@ fn plist_first(items: &[Value], key: &str, mode: SymbolMode) -> Option<Value> {
         .map(|pair| pair[1])
 }
 
-fn parse_trust_files(items: &[Value], mode: SymbolMode) -> Result<Vec<PathBuf>, Flow> {
+fn parse_trust_files(
+    roots: &mut neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots<'_>,
+    items: &[Value],
+    mode: SymbolMode,
+) -> Result<Vec<crate::emacs_core::fileio::EncodedOsPath>, Flow> {
     let mut tail = plist_first(items, ":trustfiles", mode).unwrap_or(Value::NIL);
     let mut files = Vec::new();
     while tail.is_cons() {
         let trust_file = tail.cons_car();
-        let Some(filename) = trust_file.as_lisp_string() else {
+        let Some(filename) = trust_file.as_lisp_string().cloned() else {
             return Err(signal("error", vec![Value::string("Invalid trustfile")]));
         };
-        files.push(crate::emacs_core::fileio::lisp_file_name_to_path_buf(
-            filename,
-        ));
+        // GNU `Fgnutls_boot` (`src/gnutls.c:2147`) encodes each trustfile
+        // through `ENCODE_FILE` before handing it to the TLS library.
+        files.push(crate::emacs_core::fileio::EncodedOsPath::encode(
+            roots.context(),
+            &filename,
+        )?);
         tail = tail.cons_cdr();
     }
     Ok(files)
@@ -138,10 +145,14 @@ fn parse_trust_files(items: &[Value], mode: SymbolMode) -> Result<Vec<PathBuf>, 
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn parse_gnutls_boot_parameters(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     credential_type: Value,
     proplist: Value,
-    mode: SymbolMode,
 ) -> Result<GnutlsBootParameters, Flow> {
+    let mut roots = neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
+    roots.root_value(credential_type);
+    roots.root_value(proplist);
+    let mode = roots.context().symbol_mode();
     let credential_type = match credential_type.as_symbol_name(mode) {
         Some("gnutls-x509pki") => GnutlsCredentialType::X509Pki,
         Some("gnutls-anon") => {
@@ -184,7 +195,7 @@ pub(crate) fn parse_gnutls_boot_parameters(
             )],
         ));
     };
-    let trust_files = parse_trust_files(&items, mode)?;
+    let trust_files = parse_trust_files(&mut roots, &items, mode)?;
     let trust_roots = if trust_files.is_empty() {
         TlsTrustRoots::Default
     } else {
@@ -903,18 +914,18 @@ pub(crate) fn rustls_root_store(
 
     for path in files {
         let pem = std::fs::read(path).map_err(|error| TlsBackendError::TrustFile {
-            path: path.clone(),
+            path: path.to_path_buf(),
             reason: error.to_string(),
         })?;
         let certificates = CertificateDer::pem_slice_iter(&pem)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| TlsBackendError::TrustFile {
-                path: path.clone(),
+                path: path.to_path_buf(),
                 reason: error.to_string(),
             })?;
         if certificates.is_empty() {
             return Err(TlsBackendError::TrustFile {
-                path: path.clone(),
+                path: path.to_path_buf(),
                 reason: "no PEM certificates found".to_owned(),
             });
         }
@@ -922,7 +933,7 @@ pub(crate) fn rustls_root_store(
             root_store
                 .add(certificate)
                 .map_err(|error| TlsBackendError::TrustFile {
-                    path: path.clone(),
+                    path: path.to_path_buf(),
                     reason: error.to_string(),
                 })?;
         }

@@ -861,7 +861,7 @@ impl Context {
                     neovm_value::heap_types::LispString::from_unibyte(bytes)
                 }
             });
-        let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(
+        let path = crate::emacs_core::eval::data::file_coding::EncodedOsPath::from_gnu_raw_ssdata(
             c_prefix.as_ref().unwrap_or(expanded_string),
         );
         // GNU ignores emacs_unlink's return value. This native seam must not

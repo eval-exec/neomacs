@@ -632,7 +632,7 @@ pub(super) fn lisp_bytes_to_os_string(bytes: &[u8], _multibyte: bool) -> OsStrin
     // Issue #131: on Unix the OS path is the string's bytes verbatim — for a
     // unibyte string those are the raw bytes, for a multibyte string they are the
     // Emacs internal encoding (valid UTF-8 for ordinary text), matching the
-    // byte-faithful boundary in `fileio::lisp_file_name_to_path_buf`. A raw
+    // byte-faithful boundary in `fileio::EncodedOsPath`. A raw
     // eight-bit byte therefore reaches the kernel as itself rather than as an
     // in-Unicode storage sentinel.
     std::cfg_select! {
@@ -1666,8 +1666,8 @@ pub(super) enum ProcessWriteInterest {
 }
 
 pub(super) fn parse_make_network_tls_parameters(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     value: Value,
-    mode: SymbolMode,
 ) -> Result<Option<super::super::tls::GnutlsBootParameters>, Flow> {
     if value.is_nil() {
         return Ok(None);
@@ -1681,7 +1681,47 @@ pub(super) fn parse_make_network_tls_parameters(
     let Some((&credential_type, rest)) = items.split_first() else {
         return Ok(None);
     };
-    parse_gnutls_boot_parameters(credential_type, Value::list(rest.to_vec()), mode).map(Some)
+    parse_gnutls_boot_parameters(eval, credential_type, Value::list(rest.to_vec())).map(Some)
+}
+
+fn complete_pending_network_connect_with_tls(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    id: ProcessId,
+) -> Result<PendingNetworkConnectCompletion, Flow> {
+    match eval.processes_mut().complete_pending_network_connect(id)? {
+        PendingNetworkConnectCompletion::ConnectedPendingTls {
+            sentinel,
+            gnutls_boot_parameters,
+        } => {
+            let tls_parameters = {
+                let mut roots =
+                    neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
+                roots.root_value(sentinel);
+                roots.root_value(gnutls_boot_parameters);
+                parse_make_network_tls_parameters(roots.context(), gnutls_boot_parameters)
+            }
+            .map_err(|flow| {
+                eval.processes_mut().delete_process(id);
+                flow
+            })?;
+            if let Some(parameters) = tls_parameters {
+                if let Some(proc) = eval.processes_mut().get_mut(id) {
+                    proc.gnutls_boot_parameters = Value::NIL;
+                }
+                begin_process_tls::<RustlsBackend>(
+                    eval.processes_mut(),
+                    id,
+                    &parameters.client,
+                    TlsHandshakeOwner::BlockingOnStack,
+                    "make-network-process",
+                    signal_gnutls_boot_error,
+                )?;
+            }
+            eval.processes_mut().register_socket_fd(id).ok();
+            Ok(PendingNetworkConnectCompletion::Connected { sentinel })
+        }
+        other => Ok(other),
+    }
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -3101,8 +3141,17 @@ pub(super) enum PendingNetworkConnectStart {
 pub(super) enum PendingNetworkConnectCompletion {
     None,
     Retrying,
-    Connected { sentinel: Value },
-    Failed { sentinel: Value, code: i32 },
+    Connected {
+        sentinel: Value,
+    },
+    ConnectedPendingTls {
+        sentinel: Value,
+        gnutls_boot_parameters: Value,
+    },
+    Failed {
+        sentinel: Value,
+        code: i32,
+    },
     DnsFailed,
 }
 
@@ -4102,7 +4151,6 @@ pub(super) trait SystemProcessInternalExt {
     fn complete_pending_network_connect(
         &mut self,
         id: ProcessId,
-        mode: SymbolMode,
     ) -> Result<PendingNetworkConnectCompletion, Flow>;
     fn complete_pending_dns_network_connect(
         &mut self,
@@ -6545,7 +6593,6 @@ impl SystemProcessInternalExt
     fn complete_pending_network_connect(
         &mut self,
         id: ProcessId,
-        mode: SymbolMode,
     ) -> Result<PendingNetworkConnectCompletion, Flow> {
         let Some(proc) = self.get(id) else {
             return Ok(PendingNetworkConnectCompletion::None);
@@ -6652,31 +6699,16 @@ impl SystemProcessInternalExt
         let has_preinstalled_tls = self
             .get(id)
             .is_some_and(|proc| proc.live_io().tls_stream().is_some());
-        if !has_preinstalled_tls {
-            let tls_parameters = self
+        if !has_preinstalled_tls
+            && let Some(gnutls_boot_parameters) = self
                 .get(id)
                 .map(|proc| proc.gnutls_boot_parameters)
                 .filter(|parameters| !parameters.is_nil())
-                .map(|parameters| parse_make_network_tls_parameters(parameters, mode))
-                .transpose()
-                .map_err(|flow| {
-                    self.delete_process(id);
-                    flow
-                })?
-                .flatten();
-            if let Some(parameters) = tls_parameters {
-                if let Some(proc) = self.get_mut(id) {
-                    proc.gnutls_boot_parameters = Value::NIL;
-                }
-                begin_process_tls::<RustlsBackend>(
-                    self,
-                    id,
-                    &parameters.client,
-                    TlsHandshakeOwner::BlockingOnStack,
-                    "make-network-process",
-                    signal_gnutls_boot_error,
-                )?;
-            }
+        {
+            return Ok(PendingNetworkConnectCompletion::ConnectedPendingTls {
+                sentinel,
+                gnutls_boot_parameters,
+            });
         }
         self.register_socket_fd(id).ok();
         Ok(PendingNetworkConnectCompletion::Connected { sentinel })
@@ -8406,12 +8438,9 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                 .get(pid)
                 .is_some_and(process_pending_connect_ready_for_poll)
             {
-                match {
-                    let mode = self.symbol_mode();
-                    self.processes_mut()
-                        .complete_pending_network_connect(pid, mode)?
-                } {
-                    PendingNetworkConnectCompletion::None => {}
+                match complete_pending_network_connect_with_tls(self, pid)? {
+                    PendingNetworkConnectCompletion::None
+                    | PendingNetworkConnectCompletion::ConnectedPendingTls { .. } => {}
                     PendingNetworkConnectCompletion::Retrying => {
                         outcome.record_serviced();
                     }
@@ -8605,12 +8634,9 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
 
         let writable_processes = request.ready_processes(events.writable_processes_ref().to_vec());
         for pid in writable_processes {
-            match {
-                let mode = self.symbol_mode();
-                self.processes_mut()
-                    .complete_pending_network_connect(pid, mode)?
-            } {
-                PendingNetworkConnectCompletion::None => {}
+            match complete_pending_network_connect_with_tls(self, pid)? {
+                PendingNetworkConnectCompletion::None
+                | PendingNetworkConnectCompletion::ConnectedPendingTls { .. } => {}
                 PendingNetworkConnectCompletion::Retrying => {
                     outcome.record_serviced();
                 }
@@ -9204,12 +9230,9 @@ impl ProcessContextInternalExt for neovm_eval::emacs_core::eval::Context {
                 .get(pid)
                 .is_some_and(process_has_ready_async_dns)
             {
-                match {
-                    let mode = self.symbol_mode();
-                    self.processes_mut()
-                        .complete_pending_network_connect(pid, mode)?
-                } {
-                    PendingNetworkConnectCompletion::None => {}
+                match complete_pending_network_connect_with_tls(self, pid)? {
+                    PendingNetworkConnectCompletion::None
+                    | PendingNetworkConnectCompletion::ConnectedPendingTls { .. } => {}
                     PendingNetworkConnectCompletion::Retrying => {
                         outcome.record_serviced();
                     }

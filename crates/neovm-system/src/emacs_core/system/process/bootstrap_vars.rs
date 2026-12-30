@@ -740,9 +740,10 @@ pub(super) fn parse_network_address_spec(value: &Value) -> Result<NetworkAddress
     #[cfg(unix)]
     if matches!(value.kind(), ValueKind::String) {
         return Ok(NetworkAddressSpec::Local(
-            crate::emacs_core::fileio::lisp_file_name_to_path_buf(
+            crate::emacs_core::fileio::EncodedOsPath::from_gnu_raw_ssdata(
                 neovm_eval::emacs_core::builtins::expect_lisp_string(value)?,
-            ),
+            )
+            .into_path_buf(),
         ));
     }
 

@@ -33,12 +33,12 @@ pub(crate) enum ExecutableLookupMode {
 /// receive executable paths that have crossed GNU's `ENCODE_FILE` boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ResolvedExecutable {
-    os_path: PathBuf,
+    os_path: super::super::fileio::EncodedOsPath,
 }
 
 impl ResolvedExecutable {
     pub(crate) fn into_os_string(self) -> OsString {
-        self.os_path.into_os_string()
+        self.os_path.into_path_buf().into_os_string()
     }
 
     pub(crate) fn to_encoded_lisp_bytes(&self) -> LispString {
@@ -215,7 +215,7 @@ fn strip_slash_colon(name: &LispString) -> LispString {
 
 fn resolve_absolute_call_process(
     program: &LispString,
-    os_path: PathBuf,
+    os_path: super::super::fileio::EncodedOsPath,
 ) -> Result<ResolvedExecutable, Flow> {
     let mut last_errno = libc::ENOENT;
     match sys::executable_path_access(&os_path) {

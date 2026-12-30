@@ -8,27 +8,31 @@
 //! in the system layer and are reached through the host seam.
 
 use crate::buffer::{BufferId, BufferManager};
-use neovm_value::heap_types::LispString;
 use neovm_value::value::{Value, ValueKind};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
-/// Convert a Lisp file-name string to an OS path at the real filesystem boundary.
+/// Convert already-encoded file-name bytes to a host OS [`PathBuf`] at the
+/// filesystem boundary.
 ///
-/// GNU keeps file names as Lisp strings until ENCODE_FILE / platform I/O.
-/// On Unix, preserve the original bytes exactly so raw unibyte file names
+/// Intentionally accepts raw `&[u8]` rather than `&LispString` so callers
+/// cannot accidentally bypass GNU's `ENCODE_FILE` (`file-name-coding-system`)
+/// with an unencoded Lisp string; higher layers expose this only through the
+/// sealed `EncodedOsPath` constructors.
+///
+/// On Unix, preserve the original bytes verbatim so raw unibyte file names
 /// survive intact.
 #[doc(hidden)]
-pub fn lisp_file_name_to_path_buf(filename: &LispString) -> PathBuf {
+pub fn os_path_from_encoded_bytes(bytes: &[u8]) -> PathBuf {
     #[cfg(unix)]
     {
-        PathBuf::from(std::ffi::OsString::from_vec(filename.as_bytes().to_vec()))
+        PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec()))
     }
 
     #[cfg(not(unix))]
     {
-        let name = neovm_value::emacs_char::to_utf8_lossy(filename.as_bytes());
+        let name = neovm_value::emacs_char::to_utf8_lossy(bytes);
         PathBuf::from(lisp_file_name_to_host_path_string(&name))
     }
 }

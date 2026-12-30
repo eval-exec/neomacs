@@ -272,7 +272,7 @@ impl ExpandedSubprocessPath {
 #[derive(Clone, Debug)]
 struct EncodedSubprocessPath {
     name: LispString,
-    path: PathBuf,
+    path: super::fileio::EncodedOsPath,
 }
 
 fn signal_wrong_type_string(value: Value) -> Flow {
@@ -338,7 +338,7 @@ pub(super) fn subprocess_default_directory(
     let expanded = super::fileio::expand_file_name_lisp(&default_dir, None);
     let path = super::fileio::encode_file_path(eval, &expanded)?;
     Ok(if path.is_dir() {
-        Some(path)
+        Some(path.into_path_buf())
     } else {
         fallback_subprocess_directory()
     })
@@ -397,7 +397,7 @@ fn validate_subprocess_current_directory(
     let expanded = super::fileio::expand_file_name_lisp(&unhandled_lisp, None);
     let path = super::fileio::encode_file_path(roots.context(), &expanded)?;
     match accessible_directory_errno(&path) {
-        None => Ok(Some(path)),
+        None => Ok(Some(path.into_path_buf())),
         Some(errno) => {
             // report_file_error ("Setting current directory", curdir): the
             // un-encoded `default-directory` value the user supplied, with the

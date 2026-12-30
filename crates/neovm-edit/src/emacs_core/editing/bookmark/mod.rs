@@ -894,7 +894,7 @@ pub(crate) fn builtin_bookmark_save<H: crate::emacs_core::edit_host::EditHost>(
     let configured_default = active_bookmark_default_file(host);
     if bookmark_timestamp_file(host).is_none()
         && host.bookmarks().all_names().is_empty()
-        && super::file_name::lisp_file_name_to_path_buf(&configured_default).is_file()
+        && super::file_name::os_path_from_encoded_bytes(configured_default.as_bytes()).is_file()
     {
         let _ = builtin_bookmark_load(
             host,
@@ -922,7 +922,7 @@ pub(crate) fn builtin_bookmark_save<H: crate::emacs_core::edit_host::EditHost>(
     };
 
     let data = host.bookmarks().save_to_string();
-    let os_path = super::file_name::lisp_file_name_to_path_buf(&path);
+    let os_path = super::file_name::os_path_from_encoded_bytes(path.as_bytes());
     if let Some(parent) = os_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -973,7 +973,9 @@ pub(crate) fn builtin_bookmark_load<H: crate::emacs_core::edit_host::EditHost>(
     };
     let file_display = neovm_value::emacs_char::to_utf8_lossy(file.as_bytes());
 
-    let data = match fs::read_to_string(super::file_name::lisp_file_name_to_path_buf(&file)) {
+    let data = match fs::read_to_string(super::file_name::os_path_from_encoded_bytes(
+        file.as_bytes(),
+    )) {
         Ok(data) => data,
         Err(_) => {
             return Err(signal(

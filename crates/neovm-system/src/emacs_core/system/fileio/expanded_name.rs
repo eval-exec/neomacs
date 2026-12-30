@@ -9,6 +9,7 @@
 //! name as the caller spelled it.
 
 use neovm_eval::emacs_core::eval::Context;
+use neovm_eval::emacs_core::eval::data::file_coding::EncodedOsPath;
 use neovm_value::error::{EvalResult, Flow};
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::intern;
@@ -101,6 +102,14 @@ impl ExpandedFileName {
             .expect("ExpandedFileName::expand checked that this is a string")
             .clone()
     }
+
+    /// Encode this expanded file name through GNU `ENCODE_FILE` into a typed
+    /// [`EncodedOsPath`].
+    #[allow(dead_code)]
+    pub(super) fn encode(self, roots: &mut NativeFileRoots<'_>) -> Result<EncodedOsPath, Flow> {
+        let name = self.text();
+        EncodedOsPath::encode(roots.context(), &name)
+    }
 }
 
 /// How a primitive expands its file name argument.
@@ -125,12 +134,19 @@ fn has_removable_final_slash(name: &[u8]) -> bool {
 }
 
 /// The operations whose handler is looked up on expanded names.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
-pub(super) enum FileOperation {
+pub enum FileOperation {
     AccessFile,
     AddNameToFile,
     CopyFile,
+    #[allow(dead_code)] // used by macOS `system-move-file-to-trash`
+    DeleteDirectory,
+    #[allow(dead_code)] // used by macOS `system-move-file-to-trash`
+    DeleteFile,
+    DirectoryFiles,
+    DirectoryFilesAndAttributes,
     FileAccessibleDirectoryP,
     FileAcl,
     FileDirectoryP,
@@ -216,4 +232,50 @@ pub(super) fn operate_on_file(
         Some(answer) => Ok(answer),
         None => local(roots.context(), expanded.text()),
     }
+}
+
+/// Result of running GNU's expand-then-dispatch preamble for a multi-argument
+/// file operation such as `directory-files`, `directory-files-and-attributes`,
+/// or `system-move-file-to-trash`.
+#[doc(hidden)]
+pub enum ExpandedFileOperation {
+    Handled(Value),
+    Local { expanded_filename: Value },
+}
+
+/// Mirror GNU's per-operation preamble through [`ExpandedFileName`]: run
+/// `Fexpand_file_name` first (rooting arguments and result across Lisp
+/// handlers), then invoke the operation handler with the expanded name and its
+/// full DEFUN arglist padded to `arity`.
+#[doc(hidden)]
+pub fn expand_file_operation(
+    eval: &mut Context,
+    operation: FileOperation,
+    args: &[Value],
+    arity: usize,
+) -> Result<ExpandedFileOperation, Flow> {
+    let first = *args
+        .first()
+        .expect("file operation arity must be validated before expansion");
+    debug_assert!(first.as_lisp_string().is_some());
+    let mut roots = NativeFileRoots::enter(eval);
+    for arg in args {
+        roots.root_value(*arg);
+    }
+    let expanded = ExpandedFileName::expand(&mut roots, first, Value::NIL)?;
+    let mut call = Vec::with_capacity(arity.max(args.len()));
+    call.push(expanded.value());
+    call.extend_from_slice(&args[1..]);
+    while call.len() < arity {
+        call.push(Value::NIL);
+    }
+    Ok(
+        if let Some(result) = call_file_handler(&mut roots, operation, &[expanded], &call)? {
+            ExpandedFileOperation::Handled(result)
+        } else {
+            ExpandedFileOperation::Local {
+                expanded_filename: expanded.value(),
+            }
+        },
+    )
 }

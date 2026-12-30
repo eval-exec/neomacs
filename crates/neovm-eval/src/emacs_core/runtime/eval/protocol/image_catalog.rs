@@ -178,8 +178,8 @@ impl EncodedImagePath {
 
     #[must_use]
     pub fn to_path_buf(&self) -> std::path::PathBuf {
-        let raw = LispString::from_unibyte(self.0.clone());
-        neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(&raw)
+        crate::emacs_core::eval::data::file_coding::EncodedOsPath::from_encoded_bytes(&self.0)
+            .into_path_buf()
     }
 }
 
