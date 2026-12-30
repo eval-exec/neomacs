@@ -2430,7 +2430,12 @@ fn read_key_sequence_state_tracks_raw_and_translated_events() {
     let mut state = ReadKeySequenceState::new();
     state.push_input_event(Value::fixnum('A' as i64));
     state.push_input_event(Value::fixnum('B' as i64));
-    state.replace_translated_events(vec![Value::fixnum('a' as i64)]);
+    state.replace_translated_keys(vec![
+        neovm_eval::emacs_core::eval::data::command_loop::ProvenancedKey::new(
+            Value::fixnum('a' as i64),
+            neovm_eval::emacs_core::eval::data::command_loop::KeyEventOrigin::Translation,
+        ),
+    ]);
 
     let (translated, raw) = state.snapshot();
     assert_eq!(translated, vec![Value::fixnum('a' as i64)]);

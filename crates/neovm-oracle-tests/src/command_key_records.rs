@@ -287,3 +287,89 @@ fn oracle_command_key_records_an_event_that_arrives_during_the_wait_is_a_fresh_k
         ]],
     );
 }
+
+/// GNU `read_key_sequence` assigns `last-nonmenu-event` before invoking
+/// `input-decode-map`, `local-function-key-map`, and `key-translation-map`,
+/// and replays it after each applied translation (`src/keyboard.c:11668-11767`).
+#[test]
+fn oracle_command_key_records_last_nonmenu_event_during_translation_maps() {
+    assert_oracle_parity_expect(
+        r#"(let ((log nil))
+             (let ((input-decode-map (make-sparse-keymap))
+                   (local-function-key-map (make-sparse-keymap))
+                   (key-translation-map (make-sparse-keymap)))
+               (define-key input-decode-map "a"
+                 (lambda (_p)
+                   (push (list 'in-decode last-nonmenu-event last-input-event) log)
+                   "b"))
+               (define-key key-translation-map "b"
+                 (lambda (_p)
+                   (push (list 'in-key-trans last-nonmenu-event last-input-event) log)
+                   "c"))
+               (define-key local-function-key-map [f9]
+                 (lambda (_p)
+                   (push (list 'in-fn-key last-nonmenu-event last-input-event) log)
+                   "x"))
+               (let ((unread-command-events (list ?a)))
+                 (push (list 'after-a (read-key-sequence nil) last-nonmenu-event) log))
+               (let ((unread-command-events (list 'f9)))
+                 (push (list 'after-f9 (read-key-sequence nil) last-nonmenu-event) log)))
+             (nreverse log))"#,
+        expect_test::expect![[
+            r#""OK ((in-decode 97 97) (in-key-trans 98 97) (after-a \"c\" 99) (in-fn-key f9 f9) (after-f9 \"x\" 120))""#
+        ]],
+    );
+}
+
+/// Dropping an event to `[]` in `input-decode-map` sees that event in
+/// `last-nonmenu-event` during the decode function and updates it for the
+/// subsequent event.
+#[test]
+fn oracle_command_key_records_last_nonmenu_event_across_empty_decode_translation() {
+    assert_oracle_parity_expect(
+        r#"(let ((log nil)
+                 (input-decode-map (make-sparse-keymap)))
+             (define-key input-decode-map "a"
+               (lambda (_p)
+                 (push (list 'drop-a last-nonmenu-event) log)
+                 []))
+             (define-key input-decode-map "b"
+               (lambda (_p)
+                 (push (list 'see-b last-nonmenu-event) log)
+                 "b"))
+             (let ((unread-command-events (list ?\C-x ?a ?b)))
+               (push (list 'after (read-key-sequence-vector nil) last-nonmenu-event) log))
+             (let ((unread-command-events (list ?a ?b)))
+               (push (list 'after-empty (read-key-sequence nil) last-nonmenu-event) log))
+             (nreverse log))"#,
+        expect_test::expect![[
+            r#""OK ((drop-a 97) (see-b 98) (after [24 98] 98) (drop-a 97) (see-b 98) (after-empty \"b\" 98))""#
+        ]],
+    );
+}
+
+/// A mouse click expands its imaginary area prefix (`mode-line`) before
+/// `input-decode-map` runs, while a menu tail `(EVENT . disabled)` leaves
+/// `last-nonmenu-event` on the preceding non-menu key.
+#[test]
+fn oracle_command_key_records_mouse_area_in_input_decode_and_menu_provenance() {
+    assert_oracle_parity_expect(
+        r#"(progn
+             (put 'mouse-1 'event-kind 'mouse-click)
+             (let ((log nil)
+                   (input-decode-map (make-sparse-keymap)))
+               (define-key input-decode-map [mode-line mouse-1]
+                 (lambda (_p)
+                   (push (list 'mode-line-decode (car-safe last-nonmenu-event)) log)
+                   "M"))
+               (let ((unread-command-events
+                      (list (list 'mouse-1 (list (selected-window) 'mode-line (cons 1 1) 0)))))
+                 (push (list 'after-click (read-key-sequence-vector nil) last-nonmenu-event) log))
+               (let ((unread-command-events (list ?\C-c (cons 'choose 'disabled))))
+                 (push (list 'after-menu (read-key-sequence-vector nil) last-nonmenu-event) log))
+               (nreverse log)))"#,
+        expect_test::expect![[
+            r#""OK ((mode-line-decode mouse-1) (after-click [77] 77) (after-menu [3 choose] 3))""#
+        ]],
+    );
+}
