@@ -772,8 +772,9 @@ pub(super) fn window_size_from_emacs_pixels(width: u32, height: u32) -> Size {
     }
 }
 
-/// Outer or display position in Emacs display pixels (AppKit points on macOS,
-/// logical pixels on Wayland, physical pixels on X11/Win32).
+/// Outer or display position in Emacs display pixels. Units follow
+/// `backend_uses_winit_logical_pixels`: AppKit points on macOS, winit logical
+/// pixels on Windows and Wayland, and physical pixels on X11.
 ///
 /// Keeping Emacs display coordinates distinct from raw
 /// `winit::dpi::PhysicalPosition<i32>` makes mixing physical and Emacs pixels
