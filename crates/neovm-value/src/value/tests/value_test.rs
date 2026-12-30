@@ -253,13 +253,7 @@ fn treesit_parser_header_is_opaque_and_uses_identity_equality() {
         assert!(!first.is_record());
         assert!(first.as_record_data().is_none());
         assert!(first.as_vector_data().is_none());
-        assert!(!first.set_record_slot(3, Value::T));
-        assert!(!first.replace_vectorlike_sequence_data(vec![Value::NIL]));
-        assert!(first.set_treesit_parser_slot(3, Value::T));
-        assert_eq!(first.as_treesit_parser_data().unwrap().at(3), Value::T);
-        assert!(!forged.set_treesit_parser_slot(3, Value::T));
-
-        // GNU `PVEC_TS_PARSER` is `equal` iff `eq`.
+        // GNU `PVEC_TS_PARSER` is `equal` iff `eq`, even with identical slots.
         assert!(equal_value(&first, &first, 0));
         assert!(!equal_value(&first, &second, 0));
         assert!(!equal_value(&first, &forged, 0));
@@ -267,6 +261,12 @@ fn treesit_parser_header_is_opaque_and_uses_identity_equality() {
             first.to_hash_key(&HashTableTest::Equal),
             second.to_hash_key(&HashTableTest::Equal)
         );
+
+        assert!(!first.set_record_slot(3, Value::T));
+        assert!(!first.replace_vectorlike_sequence_data(vec![Value::NIL]));
+        assert!(first.set_treesit_parser_slot(3, Value::T));
+        assert_eq!(first.as_treesit_parser_data().unwrap().at(3), Value::T);
+        assert!(!forged.set_treesit_parser_slot(3, Value::T));
     });
 }
 

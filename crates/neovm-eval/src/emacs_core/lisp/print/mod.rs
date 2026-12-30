@@ -2917,9 +2917,9 @@ fn write_value_stateful_inner(
                 .and_then(|slots| slots.get(neovm_text::emacs_core::treesit::PARSER_SLOT_LANGUAGE))
                 .and_then(|sym| sym.as_bare_symbol_id())
             {
-                let name = neovm_value::intern::resolve_sym_lisp_string(lang);
+                let visible_name = neovm_value::intern::resolve_lisp_visible_symbol_name(lang);
                 out.extend_from_slice(&princ_string_bytes(
-                    name,
+                    visible_name.text(),
                     state.options.princ_string_output(),
                 ));
             }
