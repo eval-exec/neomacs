@@ -1845,6 +1845,14 @@ pub enum InputEvent {
         target_frame_id: u64,
         time: EventTime,
     },
+    /// Text dropped onto a GUI frame (GNU `DRAG_N_DROP_EVENT`).
+    TextDrop {
+        text: String,
+        x: f32,
+        y: f32,
+        target_frame_id: u64,
+        time: EventTime,
+    },
     /// Tool-bar item click.  The display layer reports the zero-based
     /// index in the current rendered tool-bar item vector.
     ToolBarClick { index: i32, emacs_frame_id: u64 },
@@ -2633,6 +2641,7 @@ impl InputEvent {
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
             | Self::FileDrop { .. }
+            | Self::TextDrop { .. }
             | Self::ToolBarClick { .. }
             | Self::PresentedPointer { .. }
             | Self::PresentationActivated { .. }
@@ -2763,6 +2772,7 @@ impl InputEvent {
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
             | Self::FileDrop { .. }
+            | Self::TextDrop { .. }
             | Self::ToolBarClick { .. }
             | Self::PresentedPointer { .. }
             | Self::PresentationActivated { .. }
@@ -2871,6 +2881,7 @@ impl InputEvent {
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
             | Self::FileDrop { .. }
+            | Self::TextDrop { .. }
             | Self::ToolBarClick { .. }
             | Self::PresentedPointer { .. }
             | Self::PresentationActivated { .. }
@@ -2975,6 +2986,9 @@ impl InputEvent {
                 target_frame_id, ..
             }
             | Self::FileDrop {
+                target_frame_id, ..
+            }
+            | Self::TextDrop {
                 target_frame_id, ..
             } => {
                 if *target_frame_id != 0 {
@@ -3104,6 +3118,7 @@ impl InputEvent {
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
             | Self::FileDrop { .. }
+            | Self::TextDrop { .. }
             | Self::ToolBarClick { .. }
             | Self::PresentedPointer { .. }
             | Self::PresentationActivated { .. }
@@ -7376,6 +7391,37 @@ impl crate::emacs_core::eval::Context {
         self.handle_read_char_input_event_routed(event, tty_input_decoding, idle_policy, false)
     }
 
+    /// Read a drop of PAYLOAD, the URLs or the text that was dropped.
+    fn read_drop_event(
+        &mut self,
+        payload: Vec<String>,
+        x: f32,
+        y: f32,
+        target_frame_id: u64,
+        time: EventTime,
+    ) -> Result<ReadCharInputOutcome, neovm_value::error::Flow> {
+        if payload.is_empty() {
+            return Ok(ReadCharInputOutcome::Consumed);
+        }
+        // GNU `make_lispy_event` (`src/keyboard.c:7203-7225`,
+        // `DRAG_N_DROP_EVENT`) ignores drops on deleted frames and
+        // builds `(drag-n-drop POSITION PAYLOAD)`.
+        let Some(frame_id) = self.event_frame_id(target_frame_id) else {
+            return Ok(ReadCharInputOutcome::Consumed);
+        };
+        if self.frames.get(frame_id).is_none() {
+            return Ok(ReadCharInputOutcome::Consumed);
+        }
+        self.clear_current_message_for_keyboard_input()?;
+        let position = Self::make_mouse_position(x, y, frame_id.0, time, self);
+        let payload = Value::list(payload.into_iter().map(Value::string).collect());
+        let event = Value::list(vec![Value::symbol("drag-n-drop"), position, payload]);
+        if self.execute_special_event_if_bound(event)? {
+            return Ok(ReadCharInputOutcome::Consumed);
+        }
+        Ok(ReadCharInputOutcome::Event(event))
+    }
+
     fn handle_read_char_input_event_routed(
         &mut self,
         event: InputEvent,
@@ -8397,32 +8443,18 @@ impl crate::emacs_core::eval::Context {
                 target_frame_id,
                 time,
             } => {
-                if paths.is_empty() {
-                    return Ok(ReadCharInputOutcome::Consumed);
-                }
-                // GNU `make_lispy_event` (`src/keyboard.c:7203-7225`,
-                // `DRAG_N_DROP_EVENT`) ignores drops on deleted frames and
-                // builds `(drag-n-drop POSITION PAYLOAD)`.
-                let Some(frame_id) = self.event_frame_id(target_frame_id) else {
-                    return Ok(ReadCharInputOutcome::Consumed);
-                };
-                if self.frames.get(frame_id).is_none() {
-                    return Ok(ReadCharInputOutcome::Consumed);
-                }
-                self.clear_current_message_for_keyboard_input()?;
-                let position = Self::make_mouse_position(x, y, frame_id.0, time, self);
-                let urls = Value::list(
-                    paths
-                        .iter()
-                        .map(|path| Value::string(dropped_path_to_dnd_uri(path)))
-                        .collect(),
-                );
-                let event = Value::list(vec![Value::symbol("drag-n-drop"), position, urls]);
-                if self.execute_special_event_if_bound(event)? {
-                    return Ok(ReadCharInputOutcome::Consumed);
-                }
-                Ok(ReadCharInputOutcome::Event(event))
+                let uris = paths.iter().map(|path| dropped_path_to_dnd_uri(path));
+                self.read_drop_event(uris.collect(), x, y, target_frame_id, time)
             }
+            // GNU hands dropped text to the same Lisp handler as dropped URLs
+            // (`src/nsterm.m:9587-9598`, `ns-drag-n-drop`).
+            InputEvent::TextDrop {
+                text,
+                x,
+                y,
+                target_frame_id,
+                time,
+            } => self.read_drop_event(vec![text], x, y, target_frame_id, time),
             InputEvent::ToolBarClick {
                 index,
                 emacs_frame_id,

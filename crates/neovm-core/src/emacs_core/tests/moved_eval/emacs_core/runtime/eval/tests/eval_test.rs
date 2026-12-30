@@ -32212,6 +32212,53 @@ fn file_drop_emits_gnu_shaped_drag_n_drop_event_when_unbound() {
     assert_eq!(urls[1].as_utf8_str(), Some("file:///tmp/second.txt"));
 }
 
+/// GNU `ns-drag-n-drop` (`lisp/term/ns-win.el:526`) moves point to the drop
+/// and inserts the text there, or saves it when the buffer is read-only.
+#[test]
+fn text_drop_inserts_the_text_where_it_was_dropped() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+    let mut drop_text = |setup: &str| {
+        eval.eval_str(&format!(
+            "(progn (switch-to-buffer (get-buffer-create \"text-drop\"))
+                    (let ((inhibit-read-only t)) (erase-buffer) (insert \"start end\"))
+                    (setq kill-ring nil) {setup})"
+        ))
+        .expect("prepare buffer");
+        let pending = &mut eval.command_loop_mut().keyboard.pending_input_events;
+        pending.push_back(crate::emacs_core::eval::keyboard::InputEvent::TextDrop {
+            text: "two\nlines, caf\u{e9} ".to_string(),
+            x: 1.0,
+            y: 1.0,
+            target_frame_id: frame_id,
+            time: observe_platform_now(),
+        });
+        pending.push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+        ));
+        let (keys, _) = eval.read_key_sequence().expect("the drop is handled");
+        assert_eq!(keys, vec![Value::fixnum('a' as i64)]);
+        let state = eval
+            .eval_str("(prin1-to-string (list (buffer-string) (car kill-ring)))")
+            .expect("inspect buffer");
+        state.as_utf8_str().expect("string").to_owned()
+    };
+    assert_eq!(
+        drop_text("(setq buffer-read-only nil)"),
+        "(\"two\nlines, caf\u{e9} start end\" nil)"
+    );
+    assert_eq!(
+        drop_text("(setq buffer-read-only t)"),
+        "(\"start end\" \"two\nlines, caf\u{e9} \")"
+    );
+}
+
 #[test]
 fn file_drop_targets_dropped_split_window_and_on_deleted_frame_is_ignored() {
     crate::test_utils::init_test_tracing();

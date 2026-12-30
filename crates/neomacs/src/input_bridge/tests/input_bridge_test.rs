@@ -847,6 +847,30 @@ fn file_drop_reaches_keyboard_owner_with_paths_and_presentation() {
 }
 
 #[test]
+fn text_drop_reaches_keyboard_owner_unchanged() {
+    let event = DisplayEvent::TextDrop {
+        text: "two\nlines".to_string(),
+        position: PointerPosition {
+            x: 12.0,
+            y: 18.0,
+            target_frame_id: 7,
+            time: observe_platform_now(),
+        },
+        target: PointerTarget::Unpresented,
+    };
+    let events: Vec<_> = super::convert_display_event(&event).into_iter().collect();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        &events[0],
+        KbInputEvent::TextDrop {
+            text,
+            x: 12.0,
+            y: 18.0,
+            target_frame_id: 7, .. } if text == "two\nlines"
+    ));
+}
+
+#[test]
 fn window_moved_and_fullscreen_changed_preserve_payload_and_frame_id() {
     for notify in [
         neovm_core::window::WindowMoveNotify::DispatchMoveFrame,

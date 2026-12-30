@@ -1127,10 +1127,12 @@ method locale X-LOCALE, or nil if no coding system was found."
 (require 'dnd)
 
 (defun neomacs-drag-n-drop (event)
-  "Handle a drag-n-drop EVENT by opening dropped files.
-Files are opened via the standard `dnd-protocol-alist' handlers."
+  "Handle a drag-n-drop EVENT by opening dropped files or inserting text.
+Files are opened via the standard `dnd-protocol-alist' handlers.  Text
+that is not a URL is inserted where it was dropped."
   (interactive "e")
   (let* ((window (posn-window (event-start event)))
+         (point (posn-point (event-start event)))
          (urls (car (cdr (cdr event)))))
     (cond ((window-live-p window)
            (select-window window))
@@ -1138,6 +1140,9 @@ Files are opened via the standard `dnd-protocol-alist' handlers."
            (select-frame window)))
     (raise-frame)
     (setq window (selected-window))
+    ;; As in GNU `ns-drag-n-drop': the drop position becomes point.
+    (when (integerp point)
+      (goto-char point))
     (when (listp urls)
       (dnd-handle-multiple-urls window urls 'private)
       (when (window-live-p window)
