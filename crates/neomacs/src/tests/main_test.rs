@@ -4235,11 +4235,13 @@ fn opening_gui_frame_adoption_does_not_push_stale_window_size() {
 
     let commands: Vec<_> = cmd_rx.try_iter().collect();
     assert_eq!(commands.len(), 3);
-    assert!(
-        commands.iter().any(
-            |cmd| matches!(cmd, RenderCommand::Window(WindowCommand::SetWindowTitle { title }) if title == "Neomacs")
-        )
-    );
+    assert!(commands.iter().any(|cmd| matches!(
+        cmd,
+        RenderCommand::Window(WindowCommand::SetFrameWindowTitle {
+            frame: FrameRef::Primary,
+            title,
+        }) if title == "Neomacs"
+    )));
     assert!(commands.iter().any(|cmd| matches!(
         cmd,
         RenderCommand::Window(WindowCommand::SetFrameGeometryHints {
@@ -5617,7 +5619,10 @@ fn bootstrap_gui_frame_adoption_routes_future_resizes_to_primary_window() {
     assert!(
         commands.iter().any(|cmd| matches!(
             cmd,
-            RenderCommand::Window(WindowCommand::SetWindowTitle { .. })
+            RenderCommand::Window(WindowCommand::SetFrameWindowTitle {
+                frame: FrameRef::Primary,
+                ..
+            })
         )),
         "expected bootstrap adoption to set the primary window title, got {commands:?}"
     );

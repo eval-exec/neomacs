@@ -1013,7 +1013,9 @@ fn remove_child_frame_cancels_deferred_child_focus() {
     // Removing the child in the same command batch must cancel the deferred
     // focus so draining the queue does not steer keyboard input to a hidden
     // child frame.
-    app.handle_window(WindowCommand::RemoveChildFrame { frame_id: 0x1001 });
+    app.handle_window(WindowCommand::RemoveChildFrame {
+        frame: FrameRef::Frame(0x1001),
+    });
     assert!(!app.frame_stacking.references_frame(0x1001));
 
     let _ = app
@@ -1186,12 +1188,22 @@ fn pre_bootstrap_primary_resize_updates_pending_size() {
 }
 
 #[test]
-fn pre_bootstrap_set_window_size_updates_native_fallback_size() {
+fn pre_bootstrap_resize_window_updates_native_fallback_size() {
     let mut app = make_test_app();
 
-    app.handle_window(WindowCommand::SetWindowSize {
+    app.handle_window(WindowCommand::ResizeWindow {
+        frame: FrameRef::Primary,
         width: 900,
         height: 700,
+        geometry_hints: GuiFrameGeometryHints {
+            base_width: 0,
+            base_height: 0,
+            min_width: 0,
+            min_height: 0,
+            width_inc: 1,
+            height_inc: 1,
+        },
+        resize_request_id: None,
     });
 
     assert_eq!(
@@ -1206,7 +1218,10 @@ fn pre_bootstrap_set_window_size_updates_native_fallback_size() {
 fn pre_bootstrap_window_decorations_update_native_fallback_chrome() {
     let mut app = make_test_app();
 
-    app.handle_window(WindowCommand::SetWindowDecorated { decorated: false });
+    app.handle_window(WindowCommand::SetWindowDecorations {
+        frame: FrameRef::Primary,
+        decorated: false,
+    });
 
     assert!(
         !app.frame_windows
@@ -2039,7 +2054,9 @@ fn poll_frame_routes_nested_child_through_its_presented_ancestor_to_the_root_win
         }]
     ));
 
-    app.handle_window(WindowCommand::RemoveChildFrame { frame_id: 0x50 });
+    app.handle_window(WindowCommand::RemoveChildFrame {
+        frame: FrameRef::Frame(0x50),
+    });
     let mut retired = emacs
         .input_rx
         .try_iter()

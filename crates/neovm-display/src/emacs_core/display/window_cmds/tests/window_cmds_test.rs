@@ -4939,7 +4939,7 @@ fn new_child_frame_drops_the_insets_of_its_old_window() {
         let id = ev.frame_manager_mut().create_frame(name, 800, 500, scratch);
         let frame = ev.frame_manager_mut().get_mut(id).expect("gui frame");
         frame.set_window_system(Some(Value::symbol("neo")));
-        frame.native_frame_insets = NativeFrameInsets::new(0, 32, 0, 0);
+        assert!(frame.apply_host_native_frame_insets(NativeFrameInsets::new(0, 32, 0, 0)));
         id
     });
     ev.frame_manager_mut().select_frame(root);
@@ -4959,9 +4959,16 @@ fn new_child_frame_drops_the_insets_of_its_old_window() {
         ev.frame_manager()
             .get(id)
             .expect("frame")
-            .native_frame_insets
+            .effective_native_frame_insets()
     };
     assert_eq!(insets(moved), NativeFrameInsets::ZERO);
+    assert!(
+        ev.frame_manager()
+            .get(moved)
+            .expect("moved")
+            .native_window()
+            .is_none()
+    );
     assert_eq!(insets(root), NativeFrameInsets::new(0, 32, 0, 0));
 }
 
@@ -5001,11 +5008,16 @@ fn superseded_teardown_and_late_host_insets_respect_window_ownership() {
         assert!(frame.apply_host_native_frame_insets(fresh_insets));
         assert!(!frame.finish_host_parent_teardown(1, None));
         assert_eq!(frame.host_parent_state, GuiFrameHostParentState::Synced);
-        assert_eq!(frame.native_frame_insets, fresh_insets);
+        assert_eq!(frame.effective_native_frame_insets(), fresh_insets);
+        assert_eq!(
+            frame.native_window().map(|w| w.insets()),
+            Some(fresh_insets)
+        );
     }
 
     // 2. Owned child teardown (`previous_parent == Some(root)`) does not clear
-    // insets unconditionally; owned native-window teardown (`None`) clears them.
+    // insets unconditionally; owned native-window teardown (`None`) drops
+    // native_window state completely.
     {
         let frame = ev.frame_manager_mut().get_mut(moved).expect("moved");
         frame.host_parent_epoch = 3;
@@ -5019,7 +5031,11 @@ fn superseded_teardown_and_late_host_insets_respect_window_ownership() {
                 previous_parent: None,
             }
         );
-        assert_eq!(frame.native_frame_insets, NativeFrameInsets::ZERO);
+        assert!(frame.native_window().is_none());
+        assert_eq!(
+            frame.effective_native_frame_insets(),
+            NativeFrameInsets::ZERO
+        );
     }
 
     // 3. Late queued WindowFrameInsetsChanged events are ignored while
@@ -5029,21 +5045,21 @@ fn superseded_teardown_and_late_host_insets_respect_window_ownership() {
         let frame = ev.frame_manager_mut().get_mut(moved).expect("moved");
         assert!(!frame.owns_live_native_window());
         assert!(!frame.apply_host_native_frame_insets(old_insets));
-        assert_eq!(frame.native_frame_insets, NativeFrameInsets::ZERO);
+        assert!(frame.native_window().is_none());
+        assert_eq!(
+            frame.effective_native_frame_insets(),
+            NativeFrameInsets::ZERO
+        );
 
         frame.parent_frame = Value::make_frame(root.0);
         frame.host_parent_state = GuiFrameHostParentState::Synced;
         assert!(!frame.owns_live_native_window());
         assert!(!frame.apply_host_native_frame_insets(old_insets));
-        assert_eq!(frame.native_frame_insets, NativeFrameInsets::ZERO);
-        // Even if a transient teardown failure left raw insets non-zero,
-        // effective_native_frame_insets() never exposes them on a child frame.
-        frame.native_frame_insets = old_insets;
+        assert!(frame.native_window().is_none());
         assert_eq!(
             frame.effective_native_frame_insets(),
             NativeFrameInsets::ZERO
         );
-        frame.clear_native_window_insets();
 
         // Child frame in NeedsFocusRedirectSync still owns no native window.
         frame.host_parent_state = GuiFrameHostParentState::NeedsFocusRedirectSync {
@@ -5051,7 +5067,11 @@ fn superseded_teardown_and_late_host_insets_respect_window_ownership() {
         };
         assert!(!frame.owns_live_native_window());
         assert!(!frame.apply_host_native_frame_insets(old_insets));
-        assert_eq!(frame.native_frame_insets, NativeFrameInsets::ZERO);
+        assert!(frame.native_window().is_none());
+        assert_eq!(
+            frame.effective_native_frame_insets(),
+            NativeFrameInsets::ZERO
+        );
 
         // Restoring top-level ownership allows fresh host insets again across
         // both NeedsTopLevelSync and NeedsFocusRedirectSync (e.g. if focus

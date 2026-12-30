@@ -26,7 +26,8 @@ fn publish(ack: mpsc::SyncSender<()>) -> RenderCommand {
 }
 
 fn title(value: &str) -> RenderCommand {
-    RenderCommand::Window(WindowCommand::SetWindowTitle {
+    RenderCommand::Window(WindowCommand::SetFrameWindowTitle {
+        frame: crate::thread_comm::FrameRef::Primary,
         title: value.to_owned(),
     })
 }

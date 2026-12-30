@@ -4823,6 +4823,25 @@ impl IntoIterator for FrameParamAlist {
     }
 }
 
+/// State owned exclusively by a live top-level native OS window.
+///
+/// Attached to [`Frame`] as `Option<NativeWindowState>` only while the frame
+/// owns a live top-level native OS window; absent (`None`) on non-GUI frames,
+/// detached frames, and child frames drawn inside a parent window, making
+/// stale native-window decorations on child frames unrepresentable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativeWindowState {
+    insets: neovm_value::display_vocab::NativeFrameInsets,
+}
+
+impl NativeWindowState {
+    /// Native OS window-manager decoration insets in logical Emacs pixels
+    /// between the outer native window and the frame's content rectangle.
+    pub const fn insets(self) -> neovm_value::display_vocab::NativeFrameInsets {
+        self.insets
+    }
+}
+
 /// Host-side reparenting progress for a GUI frame whose `parent-frame`
 /// parameter changed.
 ///
@@ -4950,10 +4969,13 @@ pub struct Frame {
     /// parent for child frames.
     pub left_pos: i64,
     pub top_pos: i64,
-    /// Native OS window-manager decoration insets in logical Emacs pixels
-    /// between the outer native window (`left_pos`, `top_pos`) and the
-    /// frame's content rectangle (`width`, `height`).
-    pub native_frame_insets: neovm_value::display_vocab::NativeFrameInsets,
+    /// State owned exclusively by this frame's live top-level native OS window.
+    ///
+    /// Private: managed through [`Frame::apply_host_native_frame_insets`],
+    /// [`Frame::clear_native_window_insets`], [`Frame::finish_host_parent_teardown`],
+    /// and [`Frame::set_window_system`] so child and detached frames cannot
+    /// retain stale native-window state.
+    native_window: Option<NativeWindowState>,
     /// The frame's output method: the internal kind the backend installed,
     /// never the mutable Lisp-visible `window-system` frame parameter.
     ///
@@ -9056,8 +9078,14 @@ impl Frame {
         match window_system {
             Some(value) => {
                 self.set_parameter(FrameQueryParam::WindowSystem.symbol(), value);
+                if self.owns_live_native_window() {
+                    self.native_window.get_or_insert_default();
+                } else {
+                    self.native_window = None;
+                }
             }
             None => {
+                self.native_window = None;
                 self.remove_parameter(FrameQueryParam::WindowSystem.symbol());
             }
         }
@@ -10260,7 +10288,7 @@ impl Frame {
             height,
             left_pos: 0,
             top_pos: 0,
-            native_frame_insets: neovm_value::display_vocab::NativeFrameInsets::ZERO,
+            native_window: None,
             window_system: None,
             display_identity: FrameDisplayIdentity::default(),
             // GNU terminal frames expose the terminal's default colors as
@@ -10366,6 +10394,16 @@ impl Frame {
             )
     }
 
+    /// Current native-window state, if this frame owns a live top-level native
+    /// OS window.
+    pub fn native_window(&self) -> Option<NativeWindowState> {
+        if self.owns_live_native_window() {
+            self.native_window
+        } else {
+            None
+        }
+    }
+
     /// Native OS window insets effective for geometry queries on this frame.
     ///
     /// Child frames are drawn inside their root frame's window and never own
@@ -10374,7 +10412,10 @@ impl Frame {
         if self.parent_frame.as_frame_id().is_some() {
             neovm_value::display_vocab::NativeFrameInsets::ZERO
         } else {
-            self.native_frame_insets
+            self.native_window.map_or(
+                neovm_value::display_vocab::NativeFrameInsets::ZERO,
+                NativeWindowState::insets,
+            )
         }
     }
 
@@ -10386,17 +10427,18 @@ impl Frame {
         insets: neovm_value::display_vocab::NativeFrameInsets,
     ) -> bool {
         if self.owns_live_native_window() {
-            self.native_frame_insets = insets;
+            self.native_window.get_or_insert_default().insets = insets;
             true
         } else {
+            self.native_window = None;
             false
         }
     }
 
-    /// Drop stored native window insets when this frame's native window is
-    /// destroyed.
+    /// Drop stored native-window state when this frame's native window is
+    /// destroyed or detached.
     pub fn clear_native_window_insets(&mut self) {
-        self.native_frame_insets = neovm_value::display_vocab::NativeFrameInsets::ZERO;
+        self.native_window = None;
     }
 
     /// Complete a `NeedsTeardown` host hop if `epoch` still owns this frame's
