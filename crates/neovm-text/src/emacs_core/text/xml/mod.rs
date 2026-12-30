@@ -126,45 +126,81 @@ impl NamespaceScopes {
     }
 }
 
+/// Effective `xml:space` mode inherited along the open-element stack,
+/// matching libxml2 `parser.c` (`xmlParseAttribute` + `areBlanks`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum XmlSpaceMode {
+    /// No ancestor (nor this element) specified `xml:space`.
+    Auto,
+    /// Explicit `xml:space="default"` in effect.
+    Default,
+    /// Explicit `xml:space="preserve"` in effect.
+    Preserve,
+}
+
 /// Open XML element frame tracking libxml2 `XML_PARSE_NOBLANKS` (`areBlanks`)
-/// child state.
+/// child state and inherited `xml:space` mode.
 ///
 /// Under libxml2 `XML_PARSE_NOBLANKS` (`src/xml.c:226-227` + libxml2
 /// `parser.c:areBlanks`), a whitespace-only character-data run inside an
 /// element is preserved if and only if:
-/// 1. an earlier `XML_TEXT_NODE` (non-blank text or a resolved character/entity
-///    reference — *not* an element, comment, CDATA section, or processing
-///    instruction) has already been seen in this element (mixed-content
-///    whitespace, e.g. `<p>Hello <b>x</b> <i>y</i></p>` and `<a>x<!--c--> </a>`),
-/// 2. OR the blank run is the sole content of the element, immediately
-///    followed by its end tag with no prior child markup (`<a> </a>`).
+/// - `XmlSpaceMode::Preserve`: always preserved;
+/// - `XmlSpaceMode::Default`: preserved when the element's first or last
+///   child so far is an `XML_TEXT_NODE`, or the blank run is the sole content
+///   immediately before the end tag (`<a> </a>`);
+/// - `XmlSpaceMode::Auto`: preserved when any earlier `XML_TEXT_NODE`
+///   (distinct from element, comment, CDATA, or PI) has been seen in this
+///   element, or the blank run is the sole content immediately before the end
+///   tag (`<a> </a>`).
 struct XmlElementFrame {
     tag: String,
     attrs: Vec<Value>,
     children: Vec<Value>,
+    space_mode: XmlSpaceMode,
+    first_child_is_text: Option<bool>,
+    last_child_is_text: bool,
     has_text_node: bool,
     has_any_child: bool,
 }
 
 impl XmlElementFrame {
-    fn new(tag: String, attrs: Vec<Value>) -> Self {
+    fn new(tag: String, attrs: Vec<Value>, space_mode: XmlSpaceMode) -> Self {
         Self {
             tag,
             attrs,
             children: Vec::new(),
+            space_mode,
+            first_child_is_text: None,
+            last_child_is_text: false,
             has_text_node: false,
             has_any_child: false,
         }
     }
 
+    fn should_keep_blank(&self, at_end_tag: bool) -> bool {
+        match self.space_mode {
+            XmlSpaceMode::Preserve => true,
+            XmlSpaceMode::Default => {
+                self.first_child_is_text == Some(true)
+                    || self.last_child_is_text
+                    || (at_end_tag && !self.has_any_child)
+            }
+            XmlSpaceMode::Auto => self.has_text_node || (at_end_tag && !self.has_any_child),
+        }
+    }
+
     fn push_text(&mut self, text: &str) {
         self.children.push(Value::string(text));
+        self.first_child_is_text.get_or_insert(true);
+        self.last_child_is_text = true;
         self.has_text_node = true;
         self.has_any_child = true;
     }
 
     fn push_non_text_child(&mut self, value: Value) {
         self.children.push(value);
+        self.first_child_is_text.get_or_insert(false);
+        self.last_child_is_text = false;
         self.has_any_child = true;
     }
 
@@ -214,7 +250,7 @@ impl PendingText {
         let saw_reference = std::mem::replace(&mut self.saw_reference, false);
         let is_blank = !saw_reference && is_xml_blank_text(&text);
         if let Some(frame) = stack.last_mut() {
-            if !is_blank || frame.has_text_node || (at_end_tag && !frame.has_any_child) {
+            if !is_blank || frame.should_keep_blank(at_end_tag) {
                 frame.push_text(text.as_str());
             }
             Some(())
@@ -261,8 +297,12 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                 let name = e.name();
                 let raw_tag = String::from_utf8_lossy(name.as_ref());
                 let tag = scopes.resolve(raw_tag.as_ref());
-                let attrs = parse_xml_attributes(e.attributes(), &scopes)?;
-                stack.push(XmlElementFrame::new(tag, attrs));
+                let inherited_space = stack
+                    .last()
+                    .map_or(XmlSpaceMode::Auto, |frame| frame.space_mode);
+                let (attrs, space_mode) =
+                    parse_xml_attributes(e.attributes(), &scopes, inherited_space)?;
+                stack.push(XmlElementFrame::new(tag, attrs, space_mode));
             }
             Ok(Event::Empty(ref e)) => {
                 pending.flush(&mut stack, false)?;
@@ -278,7 +318,10 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                 let name = e.name();
                 let raw_tag = String::from_utf8_lossy(name.as_ref());
                 let tag = scopes.resolve(raw_tag.as_ref());
-                let attrs = parse_xml_attributes(e.attributes(), &scopes)?;
+                let inherited_space = stack
+                    .last()
+                    .map_or(XmlSpaceMode::Auto, |frame| frame.space_mode);
+                let (attrs, _) = parse_xml_attributes(e.attributes(), &scopes, inherited_space)?;
                 scopes.frames.pop();
                 let node = make_element_node(&tag, attrs, Vec::new());
                 if let Some(frame) = stack.last_mut() {
@@ -405,8 +448,10 @@ fn collect_ns_declarations(
 fn parse_xml_attributes(
     attrs: quick_xml::events::attributes::Attributes<'_>,
     scopes: &NamespaceScopes,
-) -> Option<Vec<Value>> {
+    inherited_space: XmlSpaceMode,
+) -> Option<(Vec<Value>, XmlSpaceMode)> {
     let mut result = Vec::new();
+    let mut space_mode = inherited_space;
     for attr in attrs {
         let attr = attr.ok()?;
         let key = attr.key.as_ref();
@@ -415,17 +460,24 @@ fn parse_xml_attributes(
             continue;
         }
         let raw_key = String::from_utf8_lossy(key);
-        let key = scopes.resolve(raw_key.as_ref());
         let val = attr
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map(|value| value.into_owned())
             .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
+        if key == b"xml:space" {
+            match val.as_str() {
+                "preserve" => space_mode = XmlSpaceMode::Preserve,
+                "default" => space_mode = XmlSpaceMode::Default,
+                _ => {}
+            }
+        }
+        let resolved_key = scopes.resolve(raw_key.as_ref());
         result.push(Value::cons(
-            Value::from_sym_id(intern(&key)),
+            Value::from_sym_id(intern(&resolved_key)),
             Value::string(&val),
         ));
     }
-    Some(result)
+    Some((result, space_mode))
 }
 
 fn is_xml_blank_text(text: &str) -> bool {
