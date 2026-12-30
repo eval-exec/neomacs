@@ -1101,3 +1101,85 @@ fn point(ctx: &mut Context) -> i64 {
 fn goto(ctx: &mut Context, pos: i64) {
     call(ctx, "goto-char", vec![fixnum(pos)]);
 }
+
+/// Direct native entry-poll check bypassing the Lisp evaluator's pre-form
+/// quit poll (`tree_walk.rs`): calling each syntax scanner entry directly with
+/// `quit-flag = t` must hit the scanner's own `maybe_quit()` poll and signal
+/// `quit`, and repeated long `parse-partial-sexp` calls must hit `parse_cache`.
+#[test]
+fn syntax_scanner_direct_entry_polls_quit_and_caches_long_parse() {
+    crate::test_utils::init_test_tracing();
+    let (mut ctx, _id) = ctx_with_buffer(&format!("({})", "a".repeat(70_000)));
+    ctx.set_variable("inhibit-quit", Value::NIL);
+    ctx.set_variable("quit-flag", Value::T);
+
+    let err = crate::emacs_core::syntax::drive_forward_comment_forward(&mut ctx, 1, false)
+        .expect_err("drive_forward_comment_forward should signal quit");
+    assert_eq!(err.as_signal().expect("signal").symbol_name(), "quit");
+
+    ctx.set_variable("quit-flag", Value::T);
+    let err = crate::emacs_core::syntax::builtin_scan_lists_3(
+        &mut ctx,
+        Value::fixnum(1),
+        Value::fixnum(1),
+        Value::fixnum(0),
+    )
+    .expect_err("builtin_scan_lists_3 should signal quit");
+    assert_eq!(err.as_signal().expect("signal").symbol_name(), "quit");
+
+    ctx.set_variable("quit-flag", Value::T);
+    let err = crate::emacs_core::syntax::builtin_scan_sexps_2(
+        &mut ctx,
+        Value::fixnum(1),
+        Value::fixnum(1),
+    )
+    .expect_err("builtin_scan_sexps_2 should signal quit");
+    assert_eq!(err.as_signal().expect("signal").symbol_name(), "quit");
+
+    ctx.set_variable("quit-flag", Value::T);
+    let err = crate::emacs_core::syntax::builtin_parse_partial_sexp_6(
+        &mut ctx,
+        Value::fixnum(1),
+        Value::fixnum(70_002),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .expect_err("builtin_parse_partial_sexp_6 should signal quit");
+    assert_eq!(err.as_signal().expect("signal").symbol_name(), "quit");
+
+    // With quit cleared, a long 70,000-char parse populates `parse_cache` and
+    // the second identical query returns an exact cache hit.
+    ctx.set_variable("quit-flag", Value::NIL);
+    let before = crate::emacs_core::syntax::parse_cache::parse_cache_stats();
+    let first = crate::emacs_core::syntax::builtin_parse_partial_sexp_6(
+        &mut ctx,
+        Value::fixnum(1),
+        Value::fixnum(70_002),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .expect("first long parse");
+    let second = crate::emacs_core::syntax::builtin_parse_partial_sexp_6(
+        &mut ctx,
+        Value::fixnum(1),
+        Value::fixnum(70_002),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .expect("second long parse");
+    let after = crate::emacs_core::syntax::parse_cache::parse_cache_stats();
+    assert_eq!(
+        crate::emacs_core::print::print_value(&first),
+        crate::emacs_core::print::print_value(&second)
+    );
+    assert!(
+        after.exact_hits() > before.exact_hits(),
+        "expected repeated 70,000-char parse-partial-sexp to hit parse_cache exact, before={before:?} after={after:?}"
+    );
+}

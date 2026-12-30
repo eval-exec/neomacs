@@ -654,6 +654,13 @@ pub(crate) fn parse_cache_stats() -> ParseCacheStats {
     STATS.with(std::cell::Cell::get)
 }
 
+#[cfg(feature = "test-support")]
+impl ParseCacheStats {
+    pub fn exact_hits(&self) -> u64 {
+        self.exact
+    }
+}
+
 /// `verify` mismatches in this process.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1365,7 +1372,7 @@ impl ScanMode for Record {
     }
 
     fn descriptors_read(&mut self, log: DescriptorLog) {
-        self.log = log;
+        self.log.merge(log);
     }
 }
 
@@ -1537,6 +1544,8 @@ pub(super) fn parse_partial_sexp_cached_in_host<H: crate::emacs_core::text_host:
 
     // Long span: first check whether the cache can serve this query directly or
     // would bypass caching (e.g. non-direct Lisp property resolvers).
+    let verify_start = (mode == ParseCacheMode::Verify || canon_mode() == CanonMode::Verify)
+        .then(|| start.clone());
     let (from_char, to_char, can_cache, exact_hit, l1_resume_plan) = {
         let escape_policy = CommentEndEscapePolicy::for_context(eval);
         let buf = eval
@@ -1595,8 +1604,51 @@ pub(super) fn parse_partial_sexp_cached_in_host<H: crate::emacs_core::text_host:
         }
     };
 
-    if let Some(hit) = exact_hit {
-        return Ok(hit);
+    let run_verify =
+        |eval: &H, state: PartialParseState, stop: i64| -> Result<(PartialParseState, i64), Flow> {
+            let Some(verify_state) = verify_start.clone() else {
+                return Ok((state, stop));
+            };
+            let escape_policy = CommentEndEscapePolicy::for_context(eval);
+            let buf = eval
+                .buffers()
+                .current_buffer()
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+            let table = SyntaxTable::for_buffer(buf);
+            let props = scan_props_for_cache(eval, buf, honor);
+            let plain = |initial: PartialParseState| {
+                finished(run_parse_loop(
+                    buf,
+                    &table,
+                    Entry::Fresh {
+                        from_char,
+                        state: initial,
+                        from_oldstate,
+                    },
+                    to_char,
+                    target_depth,
+                    stop_before,
+                    commentstop,
+                    props,
+                    escape_policy,
+                    &mut Plain,
+                ))
+            };
+            Ok(verified(
+                state,
+                stop,
+                Some(verify_state),
+                &plain,
+                from,
+                to,
+                target_depth,
+                stop_before,
+                commentstop,
+            ))
+        };
+
+    if let Some((state, stop)) = exact_hit {
+        return run_verify(eval, state, stop);
     }
 
     if !can_cache {
@@ -1616,48 +1668,12 @@ pub(super) fn parse_partial_sexp_cached_in_host<H: crate::emacs_core::text_host:
         );
     }
 
-    // Option-free long queries (the common `syntax-ppss` case): step in
-    // `quit_interval` chunks through `parse_partial_sexp_cached_with_start` so
-    // L1 + L2 canonical runs record and resume every chunk while `maybe_quit()`
-    // runs between chunks.
-    if target_depth.is_none() && !stop_before && commentstop == CommentStopMode::None {
-        let mut chunk_to = from.saturating_add(quit_interval as i64).min(to);
-        loop {
-            let (state, stop) = {
-                let escape_policy = CommentEndEscapePolicy::for_context(eval);
-                let buf = eval
-                    .buffers()
-                    .current_buffer()
-                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-                let table = SyntaxTable::for_buffer(buf);
-                let props = scan_props_for_cache(eval, buf, honor);
-                parse_partial_sexp_cached_with_start(
-                    buf,
-                    &table,
-                    from,
-                    chunk_to,
-                    None,
-                    false,
-                    start.clone(),
-                    from_oldstate,
-                    CommentStopMode::None,
-                    props,
-                    escape_policy,
-                    mode,
-                )
-            };
-            if chunk_to >= to {
-                return Ok((state, stop));
-            }
-            eval.maybe_quit()?;
-            chunk_to = chunk_to.saturating_add(quit_interval as i64).min(to);
-        }
-    }
-
-    // Optioned long queries (`target_depth`, `stop_before`, or `commentstop`):
-    // drive L1 recording directly with periodic `PollQuit` pauses and store
-    // the finished run + exact result into the cache.
+    // Carry the active `LoopState` in `Entry::Resume` across `maybe_quit()`
+    // pauses while recording L1 checkpoints and merged `DescriptorLog`
+    // dependencies. Carrying state directly keeps arbitrarily large parses
+    // (even past the bounded L1 snapshot cap) strictly O(N) linear.
     let (key, resume_at, grid_frontier) = l1_resume_plan.expect("cacheable non-exact plan");
+    let resumed = resume_at.is_some();
     let (mut entry, record_from) = match resume_at {
         Some(at) => {
             let pos = at.char_pos;
@@ -1741,6 +1757,9 @@ pub(super) fn parse_partial_sexp_cached_in_host<H: crate::emacs_core::text_host:
                     });
                 }
                 maybe_write_stats_file();
+                if resumed {
+                    return run_verify(eval, finish.state, finish.stop);
+                }
                 return Ok((finish.state, finish.stop));
             }
         }

@@ -4223,6 +4223,15 @@ impl DescriptorLog {
         }
         self.unvalidatable_from = Some(self.unvalidatable_from.map_or(pos, |at| at.min(pos)));
     }
+
+    pub(super) fn merge(&mut self, other: Self) {
+        for (pos, value) in other.entries {
+            self.note(pos, value);
+        }
+        if let Some(at) = other.unvalidatable_from {
+            self.unvalidatable_from = Some(self.unvalidatable_from.map_or(at, |cur| cur.min(at)));
+        }
+    }
 }
 
 impl<'a> SyntaxPropRange<'a> {

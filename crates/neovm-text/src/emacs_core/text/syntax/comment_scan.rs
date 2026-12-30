@@ -511,3 +511,56 @@ pub fn drive_forward_comment_forward<H: TextHost>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neovm_edit::buffer::BufferId;
+
+    #[test]
+    fn forward_comment_scanner_triggers_poll_quit_on_long_comment() {
+        crate::test_utils::init_test_tracing();
+        let mut text = String::with_capacity(70_000);
+        text.push(';');
+        for _ in 0..70_000 {
+            text.push('a');
+        }
+        text.push('\n');
+        let mut buf = Buffer::new(
+            BufferId(98),
+            Value::string("long-comment"),
+            neovm_edit::buffer::shared::SavedPointBeforeCommand::new_editor_global(),
+        );
+        buf.insert(&text);
+        buf.widen();
+        buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
+        let mut table = SyntaxTable::new_standard();
+        table.modify_syntax_entry(';', SyntaxEntry::simple(SyntaxClass::Comment));
+        table.modify_syntax_entry('\n', SyntaxEntry::simple(SyntaxClass::EndComment));
+        let prop_cache = SyntaxPropByteRun::new(SyntaxProperties::Ignore);
+
+        let mut scanner = ForwardCommentScanner::new(EmacsBytePos::new(0), 1);
+        let mut quit_steps = 0u32;
+        let mut quit_polls = 0usize;
+        let ok = loop {
+            match scanner.step(
+                &buf,
+                &table,
+                &prop_cache,
+                CommentEndEscapePolicy::EnderAlwaysTerminates,
+                None,
+                &mut quit_steps,
+            ) {
+                CommentScanPause::PollQuit => quit_polls += 1,
+                CommentScanPause::Finished(ok) => break ok,
+                CommentScanPause::Propertize(_) => unreachable!(),
+            }
+        };
+        assert!(ok);
+        assert_eq!(scanner.pos(), EmacsBytePos::new(text.len()));
+        assert!(
+            quit_polls >= 1,
+            "expected PollQuit during 70,000-char comment scan, got {quit_polls}"
+        );
+    }
+}
