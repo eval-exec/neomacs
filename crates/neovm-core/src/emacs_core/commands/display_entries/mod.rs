@@ -297,33 +297,10 @@ pub(crate) fn builtin_tool_bar_pixel_width(
 }
 
 pub(crate) fn builtin_xw_display_color_p_ctx(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    expect_args_range("xw-display-color-p", &args, 0, 1)?;
-    if let Some(display) = args.first() {
-        crate::emacs_core::display::expect_display_designator_in_state(
-            &ctx.frame_manager(),
-            display,
-        )?;
-    }
-    if crate::emacs_core::display::display_window_system_symbol_in_state(
-        &ctx.frame_manager(),
-        ctx.variables(),
-        &[],
-        args.first(),
-    )?
-    .is_some_and(crate::emacs_core::display::gui_window_system_active_value)
-    {
-        Ok(Value::T)
-    } else {
-        // GNU `Fxw_display_color_p` (`src/xfns.c:5617`) calls
-        // `check_x_display_info`, signaling when no graphical display is open.
-        Err(signal(
-            "error",
-            vec![Value::string("X windows are not in use or not initialized")],
-        ))
-    }
+    crate::emacs_core::display::builtin_xw_display_color_p(ctx, args)
 }
 
 // --- Frame/TTY/fontset Lisp entries moved from the evaluator builtins ---

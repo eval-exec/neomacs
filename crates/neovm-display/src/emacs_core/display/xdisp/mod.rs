@@ -10018,23 +10018,216 @@ fn window_line_height_impl(
     Ok(Value::NIL)
 }
 
-/// (move-point-visually DIRECTION) -> boolean
-///
-/// Batch semantics: direction is validated as a fixnum and the command
-/// signals `args-out-of-range` in non-window contexts.
-#[doc(hidden)]
-pub fn builtin_move_point_visually(args: &[Value]) -> EvalResult {
-    expect_args("move-point-visually", &args, 1)?;
-    match args[0].kind() {
-        ValueKind::Fixnum(v) => Err(signal(
-            LispCondition::ArgsOutOfRange,
-            vec![Value::fixnum(v), Value::fixnum(v)],
-        )),
-        _other => Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("fixnump"), args[0]],
-        )),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VisualStepDirection {
+    Left,
+    Right,
+}
+
+fn visual_row_stops(
+    snapshot: &WindowDisplaySnapshot,
+    row: i64,
+) -> Vec<crate::window::DisplayPointSnapshot> {
+    let mut stops: Vec<crate::window::DisplayPointSnapshot> = snapshot
+        .iter_row_points(row)
+        .filter(|point| {
+            matches!(
+                point.role,
+                crate::window::DisplayPointRole::Glyph
+                    | crate::window::DisplayPointRole::InsertionBoundary
+                    | crate::window::DisplayPointRole::SyntheticBoundary
+            )
+        })
+        .collect();
+    if let Some(metrics) = snapshot.row_metrics(row)
+        && let Some(end_point) = snapshot.row_end_point(metrics)
+        && !stops.iter().any(|p| p.buffer_pos == end_point.buffer_pos)
+    {
+        stops.push(end_point);
     }
+    stops.sort_by_key(|p| (p.x, p.col, p.buffer_pos));
+    stops.dedup_by_key(|p| p.buffer_pos);
+    stops
+}
+
+/// Step one displayed character in visual order using a fresh rendered
+/// `WindowDisplaySnapshot` (mirroring GNU `Fmove_point_visually`'s glyph-matrix
+/// path in `src/xdisp.c:27153-27270`). Handles bidi-reordered runs (e.g. an RTL
+/// run inside an LTR paragraph) and cross-row visual transitions. Returns `None`
+/// when `pt` is not represented in the snapshot or the step leaves the rendered
+/// viewport, so callers can fall back to the batch/off-screen path.
+fn visual_step_in_snapshot(
+    snapshot: &WindowDisplaySnapshot,
+    pt: LispCharPos1,
+    step: VisualStepDirection,
+    paragraph_rtl: bool,
+) -> Option<LispCharPos1> {
+    if !snapshot.has_points() {
+        return None;
+    }
+    let cur = snapshot.point_for_buffer_pos(pt)?;
+    let stops = visual_row_stops(snapshot, cur.row);
+    let cur_idx = stops.iter().position(|p| p.buffer_pos == cur.buffer_pos)?;
+    match step {
+        VisualStepDirection::Right if cur_idx + 1 < stops.len() => {
+            return Some(stops[cur_idx + 1].buffer_pos);
+        }
+        VisualStepDirection::Left if cur_idx > 0 => {
+            return Some(stops[cur_idx - 1].buffer_pos);
+        }
+        _ => {}
+    }
+
+    // Reached the visual edge of the current row: step to the adjacent row in
+    // visual paragraph progression order (`src/xdisp.c:27225-27270`).
+    let row_delta: i64 = match (step, paragraph_rtl) {
+        (VisualStepDirection::Right, false) | (VisualStepDirection::Left, true) => 1,
+        (VisualStepDirection::Left, false) | (VisualStepDirection::Right, true) => -1,
+    };
+    let next_row = cur.row + row_delta;
+    let next_stops = visual_row_stops(snapshot, next_row);
+    match step {
+        VisualStepDirection::Right => next_stops
+            .iter()
+            .find(|p| p.buffer_pos != pt)
+            .map(|p| p.buffer_pos),
+        VisualStepDirection::Left => next_stops
+            .iter()
+            .rev()
+            .find(|p| p.buffer_pos != pt)
+            .map(|p| p.buffer_pos),
+    }
+}
+
+/// `(move-point-visually DIRECTION)` -> new character position of point.
+///
+/// Mirrors GNU `Fmove_point_visually` (`src/xdisp.c:27120-27350`):
+/// uses the rendered visual glyph order from the selected window's fresh
+/// `WindowDisplaySnapshot` when available (handling bidi-reordered runs),
+/// and falls back to paragraph-direction logical movement when no fresh
+/// display snapshot covers point (e.g. batch mode or off-screen), signaling
+/// `beginning-of-buffer` / `end-of-buffer` at accessible bounds.
+#[doc(hidden)]
+pub fn builtin_move_point_visually(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args("move-point-visually", args, 1)?;
+    let raw_dir = match args[0].kind() {
+        ValueKind::Fixnum(v) => v,
+        _other => {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("fixnump"), args[0]],
+            ));
+        }
+    };
+    let visual_step = if raw_dir > 0 {
+        VisualStepDirection::Right
+    } else {
+        VisualStepDirection::Left
+    };
+    let mut dir: i64 = match visual_step {
+        VisualStepDirection::Right => 1,
+        VisualStepDirection::Left => -1,
+    };
+
+    let Some(buf_id) = eval.edit.buffers.current_buffer_id() else {
+        return Err(signal(
+            LispCondition::ArgsOutOfRange,
+            vec![Value::fixnum(raw_dir), Value::fixnum(raw_dir)],
+        ));
+    };
+
+    // Match GNU `Fmove_point_visually` (`src/xdisp.c:27317-27322`): query
+    // `current-bidi-paragraph-direction` on the selected window's buffer (or
+    // `left-to-right` if there is none), while moving `PT` in `current_buffer`.
+    let selected_target = eval.frame_manager().selected_frame().and_then(|frame| {
+        let wid = frame.selected_window;
+        let win_buf_id = frame.find_window(wid).and_then(|win| win.buffer_id())?;
+        Some((frame.id, wid, win_buf_id))
+    });
+    let mut paragraph_rtl = false;
+    if let Some((_, _, win_buf_id)) = selected_target {
+        let paragraph_dir =
+            builtin_current_bidi_paragraph_direction(eval, &[Value::make_buffer(win_buf_id)])?;
+        if paragraph_dir.as_bare_symbol_name() == Some("right-to-left") {
+            paragraph_rtl = true;
+            dir = -dir;
+        }
+    }
+
+    let (pt_char, begv_char, zv_char) = {
+        let Some(buf) = eval.edit.buffers.get(buf_id) else {
+            return Err(signal(
+                LispCondition::ArgsOutOfRange,
+                vec![Value::fixnum(raw_dir), Value::fixnum(raw_dir)],
+            ));
+        };
+        (
+            buf.point_lisp_char_pos().as_i64(),
+            buf.point_min_lisp_char_pos().as_i64(),
+            buf.point_max_lisp_char_pos().as_i64(),
+        )
+    };
+
+    // Prefer the fresh rendered visual glyph order when the selected window is
+    // displaying `buf_id`, so RTL runs inside LTR paragraphs (and vice versa)
+    // move strictly along displayed screen coordinates. Use the point-insensitive
+    // motion snapshot query so consecutive visual moves reuse the still-valid
+    // rendered glyph rows even as `point` advances across the line.
+    let snapshot_target = if let Some((fid, wid, win_buf_id)) = selected_target
+        && win_buf_id == buf_id
+        && let Some(current) =
+            eval.window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        && let Some(snapshot) =
+            eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &current)
+    {
+        visual_step_in_snapshot(
+            &snapshot,
+            LispCharPos1::new(pt_char),
+            visual_step,
+            paragraph_rtl,
+        )
+        .map(LispCharPos1::as_i64)
+        .filter(|pos| *pos >= begv_char && *pos <= zv_char)
+    } else {
+        None
+    };
+
+    let target_char = if let Some(pos) = snapshot_target {
+        pos
+    } else {
+        if pt_char <= begv_char && dir < 0 {
+            return Err(signal(LispCondition::BeginningOfBuffer, vec![]));
+        }
+        if pt_char >= zv_char && dir > 0 {
+            return Err(signal(LispCondition::EndOfBuffer, vec![]));
+        }
+        (pt_char + dir).clamp(begv_char, zv_char)
+    };
+
+    let target_byte = {
+        let buf = eval
+            .edit
+            .buffers
+            .get(buf_id)
+            .expect("live buffer checked above");
+        buf.lisp_pos_to_emacs_byte_pos(LispCharPos1::new(target_char))
+    };
+    let _ = eval
+        .edit
+        .buffers
+        .goto_buffer_emacs_byte_pos(buf_id, target_byte);
+    if let Some(frame) = eval.frame_manager_mut().selected_frame_mut()
+        && let Some(Window::Leaf {
+            buffer_id, point, ..
+        }) = frame.find_window_mut(frame.selected_window)
+        && *buffer_id == buf_id
+    {
+        *point = LispCharPos1::new(target_char);
+    }
+    Ok(Value::fixnum(target_char))
 }
 
 /// (lookup-image-map MAP X Y) -> symbol or nil
@@ -12273,10 +12466,14 @@ fn approximate_point_at_coords(
             x,
             y,
             dx: x,
-            dy: y - query_row.saturating_mul(char_height),
+            // GNU `buffer_posn_from_coords` (`src/dispnew.c:6347-6348`): a click
+            // below ZV stops the iterator at the last line (`matrix_position.row`),
+            // so `actual-col-row` carries `matrix_position.row` and `dy` is the
+            // vertical offset from that row's top (`y - row * char_height`).
+            dy: y - matrix_position.row.saturating_mul(char_height),
             width: 0,
             height: 0,
-            row: query_row,
+            row: matrix_position.row,
             col: query_col,
             posn_string: Value::NIL,
         },

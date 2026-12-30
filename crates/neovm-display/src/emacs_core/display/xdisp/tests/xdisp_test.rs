@@ -5516,7 +5516,7 @@ fn tty_posn_at_x_y_uses_the_named_live_grid_approximation() {
 
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&result),
-        "(#<window 1> 8 (30 . 40) 0 nil 8 (3 . 2) nil (30 . 8) (0 . 0))"
+        "(#<window 1> 8 (30 . 40) 0 nil 8 (3 . 1) nil (30 . 24) (0 . 0))"
     );
 }
 
@@ -7850,25 +7850,149 @@ fn redisplay_point_relative_motion_reports_failure_without_inventing_a_start() {
 #[test]
 fn test_move_point_visually() {
     crate::test_utils::init_test_tracing();
-    for direction in [1_i64, 0, -1, 2] {
-        let err = builtin_move_point_visually(&[Value::fixnum(direction)]).unwrap_err();
-        match err.into_kind() {
-            FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "args-out-of-range"),
-            other => panic!("expected args-out-of-range, got {:?}", other),
-        }
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("bidi-paragraph-direction", Value::symbol("left-to-right"));
+    {
+        let buf = eval
+            .edit
+            .buffers
+            .current_buffer_mut()
+            .expect("current buffer");
+        buf.insert("abc");
+        buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let err = builtin_move_point_visually(&[Value::char('a')]).unwrap_err();
+    assert_eq!(
+        builtin_move_point_visually(&mut eval, &[Value::fixnum(1)]).unwrap(),
+        Value::fixnum(2)
+    );
+    assert_eq!(
+        builtin_move_point_visually(&mut eval, &[Value::fixnum(2)]).unwrap(),
+        Value::fixnum(3)
+    );
+    assert_eq!(
+        builtin_move_point_visually(&mut eval, &[Value::fixnum(1)]).unwrap(),
+        Value::fixnum(4)
+    );
+    let err = builtin_move_point_visually(&mut eval, &[Value::fixnum(1)]).unwrap_err();
     match err.into_kind() {
-        FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "args-out-of-range"),
-        other => panic!("expected args-out-of-range, got {:?}", other),
+        FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "end-of-buffer"),
+        other => panic!("expected end-of-buffer, got {:?}", other),
     }
 
-    let err = builtin_move_point_visually(&[Value::symbol("left")]).unwrap_err();
+    // 0 and negative values move visually left (GNU `dir = direction > 0 ? 1 : -1`).
+    assert_eq!(
+        builtin_move_point_visually(&mut eval, &[Value::fixnum(0)]).unwrap(),
+        Value::fixnum(3)
+    );
+    assert_eq!(
+        builtin_move_point_visually(&mut eval, &[Value::fixnum(-1)]).unwrap(),
+        Value::fixnum(2)
+    );
+
+    let err = builtin_move_point_visually(&mut eval, &[Value::symbol("left")]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
+}
+
+#[test]
+fn test_move_point_visually_follows_rendered_bidi_visual_order() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    eval.set_variable("bidi-paragraph-direction", Value::symbol("left-to-right"));
+    let buf_id = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("xdisp-move-visual-bidi", 160, 80, buf_id);
+    let selected_window = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        // Buffer logical order: 1='a', 2=' ', 3='א', 4='ב', 5='ג', 6='ד', 7=' ', 8='z'
+        buf.insert("a אבגד z");
+        buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
+    }
+    // Visual order on row 0 in an LTR paragraph: a(1) ' '(2) ד(6) ג(5) ב(4) א(3) ' '(7) z(8) EOB(9)
+    let visual_positions = [1usize, 2, 6, 5, 4, 3, 7, 8, 9];
+    let mut points: Vec<crate::window::DisplayPointSnapshot> = visual_positions
+        .iter()
+        .enumerate()
+        .map(|(col, &pos)| crate::window::DisplayPointSnapshot {
+            buffer_pos: neovm_edit::buffer::LispCharPos1::from_one_based_usize(pos),
+            role: crate::window::DisplayPointRole::Glyph,
+            x: (col as i64) * 8,
+            y: 0,
+            width: 8,
+            height: 16,
+            row: 0,
+            col: col as i64,
+        })
+        .collect();
+    points.sort_by_key(|p| p.buffer_pos);
+    let freshness = eval
+        .window_display_snapshot_freshness_at_live_point(frame_id, selected_window, buf_id)
+        .expect("snapshot freshness");
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.commit_redisplay_cache_for_test(vec![crate::window::WindowDisplaySnapshot {
+            point_rows: None,
+            window_id: selected_window,
+            layout_freshness: Some(freshness),
+            rows: vec![crate::window::DisplayRowSnapshot {
+                row: 0,
+                y: 0,
+                height: 16,
+                extra_line_spacing: 0,
+                start_x: 0,
+                start_col: 0,
+                end_x: 72,
+                end_col: 9,
+                start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::from_one_based_usize(1)),
+                end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::from_one_based_usize(9)),
+                truncated_end_buffer_pos: None,
+                end_source: Default::default(),
+                leading_skip: Default::default(),
+                fringe: Default::default(),
+            }],
+            points,
+            ..crate::window::WindowDisplaySnapshot::default()
+        }]);
+    }
+
+    // Moving visually right walks strictly left-to-right across the RTL run:
+    // 1 -> 2 -> 6 -> 5 -> 4 -> 3 -> 7 -> 8 -> 9.
+    let mut right_walk = Vec::new();
+    for _ in 0..8 {
+        right_walk.push(
+            builtin_move_point_visually(&mut eval, &[Value::fixnum(1)])
+                .unwrap()
+                .as_fixnum()
+                .unwrap(),
+        );
+    }
+    assert_eq!(right_walk, vec![2, 6, 5, 4, 3, 7, 8, 9]);
+
+    // Moving visually left walks strictly right-to-left back to 1.
+    let mut left_walk = Vec::new();
+    for _ in 0..8 {
+        left_walk.push(
+            builtin_move_point_visually(&mut eval, &[Value::fixnum(-1)])
+                .unwrap()
+                .as_fixnum()
+                .unwrap(),
+        );
+    }
+    assert_eq!(left_walk, vec![8, 7, 3, 4, 5, 6, 2, 1]);
 }
 
 #[test]
@@ -8504,7 +8628,10 @@ fn test_wrong_arity() {
         let mut ev = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
         assert!(builtin_invisible_p(&mut ev, &[]).is_err());
     }
-    assert!(builtin_move_point_visually(&[]).is_err());
+    {
+        let mut ev = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        assert!(builtin_move_point_visually(&mut ev, &[]).is_err());
+    }
     assert!(builtin_lookup_image_map(&[Value::fixnum(1), Value::fixnum(2)]).is_err());
     {
         let mut ev = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());

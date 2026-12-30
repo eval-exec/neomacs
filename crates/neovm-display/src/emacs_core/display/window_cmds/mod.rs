@@ -8457,9 +8457,6 @@ fn plan_scroll_by_screen_lines(
             .0
             .get(),
         };
-        if pos >= zv {
-            return Err(scroll_up_batch_error());
-        }
     } else if lines < 0 {
         if start <= begv {
             return Err(scroll_down_batch_error());
@@ -8509,6 +8506,12 @@ fn plan_scroll_by_screen_lines(
         }
     } else {
         pos = start;
+    }
+    // GNU `window_scroll_line_based` (`src/window.c:6862, 6951-6957`):
+    // after checking `lose = (n < 0 && start == BEGV)`, any `pos >= ZV`
+    // (including `n == 0` in an empty buffer) signals `end-of-buffer`.
+    if pos >= zv {
+        return Err(scroll_up_batch_error());
     }
 
     // GNU `window_scroll_line_based` (`src/window.c:6864-6949`):

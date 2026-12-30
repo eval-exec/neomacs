@@ -1146,15 +1146,16 @@ fn lookup_terminal_parameter_value(params: &[(Value, Value)], key: &Value) -> Va
 }
 
 fn terminal_parameters_with_defaults(params: &[(Value, Value)]) -> Vec<(Value, Value)> {
-    let mut merged = terminal_parameter_default_entries();
-    for (key, value) in params {
-        if let Some((_, existing_value)) = merged
-            .iter_mut()
-            .find(|(existing_key, _)| eq_value(existing_key, key))
+    // GNU `store_terminal_param` (`src/terminal.c`) conses new entries onto the
+    // front of `t->param_alist`, so parameters set later appear before earlier
+    // startup defaults such as `keyboard-coding-saved-meta-mode`.
+    let mut merged = params.to_vec();
+    for (default_key, default_value) in terminal_parameter_default_entries() {
+        if !merged
+            .iter()
+            .any(|(existing_key, _)| eq_value(existing_key, &default_key))
         {
-            *existing_value = *value;
-        } else {
-            merged.push((*key, *value));
+            merged.push((default_key, default_value));
         }
     }
     merged
@@ -1416,7 +1417,9 @@ fn update_terminal_param(id: u64, key: Value, value: Value) -> Value {
             return previous;
         }
         let previous = terminal_parameter_default_value(&key).unwrap_or(Value::NIL);
-        terminal.params.push((key, value));
+        // Mirror GNU `store_terminal_param` (`src/terminal.c`): prepend new
+        // parameter pairs to the front of `param_alist`.
+        terminal.params.insert(0, (key, value));
         previous
     })
 }

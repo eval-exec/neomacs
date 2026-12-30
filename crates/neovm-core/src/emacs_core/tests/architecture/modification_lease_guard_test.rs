@@ -1134,7 +1134,7 @@ const SKIP_DOORS: &[&str] = &[
     "clear_minibuffer_contents",
     "install_minibuffer_prompt",
     "insert_minibuffer_initial",
-    "insert_process_status_before_markers",
+    "insert_process_status",
     "delete_call_process_region",
     "insert_hook_inhibited_lisp",
     "replace_match_continuation",

@@ -335,7 +335,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     );
     assert_eq!(
         crate::emacs_core::xfaces::builtin_color_supported_p(
-            &eval,
+            &mut eval,
             &[Value::string("SystemWindowText")],
         )
         .unwrap(),

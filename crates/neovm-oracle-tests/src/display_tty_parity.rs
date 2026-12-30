@@ -1,0 +1,125 @@
+//! Attested GNU 31.1 parity tests for display, face, TTY, scrolling, color,
+//! posn, composition string-width, `xw-*` validation, and shared `:stderr`
+//! default process sentinel behavior (PR #1528 Batch 10a).
+
+#[test]
+fn oracle_display_face_tty_string_width_and_image_cache_parity() {
+    let form = r#"
+(list
+ (internal-make-lisp-face t)
+ (internal-make-lisp-face nil)
+ (vectorp (internal-lisp-face-p t))
+ (vectorp (internal-lisp-face-p nil))
+ (tty-suppress-bold-inverse-default-colors t)
+ (tty-suppress-bold-inverse-default-colors nil)
+ (terminal-parameters)
+ (get 'overlay-arrow-position 'last-arrow-position)
+ (get 'overlay-arrow-position 'last-arrow-string)
+ (string-width (compose-string "e" 0 1 [?e (Br . Bl) ?']))
+ (string-width (concat "x" (compose-string "e" 0 1 [?e (Br . Bl) ?']) "y") 1 2)
+ (let ((s (copy-sequence "abc")))
+   (compose-string-internal s 0 3)
+   (list (string-width s 1 3) (string-width s 0 3) (string-width s 1 3)))
+ (let ((a (copy-sequence "x"))
+       (b (copy-sequence "x")))
+   (compose-string-internal a 0 1 "aBb")
+   (compose-string-internal b 0 1 [97 66 98])
+   (list (string-width a) (string-width b) (string-width b)))
+ (let ((old (char-table-range char-width-table ?界)))
+   (unwind-protect
+       (progn
+         (set-char-table-range char-width-table ?界 5)
+         (let ((s (copy-sequence "界")))
+           (compose-string-internal s 0 1)
+           (string-width s)))
+     (set-char-table-range char-width-table ?界 old)))
+ (let ((s (copy-sequence "a国")))
+   (compose-string-internal s 1 2)
+   (put-text-property 0 1 'composition (get-text-property 1 'composition s) s)
+   (string-width s 1 2))
+ (let ((s (copy-sequence "a界")))
+   (compose-string-internal s 1 2)
+   (put-text-property 0 1 'composition (get-text-property 1 'composition s) s)
+   (string-width s 1 2))
+ (let ((old (char-table-range char-width-table ?q)))
+   (unwind-protect
+       (progn
+         (set-char-table-range char-width-table ?q 5)
+         (let ((s (copy-sequence "q")))
+           (compose-string-internal s 0 1)
+           (string-width s)))
+     (set-char-table-range char-width-table ?q old)))
+ (condition-case err (clear-image-cache t) (error err))
+ (condition-case err (clear-image-cache "x") (error err))
+ (condition-case err (clear-image-cache nil) (error err)))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] t t t nil ((normal-erase-is-backspace . 0) (keyboard-coding-saved-meta-mode t)) t t 2 2 (2 1 1) (1 1 1) 5 2 5 1 nil nil (error \"Window system frame should be used\"))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_move_point_visually_scroll_zero_and_posn_below_zv_parity() {
+    let form = r#"
+(list
+ (progn (erase-buffer) (insert "abc") (goto-char 1) (list (move-point-visually 1) (point)))
+ (progn (erase-buffer) (insert "abc") (goto-char 2) (list (move-point-visually 1) (point)))
+ (progn (erase-buffer) (insert "abc") (goto-char 1) (condition-case err (move-point-visually -1) (error err)))
+ (progn (erase-buffer) (insert "abc") (goto-char 4) (condition-case err (move-point-visually 1) (error err)))
+ (with-temp-buffer (insert "abc") (goto-char 1) (list (move-point-visually 1) (point)))
+ (progn (erase-buffer) (condition-case err (scroll-up 0) (error err)))
+ (progn (erase-buffer) (condition-case err (scroll-down 0) (error err)))
+ (progn (erase-buffer) (insert "a\nb\n") (goto-char 1) (list (scroll-up 0) (scroll-down 0) (point)))
+ (progn (erase-buffer) (posn-at-x-y 1 1)))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK ((2 2) (3 3) (beginning-of-buffer) (end-of-buffer) (2 2) (end-of-buffer) (end-of-buffer) (nil nil 1) (#<window 1 on *scratch*> 1 (1 . 1) 0 nil 1 (1 . 0) nil (1 . 1) (0 . 0)))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_tty_empty_color_and_xw_display_validation_parity() {
+    let form = r#"
+(list
+ (color-gray-p "")
+ (color-supported-p "")
+ (color-distance "" "")
+ (color-distance "" "red")
+ (color-values "")
+ (color-defined-p "")
+ (condition-case err (xw-display-color-p (selected-frame)) (error err))
+ (condition-case err (xw-display-color-p t) (error err))
+ (condition-case err (xw-display-color-p "tty") (error err))
+ (condition-case err (xw-color-defined-p "red" t) (error err))
+ (condition-case err (xw-color-values "red" t) (error err)))
+"#;
+    #[cfg(not(windows))]
+    let expect = expect_test::expect![[
+        r#""OK (t t 0 163834 nil nil (error \"Window system frame should be used\") (wrong-type-argument frame-live-p t) (error \"Display tty can’t be opened\") (wrong-type-argument frame-live-p t) (wrong-type-argument frame-live-p t))""#
+    ]];
+    #[cfg(windows)]
+    let expect = expect_test::expect![[
+        r#""OK (t t 0 163834 nil nil (error \"Non-W32 frame used\") (wrong-type-argument frame-live-p t) (error \"Display tty can’t be opened\") (wrong-type-argument frame-live-p t) (wrong-type-argument frame-live-p t))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[cfg(unix)]
+#[test]
+fn oracle_make_process_shared_stderr_default_sentinel_ordering_parity() {
+    let form = r#"
+(let* ((buf (generate-new-buffer " *hs3*"))
+       (p (make-process :name "hs3" :buffer buf :command '("true") :stderr buf)))
+  (while (or (process-live-p p)
+             (let ((sp (get-process "hs3 stderr")))
+               (and sp (process-live-p sp))))
+    (accept-process-output nil 0.05))
+  (with-current-buffer buf (buffer-string)))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK \"\\nProcess hs3 stderr finished\\n\\nProcess hs3 finished\\n\"""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

@@ -160,6 +160,15 @@ pub(crate) fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray
         Value::NIL,
         LispVariableLocality::Global,
     );
+    // GNU `update_overlay_arrows (-1)` (`src/xdisp.c:17162-17167`) marks
+    // `overlay-arrow-position`'s cached properties with `t` during display
+    // initialization so Lisp sees `(get 'overlay-arrow-position 'last-arrow-string) => t`.
+    obarray
+        .put_property("overlay-arrow-position", "last-arrow-position", Value::T)
+        .expect("overlay-arrow-position plist should always be valid during init");
+    obarray
+        .put_property("overlay-arrow-position", "last-arrow-string", Value::T)
+        .expect("overlay-arrow-position plist should always be valid during init");
     // Mirror GNU Emacs: set char-table-extra-slots property for all subtypes
     // that need extra slots. Fmake_char_table reads this property to allocate
     // the correct number of extra slots.
