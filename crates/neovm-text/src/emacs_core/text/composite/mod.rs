@@ -494,38 +494,55 @@ pub(crate) fn composition_width_for_property(
     if let Some(id) = registered {
         // Already Form-B: `components` is the registered components vector.
         let width = if composition_lookup_relative(id) {
-            composition_relative_width(&components)
+            composition_relative_width(&components, None)
         } else {
-            composition_rule_based_width(&components)
+            composition_rule_based_width(&components, None)
         };
         return Some((width, length));
     }
-    // Form-A: compute the width via `get_composition_id`, then register
-    // (rewrite in place to Form-B). An invalid composition yields id=-1 and is
-    // not treated as a composition here.
+    // Form-A: validate via `get_composition_id`, register (rewrite in place to
+    // Form-B), and compute width using the canonical registered method so
+    // repeated queries stay consistent even when two forms share a registry ID.
     let key = composition_components_key(buffers, components, Value::NIL, charpos1, length);
-    let width = composition_get_id_width(components, &key)?;
+    let _ = composition_get_id_width(components, &key, None)?;
     let relative_p = composition_relative_p(components);
-    composition_register_prop(prop, key, length, mod_func, relative_p);
+    let id = composition_register_prop(prop, key, length, mod_func, relative_p);
+    let width = if composition_lookup_relative(id) {
+        composition_relative_width(&key, None)
+    } else {
+        composition_rule_based_width(&key, None)
+    };
     Some((width, length))
 }
 
-/// Whether `string` carries any `composition` text property (fast O(1) gate
-/// for `string-width` so uncomposed strings pay zero overhead).
-pub fn string_has_composition_properties(string: Value) -> bool {
-    let Some(table) = get_string_text_properties_table_for_value(string) else {
-        return false;
-    };
-    !table.is_empty()
+/// Borrow `string`'s text-property table if it carries any non-nil
+/// `composition` property in `[0, len)`, without cloning the table.
+/// Plain strings and styled strings carrying only non-`composition` properties
+/// (such as `face`) return `None` so `string-width` stays on its fast path.
+pub fn string_composition_table(
+    string: Value,
+    len: usize,
+) -> Option<&'static neovm_edit::buffer::text_props::TextPropertyTable> {
+    let table = neovm_value::value::borrow_string_text_properties_table_for_value(string)?;
+    let comp = composition_prop_symbol();
+    table
+        .has_any_non_nil_property_in_char_range(
+            CharRange::new(CharPos0::new(0), CharPos0::new(len)),
+            &[comp],
+        )
+        .then_some(table)
 }
 
 /// Display width and exclusive end char index of a valid stored `composition`
-/// property starting at 0-based `char_pos` in `string`, mirroring GNU
+/// property starting at 0-based `char_pos` in `string`, reading directly from
+/// a borrowed `TextPropertyTable` without copying. Mirrors GNU
 /// `lisp_string_width` (`src/character.c:374-381`: `find_composition` +
 /// `get_composition_id` -> `composition_table[cmp_id]->width`).
 pub fn string_composition_width_at(
     string: Value,
+    table: &neovm_edit::buffer::text_props::TextPropertyTable,
     buffers: &neovm_edit::buffer::BufferManager,
+    char_width_table: Option<Value>,
     char_pos: usize,
     len: usize,
 ) -> Option<(usize, usize)> {
@@ -533,31 +550,42 @@ pub fn string_composition_width_at(
     if char_pos >= len {
         return None;
     }
-    let table = get_string_text_properties_table_for_value(string)?;
     let comp = composition_prop_symbol();
     let (prop, start, end) = table.get_property_run_at_char_pos(CharPos0::new(char_pos), comp, len);
     let prop = prop.filter(|p| !p.is_nil())?;
     let start_i64 = start.get() as i64;
     let end_i64 = end.get() as i64;
-    if !composition_valid_unregistered(start_i64, end_i64, prop) {
+    let (length, components, mod_func, registered) = composition_parts_any(prop)?;
+    // GNU `lisp_string_width` (`src/character.c:374-376`) passes `end - i` to
+    // `get_composition_id`: Form-A must match the scan position `char_pos`,
+    // whereas registered Form-B keeps the run check against `start`.
+    let check_start = if registered.is_some() {
+        start_i64
+    } else {
+        char_pos as i64
+    };
+    if !composition_valid_unregistered(check_start, end_i64, prop) {
         return None;
     }
-    let (length, components, mod_func, registered) = composition_parts_any(prop)?;
     if length <= 0 {
         return None;
     }
     let width = if let Some(id) = registered {
         if composition_lookup_relative(id) {
-            composition_relative_width(&components)
+            composition_relative_width(&components, char_width_table)
         } else {
-            composition_rule_based_width(&components)
+            composition_rule_based_width(&components, char_width_table)
         }
     } else {
         let key = composition_components_key(buffers, components, string, start_i64, length);
-        let width = composition_get_id_width(components, &key)?;
+        let _ = composition_get_id_width(components, &key, char_width_table)?;
         let relative_p = composition_relative_p(components);
-        composition_register_prop(prop, key, length, mod_func, relative_p);
-        width
+        let id = composition_register_prop(prop, key, length, mod_func, relative_p);
+        if composition_lookup_relative(id) {
+            composition_relative_width(&key, char_width_table)
+        } else {
+            composition_rule_based_width(&key, char_width_table)
+        }
     };
     Some((width.max(0) as usize, end.get()))
 }
@@ -636,10 +664,13 @@ fn composition_components_key(
 }
 
 /// GNU `CHARACTER_WIDTH` (buffer.h): display columns of a single character. A
-/// TAB inside a composition counts as 1 (see `get_composition_id`).
-fn composition_char_width(code: i64) -> i64 {
+/// TAB inside a composition counts as 1 (see `get_composition_id`). When a live
+/// `char-width-table` is supplied, consults it via `char_width_in_table`.
+fn composition_char_width(code: i64, char_width_table: Option<Value>) -> i64 {
     if code == 9 {
         1
+    } else if (0..=0x3F_FFFF).contains(&code) {
+        crate::encoding::char_width_in_table(char_width_table, code as u32) as i64
     } else {
         crate::encoding::char_width_for_code_with_display_table(code, None) as i64
     }
@@ -649,14 +680,14 @@ fn composition_char_width(code: i64) -> i64 {
 /// `method != COMPOSITION_WITH_RULE_ALTCHARS` branch): the maximum display
 /// width over the component glyphs (TAB counts as 1), 0 for an empty
 /// composition.
-fn composition_relative_width(key: &Value) -> i64 {
+fn composition_relative_width(key: &Value, char_width_table: Option<Value>) -> i64 {
     let Some(items) = key.as_vector_data() else {
         return 0;
     };
     let mut width = 0i64;
     for item in items.iter() {
         if let ValueKind::Fixnum(code) = item.kind() {
-            let this = composition_char_width(code);
+            let this = composition_char_width(code, char_width_table);
             if width < this {
                 width = this;
             }
@@ -671,7 +702,7 @@ fn composition_relative_width(key: &Value) -> i64 {
 /// geometry from each rule's decoded reference points, then take the ceiling of
 /// `rightmost - leftmost`. `glyph_len = (ASIZE(key)+1)/2` and the loop bound is
 /// `i < glyph_len` over the key indices, exactly as GNU writes it.
-fn composition_rule_based_width(key: &Value) -> i64 {
+fn composition_rule_based_width(key: &Value, char_width_table: Option<Value>) -> i64 {
     let Some(items) = key.as_vector_data() else {
         return 0;
     };
@@ -683,7 +714,7 @@ fn composition_rule_based_width(key: &Value) -> i64 {
     let mut leftmost = 0.0_f64;
     let ch0 = codes[0];
     let mut rightmost = if ch0 != b'\t' as i64 {
-        composition_char_width(ch0) as f64
+        composition_char_width(ch0, char_width_table) as f64
     } else {
         1.0
     };
@@ -692,7 +723,7 @@ fn composition_rule_based_width(key: &Value) -> i64 {
         let rule = codes[i];
         let ch = codes[i + 1];
         let this_width = if ch != b'\t' as i64 {
-            composition_char_width(ch) as f64
+            composition_char_width(ch, char_width_table) as f64
         } else {
             1.0
         };
@@ -724,7 +755,11 @@ fn composition_rule_based_width(key: &Value) -> i64 {
 /// Returns the composition width, or `None` when `get_composition_id` would
 /// return -1 (an invalid composition), in which case `Ffind_composition_internal`
 /// reports only `(FROM TO)`.
-fn composition_get_id_width(components: Value, key: &Value) -> Option<i64> {
+fn composition_get_id_width(
+    components: Value,
+    key: &Value,
+    char_width_table: Option<Value>,
+) -> Option<i64> {
     let items = key.as_vector_data()?;
     let rule_based = !composition_relative_p(components);
     // GNU `get_composition_id` validates COMPONENTS that are vectors or lists.
@@ -748,9 +783,9 @@ fn composition_get_id_width(components: Value, key: &Value) -> Option<i64> {
         }
     }
     Some(if rule_based {
-        composition_rule_based_width(key)
+        composition_rule_based_width(key, char_width_table)
     } else {
-        composition_relative_width(key)
+        composition_relative_width(key, char_width_table)
     })
 }
 
@@ -2676,9 +2711,9 @@ fn find_composition_internal_in_pass<H: TextHost>(
         // stored method + key, which is equivalent.
         let relative_p = composition_lookup_relative(id);
         let width = if relative_p {
-            composition_relative_width(&components)
+            composition_relative_width(&components, None)
         } else {
-            composition_rule_based_width(&components)
+            composition_rule_based_width(&components, None)
         };
         (components, relative_p, width)
     } else {
@@ -2689,11 +2724,17 @@ fn find_composition_internal_in_pass<H: TextHost>(
         // invalid composition (e.g. an even-length rule vector). On -1 the detail
         // `tail` is nil, so only `(FROM TO)` is returned and PROP is not
         // registered.
-        let Some(width) = composition_get_id_width(components, &key) else {
+        let Some(_) = composition_get_id_width(components, &key, None) else {
             return Ok(Value::list(vec![Value::fixnum(start), Value::fixnum(end)]));
         };
-        composition_register_prop(prop, key, length, mod_func, relative_p);
-        (key, relative_p, width)
+        let id = composition_register_prop(prop, key, length, mod_func, relative_p);
+        let canonical_rel = composition_lookup_relative(id);
+        let width = if canonical_rel {
+            composition_relative_width(&key, None)
+        } else {
+            composition_rule_based_width(&key, None)
+        };
+        (key, canonical_rel, width)
     };
     Ok(Value::list(vec![
         Value::fixnum(start),

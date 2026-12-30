@@ -8,6 +8,8 @@ fn oracle_display_face_tty_string_width_and_image_cache_parity() {
 (list
  (internal-make-lisp-face t)
  (internal-make-lisp-face nil)
+ (vectorp (internal-lisp-face-p t))
+ (vectorp (internal-lisp-face-p nil))
  (tty-suppress-bold-inverse-default-colors t)
  (tty-suppress-bold-inverse-default-colors nil)
  (terminal-parameters)
@@ -15,12 +17,28 @@ fn oracle_display_face_tty_string_width_and_image_cache_parity() {
  (get 'overlay-arrow-position 'last-arrow-string)
  (string-width (compose-string "e" 0 1 [?e (Br . Bl) ?']))
  (string-width (concat "x" (compose-string "e" 0 1 [?e (Br . Bl) ?']) "y") 1 2)
+ (let ((s (copy-sequence "abc")))
+   (compose-string-internal s 0 3)
+   (list (string-width s 1 3) (string-width s 0 3) (string-width s 1 3)))
+ (let ((a (copy-sequence "x"))
+       (b (copy-sequence "x")))
+   (compose-string-internal a 0 1 "aBb")
+   (compose-string-internal b 0 1 [97 66 98])
+   (list (string-width a) (string-width b) (string-width b)))
+ (let ((old (char-table-range char-width-table ?界)))
+   (unwind-protect
+       (progn
+         (set-char-table-range char-width-table ?界 5)
+         (let ((s (copy-sequence "界")))
+           (compose-string-internal s 0 1)
+           (string-width s)))
+     (set-char-table-range char-width-table ?界 old)))
  (condition-case err (clear-image-cache t) (error err))
  (condition-case err (clear-image-cache "x") (error err))
  (condition-case err (clear-image-cache nil) (error err)))
 "#;
     let expect = expect_test::expect![[
-        r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] t nil ((normal-erase-is-backspace . 0) (keyboard-coding-saved-meta-mode t)) t t 2 2 nil nil (error \"Window system frame should be used\"))""#
+        r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] t t t nil ((normal-erase-is-backspace . 0) (keyboard-coding-saved-meta-mode t)) t t 2 2 (2 1 1) (1 1 1) 5 nil nil (error \"Window system frame should be used\"))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
@@ -61,8 +79,13 @@ fn oracle_tty_empty_color_and_xw_display_validation_parity() {
  (condition-case err (xw-color-defined-p "red" t) (error err))
  (condition-case err (xw-color-values "red" t) (error err)))
 "#;
+    #[cfg(not(windows))]
     let expect = expect_test::expect![[
         r#""OK (t t 0 163834 nil nil (error \"Window system frame should be used\") (wrong-type-argument frame-live-p t) (error \"Display tty can’t be opened\") (wrong-type-argument frame-live-p t) (wrong-type-argument frame-live-p t))""#
+    ]];
+    #[cfg(windows)]
+    let expect = expect_test::expect![[
+        r#""OK (t t 0 163834 nil nil (error \"Non-W32 frame used\") (wrong-type-argument frame-live-p t) (error \"Display tty can’t be opened\") (wrong-type-argument frame-live-p t) (wrong-type-argument frame-live-p t))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

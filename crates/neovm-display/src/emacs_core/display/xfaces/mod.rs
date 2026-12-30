@@ -315,7 +315,12 @@ pub(crate) fn lookup_face_new_frame_defaults_vector(
 }
 
 pub(crate) fn lookup_frame_face_hash_entry(table: Value, key: Value) -> Option<Value> {
-    if !table.is_hash_table() || !matches!(key.kind(), ValueKind::Symbol(_)) {
+    if !table.is_hash_table()
+        || !matches!(
+            key.kind(),
+            ValueKind::Nil | ValueKind::T | ValueKind::Symbol(_)
+        )
+    {
         return None;
     }
     let hash_table = table.as_hash_table()?;
@@ -5939,8 +5944,8 @@ fn resolve_color_distance_rgb(
     // GNU `tty_defined_color` (`src/xfaces.c:1147-1174`) initializes
     // `status = true`, `pixel = FACE_TTY_DEFAULT_COLOR`, and RGB `(0, 0, 0)`,
     // and skips `tty_lookup_color` when `*color_name == '\0'`.
-    if color.is_empty() || color.starts_with('\0') {
-        return Ok(TtyDefaultColor::Empty.rgb());
+    if let Some(default @ TtyDefaultColor::Empty) = TtyDefaultColor::from_name(&color) {
+        return Ok(default.rgb());
     }
     // TTY frame: resolve via `tty-color-desc' -> (NAME INDEX R G B), exactly as
     // GNU's `tty_lookup_color' does. GNU guards this with `Ffboundp
@@ -5995,8 +6000,10 @@ pub(crate) enum TtyDefaultColor {
 
 impl TtyDefaultColor {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
+        if name.is_empty() || name.starts_with('\0') {
+            return Some(Self::Empty);
+        }
         match name {
-            "" => Some(Self::Empty),
             "unspecified-fg" => Some(Self::Foreground),
             "unspecified-bg" => Some(Self::Background),
             _ => None,
