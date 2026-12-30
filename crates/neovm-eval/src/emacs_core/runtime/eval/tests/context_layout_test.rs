@@ -227,9 +227,12 @@ fn every_context_offset_is_mains() {
     //   1136 bytes.
     // - Boxing `ReadKeySequenceState` buffers (`Option<Box<..>>`, 8B vs 48B
     //   prior / 72B after #1639 added `expanded_mouse_events`) shrinks
-    //   `CommandLoop` from 1136 -> 1096 (-40). JIT Context offsets come from
+    //   `CommandLoop` from 1136 -> 1096 (-40).
+    // - #1648 splits `CommandKeys` (32B on `KBoard`, down from 48B) and global
+    //   `RawKeyBuffer` (24B on `CommandLoop`), growing `CommandLoop` from
+    //   1096 -> 1104 (+8; net -32 from 1136). JIT Context offsets come from
     //   `offset_of!`, so no baked offset moves with them.
-    const COMMAND_LOOP_REDUCTION: usize = 40;
+    const COMMAND_LOOP_REDUCTION: usize = 32;
     assert_eq!(
         size_of::<crate::emacs_core::eval::data::command_loop::KeyEchoState>(),
         8,
