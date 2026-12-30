@@ -4812,6 +4812,25 @@ pub fn builtin_x_server_max_request_size(
 
 /// Context-aware variant of `x-display-grayscale-p`.
 #[doc(hidden)]
+pub fn builtin_xw_display_color_p(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    #[cfg(windows)]
+    {
+        let info = w32_server::check_display_info(eval, "xw-display-color-p", args)?;
+        return Ok(Value::bool_val(info.color_caps().total_planes() > 2));
+    }
+    #[cfg(not(windows))]
+    {
+        if gui_x_query_target_eval(eval, "xw-display-color-p", args)? {
+            return Ok(Value::T);
+        }
+        x_optional_display_query_error_eval(eval, "xw-display-color-p", args)
+    }
+}
+
+#[doc(hidden)]
 pub fn builtin_x_display_grayscale_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],

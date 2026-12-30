@@ -256,13 +256,14 @@ pub(in crate::buffer) mod process_status {
     impl BufferManager {
         /// Process status text in the process buffer. Output (as opposed to a
         /// status line) still runs before-change at the call site.
-        pub fn insert_process_status_before_markers(
-            &mut self,
-            id: BufferId,
-            text: &str,
-        ) -> Option<()> {
+        ///
+        /// GNU `Finternal_default_process_sentinel` (`src/process.c:7994-8000`)
+        /// uses plain `insert_string`/`Finsert` (NOT `insert_before_markers`)
+        /// and then explicitly advances only `p->mark`, leaving other markers
+        /// (such as a shared-buffer `:stderr` pipe's `process-mark`) in place.
+        pub fn insert_process_status(&mut self, id: BufferId, text: &str) -> Option<()> {
             let permit = ModificationPermit::for_skip(id, SkipBeforeChange::ProcessStatus);
-            self.insert_text_before_markers(&permit, text)
+            self.insert_text(&permit, text)
         }
     }
 }

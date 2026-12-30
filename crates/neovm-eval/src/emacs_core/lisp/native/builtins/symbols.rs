@@ -3970,7 +3970,9 @@ pub fn builtin_transpose_regions(
 #[doc(hidden)]
 pub fn builtin_tty_suppress_bold_inverse_default_colors(args: &[Value]) -> EvalResult {
     expect_args("tty-suppress-bold-inverse-default-colors", &args, 1)?;
-    Ok(Value::NIL)
+    // GNU `Ftty_suppress_bold_inverse_default_colors` (`src/xfaces.c:6825-6839`)
+    // updates `tty_suppress_bold_inverse_default_colors_p` and returns `suppress`.
+    Ok(args[0])
 }
 
 // `unicode-property-table-internal` is implemented in

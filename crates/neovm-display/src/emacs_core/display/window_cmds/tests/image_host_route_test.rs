@@ -555,7 +555,9 @@ fn an_unhosted_owner_keeps_existing_image_behavior() {
                     (condition-case e (image-mask-p img) (error (car (cdr e))))
                     (condition-case e (image-metadata img) (error (car (cdr e))))
                     (condition-case e (neomacs-image-extent img) (error (car (cdr e))))
-                    (condition-case e (clear-image-cache t) (error (car (cdr e))))
+                    (condition-case e (clear-image-cache nil) (error (car (cdr e))))
+                    (clear-image-cache t)
+                    (clear-image-cache \"x\")
                     (condition-case e (image-flush img) (error (car (cdr e))))
                     (image-flush img t)
                     (image-cache-size)
@@ -565,7 +567,7 @@ fn an_unhosted_owner_keeps_existing_image_behavior() {
         result,
         "(\"Window system frame should be used\" \"Window system frame should be used\" \
           \"Window system frame should be used\" \"Window system frame should be used\" \
-          \"Window system frame should be used\" \"Window system frame should be used\" \
+          \"Window system frame should be used\" nil nil \"Window system frame should be used\" \
           nil 0 (8 . 16))"
     );
 }

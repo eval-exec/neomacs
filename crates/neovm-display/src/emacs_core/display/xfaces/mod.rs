@@ -328,7 +328,10 @@ fn insert_frame_face_hash_entry_if_absent(table: Value, key: Value, value: Value
     } else {
         let _ = table.with_hash_table_mut(|hash_table| {
             debug_assert!(
-                matches!(key.kind(), ValueKind::Symbol(_)),
+                matches!(
+                    key.kind(),
+                    ValueKind::Nil | ValueKind::T | ValueKind::Symbol(_)
+                ),
                 "face hash keys are symbols"
             );
             hash_table.replace_key_by_value(key);
@@ -342,7 +345,10 @@ pub(crate) fn upsert_frame_face_hash_entry(table: Value, key: Value, value: Valu
     };
     let _ = table.with_hash_table_mut(|hash_table| {
         assert!(
-            matches!(key.kind(), ValueKind::Symbol(_)),
+            matches!(
+                key.kind(),
+                ValueKind::Nil | ValueKind::T | ValueKind::Symbol(_)
+            ),
             "face hash keys are symbols"
         );
         // Use the O(1) puthash-style upsert; `ensure_hash_key_iterable`'s
@@ -1315,8 +1321,8 @@ fn require_symbol_face_name(face: &Value) -> Result<String, Flow> {
 pub(crate) struct ResolvedFaceName(SymId);
 
 impl ResolvedFaceName {
-    fn from_symbol(value: Value) -> Option<Self> {
-        value.as_bare_symbol_id().map(Self)
+    fn from_symbol(value: Value, mode: neovm_value::tagged::SymbolMode) -> Option<Self> {
+        value.as_symbol_id(mode).map(Self)
     }
 
     pub(crate) fn id(self) -> SymId {
@@ -1395,7 +1401,7 @@ fn face_alias_target(
     if target.is_nil() {
         return None;
     }
-    ResolvedFaceName::from_symbol(target)
+    ResolvedFaceName::from_symbol(target, eval.symbol_mode())
 }
 
 /// Follow `face-alias` properties exactly like GNU xfaces.c
@@ -1419,7 +1425,7 @@ fn resolve_face_designator(
             )
         }
         _ => {
-            let Some(name) = ResolvedFaceName::from_symbol(face) else {
+            let Some(name) = ResolvedFaceName::from_symbol(face, symbol_mode) else {
                 return Ok(ResolvedFaceDesignator::Other(face));
             };
             (FaceDesignatorKind::Symbol, name)
@@ -3320,10 +3326,12 @@ fn ensure_frame_lisp_face_vector_by_symbol(
     }
     let vector = match initial {
         FrameFaceInitial::Empty => make_lisp_face_vector(),
-        FrameFaceInitial::SelectedBase => match ResolvedFaceName::from_symbol(face_sym) {
-            Some(resolved) => make_lisp_face_vector_for_resolved(resolved, false),
-            None => make_lisp_face_vector_for_domain(face_name, false),
-        },
+        FrameFaceInitial::SelectedBase => {
+            match ResolvedFaceName::from_symbol(face_sym, eval.symbol_mode()) {
+                Some(resolved) => make_lisp_face_vector_for_resolved(resolved, false),
+                None => make_lisp_face_vector_for_domain(face_name, false),
+            }
+        }
     };
     let frame = eval.frame_manager_mut().get_mut(frame_id)?;
     crate::emacs_core::xfaces::upsert_frame_face_hash_entry(
@@ -5606,7 +5614,6 @@ pub fn builtin_xw_color_defined_p_ctx(
 ) -> EvalResult {
     expect_min_args("xw-color-defined-p", &args, 1)?;
     expect_max_args("xw-color-defined-p", &args, 2)?;
-    expect_optional_color_frame_arg(&args, 1)?;
     if graphic_color_target_frame_id(ctx, args.get(1))?.is_none() {
         // GNU `Fxw_color_defined_p` (`src/xfns.c:5587`) calls
         // `decode_window_system_frame` -> `check_window_system` before
@@ -5769,7 +5776,6 @@ pub fn builtin_xw_color_values_ctx(
 ) -> EvalResult {
     expect_min_args("xw-color-values", &args, 1)?;
     expect_max_args("xw-color-values", &args, 2)?;
-    expect_optional_color_frame_arg(&args, 1)?;
     if graphic_color_target_frame_id(ctx, args.get(1))?.is_none() {
         // GNU `Fxw_color_values` (`src/xfns.c:5603`) calls
         // `decode_window_system_frame` -> `check_window_system` before
@@ -5850,19 +5856,23 @@ fn color_is_gray(r: i64, g: i64, b: i64) -> bool {
 }
 
 /// `(color-supported-p COLOR &optional FRAME BACKGROUND-P)` -- t if COLOR
-/// resolves on this build's color parser.
+/// can be displayed on FRAME, mirroring GNU `Fcolor_supported_p` ->
+/// `face_color_supported_p` (`src/xfaces.c:1277-1290`).
 #[doc(hidden)]
 pub fn builtin_color_supported_p(
-    ctx: &neovm_eval::emacs_core::eval::Context,
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     expect_min_args("color-supported-p", &args, 1)?;
     expect_max_args("color-supported-p", &args, 3)?;
-    let color = expect_color_string(&args[0])?;
+    let _ = expect_color_string(&args[0])?;
     expect_optional_color_frame_arg(&args, 1)?;
     let _ = args.get(2);
+    let graphic = graphic_color_target_frame_id(ctx, args.get(1))
+        .map(|id| id.is_some())
+        .unwrap_or(false);
     Ok(Value::bool_val(
-        resolve_color_16bit_for_ctx(ctx, &color).is_some(),
+        resolve_color_distance_rgb(ctx, &args[0], graphic).is_ok(),
     ))
 }
 
@@ -5926,6 +5936,12 @@ fn resolve_color_distance_rgb(
         return resolve_defined_color_16bit_for_ctx(ctx, &color)
             .ok_or_else(|| invalid_color_error(value));
     }
+    // GNU `tty_defined_color` (`src/xfaces.c:1147-1174`) initializes
+    // `status = true`, `pixel = FACE_TTY_DEFAULT_COLOR`, and RGB `(0, 0, 0)`,
+    // and skips `tty_lookup_color` when `*color_name == '\0'`.
+    if color.is_empty() || color.starts_with('\0') {
+        return Ok(TtyDefaultColor::Empty.rgb());
+    }
     // TTY frame: resolve via `tty-color-desc' -> (NAME INDEX R G B), exactly as
     // GNU's `tty_lookup_color' does. GNU guards this with `Ffboundp
     // (Qtty_color_desc)' and treats a failed lookup as "not resolved" (false),
@@ -5955,24 +5971,22 @@ fn resolve_color_distance_rgb(
         .ok_or_else(|| invalid_color_error(value))
 }
 
-/// The two colour names that stand for "whatever this terminal's default is",
-/// which `face-foreground'/`face-background' return for an unspecified face
-/// attribute on a TTY frame.
-///
-/// GNU keeps them out of the colour tables entirely: `tty_defined_color'
-/// (src/xfaces.c:1143-1174) seeds its `Emacs_Color' with
-/// `pixel = FACE_TTY_DEFAULT_COLOR' and RGB (0, 0, 0) (:1150-1153), tries
-/// `tty_lookup_color', and only if that left the pixel unresolved maps these
-/// two names to `FACE_TTY_DEFAULT_FG_COLOR'/`FACE_TTY_DEFAULT_BG_COLOR'
-/// (:1163-1166).  Assigning the pixel is what makes the lookup succeed
-/// (:1170-1171) -- the RGB triple is never touched, which is why GNU measures
-/// both sentinels as black rather than as the terminal's actual colours.
+/// The three colour names that resolve to TTY default sentinels with RGB
+/// `(0, 0, 0)` in GNU `tty_defined_color` (`src/xfaces.c:1143-1174`):
+/// - `""` (or leading NUL): skips `if (*color_name)` so `status` stays `true`
+///   and `pixel` stays `FACE_TTY_DEFAULT_COLOR`.
+/// - `"unspecified-fg"` -> `FACE_TTY_DEFAULT_FG_COLOR` (only if `tty-color-desc`
+///   did not resolve it).
+/// - `"unspecified-bg"` -> `FACE_TTY_DEFAULT_BG_COLOR` (only if `tty-color-desc`
+///   did not resolve it).
 ///
 /// This is deliberately NOT wired into `tty-color-alist' or the Lisp
 /// `color-values'/`color-defined-p', which answer nil for these names in GNU
 /// too: the sentinel branch exists only in the C `defined_color_hook'.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TtyDefaultColor {
+    /// Empty C string (`*color_name == '\0'`) -> `FACE_TTY_DEFAULT_COLOR`.
+    Empty,
     /// `unspecified-fg' -> `FACE_TTY_DEFAULT_FG_COLOR'.
     Foreground,
     /// `unspecified-bg' -> `FACE_TTY_DEFAULT_BG_COLOR'.
@@ -5982,6 +5996,7 @@ pub(crate) enum TtyDefaultColor {
 impl TtyDefaultColor {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         match name {
+            "" => Some(Self::Empty),
             "unspecified-fg" => Some(Self::Foreground),
             "unspecified-bg" => Some(Self::Background),
             _ => None,

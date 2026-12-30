@@ -1786,9 +1786,15 @@ pub fn builtin_clear_image_cache_in_context(eval: &mut Context, args: &[Value]) 
     let filter = args.first().copied().unwrap_or(Value::NIL);
 
     // Filename / other non-frame filter: clear matching sources on all frames.
+    // GNU `Fclear_image_cache` (`src/image.c:2463-2466`) calls
+    // `clear_image_caches (filter)` for any filter that is neither nil nor a
+    // frame (including `t` and filenames), skipping non-window-system frames
+    // and returning nil with no error on TTY/batch sessions.
     if !filter.is_nil() && !filter.is_t() && !is_frame_designator_value(&filter) {
         if let Some(path) = filter.as_lisp_string() {
-            require_image_display_host(eval)?;
+            if !eval.has_image_host_access() {
+                return Ok(Value::NIL);
+            }
             let invalidated = eval
                 .image_host_invalidate(
                     Some(ImageInvalidation::Dependency(ImageResolveSource::File(
@@ -1808,7 +1814,9 @@ pub fn builtin_clear_image_cache_in_context(eval: &mut Context, args: &[Value]) 
     }
 
     if filter.is_t() {
-        require_image_display_host(eval)?;
+        if !eval.has_image_host_access() {
+            return Ok(Value::NIL);
+        }
     } else if filter.is_nil() {
         require_image_window_system_frame(eval, "clear-image-cache", None)?;
         require_image_display_host(eval)?;

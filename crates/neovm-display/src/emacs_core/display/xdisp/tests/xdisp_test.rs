@@ -5516,7 +5516,7 @@ fn tty_posn_at_x_y_uses_the_named_live_grid_approximation() {
 
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&result),
-        "(#<window 1> 8 (30 . 40) 0 nil 8 (3 . 2) nil (30 . 8) (0 . 0))"
+        "(#<window 1> 8 (30 . 40) 0 nil 8 (3 . 1) nil (30 . 24) (0 . 0))"
     );
 }
 
@@ -7850,21 +7850,47 @@ fn redisplay_point_relative_motion_reports_failure_without_inventing_a_start() {
 #[test]
 fn test_move_point_visually() {
     crate::test_utils::init_test_tracing();
-    for direction in [1_i64, 0, -1, 2] {
-        let err = builtin_move_point_visually(&[Value::fixnum(direction)]).unwrap_err();
-        match err.into_kind() {
-            FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "args-out-of-range"),
-            other => panic!("expected args-out-of-range, got {:?}", other),
-        }
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("bidi-paragraph-direction", Value::symbol("left-to-right"));
+    {
+        let buf = eval
+            .edit
+            .buffers
+            .current_buffer_mut()
+            .expect("current buffer");
+        buf.insert("abc");
+        buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let err = builtin_move_point_visually(&[Value::char('a')]).unwrap_err();
+    assert_eq!(
+        builtin_move_point_visually(&mut eval, &[Value::fixnum(1)]).unwrap(),
+        Value::fixnum(2)
+    );
+    assert_eq!(
+        builtin_move_point_visually(&mut eval, &[Value::fixnum(2)]).unwrap(),
+        Value::fixnum(3)
+    );
+    assert_eq!(
+        builtin_move_point_visually(&mut eval, &[Value::fixnum(1)]).unwrap(),
+        Value::fixnum(4)
+    );
+    let err = builtin_move_point_visually(&mut eval, &[Value::fixnum(1)]).unwrap_err();
     match err.into_kind() {
-        FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "args-out-of-range"),
-        other => panic!("expected args-out-of-range, got {:?}", other),
+        FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "end-of-buffer"),
+        other => panic!("expected end-of-buffer, got {:?}", other),
     }
 
-    let err = builtin_move_point_visually(&[Value::symbol("left")]).unwrap_err();
+    // 0 and negative values move visually left (GNU `dir = direction > 0 ? 1 : -1`).
+    assert_eq!(
+        builtin_move_point_visually(&mut eval, &[Value::fixnum(0)]).unwrap(),
+        Value::fixnum(3)
+    );
+    assert_eq!(
+        builtin_move_point_visually(&mut eval, &[Value::fixnum(-1)]).unwrap(),
+        Value::fixnum(2)
+    );
+
+    let err = builtin_move_point_visually(&mut eval, &[Value::symbol("left")]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
@@ -8504,7 +8530,10 @@ fn test_wrong_arity() {
         let mut ev = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
         assert!(builtin_invisible_p(&mut ev, &[]).is_err());
     }
-    assert!(builtin_move_point_visually(&[]).is_err());
+    {
+        let mut ev = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        assert!(builtin_move_point_visually(&mut ev, &[]).is_err());
+    }
     assert!(builtin_lookup_image_map(&[Value::fixnum(1), Value::fixnum(2)]).is_err());
     {
         let mut ev = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());

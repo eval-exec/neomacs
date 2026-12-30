@@ -2014,9 +2014,9 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_image_transforms_p(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "move-point-visually",
-        |_ctx, a0| {
+        |ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xdisp::builtin_move_point_visually(args)
+            crate::emacs_core::xdisp::builtin_move_point_visually(ctx, args)
         },
         FixedMin1::One
     )));

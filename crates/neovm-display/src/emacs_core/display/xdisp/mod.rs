@@ -10018,23 +10018,97 @@ fn window_line_height_impl(
     Ok(Value::NIL)
 }
 
-/// (move-point-visually DIRECTION) -> boolean
+/// `(move-point-visually DIRECTION)` -> new character position of point.
 ///
-/// Batch semantics: direction is validated as a fixnum and the command
-/// signals `args-out-of-range` in non-window contexts.
+/// Mirrors GNU `Fmove_point_visually` (`src/xdisp.c:27120-27350`):
+/// validates `DIRECTION` as a fixnum (`dir = direction > 0 ? 1 : -1`),
+/// flips `dir` when the current paragraph's bidi direction is `right-to-left`,
+/// signals `beginning-of-buffer` / `end-of-buffer` at accessible bounds, and
+/// otherwise moves point one character in visual order and returns the new
+/// Lisp character position.
 #[doc(hidden)]
-pub fn builtin_move_point_visually(args: &[Value]) -> EvalResult {
-    expect_args("move-point-visually", &args, 1)?;
-    match args[0].kind() {
-        ValueKind::Fixnum(v) => Err(signal(
+pub fn builtin_move_point_visually(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args("move-point-visually", args, 1)?;
+    let raw_dir = match args[0].kind() {
+        ValueKind::Fixnum(v) => v,
+        _other => {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("fixnump"), args[0]],
+            ));
+        }
+    };
+    let mut dir: i64 = if raw_dir > 0 { 1 } else { -1 };
+
+    let Some(buf_id) = eval.edit.buffers.current_buffer_id() else {
+        return Err(signal(
             LispCondition::ArgsOutOfRange,
-            vec![Value::fixnum(v), Value::fixnum(v)],
-        )),
-        _other => Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("fixnump"), args[0]],
-        )),
+            vec![Value::fixnum(raw_dir), Value::fixnum(raw_dir)],
+        ));
+    };
+
+    // Match GNU `Fmove_point_visually` (`src/xdisp.c:27317-27322`): query
+    // `current-bidi-paragraph-direction` on the selected window's buffer (or
+    // `left-to-right` if there is none), while moving `PT` in `current_buffer`.
+    let window_buf_id = eval
+        .frame_manager()
+        .selected_frame()
+        .and_then(|frame| frame.find_window(frame.selected_window))
+        .and_then(|win| win.buffer_id());
+    if let Some(win_buf_id) = window_buf_id {
+        let paragraph_dir =
+            builtin_current_bidi_paragraph_direction(eval, &[Value::make_buffer(win_buf_id)])?;
+        if paragraph_dir.as_bare_symbol_name() == Some("right-to-left") {
+            dir = -dir;
+        }
     }
+
+    let (pt_char, begv_char, zv_char) = {
+        let Some(buf) = eval.edit.buffers.get(buf_id) else {
+            return Err(signal(
+                LispCondition::ArgsOutOfRange,
+                vec![Value::fixnum(raw_dir), Value::fixnum(raw_dir)],
+            ));
+        };
+        (
+            buf.point_lisp_char_pos().as_i64(),
+            buf.point_min_lisp_char_pos().as_i64(),
+            buf.point_max_lisp_char_pos().as_i64(),
+        )
+    };
+
+    if pt_char <= begv_char && dir < 0 {
+        return Err(signal(LispCondition::BeginningOfBuffer, vec![]));
+    }
+    if pt_char >= zv_char && dir > 0 {
+        return Err(signal(LispCondition::EndOfBuffer, vec![]));
+    }
+
+    let target_char = (pt_char + dir).clamp(begv_char, zv_char);
+    let target_byte = {
+        let buf = eval
+            .edit
+            .buffers
+            .get(buf_id)
+            .expect("live buffer checked above");
+        buf.lisp_pos_to_emacs_byte_pos(LispCharPos1::new(target_char))
+    };
+    let _ = eval
+        .edit
+        .buffers
+        .goto_buffer_emacs_byte_pos(buf_id, target_byte);
+    if let Some(frame) = eval.frame_manager_mut().selected_frame_mut()
+        && let Some(Window::Leaf {
+            buffer_id, point, ..
+        }) = frame.find_window_mut(frame.selected_window)
+        && *buffer_id == buf_id
+    {
+        *point = LispCharPos1::new(target_char);
+    }
+    Ok(Value::fixnum(target_char))
 }
 
 /// (lookup-image-map MAP X Y) -> symbol or nil
@@ -12273,10 +12347,14 @@ fn approximate_point_at_coords(
             x,
             y,
             dx: x,
-            dy: y - query_row.saturating_mul(char_height),
+            // GNU `buffer_posn_from_coords` (`src/dispnew.c:6347-6348`): a click
+            // below ZV stops the iterator at the last line (`matrix_position.row`),
+            // so `actual-col-row` carries `matrix_position.row` and `dy` is the
+            // vertical offset from that row's top (`y - row * char_height`).
+            dy: y - matrix_position.row.saturating_mul(char_height),
             width: 0,
             height: 0,
-            row: query_row,
+            row: matrix_position.row,
             col: query_col,
             posn_string: Value::NIL,
         },

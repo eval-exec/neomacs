@@ -3769,19 +3769,22 @@ pub fn builtin_string_width(ctx: &mut super::eval::Context, args: &[Value]) -> E
         }
         return Ok(Value::fixnum(width as i64));
     }
-    if args.len() <= 1
-        || (args.len() == 2 && args[1] == Value::NIL)
-        || (args.len() <= 3
-            && (args.len() < 2 || args[1] == Value::NIL || args[1] == Value::fixnum(0))
-            && (args.len() < 3 || args[2] == Value::NIL))
+    let has_compositions =
+        neovm_text::emacs_core::composite::string_has_composition_properties(args[0]);
+    if !has_compositions
+        && (args.len() <= 1
+            || (args.len() == 2 && args[1] == Value::NIL)
+            || (args.len() <= 3
+                && (args.len() < 2 || args[1] == Value::NIL || args[1] == Value::fixnum(0))
+                && (args.len() < 3 || args[2] == Value::NIL)))
     {
-        // Fast path: full string width
+        // Fast path: full string width without composition properties
         let width = string_width(data);
         return Ok(Value::fixnum(width as i64));
     }
-    // Substring range specified: sum the widths of [from, to) only.  GNU
-    // `Fstring_width' measures just that range; decoding the whole string
-    // made a narrow range of a long string cost the whole length.
+    // Substring range (or string carrying text properties that may include
+    // `composition`): sum widths of [from, to) honoring stored compositions,
+    // mirroring GNU `lisp_string_width` (`src/character.c:374-381`).
     let len = ls.schars() as i64;
     let normalize_index = |value: &Value, default: i64| -> Result<usize, Flow> {
         let raw = if value.is_nil() {
@@ -3821,6 +3824,33 @@ pub fn builtin_string_width(ctx: &mut super::eval::Context, args: &[Value]) -> E
                 args.get(2).copied().unwrap_or(Value::NIL),
             ],
         ));
+    }
+    if has_compositions {
+        let total_chars = ls.schars();
+        let mut width = 0usize;
+        let mut char_idx = from;
+        let mut byte_idx = ls.char_to_byte_pos(from);
+        while char_idx < to {
+            if let Some((comp_width, comp_end)) =
+                neovm_text::emacs_core::composite::string_composition_width_at(
+                    args[0],
+                    &ctx.edit.buffers,
+                    char_idx,
+                    total_chars,
+                )
+            {
+                width += comp_width;
+                let next_char = comp_end.max(char_idx + 1);
+                char_idx = next_char;
+                byte_idx = ls.char_to_byte_pos(next_char.min(total_chars));
+            } else {
+                let (code, bytes) = next_format_unit(data, byte_idx, encoding);
+                width += policy.width(code);
+                char_idx += 1;
+                byte_idx += bytes;
+            }
+        }
+        return Ok(Value::fixnum(width as i64));
     }
     let range = &data[ls.char_to_byte_pos(from)..ls.char_to_byte_pos(to)];
     let width = string_width(range);

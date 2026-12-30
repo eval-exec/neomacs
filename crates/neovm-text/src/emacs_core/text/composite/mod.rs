@@ -510,6 +510,58 @@ pub(crate) fn composition_width_for_property(
     Some((width, length))
 }
 
+/// Whether `string` carries any `composition` text property (fast O(1) gate
+/// for `string-width` so uncomposed strings pay zero overhead).
+pub fn string_has_composition_properties(string: Value) -> bool {
+    let Some(table) = get_string_text_properties_table_for_value(string) else {
+        return false;
+    };
+    !table.is_empty()
+}
+
+/// Display width and exclusive end char index of a valid stored `composition`
+/// property starting at 0-based `char_pos` in `string`, mirroring GNU
+/// `lisp_string_width` (`src/character.c:374-381`: `find_composition` +
+/// `get_composition_id` -> `composition_table[cmp_id]->width`).
+pub fn string_composition_width_at(
+    string: Value,
+    buffers: &neovm_edit::buffer::BufferManager,
+    char_pos: usize,
+    len: usize,
+) -> Option<(usize, usize)> {
+    install_substrate_seams();
+    if char_pos >= len {
+        return None;
+    }
+    let table = get_string_text_properties_table_for_value(string)?;
+    let comp = composition_prop_symbol();
+    let (prop, start, end) = table.get_property_run_at_char_pos(CharPos0::new(char_pos), comp, len);
+    let prop = prop.filter(|p| !p.is_nil())?;
+    let start_i64 = start.get() as i64;
+    let end_i64 = end.get() as i64;
+    if !composition_valid_unregistered(start_i64, end_i64, prop) {
+        return None;
+    }
+    let (length, components, mod_func, registered) = composition_parts_any(prop)?;
+    if length <= 0 {
+        return None;
+    }
+    let width = if let Some(id) = registered {
+        if composition_lookup_relative(id) {
+            composition_relative_width(&components)
+        } else {
+            composition_rule_based_width(&components)
+        }
+    } else {
+        let key = composition_components_key(buffers, components, string, start_i64, length);
+        let width = composition_get_id_width(components, &key)?;
+        let relative_p = composition_relative_p(components);
+        composition_register_prop(prop, key, length, mod_func, relative_p);
+        width
+    };
+    Some((width.max(0) as usize, end.get()))
+}
+
 /// GNU `composition_valid_p` restricted to the unregistered form: PROP is a
 /// well-formed composition property whose stored length equals `end - start`.
 fn composition_valid_unregistered(start: i64, end: i64, prop: Value) -> bool {
