@@ -1320,6 +1320,7 @@ pub fn resolve_keymap(
 
 /// The two shapes GNU `get_keymap (OBJECT, 0, 0)` can answer with, kept apart
 /// in the type instead of collapsed into one `Value` the caller re-inspects.
+#[derive(Clone, Copy, Debug)]
 pub enum KeymapResolution {
     /// A loaded `(keymap . ...)` list keymap: scannable.
     Loaded(Value),
@@ -4854,57 +4855,6 @@ pub fn list_keymap_parent_in_runtime(
     Ok(Value::NIL)
 }
 
-/// Enumerate the keymaps embedded at a keymap's own level: the inline
-/// sub-keymaps of a composed keymap `(keymap SUBMAP... . PARENT)` (produced by
-/// `make-composed-keymap`, e.g. evil/general active state maps) plus the parent
-/// keymap in the spine tail. All of these share the containing keymap's prefix,
-/// mirroring GNU `map_keymap` / `Faccessible_keymaps`, which descend into
-/// composed submaps and parents alike. Bindings and `(key . binding)` conses at
-/// this level are NOT returned (those are the containing map's own bindings).
-pub fn list_keymap_sibling_keymaps(keymap: &Value, symbol_mode: SymbolMode) -> Vec<Value> {
-    list_keymap_sibling_keymaps_in_obarray(None, keymap, symbol_mode)
-}
-
-/// [`list_keymap_sibling_keymaps`] with `obarray` so composed submap symbols
-/// and dotted symbol parents resolve through function indirection just like
-/// GNU `get_keymap`.
-pub fn list_keymap_sibling_keymaps_in_obarray(
-    obarray: Option<&Obarray>,
-    keymap: &Value,
-    symbol_mode: SymbolMode,
-) -> Vec<Value> {
-    let mut siblings = Vec::new();
-    let Some(mut cursor) = keymap_binding_spine(keymap, symbol_mode) else {
-        return siblings;
-    };
-    let mut steps = 0usize;
-    while cursor.is_cons() {
-        // The spine tail is a parent keymap `(keymap ...)`.
-        if is_list_keymap(&cursor, symbol_mode) {
-            siblings.push(cursor);
-            return siblings;
-        }
-        steps += 1;
-        if steps > MAX_KEYMAP_SPINE_STEPS {
-            return siblings;
-        }
-        let entry_car = cursor.cons_car();
-        // An inline element that is itself a keymap (or symbol naming one) is
-        // a composed submap; a `(KEY . BINDING)` cons is an ordinary binding
-        // and is left to the containing map's own scan.
-        if let Some(submap) = resolve_keymap(entry_car, obarray, symbol_mode) {
-            siblings.push(submap);
-        }
-        cursor = cursor.cons_cdr();
-    }
-    if !cursor.is_nil()
-        && let Some(parent) = resolve_keymap(cursor, obarray, symbol_mode)
-    {
-        siblings.push(parent);
-    }
-    siblings
-}
-
 /// Check whether `target` appears in `keymap`'s parent chain.
 pub fn list_keymap_inherits_from(keymap: &Value, target: &Value, symbol_mode: SymbolMode) -> bool {
     list_keymap_inherits_from_in_obarray(None, keymap, target, symbol_mode)
@@ -4939,77 +4889,55 @@ pub fn list_keymap_inherits_from_in_obarray(
     false
 }
 
-fn where_is_expect_keymap_in_obarray(
-    obarray: &Obarray,
-    value: &Value,
-    symbol_mode: SymbolMode,
-) -> Result<Value, Flow> {
-    get_keymap_in_obarray(obarray, value, true, symbol_mode)
-}
-
-fn where_is_explicit_keymaps_in_context(ctx: &Context, value: &Value) -> Result<Vec<Value>, Flow> {
-    let symbol_mode = ctx.symbol_mode();
-    if is_list_keymap(value, symbol_mode) {
-        let keymap = where_is_expect_keymap_in_obarray(&ctx.obarray, value, symbol_mode)?;
-        let mut keymaps = vec![keymap];
-        let global_map = ctx.current_global_map();
-        if is_list_keymap(&global_map, symbol_mode) && global_map != keymap {
-            keymaps.push(global_map);
-        }
-        return Ok(keymaps);
-    }
-
-    if value.is_cons()
-        && maybe_keymap_in_obarray(&ctx.obarray, &value.cons_car(), symbol_mode)
-            .is_some_and(|keymap| is_list_keymap(&keymap, symbol_mode))
-        && let Some(items) = list_to_vec(value)
-    {
-        let mut keymaps = Vec::with_capacity(items.len());
-        for item in items {
-            keymaps.push(where_is_expect_keymap_in_obarray(
-                &ctx.obarray,
-                &item,
-                symbol_mode,
-            )?);
-        }
-        return Ok(keymaps);
-    }
-
-    let keymap = if value.is_cons() {
-        *value
-    } else {
-        where_is_expect_keymap_in_obarray(&ctx.obarray, value, symbol_mode)?
-    };
-    let mut keymaps = vec![keymap];
-    let global_map = ctx.current_global_map();
-    if is_list_keymap(&global_map, symbol_mode) && global_map != keymap {
-        keymaps.push(global_map);
-    }
-    Ok(keymaps)
-}
-
+/// The keymaps that `where-is-internal` searches for DEFINITION, from its
+/// KEYMAP argument (GNU `Fwhere_is_internal`, src/keymap.c:2643-2650).
 pub fn where_is_keymaps_in_context(
     ctx: &mut Context,
-    value: Option<&Value>,
+    keymap: Value,
+    definition: Value,
 ) -> Result<Vec<Value>, Flow> {
-    // GNU `Fwhere_is_internal' with a nil KEYMAP uses
-    // `Fcurrent_active_maps (Qnil, Qnil)' -- olp = nil, so the overriding maps
-    // (`overriding-local-map' / `overriding-terminal-local-map') are EXCLUDED,
-    // unlike `key-binding' which passes olp = t. So `where-is-internal' never
-    // reports a key bound only in an overriding map.
-    match value {
-        Some(keymap_arg) if keymap_arg.is_nil() => {
-            Ok(
-                current_active_maps_for_position(ctx, OverridingMapPolicy::Ignore, None)
-                    .unwrap_or_default(),
-            )
-        }
-        Some(keymap_arg) => where_is_explicit_keymaps_in_context(ctx, keymap_arg),
-        None => Ok(
+    // GNU uses `Fcurrent_active_maps (Qnil, Qnil)`: olp is nil, so unlike
+    // `key-binding' it leaves the overriding maps out.
+    if keymap.is_nil() {
+        return Ok(
             current_active_maps_for_position(ctx, OverridingMapPolicy::Ignore, None)
                 .unwrap_or_default(),
-        ),
+        );
     }
+    let symbol_mode = ctx.symbol_mode();
+    let mut keymaps = Vec::new();
+    if keymap.is_cons()
+        && resolve_keymap_or_autoload(keymap.cons_car(), Some(&ctx.obarray), symbol_mode).is_some()
+    {
+        let mut tail = keymap;
+        while tail.is_cons() && keymaps.len() < MAX_KEYMAP_SPINE_STEPS {
+            keymaps.push(tail.cons_car());
+            tail = tail.cons_cdr();
+        }
+    } else {
+        keymaps.push(keymap);
+        let global_map = ctx.current_global_map();
+        if is_list_keymap(&global_map, symbol_mode) {
+            keymaps.push(global_map);
+        }
+    }
+    // GNU first looks for a remapping of DEFINITION, which loads an autoloaded
+    // keymap.  Only a symbol can be remapped.
+    let autoload = definition.is_symbol(symbol_mode);
+    let root_scope = ctx.save_specpdl_roots();
+    for keymap in &keymaps {
+        ctx.push_specpdl_root(*keymap);
+    }
+    let resolved = keymaps
+        .into_iter()
+        .map(|keymap| {
+            let resolved = get_keymap_in_runtime(ctx, &keymap, true, autoload)?;
+            ctx.push_specpdl_root(resolved);
+            Ok(resolved)
+        })
+        .collect();
+    ctx.restore_specpdl_roots(root_scope);
+    resolved
 }
 
 /// Define a key in a keymap, auto-creating prefix maps for multi-key sequences.
@@ -5350,6 +5278,14 @@ fn copy_char_table_for_keymap(ct: &Value, depth: usize, symbol_mode: SymbolMode)
 /// event metizes the one after it.
 const KEY_META_PREFIX_CHAR_DEFAULT: i64 = 27;
 
+/// A keymap and the keys that reach it: one element of the value of
+/// `accessible-keymaps`.
+#[derive(Clone, Debug)]
+pub struct AccessibleKeymap {
+    pub keys: Vec<Value>,
+    pub map: KeymapResolution,
+}
+
 /// Collect all accessible sub-keymaps with their key sequences, mirroring GNU
 /// `Faccessible_keymaps` / `accessible_keymaps_1` (keymap.c).
 ///
@@ -5381,43 +5317,43 @@ const KEY_META_PREFIX_CHAR_DEFAULT: i64 = 27;
 /// deliberately does not metize the key after a PREFIX that itself ends in ESC.
 /// An empty `prefix` walks from KEYMAP itself. Yields nothing when PREFIX reaches
 /// no keymap, as GNU returns nil.
-pub fn list_keymap_accessible(
+///
+/// `meta_prefix_char` is the value of that variable, or nothing if it is no
+/// character; then no key is metized.
+pub fn accessible_keymaps(
     keymap: Value,
     prefix: &[Value],
-    env: Option<KeymapLookupEnv<'_>>,
-    out: &mut Vec<Value>,
+    obarray: Option<&Obarray>,
+    meta_prefix_char: Option<i64>,
     symbol_mode: SymbolMode,
-) -> Result<(), Flow> {
-    let meta_prefix_char = env
-        .and_then(|e| KeymapBufferVariable::MetaPrefixChar.value_in_buffer(e.vars, e.buffer))
-        .and_then(|v| v.as_fixnum())
-        .unwrap_or(KEY_META_PREFIX_CHAR_DEFAULT);
-    let obarray = env.map(|e| e.vars);
-
+) -> Result<Vec<AccessibleKeymap>, Flow> {
     let start = if prefix.is_empty() {
         KeymapResolution::Loaded(keymap)
     } else {
         let reached = match obarray {
-            Some(vars) => lookup_key_in_obarray(vars.obarray(), &keymap, prefix, true, symbol_mode),
+            Some(obarray) => lookup_key_in_obarray(obarray, &keymap, prefix, true, symbol_mode),
             None => Value::NIL,
         };
         // GNU keeps an autoload symbol the prefix reaches: "If the keymap is
         // autoloaded `tem' is not a cons-cell, but we still want to return it."
-        match resolve_keymap_or_autoload(reached, obarray.map(|vars| vars.obarray()), symbol_mode) {
+        match resolve_keymap_or_autoload(reached, obarray, symbol_mode) {
             Some(resolution) => resolution,
-            None => return Ok(()),
+            None => return Ok(Vec::new()),
         }
     };
 
     let prefixlen = prefix.len();
-    let mut maps: Vec<(Vec<Value>, KeymapResolution)> = vec![(prefix.to_vec(), start)];
+    let mut maps = vec![AccessibleKeymap {
+        keys: prefix.to_vec(),
+        map: start,
+    }];
     let mut i = 0;
     while i < maps.len() {
-        let thisseq = maps[i].0.clone();
+        let thisseq = maps[i].keys.clone();
         // GNU scans only loaded maps: "Since we can't run lisp code, we can't
         // scan autoloaded maps." (`if (CONSP (thismap))`).  An unloaded
         // autoload symbol stays LISTED but contributes no descent.
-        let KeymapResolution::Loaded(thismap) = maps[i].1 else {
+        let KeymapResolution::Loaded(thismap) = maps[i].map else {
             i += 1;
             continue;
         };
@@ -5428,19 +5364,17 @@ pub fn list_keymap_accessible(
 
         // "Does the current sequence end in the meta-prefix-char?", minus the
         // last character of PREFIX itself, which GNU refuses to metize.
-        let seq_ends_in_meta_prefix = thisseq.len() > prefixlen
-            && thisseq.last().and_then(|event| event.as_fixnum()) == Some(meta_prefix_char);
+        let seq_ends_in_meta_prefix =
+            thisseq.len() > prefixlen && ends_in_meta_prefix_char(&thisseq, meta_prefix_char);
 
         let mut found: Vec<(Vec<Value>, KeymapResolution, bool)> = Vec::new();
         try_list_keymap_for_each_binding_recursive(
             &thismap,
-            obarray.map(|vars| vars.obarray()),
+            obarray,
             |key, def| {
-                let Some(submap) = resolve_keymap_or_autoload(
-                    get_keyelt(def, symbol_mode),
-                    obarray.map(|vars| vars.obarray()),
-                    symbol_mode,
-                ) else {
+                let Some(submap) =
+                    resolve_keymap_or_autoload(get_keyelt(def, symbol_mode), obarray, symbol_mode)
+                else {
                     return;
                 };
                 let mut newseq = thisseq.clone();
@@ -5463,15 +5397,16 @@ pub fn list_keymap_accessible(
         )?;
 
         for (newseq, submap, metized) in found {
-            let is_cycle = maps.iter().any(|(seen_seq, seen_map)| {
+            let is_cycle = maps.iter().any(|seen| {
                 // GNU's cycle test is Frassq, i.e. EQ on the reached map --
                 // which may be a cons OR an autoload symbol.
                 eq_value_swp(
-                    &seen_map.as_value(),
+                    &seen.map.as_value(),
                     &submap.as_value(),
                     symbol_mode == SymbolMode::Positioned,
-                ) && seen_seq.len() <= thisseq.len()
-                    && seen_seq
+                ) && seen.keys.len() <= thisseq.len()
+                    && seen
+                        .keys
                         .iter()
                         .zip(thisseq.iter())
                         .all(|(a, b)| eq_value_swp(a, b, symbol_mode == SymbolMode::Positioned))
@@ -5479,18 +5414,25 @@ pub fn list_keymap_accessible(
             if is_cycle {
                 continue;
             }
+            let reached = AccessibleKeymap {
+                keys: newseq,
+                map: submap,
+            };
             if metized {
-                maps.insert(splice_at, (newseq, submap));
+                maps.insert(splice_at, reached);
             } else {
-                maps.push((newseq, submap));
+                maps.push(reached);
             }
         }
     }
 
-    for (sequence, map) in &maps {
-        out.push(Value::cons(Value::vector(sequence.clone()), map.as_value()));
-    }
-    Ok(())
+    Ok(maps)
+}
+
+/// Whether the character that follows KEYS gets the meta bit instead of a
+/// place of its own.
+pub fn ends_in_meta_prefix_char(keys: &[Value], meta_prefix_char: Option<i64>) -> bool {
+    meta_prefix_char.is_some() && keys.last().and_then(|key| key.as_fixnum()) == meta_prefix_char
 }
 
 /// Extension trait over the eval-owned [`MenuButtonKind`], kept next to the

@@ -6,7 +6,7 @@
 //! the argument-acquisition entry bodies stay in core (they bind minibuffer
 //! and reader behaviour) and reach this module downward.
 
-use super::keymap_lookup::{KeymapMutationEpoch, is_list_keymap, keymap_mutation_epoch};
+use super::keymap_lookup::{KeymapMutationEpoch, keymap_mutation_epoch};
 use super::*;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 #[cfg(any(test, feature = "test-support"))]
@@ -187,40 +187,40 @@ impl WhereIsKeymapState {
     }
 }
 
-/// Definition identity used by GNU's reverse-keymap cache.
+/// The key sequences of every definition: GNU `where_is_cache`, a hash table
+/// with the test `eql` (src/keymap.c:2514).
 ///
-/// A symbol and its canonical subr denote the same command even though their
-/// Lisp representations differ. Other definitions retain Lisp `equal`
-/// semantics through `Value`'s `Eq`/`Hash` implementation.
-#[derive(Clone, Hash, Eq, PartialEq)]
-pub enum WhereIsDefinitionKey {
-    /// Explicit `nil` binding (e.g. menu separator or explicit unbinding).
-    Nil,
-    Command(SymId),
-    Equal(Value),
+/// Unlike the search without the cache, it does not find a list that is only
+/// `equal` to the definition.
+#[derive(Default)]
+pub struct WhereIsSequences {
+    entries: HashMap<HashKey, WhereIsEntry>,
 }
 
-impl WhereIsDefinitionKey {
-    pub fn from_value(value: Value) -> Option<Self> {
-        if value.is_nil() {
-            return Some(Self::Nil);
+struct WhereIsEntry {
+    /// The key names this object by its address, so it must stay alive.
+    definition: Value,
+    sequences: Vec<Vec<Value>>,
+}
+
+impl WhereIsSequences {
+    pub fn record(&mut self, definition: Value, sequence: Vec<Value>) {
+        let entry = self
+            .entries
+            .entry(definition.to_hash_key(&HashTableTest::Eql))
+            .or_insert_with(|| WhereIsEntry {
+                definition,
+                sequences: Vec::new(),
+            });
+        if !entry.sequences.contains(&sequence) {
+            entry.sequences.push(sequence);
         }
-        if is_list_keymap(&value, SymbolMode::Bare) {
-            return None;
-        }
-        if let Some(symbol) = value.as_bare_symbol_id().or_else(|| value.as_subr_id()) {
-            return Some(Self::Command(symbol));
-        }
-        Some(Self::Equal(value))
     }
 
-    #[doc(hidden)]
-    pub fn trace_roots_with(&self, visit: &mut (impl FnMut(Value) + ?Sized)) {
-        if let Self::Equal(value) = self
-            && value.is_heap_object()
-        {
-            visit(*value);
-        }
+    fn get(&self, definition: Value) -> &[Vec<Value>] {
+        self.entries
+            .get(&definition.to_hash_key(&HashTableTest::Eql))
+            .map_or(&[], |entry| &entry.sequences)
     }
 }
 
@@ -231,7 +231,7 @@ impl WhereIsDefinitionKey {
 /// once, so per-command caching would leave its first invocation quadratic.
 pub struct WhereIsReverseIndex {
     state: WhereIsKeymapState,
-    sequences_by_definition: HashMap<WhereIsDefinitionKey, Vec<Vec<Value>>>,
+    sequences_by_definition: WhereIsSequences,
     remapping_by_command: HashMap<SymId, Value>,
     /// The heap objects this index keeps alive, collected once at build time.
     ///
@@ -250,7 +250,7 @@ impl WhereIsReverseIndex {
     /// Rebuild an index from its scanned parts (core's where-is builder).
     pub fn from_parts(
         state: WhereIsKeymapState,
-        sequences_by_definition: HashMap<WhereIsDefinitionKey, Vec<Vec<Value>>>,
+        sequences_by_definition: WhereIsSequences,
         remapping_by_command: HashMap<SymId, Value>,
     ) -> Self {
         let traced_roots =
@@ -269,10 +269,7 @@ impl WhereIsReverseIndex {
 
     #[doc(hidden)]
     pub fn sequences_for(&self, definition: Value) -> Vec<Vec<Value>> {
-        WhereIsDefinitionKey::from_value(definition)
-            .and_then(|key| self.sequences_by_definition.get(&key))
-            .cloned()
-            .unwrap_or_default()
+        self.sequences_by_definition.get(definition).to_vec()
     }
 
     pub fn remapping_for(&self, command: SymId) -> Option<Value> {
@@ -286,14 +283,21 @@ impl WhereIsReverseIndex {
     /// this produces.
     pub(crate) fn collect_traced_roots(
         state: &WhereIsKeymapState,
-        sequences_by_definition: &HashMap<WhereIsDefinitionKey, Vec<Vec<Value>>>,
+        sequences_by_definition: &WhereIsSequences,
         remapping_by_command: &HashMap<SymId, Value>,
     ) -> Vec<Value> {
         let mut roots = Vec::new();
         roots.extend(state.keymaps.iter().copied());
-        for (definition, sequences) in sequences_by_definition {
-            definition.trace_roots_with(&mut |root| roots.push(root));
-            for event in sequences.iter().flatten() {
+        for entry in sequences_by_definition.entries.values() {
+            let definition = entry.definition;
+            if definition.is_heap_object()
+                || definition
+                    .as_bare_symbol_id()
+                    .is_some_and(|symbol| !neovm_value::intern::is_canonical_id(symbol))
+            {
+                roots.push(definition);
+            }
+            for event in entry.sequences.iter().flatten() {
                 if event.is_heap_object()
                     || (event.is_bare_symbol() && !event.is_nil() && !event.is_t())
                 {

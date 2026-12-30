@@ -8,11 +8,11 @@ use neovm_value::tagged::SymbolMode;
 // Keymap builtins
 // ===========================================================================
 use super::keymap::{
-    KeyEvent, KeymapLookupEnv, KeymapMarker, MAX_KEYMAP_SPINE_STEPS, OverridingMapPolicy,
-    collect_minor_mode_maps_in_state, current_active_maps_for_position,
-    expand_meta_prefix_char_events_in_obarray, get_keymap_in_obarray, get_keymap_in_runtime,
-    is_list_keymap, key_event_to_emacs_event, list_keymap_accessible, list_keymap_copy,
-    list_keymap_define_seq_runtime_ex, list_keymap_inherits_from_in_obarray,
+    KeyEvent, KeymapBufferVariable, KeymapLookupEnv, KeymapMarker, MAX_KEYMAP_SPINE_STEPS,
+    OverridingMapPolicy, accessible_keymaps, collect_minor_mode_maps_in_state,
+    current_active_maps_for_position, expand_meta_prefix_char_events_in_obarray,
+    get_keymap_in_obarray, get_keymap_in_runtime, is_list_keymap, key_event_to_emacs_event,
+    list_keymap_copy, list_keymap_define_seq_runtime_ex, list_keymap_inherits_from_in_obarray,
     list_keymap_parent_in_runtime, list_keymap_set_parent,
     lookup_key_in_keymaps_in_obarray_runtime, make_list_keymap, make_sparse_list_keymap,
     maybe_keymap_in_runtime, resolve_keymap_or_autoload,
@@ -192,10 +192,21 @@ pub(crate) fn builtin_accessible_keymaps_impl(
         },
     };
 
-    let mut all_out = Vec::new();
-    list_keymap_accessible(keymap, &prefix_events, Some(env), &mut all_out, symbol_mode)?;
-
-    Ok(Value::list(all_out))
+    let meta_prefix_char = KeymapBufferVariable::MetaPrefixChar
+        .value_in_buffer(env.vars, env.buffer)
+        .and_then(|value| value.as_fixnum());
+    let maps = accessible_keymaps(
+        keymap,
+        &prefix_events,
+        Some(obarray),
+        meta_prefix_char,
+        symbol_mode,
+    )?;
+    Ok(Value::list(
+        maps.into_iter()
+            .map(|reached| Value::cons(Value::vector(reached.keys), reached.map.as_value()))
+            .collect(),
+    ))
 }
 
 /// (make-keymap) -> keymap

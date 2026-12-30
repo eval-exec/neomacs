@@ -15,7 +15,9 @@
 ;; GNU's X-capable build preloads this binding from term/x-win.el.  Neomacs
 ;; recognizes the same power-management keysym, so its dumped global map must
 ;; expose the same command even before the GUI terminal layer is loaded.
-(global-set-key [XF86WakeUp] #'ignore)
+;; GNU's macOS and Windows builds do not load term/x-win.el.
+(unless (memq system-type '(darwin windows-nt))
+  (global-set-key [XF86WakeUp] #'ignore))
 
 (defvar isearch-mode-map)
 (defvar minibuffer-local-isearch-map)
