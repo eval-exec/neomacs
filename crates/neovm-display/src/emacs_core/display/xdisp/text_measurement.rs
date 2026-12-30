@@ -79,12 +79,30 @@ impl TextMeasurement {
                     ) else {
                         return Ok(None);
                     };
+                    // GNU `window_text_pixel_size` (`src/xdisp.c:11812, 11867`)
+                    // runs `start_display` fontification at `FROM` BEFORE
+                    // `move_it_by_lines (&it, 0)` -> `back_to_previous_visible_line_start`.
+                    let (_, fontify_visit) = MeasureFontification::begin(
+                        eval,
+                        self.window,
+                        self.buffer,
+                        self.range.from,
+                    )?;
+                    let (from_after_fontify, to_after_fontify) = match fontify_visit {
+                        StopVisit::Quiet => (self.range.from, self.range.to),
+                        StopVisit::RanLisp => {
+                            let Some([moved_from, moved_to]) = anchors.resolve(eval) else {
+                                return Ok(None);
+                            };
+                            (moved_from, moved_to)
+                        }
+                    };
                     let mut prop_env = MeasurePropEnv::read(eval, self.buffer);
                     let (line_start, ran_lisp) = display_iterator::visible_display_line_start_byte(
                         eval,
                         self.frame,
                         self.buffer,
-                        self.range.from,
+                        from_after_fontify,
                         &mut prop_env,
                     )?;
                     let (from, to) = if ran_lisp {
@@ -93,7 +111,7 @@ impl TextMeasurement {
                         };
                         (moved_from, moved_to)
                     } else {
-                        (self.range.from, self.range.to)
+                        (from_after_fontify, to_after_fontify)
                     };
                     Ok(Some(MeasuredRange {
                         line_start,

@@ -633,8 +633,19 @@ fn oracle_line_pixel_height_rewinds_past_display_replaced_newlines() {
       (put-text-property 3 4 'display '(raise 0.2))
       (goto-char 5)
       (list (line-pixel-height) dnr-flag)))
-  (list (dnr-lph-text-prop) (dnr-lph-overlay) (dnr-lph-fontify) (dnr-lph-raise-stops)))"##;
-    let expect = expect_test::expect![[r##""OK ((1 t) (1 t) (1 t) (1 nil))""##]];
+  (defun dnr-lph-comp (from to)
+    (setq dnr-flag nil)
+    (with-temp-buffer
+      (set-window-buffer (selected-window) (current-buffer))
+      (setq-local bidi-display-reordering nil)
+      (insert "ab\ncd\n")
+      (put-text-property 1 2 'display '(when (progn (setq dnr-flag t) t) "A"))
+      (compose-region from to "X")
+      (goto-char 5)
+      (list (line-pixel-height) dnr-flag)))
+  (list (dnr-lph-text-prop) (dnr-lph-overlay) (dnr-lph-fontify) (dnr-lph-raise-stops)
+        (dnr-lph-comp 3 5) (dnr-lph-comp 3 4)))"##;
+    let expect = expect_test::expect![[r##""OK ((1 t) (1 t) (1 t) (1 nil) (1 t) (1 nil))""##]];
     assert_oracle_parity_expect(form, expect);
 }
 

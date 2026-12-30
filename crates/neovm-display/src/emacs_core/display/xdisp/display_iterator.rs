@@ -676,18 +676,18 @@ impl DisplayStopIterator {
         from_rewind: &mut FromRewindState,
     ) -> Result<RegionTextMetrics, Flow> {
         let stopped = self.walk_stopped(&state, *from_rewind);
-        if !stopped && self.fontification.is_due(EmacsBytePos::new(self.end)) {
-            if self
+        if !stopped
+            && self.fontification.is_due(EmacsBytePos::new(self.end))
+            && self
                 .fontification
                 .visit(eval, EmacsBytePos::new(self.end))?
                 == StopVisit::RanLisp
-            {
-                let Some([moved]) = self.to.resolve(eval) else {
-                    return Ok(RegionTextMetrics::EMPTY);
-                };
-                self.end = moved.get();
-                self.prop_env.refresh(eval, self.buffer_id);
-            }
+        {
+            let Some([moved]) = self.to.resolve(eval) else {
+                return Ok(RegionTextMetrics::EMPTY);
+            };
+            self.end = moved.get();
+            self.prop_env.refresh(eval, self.buffer_id);
         }
         if !stopped && self.skip_overlay_strings_at_byte != Some(self.end) {
             let at_end_origin_rewind =
