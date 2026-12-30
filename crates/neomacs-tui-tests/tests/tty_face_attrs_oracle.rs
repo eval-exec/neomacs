@@ -110,6 +110,16 @@ fn ordinary_tty_text_and_menu_bar_attrs_match_gnu() {
     gnu.read_until(Duration::from_secs(20), ready);
     neo.read_until(Duration::from_secs(20), ready);
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
+    assert!(
+        ready(&gnu.text_grid()),
+        "GNU did not reach TTY-ATTRS-READY:\n{}",
+        gnu.screen().contents()
+    );
+    assert!(
+        ready(&neo.text_grid()),
+        "Neomacs did not reach TTY-ATTRS-READY:\n{}",
+        neo.screen().contents()
+    );
 
     // Row 0 is the TTY menu bar (compare the first heading "File" and its
     // surrounding cells; menu item lists differ slightly across build configs,

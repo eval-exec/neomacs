@@ -401,7 +401,7 @@ impl TtyPaint {
             terminal_inverse_video: face.terminal_inverse_video,
             terminal_underline_color: face.terminal_underline_color,
             underline_color: face.underline_color,
-            color_state: face.color_state.clone(),
+            color_state: face.color_state,
         }
     }
 
