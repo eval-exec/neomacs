@@ -336,8 +336,7 @@ pub fn scan_words<H: TextHost>(host: &mut H, from: CharPos0, count: i64) -> Resu
 
 /// The scan with no Lisp state: standard word boundaries, no properties.
 #[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn forward_word(buf: &Buffer, table: &SyntaxTable, count: i64) -> EmacsBytePos {
+pub fn forward_word(buf: &Buffer, table: &SyntaxTable, count: i64) -> EmacsBytePos {
     let region = buf.accessible_char_region();
     let from = buf.emacs_byte_pos_to_char_pos_clamped(buf.point_emacs_byte_pos());
     let mut scanner = WordScanner::new(from, count, region.start().get(), region.end().get());

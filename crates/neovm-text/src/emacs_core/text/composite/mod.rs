@@ -499,10 +499,10 @@ fn composition_prop_symbol() -> Value {
 /// — rewriting the property from Form-A to Form-B in place.
 pub(crate) fn composition_width_for_property(
     prop: Value,
-    buffers: &neovm_edit::buffer::BufferManager,
+    buffer: &neovm_edit::buffer::Buffer,
     charpos1: i64,
     width_env: neovm_edit::buffer::composition::CompositionWidthEnv,
-) -> Option<(i64, i64)> {
+) -> Option<neovm_edit::buffer::composition::CompositionMetrics> {
     install_substrate_seams();
     let (length, components, mod_func, registered) = composition_parts_any(prop)?;
     if length <= 0 {
@@ -520,16 +520,23 @@ pub(crate) fn composition_width_for_property(
             },
             |entry| entry.width,
         );
-        return Some((width, length));
+        return Some(neovm_edit::buffer::composition::CompositionMetrics {
+            width,
+            char_len: length,
+        });
     }
     // Form-A: validate and compute width via `get_composition_id`, register
     // (rewrite in place to Form-B), and return the canonical registered width.
-    let key = composition_components_key(buffers, components, Value::NIL, charpos1, None, length);
+    let key =
+        composition_components_key(Some(buffer), components, Value::NIL, charpos1, None, length);
     let initial_width = composition_get_id_width(components, &key, width_env)?;
     let relative_p = composition_relative_p(components);
     let (_, entry) =
         composition_register_prop(prop, key, length, mod_func, relative_p, initial_width);
-    Some((entry.width, length))
+    Some(neovm_edit::buffer::composition::CompositionMetrics {
+        width: entry.width,
+        char_len: length,
+    })
 }
 
 /// Borrow `string`'s text-property table if it carries any non-nil
@@ -600,7 +607,7 @@ pub fn string_composition_width_at(
         }
     } else {
         let key = composition_components_key(
-            buffers,
+            buffers.current_buffer(),
             components,
             string,
             char_pos as i64,
@@ -649,7 +656,7 @@ fn composition_relative_p(components: Value) -> bool {
 /// `vconcat`-ed into a char vector; a vector is used as-is; nil takes the chars
 /// of the composed range from the buffer (or STRING).
 fn composition_components_key(
-    buffers: &neovm_edit::buffer::BufferManager,
+    buffer: Option<&neovm_edit::buffer::Buffer>,
     components: Value,
     string: Value,
     start: i64,
@@ -691,7 +698,7 @@ fn composition_components_key(
                     out.extend(bytes[bpos..end].iter().map(|&b| u32::from(b)));
                 }
                 out
-            } else if let Some(buf) = buffers.current_buffer() {
+            } else if let Some(buf) = buffer {
                 let byte_start = buf
                     .char_pos_to_emacs_byte_pos_clamped(CharPos0::new((start - 1).max(0) as usize));
                 let byte_end = buf.char_pos_to_emacs_byte_pos_clamped(CharPos0::new(
@@ -2783,7 +2790,7 @@ fn find_composition_internal_in_pass<H: TextHost>(
     } else {
         let relative_p = composition_relative_p(components);
         let key = composition_components_key(
-            ctx.buffers(),
+            ctx.buffers().current_buffer(),
             components,
             args[2],
             start,

@@ -3356,27 +3356,31 @@ fn composition_run_at<'a, Vars: EditVariableRead<'a>>(
         if run_start != charpos0 {
             return None;
         }
-        let (width, length) = seams.width_of(prop, buffers, charpos1, width_env())?;
-        let len_usize = usize::try_from(length).ok()?;
+        let metrics = seams.width_of(prop, buf, charpos1, width_env())?;
+        let len_usize = usize::try_from(metrics.char_len).ok()?;
         if len_usize == 0 || run_end.get().saturating_sub(run_start.get()) != len_usize {
             return None;
         }
         let end_byte = buf.char_pos_to_emacs_byte_pos_clamped(run_end).get();
-        return Some((width.max(0) as usize, end_byte));
+        return Some((metrics.width.max(0) as usize, end_byte));
     }
     // Fallback for `category`-inherited composition properties (not stored as
     // a direct `composition` interval).
     let prop = super::textprop::builtin_get_text_property_in_state(
         vars,
         buffers,
-        &[Value::fixnum(charpos1), prop_sym],
+        &[
+            Value::fixnum(charpos1),
+            prop_sym,
+            Value::make_buffer(buffer_id),
+        ],
     )
     .ok()?;
     if prop.is_nil() {
         return None;
     }
-    let (width, length) = seams.width_of(prop, buffers, charpos1, width_env())?;
-    let len_usize = usize::try_from(length).ok()?;
+    let metrics = seams.width_of(prop, buf, charpos1, width_env())?;
+    let len_usize = usize::try_from(metrics.char_len).ok()?;
     if len_usize == 0 {
         return None;
     }
@@ -3384,7 +3388,7 @@ fn composition_run_at<'a, Vars: EditVariableRead<'a>>(
     let end_byte = buf
         .char_pos_to_emacs_byte_pos_clamped(CharPos0::new(end_charpos0))
         .get();
-    Some((width.max(0) as usize, end_byte))
+    Some((metrics.width.max(0) as usize, end_byte))
 }
 
 /// Total display columns of a Lisp string (sum of per-character display widths).
