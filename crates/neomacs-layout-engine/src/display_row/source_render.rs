@@ -65,7 +65,7 @@ use crate::window_output::{
     transition_text_window_row_with_limit,
 };
 use neomacs_display_protocol::glyph_matrix::{
-    FringeBitmapInfo, GlyphArea, GlyphProvenance, GlyphRow, GlyphType,
+    FringeBitmapInfo, GlyphArea, GlyphProvenance, GlyphRow, GlyphType, HiddenLineEnd,
 };
 use neomacs_display_protocol::types::Color;
 use neomacs_display_protocol::types::FaceId;
@@ -82,6 +82,17 @@ impl DisplayCurrentRowMutation for MarkVisualContinuation {
 
     fn apply(self, row: &mut GlyphRow) {
         row.continued = true;
+    }
+}
+
+/// Record how far to the left of the window the line ended.
+struct MarkHiddenLineEnd(HiddenLineEnd);
+
+impl DisplayCurrentRowMutation for MarkHiddenLineEnd {
+    type Output = ();
+
+    fn apply(self, row: &mut GlyphRow) {
+        row.hidden_line_end = self.0;
     }
 }
 
@@ -1204,6 +1215,12 @@ pub(crate) struct TextRowSourceRenderState<
 }
 
 impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS> {
+    pub(crate) fn mark_hidden_line_end(&mut self, end: HiddenLineEnd) {
+        self.output_render
+            .current_row_output()
+            .apply_current_row_mutation(MarkHiddenLineEnd(end));
+    }
+
     pub(crate) fn image_font_context_for_face(
         &mut self,
         face: &ResolvedFace,

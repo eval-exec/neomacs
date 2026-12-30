@@ -210,13 +210,15 @@ struct CellAssertionPin {
 /// `tty_menu_panes_oracle.rs`, `PartialFaceOrSgr`, and
 /// `tty_menu_mouse_oracle.rs`), the key echo after a mouse event and the
 /// strings of the mode line: `text_and_face = 12`, `text_only = 239`.
+///
+/// The positions all over a window (`posn_grid_tui_oracle.rs`): `text_only = 241`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
         min_total: 1232,
         min_text_and_cells: 1004,
         text_and_face: 12,
-        text_only: 239,
+        text_only: 241,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1015,6 +1017,18 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "tty_keep_margins_same_buffer_setter_preserves_current_matrix_like_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp posn/current-matrix clear oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/posn_grid_tui_oracle.rs",
+        test: "tty_clicks_in_reversed_rows_and_tabs_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "positions of real mouse events, compared with GNU's",
+    },
+    NonCellAllowance {
+        file: "tests/posn_grid_tui_oracle.rs",
+        test: "tty_positions_match_gnu_all_over_a_window",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "posn-at-x-y of a grid of cells, compared with GNU's",
     },
     NonCellAllowance {
         file: "tests/posn_object_extent_oracle.rs",

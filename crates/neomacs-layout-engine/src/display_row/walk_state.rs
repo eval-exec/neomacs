@@ -8,6 +8,7 @@ use crate::display_source::{DisplaySourceResumeCursor, DisplaySourceTextPosition
 use crate::neovm_bridge::{LayoutBufferView, RustBufferAccess};
 use crate::scroll_policy::{SCROLL_CONSERVATIVELY_LIMIT, ScrollPolicy};
 use crate::types::LineWrapMode;
+use neomacs_display_protocol::glyph_matrix::HiddenLineEnd;
 use neomacs_display_protocol::types::Color;
 use neovm_core::buffer::LispCharPos1;
 use neovm_core::window::{DisplayRowSnapshot, ScrollMargin};
@@ -946,6 +947,15 @@ impl HorizontalScrollSkipState {
             HorizontalScrollSkipPhase::ReplaceNextGlyph | HorizontalScrollSkipPhase::Complete => {
                 self.configured_columns
             }
+        }
+    }
+
+    /// Where the line ends if nothing follows what has been consumed.
+    pub(crate) fn hidden_line_end(self, char_width: f32) -> HiddenLineEnd {
+        let consumed = self.consumed_columns();
+        HiddenLineEnd {
+            gap_px: (self.configured_columns - consumed) as f32 * char_width,
+            last_advance_px: if consumed > 0 { char_width } else { 0.0 },
         }
     }
 

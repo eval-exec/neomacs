@@ -365,3 +365,16 @@ fn oracle_deleting_does_not_recombine_a_sealed_promoted_child() {
     ]];
     assert_oracle_parity_expect(&form, expect);
 }
+
+/// GNU `set_window_buffer` (src/window.c:4367-4373), which `split-window-internal`
+/// calls for the window it makes: the new window starts at the left edge and at
+/// the top of its first line, however far the window it was split from is scrolled.
+#[test]
+fn oracle_a_split_window_starts_unscrolled() {
+    let form = "(progn
+         (set-window-hscroll nil 4)
+         (let ((new (split-window)))
+           (list (window-hscroll) (window-hscroll new) (window-vscroll new))))";
+    let expect = expect_test::expect![[r#""OK (4 0 0)""#]];
+    assert_oracle_parity_expect(form, expect);
+}

@@ -11274,9 +11274,9 @@ struct ExactVisibleMetrics {
 
 impl ExactVisibleMetrics {
     /// A posn of a graphical window, at the click `(x, y)` it reports.
-    fn of_graphical(
+    fn of_window_posn(
         eval: &neovm_eval::emacs_core::eval::Context,
-        posn: &crate::window::GraphicalPosn<'_>,
+        posn: &crate::window::WindowPosn<'_>,
         (x, y): (i64, i64),
     ) -> Self {
         Self {
@@ -11290,7 +11290,7 @@ impl ExactVisibleMetrics {
             height: posn.height,
             row: posn.row,
             col: posn.col,
-            posn_string: eval.graphical_posn_string(posn).unwrap_or(Value::NIL),
+            posn_string: eval.window_posn_string(posn).unwrap_or(Value::NIL),
         }
     }
 
@@ -13366,10 +13366,10 @@ fn posn_at_x_y_impl(
                         .map(|presented| presented.display_snapshot()),
                 };
                 if let Some(posn) = shown.and_then(|snapshot| {
-                    snapshot.graphical_posn(part, window_x, at, eval.mouse_glyph_choice())
+                    snapshot.window_posn(part, window_x, at, eval.mouse_glyph_choice())
                 }) {
                     let metrics =
-                        ExactVisibleMetrics::of_graphical(eval, &posn, (report_x, report_y));
+                        ExactVisibleMetrics::of_window_posn(eval, &posn, (report_x, report_y));
                     return Ok(make_window_part_position(hit.window, part, metrics));
                 }
                 let query = crate::window::geometry::WindowCoordinateQuery::in_text_body(
@@ -13519,10 +13519,18 @@ fn posn_at_x_y_impl(
             };
             if let Some(snapshot) = snapshot {
                 if let Some(posn) =
-                    snapshot.graphical_posn(part, window_x, at, eval.mouse_glyph_choice())
+                    snapshot.window_posn(part, window_x, at, eval.mouse_glyph_choice())
                 {
-                    let metrics =
-                        ExactVisibleMetrics::of_graphical(eval, &posn, (report_x, report_y));
+                    let mut metrics =
+                        ExactVisibleMetrics::of_window_posn(eval, &posn, (report_x, report_y));
+                    if part == crate::window::WindowPart::Text
+                        && frame.effective_window_system().is_none()
+                        && frame.posn_object_extent_mode().enabled()
+                    {
+                        let (row, column) = posn.matrix_entry;
+                        metrics.object_extent =
+                            Some(frame.retained_tty_posn_extent(hit.window, row, column));
+                    }
                     return Ok(make_window_part_position(hit.window, part, metrics));
                 }
                 let click = TextAreaClick::new(report_x, report_y, column_width);

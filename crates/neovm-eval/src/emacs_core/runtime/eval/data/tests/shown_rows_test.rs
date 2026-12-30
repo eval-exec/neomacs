@@ -87,6 +87,7 @@ fn window(lines: Vec<Line>) -> WindowDisplaySnapshot {
         CELL,
         LINE as f32,
         TextGeometryUnits::Pixels,
+        LineBreaks::AtEdge,
     ));
     snapshot
 }
@@ -95,7 +96,7 @@ fn part_posn(snapshot: &WindowDisplaySnapshot, part: WindowPart, x: i64, y: i64)
     let at = part.walk_coordinate(x, y, 8, 0);
     tuple(
         &snapshot
-            .graphical_posn(part, x, at, GlyphChoice::Under)
+            .window_posn(part, x, at, GlyphChoice::Under)
             .unwrap(),
     )
 }
@@ -107,12 +108,12 @@ fn text_posn(snapshot: &WindowDisplaySnapshot, x: i64, y: i64) -> Posn {
 fn closest_point(snapshot: &WindowDisplaySnapshot, x: i64) -> (i64, i64, i64) {
     let at = TextAreaCoordinate::new(x, 3, 0);
     let posn = snapshot
-        .graphical_posn(WindowPart::Text, x + 8, at, GlyphChoice::Closest)
+        .window_posn(WindowPart::Text, x + 8, at, GlyphChoice::Closest)
         .unwrap();
     (posn.point.as_i64(), posn.col, posn.dx)
 }
 
-fn tuple(posn: &GraphicalPosn<'_>) -> Posn {
+fn tuple(posn: &WindowPosn<'_>) -> Posn {
     (
         posn.point.as_i64(),
         posn.col,
@@ -274,7 +275,7 @@ fn an_empty_margin_answers_by_the_row() {
         let at = part.walk_coordinate(x, y, 29, 0);
         tuple(
             &margins
-                .graphical_posn(part, x, at, GlyphChoice::Under)
+                .window_posn(part, x, at, GlyphChoice::Under)
                 .unwrap(),
         )
     };
@@ -313,4 +314,103 @@ fn positions_of_a_reversed_row_count_from_its_right_edge() {
     assert_eq!(x(1, None, 0), 559);
     // A left-to-right row keeps the layout's own answer.
     assert_eq!(x(2, Some(7), 7), 7);
+}
+
+/// A terminal window: its cells are the pixels, and each row holds GLYPHS.
+fn terminal(rows: Vec<(GlyphRow, i64, i64, DisplayRowEndSource)>) -> WindowDisplaySnapshot {
+    let lines = rows
+        .into_iter()
+        .map(|(row, start, end, end_source)| Line {
+            row,
+            start,
+            end,
+            end_source,
+        })
+        .collect();
+    let mut snapshot = window(lines);
+    snapshot.regions.outer = Rect::new(0.0, 0.0, 40.0, 38.0);
+    snapshot.regions.text_body = Rect::new(0.0, 0.0, 40.0, 37.0);
+    snapshot.regions.left_fringe = None;
+    snapshot.regions.right_fringe = None;
+    snapshot.regions.right_scroll_bar = None;
+    for (y, (row, body)) in (0..).zip(snapshot.rows.iter_mut().zip(&mut snapshot.body_rows)) {
+        (row.y, row.height, body.body_y) = (y, 1, y);
+    }
+    let shown = snapshot.shown_rows.take().unwrap();
+    snapshot.shown_rows = Some(ShownRows::new(
+        &shown.rows,
+        1.0,
+        1.0,
+        TextGeometryUnits::TerminalCells,
+        LineBreaks::AtEdge,
+    ));
+    snapshot
+}
+
+fn cells(glyphs: Vec<Glyph>) -> GlyphRow {
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    row.glyphs[GlyphArea::Text.index()] = glyphs;
+    row
+}
+
+fn mark(ch: char) -> Glyph {
+    Glyph::char_with_provenance(ch, FaceId::new(0), GlyphProvenance::Mark).with_pixel_width(1.0)
+}
+
+/// Queries a cell of the text area, which starts at the window's corner.
+fn cell_posn(snapshot: &WindowDisplaySnapshot, x: i64, y: i64) -> Posn {
+    let at = TextAreaCoordinate::new(x, y, 0);
+    tuple(
+        &snapshot
+            .window_posn(WindowPart::Text, x, at, GlyphChoice::Under)
+            .unwrap(),
+    )
+}
+
+/// GNU 31.1 on a terminal, "ab\tcd".
+#[test]
+fn each_cell_of_a_terminal_tab_is_an_element() {
+    let row = cells(vec![
+        glyph(1, 1.0),
+        glyph(2, 1.0),
+        glyph(3, 6.0),
+        glyph(4, 1.0),
+        glyph(5, 1.0),
+    ]);
+    let tab = terminal(vec![(row, 1, 6, DisplayRowEndSource::BufferNewline)]);
+    assert_eq!(cell_posn(&tab, 2, 0), (3, 2, 0, 0, 0, 1, 0));
+    assert_eq!(cell_posn(&tab, 7, 0), (3, 7, 0, 0, 0, 1, 0));
+    assert_eq!(cell_posn(&tab, 8, 0), (4, 8, 0, 0, 0, 1, 0));
+    assert_eq!(cell_posn(&tab, 12, 0), (6, 12, 0, 2, 0, 1, 0));
+}
+
+/// GNU 31.1 on a terminal, a wrapped line of a right-to-left paragraph beside
+/// another window: 38 characters and the mark over the next one.
+#[test]
+fn the_mark_of_a_reversed_terminal_row_stands_for_the_character_under_it() {
+    let mut glyphs: Vec<_> = (1..=38).map(|position| glyph(position, 1.0)).collect();
+    glyphs.push(mark('/'));
+    glyphs.reverse();
+    let mut row = cells(glyphs);
+    row.reversed_p = true;
+    let rtl = terminal(vec![(row, 1, 39, DisplayRowEndSource::Buffer)]);
+    assert_eq!(cell_posn(&rtl, 0, 0), (39, 38, 0, 1, 0, 1, 0));
+    assert_eq!(cell_posn(&rtl, 1, 0), (39, 38, 0, 0, 0, 1, 0));
+    assert_eq!(cell_posn(&rtl, 2, 0), (38, 37, 0, 0, 0, 1, 0));
+    assert_eq!(cell_posn(&rtl, 39, 0), (1, 0, 0, 0, 0, 1, 0));
+}
+
+/// GNU 31.1 on a terminal, a row of "word word ..." that ends with the space
+/// at position 35.
+#[test]
+fn behind_a_word_break_the_space_before_it_answers() {
+    let mut glyphs: Vec<_> = (1..=35).map(|position| glyph(position, 1.0)).collect();
+    glyphs.push(mark('\\'));
+    let mut wrapped = terminal(vec![(cells(glyphs), 1, 35, DisplayRowEndSource::Buffer)]);
+    if let Some(shown) = &mut wrapped.shown_rows {
+        shown.line_breaks = LineBreaks::BetweenWords;
+    }
+    assert_eq!(cell_posn(&wrapped, 34, 0), (35, 34, 0, 0, 0, 1, 0));
+    assert_eq!(cell_posn(&wrapped, 35, 0), (35, 34, 0, 1, 0, 1, 0));
+    assert_eq!(cell_posn(&wrapped, 38, 0), (35, 37, 0, 4, 0, 1, 0));
 }

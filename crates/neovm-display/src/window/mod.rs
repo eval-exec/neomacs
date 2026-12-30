@@ -23,7 +23,9 @@ mod chrome;
 pub use chrome::WindowChromePresence;
 pub mod display;
 pub(crate) use display::frame_line_height;
-pub use neovm_eval::emacs_core::eval::data::shown_rows::{GlyphChoice, GraphicalPosn, ShownRows};
+pub use neovm_eval::emacs_core::eval::data::shown_rows::{
+    GlyphChoice, LineBreaks, ShownRows, WindowPosn,
+};
 pub use neovm_eval::emacs_core::eval::data::window_state::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX;
 #[cfg(test)]
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
@@ -905,6 +907,9 @@ fn make_split_sibling(
         window_end,
         point,
         old_point,
+        hscroll,
+        min_hscroll,
+        suspend_auto_hscroll,
         vscroll,
         preserve_vscroll_p,
         old_buffer,
@@ -936,12 +941,17 @@ fn make_split_sibling(
         // owns these numeric IDs/stamps; no shared Lisp state is added.
         *old_buffer = None;
         *change_stamp = None;
+        // GNU gives the new window its buffer with `set_window_buffer`, which
+        // resets the scrolling of a window that had another buffer or none.
+        *hscroll = 0;
+        *min_hscroll = 0;
+        *suspend_auto_hscroll = false;
+        *vscroll = 0;
+        *preserve_vscroll_p = false;
         if !same_buffer {
             *window_start = LispCharPos1::ONE;
             *point = LispCharPos1::ONE;
             *old_point = LispCharPos1::ONE;
-            *vscroll = 0;
-            *preserve_vscroll_p = false;
         }
     }
     if let Some(display) = sibling.display_mut() {

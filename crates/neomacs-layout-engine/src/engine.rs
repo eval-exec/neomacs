@@ -4627,6 +4627,7 @@ impl LayoutEngine {
             mut carried_body_face_ids,
             window_body_content_ids,
             accepted_window_chrome_metrics,
+            accepted_window_params,
             mut frame_display_state,
             face_seal,
             accepted_window_navigation_intents,
@@ -7272,10 +7273,13 @@ impl LayoutEngine {
                         .find(|snapshot| snapshot.window_id() == target)
                         .map(WindowPresentationSnapshot::into_display_snapshot);
                     if let Some(snapshot) = &mut geometry {
-                        snapshot.shown_rows = self
-                            .frame_output
-                            .window_rows(target.0 as i64)
-                            .map(|rows| shown_rows::of_window(rows, &frame_params));
+                        snapshot.shown_rows =
+                            self.frame_output.window_rows(target.0 as i64).map(|rows| {
+                                let params = window_params_list
+                                    .iter()
+                                    .find(|params| params.window_id == target.0 as i64);
+                                shown_rows::of_window(rows, &frame_params, params)
+                            });
                     }
                     let end = geometry
                         .as_ref()
@@ -7933,6 +7937,7 @@ impl LayoutEngine {
                 carried_body_face_ids,
                 window_body_content_ids,
                 accepted_window_chrome_metrics,
+                window_params_list,
                 frame_display_state,
                 face_seal,
                 observed_window_navigation_intents,
@@ -7986,6 +7991,7 @@ impl LayoutEngine {
         shown_rows::publish(
             &frame_display_state,
             &frame_params,
+            &accepted_window_params,
             &mut self.window_snapshots,
         );
 

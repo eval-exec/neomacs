@@ -128,6 +128,12 @@
                     (insert "abcdefghijklmnop\nghi\n\n"
                             "xyz longer line here\nlast")
                     (set-window-hscroll nil 4)))
+  (posn-grid-text "hscroll-numbers"
+                  (lambda ()
+                    (setq truncate-lines t
+                          display-line-numbers t)
+                    (insert "abcdefghijklmnop\nghi\n\nlast")
+                    (set-window-hscroll nil 5)))
   (posn-grid-text "margin"
                   (lambda ()
                     (insert "abcdef\nghi\n")
@@ -138,6 +144,11 @@
                     (insert "abcdef\nghi\n")))
   (posn-grid-text "wrap"
                   (lambda () (insert (make-string 200 ?a) "\nb\n")))
+  (posn-grid-text "word-wrap"
+                  (lambda ()
+                    (visual-line-mode 1)
+                    (dotimes (_ 40) (insert "word "))
+                    (insert "\nb\n")))
   ;; One line to a paragraph.  The direction of a paragraph's other lines is
   ;; a different subject.
   (posn-grid-text "right-to-left"

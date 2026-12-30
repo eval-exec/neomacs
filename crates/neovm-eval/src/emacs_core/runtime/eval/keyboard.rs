@@ -3728,7 +3728,7 @@ struct MousePosnMetrics {
 }
 
 impl MousePosnMetrics {
-    fn of_graphical(posn: &crate::emacs_core::eval::data::shown_rows::GraphicalPosn<'_>) -> Self {
+    fn of_window_posn(posn: &crate::emacs_core::eval::data::shown_rows::WindowPosn<'_>) -> Self {
         Self {
             point: Some(posn.point.as_i64()),
             col: Some(posn.col),
@@ -9943,9 +9943,9 @@ impl crate::emacs_core::eval::Context {
     }
 
     /// The `(STRING . INDEX)` of a posn on a graphical window.
-    pub fn graphical_posn_string(
+    pub fn window_posn_string(
         &self,
-        posn: &crate::emacs_core::eval::data::shown_rows::GraphicalPosn<'_>,
+        posn: &crate::emacs_core::eval::data::shown_rows::WindowPosn<'_>,
     ) -> Option<Value> {
         let (root, index) = posn.string?;
         let object = self.materialize(root).ok()?.value();
@@ -11308,7 +11308,7 @@ impl crate::emacs_core::eval::Context {
                     )
                     .xy();
                 if let Some(posn) = frame.redisplay_snapshot(window_id).and_then(|snapshot| {
-                    snapshot.graphical_posn(part, window_x, at, eval.mouse_glyph_choice())
+                    snapshot.window_posn(part, window_x, at, eval.mouse_glyph_choice())
                 }) {
                     return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
                         time,
@@ -11316,8 +11316,8 @@ impl crate::emacs_core::eval::Context {
                         area: part.area_symbol(),
                         x: report_x,
                         y: report_y,
-                        string: eval.graphical_posn_string(&posn),
-                        metrics: MousePosnMetrics::of_graphical(&posn),
+                        string: eval.window_posn_string(&posn),
+                        metrics: MousePosnMetrics::of_window_posn(&posn),
                     });
                 }
                 if let Some(snapshot) = frame.redisplay_snapshot(window_id)
@@ -11607,11 +11607,10 @@ impl crate::emacs_core::eval::Context {
                 (regions.text_body().origin().x().get() - outer.origin().x().get()).round() as i64,
                 snapshot.header_line_height + snapshot.tab_line_height,
             );
-            if let Some(posn) =
-                snapshot.graphical_posn(part, window_x, at, eval.mouse_glyph_choice())
+            if let Some(posn) = snapshot.window_posn(part, window_x, at, eval.mouse_glyph_choice())
             {
                 let string = eval
-                    .graphical_posn_string(&posn)
+                    .window_posn_string(&posn)
                     .or_else(|| Self::presented_string_position_value(eval, frame, window_id, hit));
                 return PresentedMousePosition::Resolved(Self::mouse_posn_descriptor_value(
                     MousePosnDescriptor {
@@ -11621,7 +11620,7 @@ impl crate::emacs_core::eval::Context {
                         x: posn_x,
                         y: posn_y,
                         string,
-                        metrics: MousePosnMetrics::of_graphical(&posn),
+                        metrics: MousePosnMetrics::of_window_posn(&posn),
                     },
                 ));
             }
