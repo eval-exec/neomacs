@@ -240,3 +240,70 @@ fn oracle_touch_screen_is_preloaded_as_in_gnu() {
     // The answer is not the same on all systems, so only the comparison counts.
     crate::common::assert_oracle_parity(form);
 }
+
+/// Forward `forward-comment`, `scan-lists`, `scan-sexps`, and
+/// `parse-partial-sexp` honor `quit-flag` and apply lazy `syntax-table`
+/// properties installed incrementally across chunks (`src/syntax.c:2499`,
+/// `2683`, `3218`).
+#[test]
+fn oracle_syntax_scanners_incremental_propertize_and_quit() {
+    let form = r#"(list
+ ;; 1. Lazy syntax-table properties installed incrementally across chunks
+ ;;    for comment delimiters and quoted string delimiters inside lists.
+ (let ((chunk (apply #'concat (make-list 80 "aaaaaaaaa\n")))
+       (tail (apply #'concat (make-list 200 "zzzzzzzzz\n"))))
+   (list
+    (with-temp-buffer
+      (setq-local parse-sexp-lookup-properties t)
+      (setq-local syntax-propertize-function
+                  (lambda (s e)
+                    (let ((case-fold-search nil))
+                      (save-excursion
+                        (goto-char s)
+                        (while (re-search-forward "[AZ]" e t)
+                          (put-text-property
+                           (match-beginning 0) (match-end 0)
+                           'syntax-table
+                           (string-to-syntax (if (equal (match-string 0) "A") "< b" "> b"))))))))
+      (insert "A" chunk chunk "Z\n" tail)
+      (goto-char (point-min))
+      (list (forward-comment 1) (point) (< syntax-propertize--done (point-max))))
+    (with-temp-buffer
+      (setq-local parse-sexp-lookup-properties t)
+      (setq-local syntax-propertize-function
+                  (lambda (s e)
+                    (save-excursion
+                      (goto-char s)
+                      (while (re-search-forward "!" e t)
+                        (put-text-property
+                         (match-beginning 0) (match-end 0)
+                         'syntax-table
+                         (string-to-syntax "\""))))))
+      (insert "(" chunk "!)!\n" chunk ")\n" tail)
+      (list (scan-lists 1 1 0) (< syntax-propertize--done (point-max))))
+    (with-temp-buffer
+      (setq-local parse-sexp-lookup-properties t)
+      (setq-local syntax-propertize-function
+                  (lambda (s e)
+                    (save-excursion
+                      (goto-char s)
+                      (while (re-search-forward "!" e t)
+                        (put-text-property
+                         (match-beginning 0) (match-end 0)
+                         'syntax-table
+                         (string-to-syntax "\""))))))
+      (insert "(" chunk "!)!\n" chunk ")\n" tail)
+      (list (scan-sexps 1 1) (< syntax-propertize--done (point-max))))))
+ ;; 2. `quit-flag` interrupts all four scanners.
+ (with-temp-buffer
+   (insert "(foo bar)")
+   (list
+    (condition-case err (let ((quit-flag t) (inhibit-quit nil)) (goto-char 1) (forward-comment 1)) (quit (car err)))
+    (condition-case err (let ((quit-flag t) (inhibit-quit nil)) (scan-lists 1 1 0)) (quit (car err)))
+    (condition-case err (let ((quit-flag t) (inhibit-quit nil)) (scan-sexps 1 1)) (quit (car err)))
+    (condition-case err (let ((quit-flag t) (inhibit-quit nil)) (parse-partial-sexp 1 5)) (quit (car err))))))"#;
+    assert_oracle_parity_expect(
+        form,
+        expect_test::expect![[r#""OK (((t 1603 t) (1607 t) (1607 t)) (quit quit quit quit))""#]],
+    );
+}
