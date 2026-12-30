@@ -105,10 +105,83 @@ impl neovm_value::gc_trace::GcTrace for PresentedInteractions {
     }
 }
 
+/// Where one key in the in-progress `read-key-sequence` buffer came from.
+///
+/// GNU Emacs (`src/keyboard.c:11389-11675`) tracks provenance through separate
+/// reader flags (`mock_input <= t`, `used_mouse_menu`, `fake_prefixed_keys`).
+/// Carrying provenance on every buffered key lets area-key expansion,
+/// `last-nonmenu-event` updates, and translation replays derive their behavior
+/// from one typed source of truth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) enum KeyEventOrigin {
+    /// Freshly read from the keyboard or unread queue (GNU `mock_input <= t`,
+    /// `!used_mouse_menu`).
+    Keyboard,
+    /// Direct native non-key event from the platform input queue (e.g.
+    /// `NS_NONKEY_EVENT` / `NativeToolBarSelection`: GNU `mock_input <= t`,
+    /// `used_mouse_menu = true`). Admits bar-area prefix expansion like any
+    /// directly read event, while leaving `last-nonmenu-event` untouched.
+    NativeNonKey,
+    /// Selected via a mouse popup menu or `(EVENT . disabled)` menu tail
+    /// marker (GNU `used_mouse_menu = true`, not a direct bar event).
+    MenuSelection,
+    /// Produced by a translation map (`input-decode-map`,
+    /// `local-function-key-map`, `key-translation-map`), mouse modifier
+    /// fallback, or shift translation.
+    Translation,
+    /// Imaginary prefix key inserted for a mouse or bar area (e.g.
+    /// `mode-line`, `menu-bar`, `tool-bar`, `tab-bar`).
+    SyntheticArea,
+}
+
+impl KeyEventOrigin {
+    /// Whether an event of this origin may become a bar-area prefix target
+    /// (`menu-bar`, `tool-bar`, `tab-bar` non-click events: GNU
+    /// `mock_input <= t`, `src/keyboard.c:11484-11492`).
+    #[inline]
+    pub(crate) const fn admits_bar_area_prefix(self) -> bool {
+        matches!(self, Self::Keyboard | Self::NativeNonKey)
+    }
+
+    /// Whether this event updates `last-nonmenu-event` (GNU
+    /// `if (!used_mouse_menu) last_nonmenu_event = key`,
+    /// `src/keyboard.c:11672-11673`).
+    #[inline]
+    pub(crate) const fn updates_last_nonmenu_event(self) -> bool {
+        !self.is_menu_origin()
+    }
+
+    /// Whether this event originated from a native non-key or popup menu
+    /// (GNU `used_mouse_menu`).
+    #[inline]
+    pub(crate) const fn is_menu_origin(self) -> bool {
+        matches!(self, Self::NativeNonKey | Self::MenuSelection)
+    }
+}
+
+/// One key in `read-key-sequence` together with its provenance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) struct ProvenancedKey {
+    pub(crate) event: Value,
+    pub(crate) origin: KeyEventOrigin,
+}
+
+impl ProvenancedKey {
+    #[inline]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) const fn new(event: Value, origin: KeyEventOrigin) -> Self {
+        Self { event, origin }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ReadKeySequenceBuffers {
     raw_events: Vec<Value>,
     translated_events: Vec<Value>,
+    /// Per-key provenance aligned 1:1 with `translated_events`.
+    translated_origins: Vec<KeyEventOrigin>,
     /// The mouse events that got a key for their area in this read: GNU
     /// `fake_prefixed_keys`. They are known by identity, and kept alive here
     /// so that no later event can take the place of one.
@@ -125,6 +198,7 @@ impl PartialEq for ReadKeySequenceState {
     fn eq(&self, other: &Self) -> bool {
         self.raw_events() == other.raw_events()
             && self.translated_events() == other.translated_events()
+            && self.translated_origins() == other.translated_origins()
             && self.expanded_mouse_events() == other.expanded_mouse_events()
     }
 }
@@ -156,6 +230,7 @@ impl ReadKeySequenceState {
         if let Some(buffers) = &mut self.buffers {
             buffers.raw_events.clear();
             buffers.translated_events.clear();
+            buffers.translated_origins.clear();
             buffers.expanded_mouse_events.clear();
         }
     }
@@ -189,20 +264,42 @@ impl ReadKeySequenceState {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn push_input_event(&mut self, event: Value) {
+        self.push_input_event_with_origin(event, KeyEventOrigin::Keyboard);
+    }
+
+    pub(crate) fn push_input_event_with_origin(&mut self, event: Value, origin: KeyEventOrigin) {
         let buffers = self.buffers_mut();
         buffers.raw_events.push(event);
         buffers.translated_events.push(event);
+        buffers.translated_origins.push(origin);
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn replace_translated_events(&mut self, events: Vec<Value>) {
-        self.buffers_mut().translated_events = events;
+    pub(crate) fn replace_translated_keys(&mut self, keys: Vec<ProvenancedKey>) {
+        let buffers = self.buffers_mut();
+        buffers.translated_events.clear();
+        buffers.translated_origins.clear();
+        buffers.translated_events.reserve(keys.len());
+        buffers.translated_origins.reserve(keys.len());
+        for key in keys {
+            buffers.translated_events.push(key.event);
+            buffers.translated_origins.push(key.origin);
+        }
     }
 
-    pub(crate) fn replace_events(&mut self, events: Vec<Value>) {
+    pub(crate) fn replace_events_with_keys(&mut self, keys: Vec<ProvenancedKey>) {
         let buffers = self.buffers_mut();
-        buffers.raw_events = events.clone();
-        buffers.translated_events = events;
+        buffers.raw_events.clear();
+        buffers.translated_events.clear();
+        buffers.translated_origins.clear();
+        buffers.raw_events.reserve(keys.len());
+        buffers.translated_events.reserve(keys.len());
+        buffers.translated_origins.reserve(keys.len());
+        for key in keys {
+            buffers.raw_events.push(key.event);
+            buffers.translated_events.push(key.event);
+            buffers.translated_origins.push(key.origin);
+        }
     }
 
     pub(crate) fn raw_events(&self) -> &[Value] {
@@ -215,6 +312,37 @@ impl ReadKeySequenceState {
         self.buffers
             .as_deref()
             .map_or(&[], |buffers| &buffers.translated_events)
+    }
+
+    pub(crate) fn translated_origins(&self) -> &[KeyEventOrigin] {
+        self.buffers
+            .as_deref()
+            .map_or(&[], |buffers| &buffers.translated_origins)
+    }
+
+    pub(crate) fn translated_keys(&self) -> Vec<ProvenancedKey> {
+        self.translated_events()
+            .iter()
+            .copied()
+            .zip(self.translated_origins().iter().copied())
+            .map(|(event, origin)| ProvenancedKey::new(event, origin))
+            .collect()
+    }
+
+    pub(crate) fn last_translated_key(&self) -> Option<ProvenancedKey> {
+        let event = *self.translated_events().last()?;
+        let origin = *self.translated_origins().last()?;
+        Some(ProvenancedKey::new(event, origin))
+    }
+
+    /// Last buffered key whose provenance permits updating `last-nonmenu-event`.
+    pub(crate) fn last_nonmenu_event(&self) -> Option<Value> {
+        self.translated_events()
+            .iter()
+            .copied()
+            .zip(self.translated_origins().iter().copied())
+            .rev()
+            .find_map(|(event, origin)| origin.updates_last_nonmenu_event().then_some(event))
     }
 
     pub fn snapshot(&self) -> (Vec<Value>, Vec<Value>) {
@@ -1929,10 +2057,10 @@ impl KeyboardRuntime {
     /// reduction (`double`/`triple`/`drag` -> simpler click), keeping
     /// `command_keys` (`this-command-keys-vector` / `(interactive "e")`)
     /// unstripped as in GNU `read_key_sequence` (`src/keyboard.c:11654-11673`).
-    pub(crate) fn rewrite_key_sequence_mouse_fallback(&mut self, events: Vec<Value>) {
+    pub(crate) fn rewrite_key_sequence_mouse_fallback(&mut self, keys: Vec<ProvenancedKey>) {
         self.kboard
             .current_key_sequence
-            .replace_translated_events(events);
+            .replace_translated_keys(keys);
     }
 
     pub(crate) fn key_sequence_snapshot(&self) -> (Vec<Value>, Vec<Value>) {

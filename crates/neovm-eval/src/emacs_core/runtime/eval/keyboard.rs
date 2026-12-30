@@ -69,11 +69,11 @@ pub(crate) use crate::emacs_core::eval::data::command_loop::{
     AUTO_SAVE_TIMEOUT, COMMAND_EXECUTE, CommandKeys, ECHO_KEYSTROKES, ECHO_KEYSTROKES_HELP,
     EXECUTING_KBD_MACRO, HELP_CHAR, HELP_EVENT_LIST, INPUT_METHOD_FUNCTION,
     INTERNAL_TIMER_START_IDLE, KEY_TRANSLATION_MAP, KeyEchoContinuation, KeyEchoState,
-    KeyboardRuntime, LAST_INPUT_EVENT, LAST_NONMENU_EVENT, NonmacroInputEvent, PREFIX_HELP_COMMAND,
-    PresentedMouseObservation, SPECIAL_EVENT_MAP, SuspendedKeyReaderState,
-    THIS_COMMAND_KEYS_SHIFT_TRANSLATED, TRANSLATE_UPPER_CASE_KEY_BINDINGS, UNDEFINED_SYMBOL,
-    UNREAD_INPUT_METHOD_EVENTS, UNREAD_POST_INPUT_METHOD_EVENTS, help_event_echo_suffix,
-    num_nonmacro_input_events_symbol,
+    KeyEventOrigin, KeyboardRuntime, LAST_INPUT_EVENT, LAST_NONMENU_EVENT, NonmacroInputEvent,
+    PREFIX_HELP_COMMAND, PresentedMouseObservation, ProvenancedKey, SPECIAL_EVENT_MAP,
+    SuspendedKeyReaderState, THIS_COMMAND_KEYS_SHIFT_TRANSLATED, TRANSLATE_UPPER_CASE_KEY_BINDINGS,
+    UNDEFINED_SYMBOL, UNREAD_INPUT_METHOD_EVENTS, UNREAD_POST_INPUT_METHOD_EVENTS,
+    help_event_echo_suffix, num_nonmacro_input_events_symbol,
 };
 pub use crate::emacs_core::eval::data::command_loop::{
     CommandLoop, KBoard, PrefixArg, PresentedMouseArea, PresentedMouseTarget,
@@ -1197,7 +1197,7 @@ struct KeySequenceSuffixTranslation {
 
 #[derive(Clone, Debug, PartialEq)]
 struct CurrentKeySequenceTranslation {
-    translated_events: Vec<Value>,
+    translated_keys: Vec<ProvenancedKey>,
     has_pending_translation_prefix: bool,
     application: KeySequenceTranslationApplication,
 }
@@ -1218,13 +1218,17 @@ enum ClickedBuffer {
     Unchanged,
 }
 
-/// Who put an event into the key sequence being read.
+/// How a `read-key-sequence` transition updates `last-nonmenu-event`
+/// (GNU `src/keyboard.c:11054, 11668-11673`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum KeyEventSource {
-    /// It was read as it is: GNU `mock_input <= t`.
-    Keyboard,
-    /// A translation map returned it, or it is read again.
-    Translation,
+enum LastNonmenuEventUpdate {
+    /// A new event entered the sequence: record it when its provenance is
+    /// non-menu, keeping the preceding mouse click intact for menu selections.
+    OnEventEntry,
+    /// A translation map, fallback, or drop rewrote the sequence: replay
+    /// `last-nonmenu-event` from the last non-menu key in the sequence, or
+    /// clear to `nil` when empty.
+    AfterRewrite,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1256,17 +1260,17 @@ impl CommandBindingResolution {
 #[derive(Clone, Debug, PartialEq)]
 struct KeySequenceShiftTranslation {
     index: usize,
-    original_event: Value,
+    original_key: ProvenancedKey,
 }
 
 #[derive(Clone, Debug)]
 enum UndefinedMouseSequenceFallback {
     Rewrite {
-        events: Vec<Value>,
+        keys: Vec<ProvenancedKey>,
         resolved: crate::emacs_core::eval::keymap_lookup::ActiveKeyBindingResolution,
     },
     Drop {
-        retained_events: Vec<Value>,
+        retained_keys: Vec<ProvenancedKey>,
     },
 }
 
@@ -4359,24 +4363,38 @@ impl crate::emacs_core::eval::Context {
     fn apply_translation_map_to_events(
         &mut self,
         map: Value,
-        mut translated: Vec<Value>,
+        mut translated: Vec<ProvenancedKey>,
         prompt: Value,
     ) -> Result<CurrentKeySequenceTranslation, neovm_value::error::Flow> {
         let mut has_pending_translation_prefix = false;
         let mut application = KeySequenceTranslationApplication::NotApplied;
 
+        let events: Vec<Value> = translated.iter().map(|key| key.event).collect();
         if let Some(suffix_translation) =
-            self.lookup_key_sequence_suffix_translation(map, &translated, prompt)?
+            self.lookup_key_sequence_suffix_translation(map, &events, prompt)?
         {
+            let replaced = &translated[suffix_translation.start..];
+            let replacement_origin =
+                if !replaced.is_empty() && replaced.iter().all(|key| key.origin.is_menu_origin()) {
+                    KeyEventOrigin::MenuSelection
+                } else {
+                    KeyEventOrigin::Translation
+                };
             translated.truncate(suffix_translation.start);
-            translated.extend(suffix_translation.replacement);
+            translated.extend(
+                suffix_translation
+                    .replacement
+                    .into_iter()
+                    .map(|event| ProvenancedKey::new(event, replacement_origin)),
+            );
             application = KeySequenceTranslationApplication::Applied;
         }
+        let post_events: Vec<Value> = translated.iter().map(|key| key.event).collect();
         has_pending_translation_prefix |=
-            self.translation_map_has_pending_suffix_prefix(map, &translated);
+            self.translation_map_has_pending_suffix_prefix(map, &post_events);
 
         Ok(CurrentKeySequenceTranslation {
-            translated_events: translated,
+            translated_keys: translated,
             has_pending_translation_prefix,
             application,
         })
@@ -4742,22 +4760,22 @@ impl crate::emacs_core::eval::Context {
             .keyboard
             .kboard
             .current_key_sequence
-            .translated_events()
-            .to_vec();
-        let (index, original_event) = translated
+            .translated_keys();
+        let (index, original_key) = translated
             .len()
             .checked_sub(1)
             .map(|index| (index, translated[index]))?;
-        let translated_event = Self::shift_translated_key_sequence_event(original_event)?;
+        let translated_event = Self::shift_translated_key_sequence_event(original_key.event)?;
         let mut rewritten = translated;
-        rewritten[index] = translated_event;
+        rewritten[index] = ProvenancedKey::new(translated_event, KeyEventOrigin::Translation);
         self.rewrite_key_sequence_translation(
             rewritten,
             KeySequenceTranslationApplication::Applied,
         );
+        self.sync_last_nonmenu_event(LastNonmenuEventUpdate::AfterRewrite);
         Some(KeySequenceShiftTranslation {
             index,
-            original_event,
+            original_key,
         })
     }
 
@@ -4786,9 +4804,8 @@ impl crate::emacs_core::eval::Context {
                     .keyboard
                     .kboard
                     .current_key_sequence
-                    .translated_events()
-                    .to_vec();
-                translated[shift_translation.index] = shift_translation.original_event;
+                    .translated_keys();
+                translated[shift_translation.index] = shift_translation.original_key;
                 self.rewrite_key_sequence_translation(
                     translated,
                     KeySequenceTranslationApplication::Applied,
@@ -6167,30 +6184,65 @@ impl crate::emacs_core::eval::Context {
         self.key_reader_scopes.record_published_command_key(event);
     }
 
+    /// Update `last-nonmenu-event` from the in-progress key sequence according
+    /// to GNU `read_key_sequence` (`src/keyboard.c:11054, 11668-11673`).
+    fn sync_last_nonmenu_event(&mut self, update: LastNonmenuEventUpdate) {
+        let sequence = &self.command_loop.keyboard.kboard.current_key_sequence;
+        match update {
+            LastNonmenuEventUpdate::OnEventEntry => {
+                if let Some(last) = sequence.last_translated_key()
+                    && last.origin.updates_last_nonmenu_event()
+                {
+                    self.record_nonmenu_input_event(last.event);
+                }
+            }
+            LastNonmenuEventUpdate::AfterRewrite => {
+                let next = sequence.last_nonmenu_event().unwrap_or(Value::NIL);
+                self.record_nonmenu_input_event(next);
+            }
+        }
+    }
+
     /// Enter EVENT, which `read_key_sequence` just read, into the sequence
-    /// and into the raw keys (GNU `src/keyboard.c:11381-11386`).
+    /// and into the raw keys (GNU `src/keyboard.c:11381-11386`), expand any
+    /// imaginary mouse/bar area prefix before translation maps run
+    /// (`src/keyboard.c:11403-11505`), and publish `last-nonmenu-event`
+    /// (`src/keyboard.c:11668-11673`) so translation-map functions see it.
     fn enter_key_sequence_event(
         &mut self,
         event: Value,
+        origin: KeyEventOrigin,
         recording: KeySequenceRecording,
     ) -> Result<(), neovm_value::error::Flow> {
         self.command_loop
             .keyboard
             .kboard
             .current_key_sequence
-            .push_input_event(event);
-        if recording == KeySequenceRecording::Unrecorded {
-            return Ok(());
+            .push_input_event_with_origin(event, origin);
+        if recording != KeySequenceRecording::Unrecorded {
+            self.mark_single_command_keys();
+            // "Copy the event, in case it gets modified by side-effect by some
+            // remapping function (bug#30955)."  The sequence keeps EVENT alive.
+            let raw = if event.is_cons() {
+                crate::emacs_core::builtins::builtin_copy_sequence_1(self, event)?
+            } else {
+                event
+            };
+            self.command_loop.keyboard.raw_keys_mut().push(raw);
         }
-        self.mark_single_command_keys();
-        // "Copy the event, in case it gets modified by side-effect by some
-        // remapping function (bug#30955)."  The sequence keeps EVENT alive.
-        let raw = if event.is_cons() {
-            crate::emacs_core::builtins::builtin_copy_sequence_1(self, event)?
-        } else {
-            event
-        };
-        self.command_loop.keyboard.raw_keys_mut().push(raw);
+        let current_keys = self
+            .command_loop
+            .keyboard
+            .kboard
+            .current_key_sequence
+            .translated_keys();
+        if let Some(expanded) = self.expand_mouse_areas(&current_keys) {
+            self.rewrite_key_sequence_translation(
+                expanded,
+                KeySequenceTranslationApplication::Applied,
+            );
+        }
+        self.sync_last_nonmenu_event(LastNonmenuEventUpdate::OnEventEntry);
         Ok(())
     }
 
@@ -6221,25 +6273,23 @@ impl crate::emacs_core::eval::Context {
     }
 
     /// Record what a translation map made of the sequence, with the area of
-    /// each new mouse event as a key before it. `untranslated` is where the
-    /// last event comes from if the map changed nothing.
+    /// each new mouse event as a key before it, and update
+    /// `last-nonmenu-event` when the sequence changed.
     fn publish_key_sequence_translation(
         &mut self,
         translation: &mut CurrentKeySequenceTranslation,
-        untranslated: KeyEventSource,
     ) {
-        let source = match translation.application {
-            KeySequenceTranslationApplication::Applied => KeyEventSource::Translation,
-            KeySequenceTranslationApplication::NotApplied => untranslated,
-        };
-        if let Some(expanded) = self.expand_mouse_areas(&translation.translated_events, source) {
-            translation.translated_events = expanded;
+        if let Some(expanded) = self.expand_mouse_areas(&translation.translated_keys) {
+            translation.translated_keys = expanded;
             translation.application = KeySequenceTranslationApplication::Applied;
         }
         self.rewrite_key_sequence_translation(
-            translation.translated_events.clone(),
+            translation.translated_keys.clone(),
             translation.application,
         );
+        if translation.application == KeySequenceTranslationApplication::Applied {
+            self.sync_last_nonmenu_event(LastNonmenuEventUpdate::AfterRewrite);
+        }
     }
 
     /// Rewrite the translated accumulator after a translation-map change.
@@ -6251,7 +6301,7 @@ impl crate::emacs_core::eval::Context {
     /// translation actually rewrites the sequence.
     fn rewrite_key_sequence_translation(
         &mut self,
-        events: Vec<Value>,
+        keys: Vec<ProvenancedKey>,
         application: KeySequenceTranslationApplication,
     ) {
         let old_translated = self
@@ -6261,6 +6311,7 @@ impl crate::emacs_core::eval::Context {
             .current_key_sequence
             .translated_events()
             .to_vec();
+        let events: Vec<Value> = keys.iter().map(|key| key.event).collect();
         if events == old_translated && application == KeySequenceTranslationApplication::NotApplied
         {
             return;
@@ -6272,7 +6323,7 @@ impl crate::emacs_core::eval::Context {
             .keyboard
             .kboard
             .current_key_sequence
-            .replace_translated_events(events);
+            .replace_translated_keys(keys);
         if let Some(published) = published {
             self.command_loop.command_keys_mut().restore_keys(published);
             self.mark_single_command_keys();
@@ -6280,18 +6331,19 @@ impl crate::emacs_core::eval::Context {
     }
 
     /// Take the undefined mouse event at the end of the sequence back, so that
-    /// EVENTS are left. GNU replays them from the first key on
+    /// KEYS are left. GNU replays them from the first key on
     /// (src/keyboard.c:11722-11770), which leaves the raw keys alone.
-    fn drop_undefined_mouse_event(&mut self, events: Vec<Value>) {
+    fn drop_undefined_mouse_event(&mut self, keys: Vec<ProvenancedKey>) {
         self.rewrite_key_sequence_translation(
-            events.clone(),
+            keys.clone(),
             KeySequenceTranslationApplication::Applied,
         );
         self.command_loop
             .keyboard
             .kboard
             .current_key_sequence
-            .replace_events(events);
+            .replace_events_with_keys(keys);
+        self.sync_last_nonmenu_event(LastNonmenuEventUpdate::AfterRewrite);
     }
 
     /// Run `body` with a key-reader scope active.
@@ -6401,11 +6453,6 @@ impl crate::emacs_core::eval::Context {
         let mut delayed_selection_event: Option<Value> = None;
         let mut saved_current_buffer: Option<neovm_edit::buffer::BufferId> = None;
         let mut replay_current_sequence = false;
-        // GNU's per-iteration `used_mouse_menu` (keyboard.c:11087): the
-        // event that just entered the sequence came from a mouse popup menu
-        // (the `read_char_x_menu_prompt` port below), so `last-nonmenu-event`
-        // must not take it (keyboard.c:11668-11673).
-        let mut menu_event_in_sequence = false;
 
         loop {
             if replay_current_sequence {
@@ -6447,7 +6494,10 @@ impl crate::emacs_core::eval::Context {
                 // GNU's NS_NONKEY_EVENT sets used_mouse_menu regardless of
                 // the symbol it becomes (keyboard.c:4501-4505). The same
                 // symbol from physical input remains an ordinary key.
-                menu_event_in_sequence |= matches!(read_event.origin, ReadCharOrigin::NativeNonKey);
+                let mut event_origin = match read_event.origin {
+                    ReadCharOrigin::NativeNonKey => KeyEventOrigin::NativeNonKey,
+                    ReadCharOrigin::Ordinary => KeyEventOrigin::Keyboard,
+                };
                 // GNU read_char undoes the marker read_char_x_menu_prompt
                 // puts on the tail of a selected menu event path
                 // (keyboard.c:2623-2632) and keeps `used_mouse_menu` set,
@@ -6457,7 +6507,7 @@ impl crate::emacs_core::eval::Context {
                     self.unwrap_disabled_menu_event(emacs_event, self.symbol_mode())
                 {
                     emacs_event = event;
-                    menu_event_in_sequence = true;
+                    event_origin = KeyEventOrigin::MenuSelection;
                 }
                 self.clear_quit_flag_after_read_key_sequence_event(&emacs_event);
                 if self.key_sequence_defers_selection_event(&emacs_event, options) {
@@ -6576,7 +6626,9 @@ impl crate::emacs_core::eval::Context {
                 {
                     self.sync_current_buffer_to_selected_window();
                 }
-                if let Err(err) = self.enter_key_sequence_event(emacs_event, options.recording) {
+                if let Err(err) =
+                    self.enter_key_sequence_event(emacs_event, event_origin, options.recording)
+                {
                     self.restore_delayed_selection_event(&mut delayed_selection_event);
                     self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                     return Err(err);
@@ -6590,17 +6642,16 @@ impl crate::emacs_core::eval::Context {
                 );
             }
 
-            let mut translated_events = self
+            let mut translated_keys = self
                 .command_loop
                 .keyboard
                 .kboard
                 .current_key_sequence
-                .translated_events()
-                .to_vec();
+                .translated_keys();
 
             let mut input_decode_translation = match self.apply_translation_map_to_events(
                 self.command_loop.keyboard.input_decode_map(),
-                translated_events,
+                translated_keys,
                 options.prompt,
             ) {
                 Ok(translation) => translation,
@@ -6609,11 +6660,10 @@ impl crate::emacs_core::eval::Context {
                     return Err(err);
                 }
             };
-            self.publish_key_sequence_translation(
-                &mut input_decode_translation,
-                KeyEventSource::Keyboard,
-            );
-            translated_events = input_decode_translation.translated_events;
+            self.publish_key_sequence_translation(&mut input_decode_translation);
+            translated_keys = input_decode_translation.translated_keys;
+            let mut translated_events: Vec<Value> =
+                translated_keys.iter().map(|key| key.event).collect();
             if let Err(err) =
                 self.enter_clicked_buffer(&translated_events, &mut saved_current_buffer)
             {
@@ -6661,7 +6711,7 @@ impl crate::emacs_core::eval::Context {
             if pre_function_key_undefined || pre_function_key_is_prefix {
                 let mut function_key_translation = match self.apply_translation_map_to_events(
                     self.command_loop.keyboard.local_function_key_map(),
-                    translated_events,
+                    translated_keys,
                     options.prompt,
                 ) {
                     Ok(translation) => translation,
@@ -6670,11 +6720,8 @@ impl crate::emacs_core::eval::Context {
                         return Err(err);
                     }
                 };
-                self.publish_key_sequence_translation(
-                    &mut function_key_translation,
-                    KeyEventSource::Translation,
-                );
-                translated_events = function_key_translation.translated_events;
+                self.publish_key_sequence_translation(&mut function_key_translation);
+                translated_keys = function_key_translation.translated_keys;
                 has_pending_translation_prefix |=
                     function_key_translation.has_pending_translation_prefix;
                 command_binding_resolution
@@ -6684,7 +6731,7 @@ impl crate::emacs_core::eval::Context {
             let mut key_translation = match self.apply_translation_map_to_events(
                 self.eval_symbol_by_id(KEY_TRANSLATION_MAP.id())
                     .unwrap_or(Value::NIL),
-                translated_events,
+                translated_keys,
                 options.prompt,
             ) {
                 Ok(translation) => translation,
@@ -6693,31 +6740,11 @@ impl crate::emacs_core::eval::Context {
                     return Err(err);
                 }
             };
-            self.publish_key_sequence_translation(
-                &mut key_translation,
-                KeyEventSource::Translation,
-            );
-            translated_events = key_translation.translated_events;
+            self.publish_key_sequence_translation(&mut key_translation);
+            translated_keys = key_translation.translated_keys;
+            translated_events = translated_keys.iter().map(|key| key.event).collect();
             has_pending_translation_prefix |= key_translation.has_pending_translation_prefix;
             command_binding_resolution.invalidate_if_applied(key_translation.application);
-
-            // GNU `keyboard.c:11668-11673`: after keyremap / function-key-map
-            // translation, `last_nonmenu_event = key` holds the TRANSLATED key
-            // (e.g. the GUI `<return>` becomes RET/13), not the raw event,
-            // unless a native menu/non-key event was used to read it: GNU skips the
-            // assignment while `used_mouse_menu` is set, so the mouse event
-            // that opened the menu keeps holding the slot.  The flag is raised
-            // by native event provenance or `read_char_x_menu_prompt` and covers exactly
-            // the replay iteration that appends the menu selection.
-            // `last-input-event` (recorded raw above) is unchanged; only
-            // `last-nonmenu-event` takes the translated event -- matching GNU,
-            // where reading an unbound `<return>` yields
-            // last-input-event=return but last-nonmenu-event=13.
-            let was_menu_event_in_sequence = menu_event_in_sequence;
-            if !was_menu_event_in_sequence && let Some(translated_last) = translated_events.last() {
-                self.record_nonmenu_input_event(*translated_last);
-            }
-            menu_event_in_sequence = false;
 
             match self.enter_clicked_buffer(&translated_events, &mut saved_current_buffer) {
                 Ok(ClickedBuffer::Entered) => command_binding_resolution.invalidate(),
@@ -6774,31 +6801,27 @@ impl crate::emacs_core::eval::Context {
                     continue;
                 }
                 if let Some(fallback) = self.resolve_undefined_mouse_sequence_fallback(
-                    &translated_events,
+                    &translated_keys,
                     lookup_position.as_ref(),
                 )? {
                     match fallback {
                         UndefinedMouseSequenceFallback::Rewrite {
-                            events,
+                            keys,
                             resolved: rewritten_resolution,
                         } => {
+                            let events: Vec<Value> = keys.iter().map(|key| key.event).collect();
                             tracing::debug!(
                                 "read_key_sequence: simplifying undefined mouse event to {}",
                                 crate::emacs_core::print::diagnostic_values(&events)
                             );
                             self.command_loop
                                 .keyboard
-                                .rewrite_key_sequence_mouse_fallback(events.clone());
+                                .rewrite_key_sequence_mouse_fallback(keys);
                             // GNU `keyboard.c:11654-11673` stores the
                             // simplified mouse event in `keybuf` and
                             // `last_nonmenu_event` while keeping the
                             // unstripped event in `this_command_keys`.
-                            if !was_menu_event_in_sequence
-                                && let Some(rewritten_last) = events.last()
-                            {
-                                self.record_nonmenu_input_event(*rewritten_last);
-                            }
-                            translated_events = events;
+                            self.sync_last_nonmenu_event(LastNonmenuEventUpdate::AfterRewrite);
                             resolved = rewritten_resolution;
                             binding = ReadCommandBinding::from_resolution(resolved);
                             lookup_is_undefined = resolved.lookup.is_nil()
@@ -6809,12 +6832,14 @@ impl crate::emacs_core::eval::Context {
                                     == Value::symbol(&UNDEFINED_SYMBOL);
                             sequence_is_undefined = lookup_is_undefined || binding_is_undefined;
                         }
-                        UndefinedMouseSequenceFallback::Drop { retained_events } => {
+                        UndefinedMouseSequenceFallback::Drop { retained_keys } => {
+                            let retained_events: Vec<Value> =
+                                retained_keys.iter().map(|key| key.event).collect();
                             tracing::debug!(
                                 "read_key_sequence: dropping undefined mouse event and retaining {}",
                                 crate::emacs_core::print::diagnostic_values(&retained_events)
                             );
-                            self.drop_undefined_mouse_event(retained_events);
+                            self.drop_undefined_mouse_event(retained_keys);
                             shift_translation = None;
                             continue;
                         }
@@ -6944,8 +6969,11 @@ impl crate::emacs_core::eval::Context {
                     // passes over the completed sequence without reading
                     // another event.
                     MouseMenuPrompt::Selected(selection) => {
-                        self.enter_key_sequence_event(selection, options.recording)?;
-                        menu_event_in_sequence = true;
+                        self.enter_key_sequence_event(
+                            selection,
+                            KeyEventOrigin::MenuSelection,
+                            options.recording,
+                        )?;
                         replay_current_sequence = true;
                     }
                     // The nil key goes through the lookup of the next
@@ -6953,7 +6981,11 @@ impl crate::emacs_core::eval::Context {
                     // raw key but no command key: GNU `read_char` leaves
                     // before `add_command_key` (src/keyboard.c:2921-2931).
                     MouseMenuPrompt::MenusOff => {
-                        self.enter_key_sequence_event(Value::NIL, options.recording)?;
+                        self.enter_key_sequence_event(
+                            Value::NIL,
+                            KeyEventOrigin::Keyboard,
+                            options.recording,
+                        )?;
                         replay_current_sequence = true;
                     }
                     // The nested popup never ran, so the accumulator is
@@ -10547,9 +10579,10 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
-    /// The key that GNU `read_key_sequence` puts before `event`
+    /// The key that GNU `read_key_sequence` puts before `key`
     /// (src/keyboard.c:11389-11505), such as `mode-line`.
-    fn mouse_area_key(&self, event: &Value, source: KeyEventSource) -> Option<MouseAreaKey> {
+    fn mouse_area_key(&self, key: ProvenancedKey) -> Option<MouseAreaKey> {
+        let event = &key.event;
         if !event.is_cons() {
             return None;
         }
@@ -10569,55 +10602,56 @@ impl crate::emacs_core::eval::Context {
         }
         // A function in a translation map may return another event of a bar,
         // such as a movement, without wanting the key.
-        match (source, area_name) {
-            (KeyEventSource::Keyboard, "menu-bar" | "tool-bar" | "tab-bar") => {
-                Some(MouseAreaKey::Bar(area))
-            }
-            (KeyEventSource::Keyboard | KeyEventSource::Translation, _) => None,
+        if key.origin.admits_bar_area_prefix()
+            && matches!(area_name, "menu-bar" | "tool-bar" | "tab-bar")
+        {
+            Some(MouseAreaKey::Bar(area))
+        } else {
+            None
         }
     }
 
-    /// `events` with a key for the area before each mouse event that has not
-    /// got one in this read. `None` if there is no such event. `source` is
-    /// where the last event comes from; the others have been here before or
-    /// come from a translation.
-    fn expand_mouse_areas(
-        &mut self,
-        events: &[Value],
-        source: KeyEventSource,
-    ) -> Option<Vec<Value>> {
-        let last = events.len().checked_sub(1)?;
-        let mut expanded = Vec::with_capacity(events.len() + 1);
-        for (index, event) in events.iter().enumerate() {
-            let source = if index == last {
-                source
-            } else {
-                KeyEventSource::Translation
-            };
+    /// `keys` with a key for the area before each mouse event that has not
+    /// got one in this read. `None` if there is no such event. Each key's
+    /// own [`KeyEventOrigin`] decides whether bar-area expansion applies.
+    fn expand_mouse_areas(&mut self, keys: &[ProvenancedKey]) -> Option<Vec<ProvenancedKey>> {
+        if keys.is_empty() {
+            return None;
+        }
+        let mut expanded = Vec::with_capacity(keys.len() + 1);
+        for &key in keys {
+            let mut pushed_key = key;
             let sequence = &self.command_loop.keyboard.kboard.current_key_sequence;
-            if !sequence.is_expanded(event)
-                && let Some(key) = self.mouse_area_key(event, source)
+            if !sequence.is_expanded(&key.event)
+                && let Some(area_key) = self.mouse_area_key(key)
             {
-                match key {
-                    MouseAreaKey::Click(area) => expanded.push(area),
+                match area_key {
+                    MouseAreaKey::Click(area) => {
+                        expanded.push(ProvenancedKey::new(area, KeyEventOrigin::SyntheticArea));
+                    }
                     // Lisp sees that the event has been expanded: GNU makes
-                    // the area a list.
+                    // the area a list. GNU `src/keyboard.c:11496-11504` also
+                    // shifts the bar event to `keybuf[t + 1]` without shifting
+                    // `used_mouse_menu_history`, so replay publishes the
+                    // expanded event to `last-nonmenu-event` while
+                    // `mock_input = t + 2` prevents repeated expansion.
                     MouseAreaKey::Bar(area) => {
-                        expanded.push(area);
-                        if let Some(position) = Self::list_slot(event, 1) {
+                        expanded.push(ProvenancedKey::new(area, KeyEventOrigin::SyntheticArea));
+                        if let Some(position) = Self::list_slot(&key.event, 1) {
                             position.cons_cdr().set_car(Value::list(vec![area]));
                         }
+                        pushed_key = ProvenancedKey::new(key.event, KeyEventOrigin::Translation);
                     }
                 }
                 self.command_loop
                     .keyboard
                     .kboard
                     .current_key_sequence
-                    .mark_expanded(*event);
+                    .mark_expanded(key.event);
             }
-            expanded.push(*event);
+            expanded.push(pushed_key);
         }
-        (expanded.len() != events.len()).then_some(expanded)
+        (expanded.len() != keys.len()).then_some(expanded)
     }
 
     #[doc(hidden)]
@@ -10688,19 +10722,26 @@ impl crate::emacs_core::eval::Context {
     #[doc(hidden)]
     fn resolve_undefined_mouse_sequence_fallback(
         &mut self,
-        events: &[Value],
+        keys: &[ProvenancedKey],
         lookup_position: Option<&Value>,
     ) -> Result<Option<UndefinedMouseSequenceFallback>, neovm_value::error::Flow> {
         use super::keymap_lookup::resolve_active_key_binding;
         use crate::emacs_core::eval::keymap_lookup::DefaultBindingMode;
 
-        let Some(last_index) = events.len().checked_sub(1) else {
+        let Some(last_index) = keys.len().checked_sub(1) else {
             return Ok(None);
         };
+        let events: Vec<Value> = keys.iter().map(|key| key.event).collect();
         let sequence = &self.command_loop.keyboard.kboard.current_key_sequence;
-        let last_event_start = sequence.last_event_start(events);
+        let last_event_start = sequence.last_event_start(&events);
         let has_area_key = sequence.is_expanded(&events[last_index]);
-        let mut rewritten_events = events.to_vec();
+        let mut rewritten_keys = keys.to_vec();
+        let mut rewritten_events = events;
+        let rewritten_origin = if keys[last_index].origin.is_menu_origin() {
+            KeyEventOrigin::MenuSelection
+        } else {
+            KeyEventOrigin::Translation
+        };
 
         loop {
             let Some((step, rewritten_event)) =
@@ -10715,6 +10756,8 @@ impl crate::emacs_core::eval::Context {
                         return Ok(None);
                     };
                     rewritten_events[last_index] = rewritten_event;
+                    rewritten_keys[last_index] =
+                        ProvenancedKey::new(rewritten_event, rewritten_origin);
                     let resolved = resolve_active_key_binding(
                         self,
                         &rewritten_events,
@@ -10724,10 +10767,10 @@ impl crate::emacs_core::eval::Context {
                     )?;
                     let lookup_is_undefined = resolved.lookup.is_nil()
                         || self.symbol_mode().unwrap(resolved.lookup)
-                            == Value::symbol(&UNDEFINED_SYMBOL);
+                            == Value::symbol(UNDEFINED_SYMBOL);
                     let binding_is_undefined = resolved.binding.is_nil()
                         || self.symbol_mode().unwrap(resolved.binding)
-                            == Value::symbol(&UNDEFINED_SYMBOL);
+                            == Value::symbol(UNDEFINED_SYMBOL);
                     if !(lookup_is_undefined || binding_is_undefined) {
                         if has_area_key {
                             self.command_loop
@@ -10737,15 +10780,15 @@ impl crate::emacs_core::eval::Context {
                                 .mark_expanded(rewritten_event);
                         }
                         return Ok(Some(UndefinedMouseSequenceFallback::Rewrite {
-                            events: rewritten_events,
+                            keys: rewritten_keys,
                             resolved,
                         }));
                     }
                 }
                 MouseEventFallbackStep::Drop => {
-                    rewritten_events.truncate(last_event_start);
+                    rewritten_keys.truncate(last_event_start);
                     return Ok(Some(UndefinedMouseSequenceFallback::Drop {
-                        retained_events: rewritten_events,
+                        retained_keys: rewritten_keys,
                     }));
                 }
             }
@@ -12275,8 +12318,19 @@ mod key_reader_scope_tests {
 
     fn read_key(ctx: &mut crate::emacs_core::Context, key: Value) {
         ctx.record_read_command_key(key, CommandKeyRecording::Append);
-        ctx.enter_key_sequence_event(key, KeySequenceRecording::ContinueCommand)
-            .expect("a plain key enters the sequence");
+        ctx.enter_key_sequence_event(
+            key,
+            KeyEventOrigin::Keyboard,
+            KeySequenceRecording::ContinueCommand,
+        )
+        .expect("a plain key enters the sequence");
+    }
+
+    fn translated_keys(events: &[i64]) -> Vec<ProvenancedKey> {
+        events
+            .iter()
+            .map(|&n| ProvenancedKey::new(Value::fixnum(n), KeyEventOrigin::Translation))
+            .collect()
     }
 
     #[test]
@@ -12470,7 +12524,7 @@ mod key_reader_scope_tests {
         assert_eq!(ctx.read_raw_command_keys(), &[Value::fixnum(97)]);
 
         ctx.rewrite_key_sequence_translation(
-            vec![Value::fixnum(1), Value::fixnum(99)],
+            translated_keys(&[1, 99]),
             KeySequenceTranslationApplication::Applied,
         );
         assert_eq!(
@@ -12502,9 +12556,9 @@ mod key_reader_scope_tests {
         read_key(&mut ctx, Value::fixnum(5));
         ctx.command_loop
             .keyboard
-            .rewrite_key_sequence_mouse_fallback(vec![Value::fixnum(1), Value::fixnum(6)]);
+            .rewrite_key_sequence_mouse_fallback(translated_keys(&[1, 6]));
         ctx.rewrite_key_sequence_translation(
-            vec![Value::fixnum(1), Value::fixnum(6), Value::fixnum(7)],
+            translated_keys(&[1, 6, 7]),
             KeySequenceTranslationApplication::Applied,
         );
         assert_eq!(
@@ -12525,7 +12579,7 @@ mod key_reader_scope_tests {
         ctx.begin_key_sequence_read(KeySequenceRecording::ContinueCommand);
         read_key(&mut ctx, Value::fixnum(1));
         ctx.rewrite_key_sequence_translation(
-            vec![Value::fixnum(2)],
+            translated_keys(&[2]),
             KeySequenceTranslationApplication::Applied,
         );
         assert_eq!(
@@ -12553,7 +12607,7 @@ mod key_reader_scope_tests {
 
         // A not-applied map leaves the ordinary nested publication visible.
         ctx.rewrite_key_sequence_translation(
-            vec![Value::fixnum(98)],
+            translated_keys(&[98]),
             KeySequenceTranslationApplication::NotApplied,
         );
         assert_eq!(ctx.read_command_keys(), &[Value::fixnum(97)]);
@@ -12561,11 +12615,118 @@ mod key_reader_scope_tests {
         // An applied translation replays its publication even when the
         // translated event list compares equal to the accumulator.
         ctx.rewrite_key_sequence_translation(
-            vec![Value::fixnum(98)],
+            translated_keys(&[98]),
             KeySequenceTranslationApplication::Applied,
         );
         assert_eq!(ctx.read_command_keys(), &[Value::fixnum(98)]);
         assert_eq!(ctx.read_raw_command_keys(), &[Value::fixnum(97)]);
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn key_provenance_drives_bar_prefix_and_last_nonmenu_event_updates() {
+        assert!(KeyEventOrigin::Keyboard.admits_bar_area_prefix());
+        assert!(KeyEventOrigin::NativeNonKey.admits_bar_area_prefix());
+        assert!(!KeyEventOrigin::MenuSelection.admits_bar_area_prefix());
+        assert!(!KeyEventOrigin::Translation.admits_bar_area_prefix());
+        assert!(!KeyEventOrigin::SyntheticArea.admits_bar_area_prefix());
+
+        assert!(KeyEventOrigin::Keyboard.updates_last_nonmenu_event());
+        assert!(!KeyEventOrigin::NativeNonKey.updates_last_nonmenu_event());
+        assert!(!KeyEventOrigin::MenuSelection.updates_last_nonmenu_event());
+        assert!(KeyEventOrigin::Translation.updates_last_nonmenu_event());
+        assert!(KeyEventOrigin::SyntheticArea.updates_last_nonmenu_event());
+
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.begin_key_sequence_read(KeySequenceRecording::StartOver);
+        assert!(
+            ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id())
+                .unwrap()
+                .is_nil()
+        );
+
+        // Entering a keyboard event publishes `last-nonmenu-event` immediately.
+        ctx.enter_key_sequence_event(
+            Value::fixnum(97),
+            KeyEventOrigin::Keyboard,
+            KeySequenceRecording::StartOver,
+        )
+        .unwrap();
+        assert_eq!(
+            ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id()).unwrap(),
+            Value::fixnum(97)
+        );
+
+        // A menu event keeps `last-nonmenu-event` on the preceding non-menu key.
+        ctx.enter_key_sequence_event(
+            Value::symbol("choose"),
+            KeyEventOrigin::MenuSelection,
+            KeySequenceRecording::StartOver,
+        )
+        .unwrap();
+        assert_eq!(
+            ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id()).unwrap(),
+            Value::fixnum(97)
+        );
+
+        // An ordinary `NativeNonKey` event leaves `last-nonmenu-event` nil.
+        ctx.begin_key_sequence_read(KeySequenceRecording::StartOver);
+        ctx.enter_key_sequence_event(
+            Value::symbol("ns-open-file"),
+            KeyEventOrigin::NativeNonKey,
+            KeySequenceRecording::StartOver,
+        )
+        .unwrap();
+        assert!(
+            ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id())
+                .unwrap()
+                .is_nil()
+        );
+
+        // A direct native toolbar event (`NativeNonKey`) expands its `tool-bar`
+        // prefix and, matching GNU's replay at `src/keyboard.c:11202, 11496-11504`,
+        // publishes the expanded event to `last-nonmenu-event` without allowing
+        // repeated bar expansion.
+        ctx.begin_key_sequence_read(KeySequenceRecording::StartOver);
+        let toolbar_event = Value::list(vec![
+            Value::symbol("save-buffer"),
+            Value::list(vec![Value::NIL, Value::symbol("tool-bar")]),
+        ]);
+        ctx.enter_key_sequence_event(
+            toolbar_event,
+            KeyEventOrigin::NativeNonKey,
+            KeySequenceRecording::StartOver,
+        )
+        .unwrap();
+        assert_eq!(
+            ctx.command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .translated_events(),
+            &[Value::symbol("tool-bar"), toolbar_event]
+        );
+        assert_eq!(
+            ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id()).unwrap(),
+            toolbar_event
+        );
+
+        // A rewrite to empty clears `last-nonmenu-event` to nil.
+        ctx.rewrite_key_sequence_translation(
+            Vec::new(),
+            KeySequenceTranslationApplication::Applied,
+        );
+        ctx.sync_last_nonmenu_event(LastNonmenuEventUpdate::AfterRewrite);
+        assert!(
+            ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id())
+                .unwrap()
+                .is_nil()
+        );
+
         assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
     }
 
