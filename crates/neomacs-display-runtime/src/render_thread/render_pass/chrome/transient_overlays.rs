@@ -21,6 +21,7 @@
 use crate::render_thread::child_frames::ChildFrameManager;
 use crate::render_thread::cursor::CursorTarget;
 use crate::render_thread::frame_windows::{GuiFrameRenderState, ImePreedit};
+use crate::render_thread::render_pass::scene::child_font_environment_matches;
 use crate::render_thread::state::TypingSpeedState;
 use neomacs_display_protocol::Face;
 use neomacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
@@ -73,11 +74,15 @@ fn frame_ime_preedit_overlay<'a>(
     let preedit = preedit?;
 
     let target = target?;
+    let root = root_frame?;
     let (frame, offset_x, offset_y) = if target.frame_id != root_frame_id {
         let entry = child_frames.frames.get(&target.frame_id)?;
+        if !child_font_environment_matches(&entry.frame, root) {
+            return None;
+        }
         (&entry.frame, entry.abs_x, entry.abs_y)
     } else {
-        (root_frame?, 0.0, 0.0)
+        (root, 0.0, 0.0)
     };
     let cursor = frame.active_cursor()?;
     if cursor.window_id.get() != target.window_id {

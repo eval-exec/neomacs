@@ -59,6 +59,47 @@ fn lookup(
 }
 
 #[test]
+fn ime_preedit_shapes_at_the_resolved_font_size() {
+    let (device, queue, mut atlas) = super::tests::try_test_device_and_atlas().unwrap();
+    let (face, _) = face_and_key();
+    let mut font = blank_font();
+    font.pixel_size = 32.0;
+    use neomacs_display_protocol::font::ResolvedCharGlyph;
+    let mut frame = neomacs_display_protocol::FrameGlyphBuffer::default();
+    frame.char_fonts.entry(face.id).or_default().insert(
+        'é',
+        ResolvedCharGlyph {
+            resolved_font_id: font.id,
+            glyph_id: ResolvedGlyphId::new(171),
+            advance_px: 20.0,
+        },
+    );
+    frame.fonts.insert(font.id, font);
+    atlas.set_current_frame_fonts(frame.font_bindings());
+    let mut width = |face: &Face, text: &str| {
+        atlas
+            .get_or_create_composed_atlas_result(
+                &device,
+                &queue,
+                text,
+                face.id,
+                face.font_size.to_bits(),
+                Some(face),
+                SubpixelBin::Zero,
+                SubpixelBin::Zero,
+                SubpixelRequest::Disabled,
+            )
+            .unwrap()[0]
+            .advance_width
+    };
+    let mut explicit = face.clone();
+    explicit.font_size = 32.0;
+    for text in ["ben", "bén"] {
+        assert_eq!(width(&face, text), width(&explicit, text), "{text}");
+    }
+}
+
+#[test]
 fn composed_atlas_tracks_the_preedit_fallback_across_frames() {
     use neomacs_display_protocol::font::ResolvedCharGlyph;
     let (device, queue, mut atlas) = super::tests::try_test_device_and_atlas().unwrap();

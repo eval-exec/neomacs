@@ -25,7 +25,7 @@ mod tests;
 use crate::render_thread::state::ChildFrameStyle;
 use neomacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 
-fn child_font_environment_matches(
+pub(super) fn child_font_environment_matches(
     child: &crate::core::frame_glyphs::FrameGlyphBuffer,
     root: &crate::core::frame_glyphs::FrameGlyphBuffer,
 ) -> bool {

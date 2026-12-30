@@ -20,7 +20,7 @@ fn make_frame(id: u64, parent: u64, x: f32, y: f32) -> FrameGlyphBuffer {
 
 #[test]
 fn ime_preedit_translates_the_owning_child_frame_baseline() {
-    let root = make_frame(1, 0, 0.0, 0.0);
+    let mut root = make_frame(1, 0, 0.0, 0.0);
     let mut child = make_frame(2, 1, 30.0, 40.0);
     let style = CursorStyle::FilledBox;
     let window = DisplayWindowId::new(7);
@@ -73,5 +73,12 @@ fn ime_preedit_translates_the_owning_child_frame_baseline() {
     };
     assert!(
         frame_ime_preedit_overlay(Some(&preedit), Some(stale), 1, Some(&root), &children).is_none()
+    );
+
+    root.font_catalog_generation = root.font_catalog_generation.next();
+    assert!(
+        frame_ime_preedit_overlay(Some(&preedit), Some(target), 1, Some(&root), &children)
+            .is_none(),
+        "do not draw preedit for a child skipped by the scene"
     );
 }

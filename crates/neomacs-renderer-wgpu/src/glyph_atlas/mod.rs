@@ -1076,10 +1076,13 @@ impl WgpuGlyphAtlas {
         let shaped = self.shaped_attrs_for_text(text, face);
         let attrs = &shaped.attrs;
 
-        // Use font_size from face if available, otherwise default
-        let font_size = req_size;
-
-        // Create metrics with the face's font size
+        // Match the font layout opened, including rescaling and fontset size overrides.
+        let font_size = shaped
+            .pinned_primary
+            .and_then(|pinned| self.frame_fonts.get(&pinned.resolved_font_id))
+            .map_or(req_size, |font| {
+                resolved_font_raster_px(font, req_size, self.scale_factor)
+            });
         let line_height = font_size * 1.3;
         let metrics = Metrics::new(font_size, line_height);
 
