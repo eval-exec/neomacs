@@ -12,6 +12,27 @@
 use super::*;
 use crate::emacs_core::display_when::DisplayWhenContextExt;
 
+/// GNU `forward_to_next_line_start` (`src/xdisp.c:7668`): maximum number of
+/// hidden buffer display elements scanned after line truncation before
+/// shortcutting directly to the line-ending newline when no `display`
+/// property or overlay lies ahead.
+const MAX_NEWLINE_DISTANCE: usize = 500;
+
+/// State machine for GNU `forward_to_next_line_start` (`src/xdisp.c:7693-7770`)
+/// after a truncated screen line reaches its right edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TruncatedTailScan {
+    /// Row has not reached the truncation edge.
+    #[default]
+    NotTruncated,
+    /// Counting hidden buffer elements past the truncation edge up to
+    /// [`MAX_NEWLINE_DISTANCE`] before testing the newline shortcut once.
+    Counting(usize),
+    /// Shortcut declined because a `display` property or overlay lay ahead on
+    /// the line; scan straight through to the newline without re-testing.
+    ScanToNewline,
+}
+
 /// Which GNU entry point is driving the shared display-stop walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DisplayStopMode {
@@ -97,6 +118,9 @@ pub(super) struct DisplayStopIterator {
     end: usize,
     next_prop_check_byte: usize,
     skip_overlay_strings_at_byte: Option<usize>,
+    /// State of the hidden-tail scan past a truncated row edge
+    /// (`forward_to_next_line_start`, `src/xdisp.c:7693-7770`).
+    truncated_tail: TruncatedTailScan,
 }
 
 impl DisplayStopIterator {
@@ -212,6 +236,7 @@ impl DisplayStopIterator {
             end,
             next_prop_check_byte,
             skip_overlay_strings_at_byte: None,
+            truncated_tail: TruncatedTailScan::NotTruncated,
         }))
     }
 
@@ -234,6 +259,81 @@ impl DisplayStopIterator {
         }
     }
 
+    /// GNU `forward_to_next_line_start` (`src/xdisp.c:7707-7749`): once
+    /// `MAX_NEWLINE_DISTANCE` hidden elements after truncation have been
+    /// walked, skip straight to the line-ending newline if no `display`
+    /// property or overlay lies ahead on this line.
+    fn can_skip_truncated_tail_to_newline(
+        &self,
+        eval: &neovm_eval::emacs_core::eval::Context,
+    ) -> bool {
+        use neovm_value::value::text_props::PropertyNamePresence::DefinitelyAbsent;
+
+        if self.prop_env.has_default_display || self.prop_env.has_display_alias {
+            return false;
+        }
+        let Some(buf) = eval.edit.buffers.get(self.buffer_id) else {
+            return true;
+        };
+        let scan_pos = EmacsBytePos::new(self.scan);
+        let accessible_end = buf.accessible_emacs_byte_region().end();
+        if !buf.overlays().is_empty()
+            && (buf
+                .overlays()
+                .iter_overlays_at_emacs_byte_pos(scan_pos)
+                .next()
+                .is_some()
+                || buf
+                    .overlays()
+                    .next_boundary_after_emacs_byte_pos(scan_pos)
+                    .is_some_and(|boundary| boundary < accessible_end))
+        {
+            return false;
+        }
+        if buf.text_props_property_name_presence(self.prop_env.display_sym) == DefinitelyAbsent
+            && buf.text_props_property_name_presence(self.prop_env.category_sym) == DefinitelyAbsent
+        {
+            return true;
+        }
+        // Locate the next raw newline byte (GNU `find_newline_no_quit`).
+        let mut limit_byte = self.scan;
+        while limit_byte < self.end {
+            if buf.emacs_byte_at_pos(EmacsBytePos::new(limit_byte)) == Some(b'\n') {
+                break;
+            }
+            limit_byte += 1;
+        }
+        let mut char_pos = buf.emacs_byte_pos_to_char_pos_clamped(scan_pos);
+        let limit_char = buf.emacs_byte_pos_to_char_pos_clamped(EmacsBytePos::new(limit_byte));
+        while char_pos < limit_char {
+            let next_char = buf.with_interval_plist_run_at_char_pos(char_pos, |plist, _, end| {
+                let Some(pl) = plist else {
+                    return Some(end);
+                };
+                for (key, val) in pl.entries() {
+                    let Some(val) = val else {
+                        break;
+                    };
+                    if eq_value(&key, &self.prop_env.category_sym) {
+                        return None;
+                    }
+                    if eq_value(&key, &self.prop_env.display_sym) && !val.is_nil() {
+                        return None;
+                    }
+                }
+                Some(end)
+            });
+            let Some(next_char) = next_char else {
+                return false;
+            };
+            if next_char <= char_pos {
+                return false;
+            }
+            char_pos = next_char;
+        }
+        true
+    }
+
     /// Advance the iterator by one typed stop, or return `Ok(None)` when the
     /// walk reaches `end` or its vertical stop boundary.
     fn next_stop(
@@ -247,6 +347,28 @@ impl DisplayStopIterator {
         }
         if self.walk_stopped(state, *from_rewind) {
             return Ok(None);
+        }
+        if self.mode == DisplayStopMode::ScreenLineHeight
+            && *from_rewind == FromRewindState::None
+            && state.line_at_limit()
+        {
+            match self.truncated_tail {
+                TruncatedTailScan::NotTruncated => {
+                    self.truncated_tail = TruncatedTailScan::Counting(1);
+                }
+                TruncatedTailScan::Counting(count) if count < MAX_NEWLINE_DISTANCE => {
+                    self.truncated_tail = TruncatedTailScan::Counting(count + 1);
+                }
+                TruncatedTailScan::Counting(_) => {
+                    if self.can_skip_truncated_tail_to_newline(eval) {
+                        return Ok(None);
+                    }
+                    self.truncated_tail = TruncatedTailScan::ScanToNewline;
+                }
+                TruncatedTailScan::ScanToNewline => {}
+            }
+        } else {
+            self.truncated_tail = TruncatedTailScan::NotTruncated;
         }
 
         // GNU handles `fontified` first at a stop, so the properties read
@@ -740,6 +862,39 @@ pub(super) fn walk_display_region(
     )?
 }
 
+/// Rewind to the start of the visible screen line containing `from`,
+/// stepping past consecutive invisible newlines just like GNU
+/// `back_to_previous_visible_line_start` (`src/xdisp.c:7808-7835`).
+fn visible_display_line_start_byte(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    buf: &neovm_edit::buffer::Buffer,
+    from: EmacsBytePos,
+    prop_env: &MeasurePropEnv,
+) -> EmacsBytePos {
+    let begin = buf.accessible_emacs_byte_region().start();
+    let mut pos = display_line_start_byte(buf, from);
+    if !prop_env.invis_active() {
+        return pos;
+    }
+    while pos > begin {
+        let nl_byte = pos.get() - 1;
+        if invisible_measure_run(
+            eval,
+            buf,
+            nl_byte,
+            &prop_env.invisible_sym,
+            prop_env.invis_spec,
+            nl_byte + 1,
+        )
+        .is_none()
+        {
+            break;
+        }
+        pos = display_line_start_byte(buf, EmacsBytePos::new(nl_byte));
+    }
+    pos
+}
+
 /// Walk the selected window's current screen line on a non-GUI (batch/TTY)
 /// frame using [`DisplayStopIterator`], matching GNU `Fline_pixel_height`
 /// (`src/xdisp.c:1545-1578`).
@@ -762,7 +917,7 @@ pub(super) fn walk_non_gui_line_pixel_height(
     let body_edge = eval.frame_manager().get(frame).and_then(|f| {
         let win = f.find_window(window)?;
         window_body_row_edge(
-            &eval.frame_manager(),
+            eval.frame_manager(),
             frame,
             win,
             true,
@@ -770,9 +925,10 @@ pub(super) fn walk_non_gui_line_pixel_height(
             line_wrap,
         )
     });
+    let prop_env = MeasurePropEnv::read(eval, buffer_id);
     let Some(range) = eval.edit.buffers.get(buffer_id).map(|buf| {
         let from = buf.point_emacs_byte_pos();
-        let line_start = display_line_start_byte(buf, from);
+        let line_start = visible_display_line_start_byte(eval, buf, from, &prop_env);
         let to = buf.accessible_emacs_byte_region().end();
         MeasuredRange {
             line_start,

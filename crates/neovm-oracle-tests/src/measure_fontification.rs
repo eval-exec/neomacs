@@ -477,3 +477,54 @@ fn oracle_line_pixel_height_handles_newline_eob_and_empty_buffer() {
     let expect = expect_test::expect![[r##""OK ((1 (4 1)) (1 (16)) (1 nil))""##]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// `line-pixel-height` rewinds past invisible newlines (`back_to_previous_visible_line_start`,
+/// `src/xdisp.c:7808-7835`) so earlier segments of point's screen line run
+/// `fontification-functions` and `display` `(when ...)` specs.
+#[test]
+fn oracle_line_pixel_height_rewinds_past_invisible_newlines() {
+    let form = r##"(progn
+  (defvar lph-invis-when nil)
+  (setq lph-invis-when nil)
+  (let ((log nil))
+    (switch-to-buffer (generate-new-buffer "lph-invis-nl"))
+    (insert "ab\ncd\nef\n")
+    (put-text-property 3 4 'invisible t)
+    (put-text-property 6 7 'invisible t)
+    (put-text-property 1 2 'display '(when (progn (setq lph-invis-when t) t) "A"))
+    (goto-char 8)
+    (setq-local fontification-functions
+                (list (lambda (pos)
+                        (push pos log)
+                        (put-text-property pos (min (point-max) (+ pos 2)) 'fontified t))))
+    (list (line-pixel-height) lph-invis-when (delete-dups (reverse log)))))"##;
+    let expect = expect_test::expect![[r##""OK (1 t (8 1 3 5 7))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// With `truncate-lines` enabled, `line-pixel-height` scans at most
+/// `MAX_NEWLINE_DISTANCE` (500) hidden elements past the right edge before
+/// shortcutting to the newline when no `display` property or overlay lies
+/// ahead (`forward_to_next_line_start`, `src/xdisp.c:7668-7749`), and keeps
+/// scanning when a `display` property lies in the tail.
+#[test]
+fn oracle_line_pixel_height_bounds_truncated_line_tail_at_max_newline_distance() {
+    let form = r##"(progn
+  (defun lph-trunc (with-tail-display)
+    (let ((calls 0) (max-pos 0))
+      (switch-to-buffer (generate-new-buffer "lph-trunc"))
+      (setq-local truncate-lines t)
+      (insert (make-string 800 ?a) "\n")
+      (when with-tail-display
+        (put-text-property 700 701 'display "X"))
+      (goto-char (point-min))
+      (setq-local fontification-functions
+                  (list (lambda (pos)
+                          (setq calls (1+ calls))
+                          (setq max-pos (max max-pos pos))
+                          (put-text-property pos (min (point-max) (+ pos 1)) 'fontified t))))
+      (list (line-pixel-height) calls max-pos)))
+  (list (lph-trunc nil) (lph-trunc t)))"##;
+    let expect = expect_test::expect![[r##""OK ((1 579 579) (1 801 801))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
