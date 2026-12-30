@@ -4289,14 +4289,44 @@ pub(crate) fn coding_system_charsets_for_restriction(
     restriction: Value,
     mode: SymbolMode,
 ) -> Result<CodingCharsetRestriction, Flow> {
-    let sym = coding_symbol_id(restriction, mode)?;
-    let Some(repertoire) = CodingRepertoire::for_symbol(mgr, sym, mode) else {
-        return Err(signal(LispCondition::CodingSystemError, vec![restriction]));
+    let from_metadata = |info: &CodingSystemMetadata<'_>| -> Vec<SymId> {
+        match resolve_sym(info.coding_type) {
+            "iso-2022" if coding_is_iso2022_full_support(info) => {
+                super::charset::charset_iso2022_priority_members()
+            }
+            "emacs-mule" => super::charset::charset_emacs_mule_priority_members(),
+            _ => CodingRepertoire::from_metadata(info, mode).charsets,
+        }
     };
-    if repertoire.charsets.is_empty() {
+
+    let sym = coding_symbol_id(restriction, mode)?;
+    let charsets = if let Some(info) = mgr.metadata_symbol(sym) {
+        from_metadata(&info)
+    } else {
+        // Only interned symbols can match derived EOL-suffix coding names; an
+        // unregistered uninterned symbol like `(make-symbol "ascii")` must
+        // never resolve to the interned coding system of the same spelling.
+        let name = resolve_sym(sym);
+        if lookup_interned(name) != Some(sym) || !is_known_or_derived_coding_system(mgr, name) {
+            return Err(signal(LispCondition::CodingSystemError, vec![restriction]));
+        }
+        if let Some(resolved) = resolve_runtime_name(mgr, name)
+            && let Some(bucket) = runtime_bucket_name(mgr, &resolved)
+            && let Some(info) = mgr.get(&bucket)
+        {
+            from_metadata(&info.as_metadata())
+        } else {
+            let Some(repertoire) = CodingRepertoire::for_coding_system(mgr, name, mode) else {
+                return Err(signal(LispCondition::CodingSystemError, vec![restriction]));
+            };
+            repertoire.charsets
+        }
+    };
+
+    if charsets.is_empty() {
         Ok(CodingCharsetRestriction::Unrestricted)
     } else {
-        Ok(CodingCharsetRestriction::Charsets(repertoire.charsets))
+        Ok(CodingCharsetRestriction::Charsets(charsets))
     }
 }
 
@@ -4345,20 +4375,6 @@ impl CodingRepertoire {
         };
         let iso2022_safe = stored_iso2022_safe_charsets(info, mode);
         Self::from_charset_list(charsets, iso2022_safe)
-    }
-
-    fn for_symbol(mgr: &CodingSystemManager, sym: SymId, mode: SymbolMode) -> Option<Self> {
-        if let Some(info) = mgr.metadata_symbol(sym) {
-            return Some(Self::from_metadata(&info, mode));
-        }
-        // Only interned symbols can match derived EOL-suffix coding names; an
-        // unregistered uninterned symbol like `(make-symbol "ascii")` must
-        // never resolve to the interned coding system of the same spelling.
-        let name = resolve_sym(sym);
-        if lookup_interned(name) == Some(sym) && is_known_or_derived_coding_system(mgr, name) {
-            return Self::for_coding_system(mgr, name, mode);
-        }
-        None
     }
 
     fn for_coding_system(mgr: &CodingSystemManager, name: &str, mode: SymbolMode) -> Option<Self> {

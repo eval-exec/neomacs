@@ -2961,6 +2961,40 @@ pub(crate) fn charset_iso2022_member(charset: SymId) -> bool {
     CHARSET_REGISTRY.with(|slot| slot.borrow().iso2022_members.contains(&charset))
 }
 
+/// Identities currently in `Viso_2022_charset_list`, in live charset priority
+/// order (`Vcharset_ordered_list`), matching GNU `Fset_charset_priority`
+/// (`src/charset.c:2201-2219`) and `coding_system_charset_list`
+/// (`src/coding.c:5909-5916`).
+pub(crate) fn charset_iso2022_priority_members() -> Vec<SymId> {
+    CHARSET_REGISTRY.with(|slot| {
+        let reg = slot.borrow();
+        reg.priority_identities
+            .iter()
+            .copied()
+            .filter(|id| reg.iso2022_members.contains(id))
+            .collect()
+    })
+}
+
+/// Identities currently in `Vemacs_mule_charset_list`, in live charset
+/// priority order (`Vcharset_ordered_list`), matching GNU
+/// `Fset_charset_priority` (`src/charset.c:2201-2219`) and
+/// `coding_system_charset_list` (`src/coding.c:5918-5921`).
+pub(crate) fn charset_emacs_mule_priority_members() -> Vec<SymId> {
+    CHARSET_REGISTRY.with(|slot| {
+        let reg = slot.borrow();
+        reg.priority_identities
+            .iter()
+            .copied()
+            .filter(|id| {
+                reg.charsets
+                    .get(id)
+                    .is_some_and(|info| info.emacs_mule_id.is_some())
+            })
+            .collect()
+    })
+}
+
 /// Identities currently in `Viso_2022_charset_list`, in a stable order.
 ///
 /// Decode only tests membership. Encode re-sorts the intersection by charset
