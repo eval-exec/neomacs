@@ -55,6 +55,47 @@ const FIXTURE: &str = r#";;; -*- lexical-binding: t -*-
 (tty-face-attrs-setup)
 "#;
 
+fn cell_signature(
+    cell: Option<&vt100::Cell>,
+) -> Option<(String, vt100::Color, vt100::Color, [bool; 4])> {
+    cell.map(|c| {
+        (
+            c.contents().trim_end().to_owned(),
+            c.fgcolor(),
+            c.bgcolor(),
+            [c.bold(), c.italic(), c.underline(), c.inverse()],
+        )
+    })
+}
+
+fn assert_rows_match_gnu(
+    gnu: &TuiSession,
+    neo: &TuiSession,
+    rows: std::ops::Range<u16>,
+    cols: std::ops::Range<u16>,
+    label: &str,
+) {
+    let (gnu, neo) = (gnu.screen(), neo.screen());
+    let mut differences = Vec::new();
+    for row in rows {
+        for col in cols.clone() {
+            let g = cell_signature(gnu.cell(row, col));
+            let n = cell_signature(neo.cell(row, col));
+            if g != n {
+                differences.push(format!("({row}, {col}): GNU {g:?}, Neomacs {n:?}"));
+            }
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "{label}: {} cells differ, first {:#?}\nGNU:\n{}\nNeomacs:\n{}",
+        differences.len(),
+        &differences[..differences.len().min(8)],
+        gnu.contents(),
+        neo.contents(),
+    );
+}
+
 #[test]
 fn ordinary_tty_text_and_menu_bar_attrs_match_gnu() {
     let directory = tempfile::tempdir().expect("fixture directory");
@@ -80,7 +121,13 @@ fn ordinary_tty_text_and_menu_bar_attrs_match_gnu() {
         neo.screen().contents()
     );
 
-    // Verify full-screen cell, attribute, color, menu-bar, and cursor parity
+    // Verify full-screen cell, color, menu-bar, mode-line, and cursor parity
     // against GNU Emacs 31.1 (also satisfies the `TextAndCells` guard ratchet).
     assert_pair_exact_display("ordinary TTY text and menu bar attrs", &gnu, &neo);
+
+    // Also assert exact per-cell SGR attribute bits (`bold`, `italic`,
+    // `underline`, `inverse`) on the menu bar and all 15 sample text rows so
+    // an attribute drop cannot hide behind style-group equivalence.
+    assert_rows_match_gnu(&gnu, &neo, 0..1, 0..4, "menu bar File heading");
+    assert_rows_match_gnu(&gnu, &neo, 1..16, 0..20, "ordinary TTY text rows");
 }
