@@ -138,13 +138,13 @@ use crate::window_layout::{
 };
 use neomacs_display_protocol::frame_chrome::{
     ChromeBandRequest, FrameChromeContent, FrameChromeKind as ProtocolFrameChromeKind,
-    TerminalMenuBarStyle,
 };
 #[cfg(test)]
 use neomacs_display_protocol::frame_glyphs::CursorStyle;
 use neomacs_display_protocol::frame_glyphs::LineNumberFieldWidth;
 use neomacs_display_protocol::frame_glyphs::PhysCursor;
 use neomacs_display_protocol::frame_glyphs::WindowInfo;
+use neomacs_display_protocol::terminal_attributes::CellAttrs;
 use neomacs_display_protocol::types::Color;
 use neomacs_display_protocol::types::DisplayWindowId;
 use neomacs_display_protocol::types::Rect;
@@ -1814,7 +1814,7 @@ struct CachedGuiMenuBarKey {
     h_padding_bits: u32,
     fg_pixel: u32,
     bg_pixel: u32,
-    terminal_style: neomacs_display_protocol::frame_chrome::TerminalMenuBarStyle,
+    terminal_style: CellAttrs,
     window_system: bool,
     char_width_bits: u32,
     font_family: String,
@@ -7709,16 +7709,7 @@ impl LayoutEngine {
                         } else {
                             frame_params.char_width * 0.5
                         };
-                        let terminal_style = TerminalMenuBarStyle {
-                            fg: (!terminal_face.use_default_foreground)
-                                .then_some(terminal_face.terminal_fg)
-                                .flatten(),
-                            bg: (!terminal_face.use_default_background)
-                                .then_some(terminal_face.terminal_bg)
-                                .flatten(),
-                            bold: terminal_face.font_weight >= 600,
-                            inverse: terminal_face.terminal_inverse_video,
-                        };
+                        let terminal_style = terminal_face.terminal_attrs();
                         let cache_key = CachedGuiMenuBarKey {
                             items: menu_items.clone(),
                             width_bits: frame_params.width.to_bits(),

@@ -300,3 +300,5 @@ mod command_error_log_oracle;
 mod prefix_echo_oracle;
 #[path = "terminal_bell_oracle.rs"]
 mod terminal_bell_oracle;
+#[path = "tty_face_attrs_oracle.rs"]
+mod tty_face_attrs_oracle;

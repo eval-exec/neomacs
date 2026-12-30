@@ -1812,6 +1812,7 @@ impl FrameGlyphBuffer {
             font_slant: None,
             font_width: None,
             preferred_charset: None,
+            terminal_attrs: None,
         }
     }
 

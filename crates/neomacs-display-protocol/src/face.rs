@@ -811,6 +811,15 @@ pub struct Face {
     /// without a valid `charset` property.
     #[serde(default)]
     pub preferred_charset: Option<FaceString>,
+
+    /// Authoritative terminal cell attributes derived by the evaluator /
+    /// layout engine through GNU's `realize_tty_face` + `turn_on_face` rules
+    /// ([`crate::terminal_attributes::CellAttrs::from_terminal_face`]).
+    ///
+    /// When `Some`, the terminal backend paints these attributes verbatim
+    /// instead of re-deriving bold/slant/inverse from GUI fields.
+    #[serde(default)]
+    pub terminal_attrs: Option<crate::terminal_attributes::CellAttrs>,
 }
 
 impl Default for Face {
@@ -855,6 +864,7 @@ impl Default for Face {
             font_slant: None,
             font_width: None,
             preferred_charset: None,
+            terminal_attrs: None,
         }
     }
 }
@@ -883,6 +893,38 @@ impl Face {
     /// Check if face is italic
     pub fn is_italic(&self) -> bool {
         self.attributes.contains(FaceAttributes::ITALIC)
+    }
+
+    /// Resolve the terminal [`CellAttrs`](crate::terminal_attributes::CellAttrs)
+    /// for this face.
+    ///
+    /// Layout-produced faces carry `terminal_attrs` directly from the single
+    /// canonical GNU `realize_tty_face` / `turn_on_face` conversion. Direct
+    /// protocol fixtures that leave `terminal_attrs` unset derive the same GNU
+    /// rules (bold above `medium` / CSS >= 551; italic for any non-normal
+    /// slant) from the face's fields.
+    pub fn resolved_terminal_attrs(&self) -> crate::terminal_attributes::CellAttrs {
+        if let Some(attrs) = self.terminal_attrs {
+            return attrs;
+        }
+        crate::terminal_attributes::CellAttrs {
+            fg: (!self.use_default_foreground)
+                .then_some(self.terminal_foreground)
+                .flatten(),
+            bg: (!self.use_default_background)
+                .then_some(self.terminal_background)
+                .flatten(),
+            bold: self.attributes.contains(FaceAttributes::BOLD)
+                || crate::terminal_attributes::CellAttrs::bold_for_css_weight(self.font_weight),
+            italic: self.font_slant.map_or_else(
+                || self.attributes.contains(FaceAttributes::ITALIC),
+                crate::terminal_attributes::CellAttrs::italic_for_gnu_slant,
+            ),
+            underline: self.underline_style.gnu_code(),
+            underline_color: self.terminal_underline_color,
+            strikethrough: self.attributes.contains(FaceAttributes::STRIKE_THROUGH),
+            inverse: self.attributes.contains(FaceAttributes::INVERSE),
+        }
     }
 
     /// Check if face has underline
@@ -1106,6 +1148,7 @@ impl FaceDataFFI {
             font_slant: None,
             font_width: None,
             preferred_charset: None,
+            terminal_attrs: None,
         }
     }
 }

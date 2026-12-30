@@ -134,6 +134,35 @@ impl FaceColorAttributes {
         attributes
     }
 
+    pub(super) fn terminal_pixels(
+        self,
+    ) -> (
+        neomacs_display_protocol::terminal_attributes::TerminalPixel,
+        neomacs_display_protocol::terminal_attributes::TerminalPixel,
+        bool,
+    ) {
+        use neomacs_display_protocol::terminal_attributes::TerminalPixel;
+        let to_pixel = |color: TerminalFaceColor, own: TerminalPixel| match color {
+            TerminalFaceColor::Concrete {
+                terminal: Some(tc), ..
+            } => TerminalPixel::Color(tc),
+            TerminalFaceColor::Concrete { terminal: None, .. } => own,
+            TerminalFaceColor::TerminalDefault {
+                slot: FaceColorSlot::Foreground,
+                ..
+            } => TerminalPixel::DefaultForeground,
+            TerminalFaceColor::TerminalDefault {
+                slot: FaceColorSlot::Background,
+                ..
+            } => TerminalPixel::DefaultBackground,
+        };
+        (
+            to_pixel(self.foreground, TerminalPixel::DefaultForeground),
+            to_pixel(self.background, TerminalPixel::DefaultBackground),
+            self.video == FaceVideo::Inverse,
+        )
+    }
+
     pub(super) fn has_distant_foreground(self) -> bool {
         self.distant_foreground.is_some()
     }
@@ -170,16 +199,39 @@ impl FaceColorAttributes {
     }
 
     fn realize_for(self, kind: FaceRealization) -> RealizedFaceColors {
-        let (mut foreground, mut background, terminal_inverse) = match self.video {
-            FaceVideo::Normal => (self.foreground, self.background, false),
-            FaceVideo::Inverse
-                if kind == FaceRealization::Terminal
-                    && (self.foreground.is_terminal_default()
-                        || self.background.is_terminal_default()) =>
-            {
-                (self.foreground, self.background, true)
+        let (mut foreground, mut background, terminal_inverse) = match kind {
+            FaceRealization::Terminal => {
+                // GNU `realize_tty_face` (`src/xfaces.c:6808-6813`) swaps on
+                // `inverse-video`, then `turn_on_face` (`src/term.c:2055-2059`,
+                // `2098-2118`) enables standout whenever either post-swap
+                // channel is the opposite default sentinel and writes each
+                // color to the opposite channel (canceling the swap).
+                let (mut fg, mut bg) = match self.video {
+                    FaceVideo::Normal => (self.foreground, self.background),
+                    FaceVideo::Inverse => (self.background, self.foreground),
+                };
+                let standout = matches!(
+                    fg,
+                    TerminalFaceColor::TerminalDefault {
+                        slot: FaceColorSlot::Background,
+                        ..
+                    }
+                ) || matches!(
+                    bg,
+                    TerminalFaceColor::TerminalDefault {
+                        slot: FaceColorSlot::Foreground,
+                        ..
+                    }
+                );
+                if standout {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
+                (fg, bg, standout)
             }
-            FaceVideo::Inverse => (self.background, self.foreground, false),
+            FaceRealization::Gui { .. } => match self.video {
+                FaceVideo::Normal => (self.foreground, self.background, false),
+                FaceVideo::Inverse => (self.background, self.foreground, false),
+            },
         };
         // `:distant-foreground` is applied by `load_face_colors`, which only
         // `realize_gui_face` calls (src/xfaces.c:6386); `realize_tty_face`
@@ -297,10 +349,6 @@ impl TerminalFaceColor {
             // which `turn_on_face` emits nothing for.
             Self::TerminalDefault { fallback_pixel, .. } => (fallback_pixel, None, false),
         }
-    }
-
-    fn is_terminal_default(self) -> bool {
-        matches!(self, Self::TerminalDefault { .. })
     }
 }
 

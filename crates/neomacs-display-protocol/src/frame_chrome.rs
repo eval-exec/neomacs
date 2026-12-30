@@ -249,23 +249,10 @@ pub struct MenuBarContent {
     items: Vec<PositionedMenuHeading>,
     foreground: Color,
     background: Color,
-    terminal_style: Option<TerminalMenuBarStyle>,
-}
-
-/// The `menu` face as a TERMINAL writes it.
-///
-/// The colours are the realized terminal colours, not pixels: GNU's
-/// `turn_on_face` (src/term.c:2093-2117) writes the index the realized face
-/// carries and nothing else, and `None` is GNU's `FACE_TTY_DEFAULT_FG_COLOR` --
-/// a slot `face_tty_specified_color` (src/dispextern.h:1933-1936) rejects, so
-/// no colour is emitted at all.  A separate "use the default" flag beside a
-/// pixel would say the same thing twice.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TerminalMenuBarStyle {
-    pub fg: Option<crate::terminal_color::TerminalColor>,
-    pub bg: Option<crate::terminal_color::TerminalColor>,
-    pub bold: bool,
-    pub inverse: bool,
+    /// What a terminal frame writes for this band; `None` when not published
+    /// (e.g., GUI-only fixtures).
+    #[serde(default)]
+    terminal_style: Option<crate::terminal_attributes::CellAttrs>,
 }
 
 impl MenuBarContent {
@@ -278,7 +265,7 @@ impl MenuBarContent {
         }
     }
 
-    pub fn with_terminal_style(mut self, style: TerminalMenuBarStyle) -> Self {
+    pub fn with_terminal_style(mut self, style: crate::terminal_attributes::CellAttrs) -> Self {
         self.terminal_style = Some(style);
         self
     }
@@ -299,7 +286,7 @@ impl MenuBarContent {
         self.background
     }
 
-    pub fn terminal_style(&self) -> Option<TerminalMenuBarStyle> {
+    pub fn terminal_style(&self) -> Option<crate::terminal_attributes::CellAttrs> {
         self.terminal_style
     }
 }
