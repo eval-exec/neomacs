@@ -122,6 +122,8 @@ mod issue_964_fontset_reorder_gui_oracle;
 mod frame_font_parameter_gui_oracle;
 #[path = "posn_at_point_gui_oracle.rs"]
 mod posn_at_point_gui_oracle;
+#[path = "posn_grid_gui_oracle.rs"]
+mod posn_grid_gui_oracle;
 
 #[path = "header_line_recenter_gui_oracle.rs"]
 mod header_line_recenter_gui_oracle;

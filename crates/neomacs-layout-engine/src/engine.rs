@@ -38,6 +38,7 @@ use rows_face_services::{BoundFaceServices, FaceServiceFactory};
 mod rows_fontification;
 mod rows_lifetime;
 mod rows_query_policy;
+mod shown_rows;
 pub use rows_query_policy::{RowsQueryAdmission, RowsQueryPolicy};
 mod auxiliary_coverage;
 pub use auxiliary_coverage::{
@@ -84,9 +85,10 @@ use crate::display_cursor::{CapturedCursorInfo, CapturedCursorPlacement, Capture
 use crate::display_cursor::{CursorSlotWidthRequest, VisualCursorGeometryContext};
 use crate::display_frame_output::{
     FrameContentTransitionHintRenderRequest, FrameOutputIdentity, FrameOutputOwner,
-    FrameOutputStateRenderRequest, NavigationIntentObservation, WindowContentTransitionMode,
-    WindowFrameDecorationsRenderRequest, WindowFrameGeometry, WindowFrameGeometryRequest,
-    WindowFrameInfoEffectsRenderRequest, WindowFrameInfoRenderRequest, WindowFrameMetadata,
+    FrameOutputStateRenderRequest, MainAreaEdges, NavigationIntentObservation,
+    WindowContentTransitionMode, WindowFrameDecorationsRenderRequest, WindowFrameGeometry,
+    WindowFrameGeometryRequest, WindowFrameInfoEffectsRenderRequest, WindowFrameInfoRenderRequest,
+    WindowFrameMetadata,
 };
 use crate::display_mock_frame::layout_mock_frame_content;
 use crate::display_origin::DisplayOrigin;
@@ -1153,7 +1155,7 @@ struct LiveWindowLayoutInputs {
     frame: FrameParams,
     window: WindowParams,
     source: WindowDisplaySource,
-    main_area_bottom: f32,
+    main_area: MainAreaEdges,
     divider_corner: super::neovm_bridge::DividerCornerPolicy,
 }
 
@@ -1298,7 +1300,7 @@ fn collect_live_window_layout_inputs(
     // repeating a full-frame bridge walk would cost O(windows) per leaf. The
     // root window's canonical bounds supply the same main-area bottom as the
     // maximum of its partitioned leaves.
-    let (frame, mut window, main_area_bottom, divider_corner) = {
+    let (frame, mut window, main_area, divider_corner) = {
         let (live_frame, live_window) = evaluator
             .frame_manager()
             .frame_and_window_at_path(frame_id, window_path)?;
@@ -1386,7 +1388,7 @@ fn collect_live_window_layout_inputs(
         (
             frame_params,
             window,
-            root_bounds.y + root_bounds.height,
+            MainAreaEdges::of(root_bounds),
             super::neovm_bridge::divider_corner_at_path(live_frame, window_path)?,
         )
     };
@@ -1426,7 +1428,7 @@ fn collect_live_window_layout_inputs(
         frame,
         window,
         source,
-        main_area_bottom,
+        main_area,
         divider_corner,
     })
 }
@@ -4882,7 +4884,7 @@ impl LayoutEngine {
             let (
                 frame_params,
                 mut window_params_list,
-                query_main_area_bottom,
+                query_main_area_extent,
                 query_divider_corner,
             ) = if let Some(target) = query_window {
                 let target = neovm_core::window::WindowId(target.0);
@@ -4923,7 +4925,7 @@ impl LayoutEngine {
                 (
                     inputs.frame,
                     vec![inputs.window],
-                    Some(inputs.main_area_bottom),
+                    Some(inputs.main_area),
                     Some(inputs.divider_corner),
                 )
             } else {
@@ -5051,13 +5053,8 @@ impl LayoutEngine {
                     mini_params.force_start = false;
                 }
             }
-            let main_area_bottom = query_main_area_bottom.unwrap_or_else(|| {
-                window_params_list
-                    .iter()
-                    .filter(|params| !params.is_minibuffer())
-                    .map(|params| params.bounds.y + params.bounds.height)
-                    .fold(0.0_f32, f32::max)
-            });
+            let main_area = query_main_area_extent
+                .unwrap_or_else(|| MainAreaEdges::covering(&window_params_list));
 
             // --- Pre-fontification dirty-span snapshot ---
             // GNU's this_line/try_window_id decision reads BEG/END_UNCHANGED
@@ -5199,7 +5196,7 @@ impl LayoutEngine {
                         let geometry = WindowFrameGeometryRequest::new(
                             params,
                             &frame_params,
-                            main_area_bottom,
+                            main_area,
                             corner,
                         )
                         .resolve();
@@ -5843,7 +5840,7 @@ impl LayoutEngine {
                     frame: frame_params.clone(),
                     window: planned_params.clone(),
                     source: window_sources[window_index],
-                    main_area_bottom,
+                    main_area,
                     divider_corner: window_layout_inputs[window_index].0.divider_corner,
                 };
 
@@ -5929,7 +5926,7 @@ impl LayoutEngine {
                 let mut window_geometry = WindowFrameGeometryRequest::new(
                     &live_inputs.window,
                     &live_inputs.frame,
-                    live_inputs.main_area_bottom,
+                    live_inputs.main_area,
                     live_inputs.divider_corner,
                 )
                 .resolve();
@@ -6591,7 +6588,7 @@ impl LayoutEngine {
                             window_geometry = WindowFrameGeometryRequest::new(
                                 &live_inputs.window,
                                 &live_inputs.frame,
-                                live_inputs.main_area_bottom,
+                                live_inputs.main_area,
                                 live_inputs.divider_corner,
                             )
                             .resolve();
@@ -6698,7 +6695,7 @@ impl LayoutEngine {
                                 window_geometry = WindowFrameGeometryRequest::new(
                                     &live_inputs.window,
                                     &live_inputs.frame,
-                                    live_inputs.main_area_bottom,
+                                    live_inputs.main_area,
                                     live_inputs.divider_corner,
                                 )
                                 .resolve();
@@ -6803,7 +6800,7 @@ impl LayoutEngine {
                             window_geometry = WindowFrameGeometryRequest::new(
                                 &live_inputs.window,
                                 &live_inputs.frame,
-                                live_inputs.main_area_bottom,
+                                live_inputs.main_area,
                                 live_inputs.divider_corner,
                             )
                             .resolve();
@@ -6887,7 +6884,7 @@ impl LayoutEngine {
                             window_geometry = WindowFrameGeometryRequest::new(
                                 &live_inputs.window,
                                 &live_inputs.frame,
-                                live_inputs.main_area_bottom,
+                                live_inputs.main_area,
                                 live_inputs.divider_corner,
                             )
                             .resolve();
@@ -7232,6 +7229,14 @@ impl LayoutEngine {
                         .drain(..)
                         .find(|snapshot| snapshot.window_id() == target)
                         .map(WindowPresentationSnapshot::into_display_snapshot);
+                    if window_system.is_some()
+                        && let Some(snapshot) = &mut geometry
+                    {
+                        snapshot.shown_rows = self
+                            .frame_output
+                            .window_rows(target.0 as i64)
+                            .map(|rows| shown_rows::of_window(rows, &frame_params));
+                    }
                     let end = geometry
                         .as_ref()
                         .and_then(|snapshot| snapshot.window_end_record)
@@ -7935,6 +7940,13 @@ impl LayoutEngine {
         {
             posn_object_extent::capture_terminal_object_extents(
                 &frame_display_state,
+                &mut self.window_snapshots,
+            );
+        }
+        if window_system.is_some() {
+            shown_rows::publish(
+                &frame_display_state,
+                &frame_params,
                 &mut self.window_snapshots,
             );
         }

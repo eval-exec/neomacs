@@ -11394,6 +11394,27 @@ struct ExactVisibleMetrics {
 }
 
 impl ExactVisibleMetrics {
+    /// A posn of a graphical window, at the click `(x, y)` it reports.
+    fn of_graphical(
+        eval: &neovm_eval::emacs_core::eval::Context,
+        posn: &crate::window::GraphicalPosn<'_>,
+        (x, y): (i64, i64),
+    ) -> Self {
+        Self {
+            object_extent: None,
+            point: posn.point,
+            x,
+            y,
+            dx: posn.dx,
+            dy: posn.dy,
+            width: posn.width,
+            height: posn.height,
+            row: posn.row,
+            col: posn.col,
+            posn_string: eval.graphical_posn_string(posn).unwrap_or(Value::NIL),
+        }
+    }
+
     fn object_dimensions(&self) -> (i64, i64) {
         self.object_extent.map_or(
             (self.width, self.height),
@@ -13448,7 +13469,9 @@ fn posn_at_x_y_impl(
                     eval, hit.window, line, window_x, window_y, chrome,
                 ))
             }
-            crate::window::WindowCoordinate::Buffer { part, at, .. } => {
+            crate::window::WindowCoordinate::Buffer {
+                part, at, window_x, ..
+            } => {
                 // Single posn-space table shared with `make_mouse_position`,
                 // `make_presented_mouse_position`, and `x-popup-menu`.
                 let (report_x, report_y) = part
@@ -13457,6 +13480,19 @@ fn posn_at_x_y_impl(
                         hit.geometry.posn_origins(),
                     )
                     .xy();
+                let shown = match source {
+                    PositionGeometrySource::Redisplay => frame.redisplay_snapshot(hit.window),
+                    PositionGeometrySource::Presented => frame
+                        .active_window_presentation(hit.window)
+                        .map(|presented| presented.display_snapshot()),
+                };
+                if let Some(posn) = shown.and_then(|snapshot| {
+                    snapshot.graphical_posn(part, window_x, at, eval.mouse_glyph_choice())
+                }) {
+                    let metrics =
+                        ExactVisibleMetrics::of_graphical(eval, &posn, (report_x, report_y));
+                    return Ok(make_window_part_position(hit.window, part, metrics));
+                }
                 let query = crate::window::geometry::WindowCoordinateQuery::in_text_body(
                     publication.presentation(),
                     hit.window,
@@ -13469,14 +13505,7 @@ fn posn_at_x_y_impl(
                         let mut metrics =
                             click.apply_presented(exact_metrics_from_point(point), point);
                         if part == crate::window::WindowPart::Text
-                            && let Some(snapshot) = match source {
-                                PositionGeometrySource::Redisplay => {
-                                    frame.redisplay_snapshot(hit.window)
-                                }
-                                PositionGeometrySource::Presented => frame
-                                    .active_window_presentation(hit.window)
-                                    .map(|presented| presented.display_snapshot()),
-                            }
+                            && let Some(snapshot) = shown
                         {
                             let output_row = snapshot
                                 .body_rows
@@ -13593,7 +13622,9 @@ fn posn_at_x_y_impl(
                 eval, hit.window, line, window_x, window_y, chrome,
             ))
         }
-        crate::window::WindowCoordinate::Buffer { part, at, .. } => {
+        crate::window::WindowCoordinate::Buffer {
+            part, at, window_x, ..
+        } => {
             // Single posn-space table shared with `make_mouse_position`,
             // `make_presented_mouse_position`, and `x-popup-menu`.
             let (report_x, report_y) = part
@@ -13608,6 +13639,13 @@ fn posn_at_x_y_impl(
                 frame.redisplay_snapshot(hit.window)
             };
             if let Some(snapshot) = snapshot {
+                if let Some(posn) =
+                    snapshot.graphical_posn(part, window_x, at, eval.mouse_glyph_choice())
+                {
+                    let metrics =
+                        ExactVisibleMetrics::of_graphical(eval, &posn, (report_x, report_y));
+                    return Ok(make_window_part_position(hit.window, part, metrics));
+                }
                 let click = TextAreaClick::new(report_x, report_y, column_width);
                 if let Some(point) = snapshot.point_at_coords(at) {
                     let tty_cell_grid =

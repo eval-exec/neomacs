@@ -1,0 +1,170 @@
+;;; posn-grid.el --- Positions all over a window  -*- lexical-binding: t; -*-
+
+;; Ask `posn-at-x-y' for a grid of coordinates in buffers of different
+;; shapes, and for every kind of window part.  Each record is
+;;
+;;   POSN-GRID CASE X Y POSN
+;;
+;; The same calls run in both editors; the harness compares the records.
+;; Records go to NEOMACS_COMMIT_RESULT_FILE.
+(setq inhibit-startup-screen t
+      create-lockfiles nil
+      frame-resize-pixelwise t)
+(menu-bar-mode -1)
+(tool-bar-mode -1)
+(blink-cursor-mode -1)
+
+(defvar posn-grid-lines nil)
+
+(defun posn-grid-emit (&rest record)
+  (push (concat "POSN-GRID " (mapconcat #'prin1-to-string record " "))
+        posn-grid-lines))
+
+(defun posn-grid-plain (posn)
+  "POSN without objects that print differently in every process."
+  (mapcar (lambda (element)
+            (cond ((windowp element) 'window)
+                  ((framep element) 'frame)
+                  ((stringp (car-safe element))
+                   (cons (substring-no-properties (car element))
+                         (cdr element)))
+                  (t element)))
+          posn))
+
+(defun posn-grid-ask (name x y left top)
+  (posn-grid-emit name x y
+                  (posn-grid-plain
+                   (posn-at-x-y (+ left x) (+ top y) (selected-frame)))))
+
+(defun posn-grid-settle ()
+  (redisplay t)
+  (sit-for 0.1)
+  (redisplay t))
+
+(defun posn-grid-text (name setup)
+  "Fill the buffer with SETUP and ask all over the text area and beside it."
+  (switch-to-buffer "posn-grid")
+  (kill-all-local-variables)
+  (erase-buffer)
+  (remove-overlays)
+  (set-window-margins nil 0 0)
+  (set-window-hscroll nil 0)
+  (funcall setup)
+  (goto-char (point-min))
+  (set-window-start nil (point-min))
+  (posn-grid-settle)
+  (let* ((width (frame-char-width))
+         (height (frame-char-height))
+         (inside (window-inside-pixel-edges))
+         (outside (window-pixel-edges))
+         (left (nth 0 inside))
+         (top (nth 1 inside)))
+    (dolist (y (list 0 3 (1- height) (+ height 4) (+ (* 2 height) 4)
+                     (+ (* 3 height) 5) (+ (* 9 height) 5)))
+      (dolist (x (list 0 1 3 (1- width) (+ width 2) (+ (* 3 width) 5)
+                       (+ (* 5 width) 3) (+ (* 7 width) 7)
+                       (+ (* 12 width) 3) (+ (* 30 width) 3)))
+        (posn-grid-ask name x y left top)))
+    (dolist (y (list 3 (+ height 4) (+ (* 9 height) 5)))
+      (dolist (x (list (- 2 (- left (car outside))) -2
+                       (+ (- (nth 2 inside) left) 2)
+                       (- (nth 2 outside) left 20)))
+        (posn-grid-ask (concat name "-edge") x y left top)))))
+
+(defun posn-grid-parts (name)
+  "Ask along both sides of the first window, above its mode line."
+  (posn-grid-settle)
+  (let* ((window (frame-first-window))
+         (edges (window-pixel-edges window))
+         (right (- (nth 2 edges) (nth 0 edges)))
+         (body (- (nth 3 (window-inside-pixel-edges window)) (nth 1 edges))))
+    (posn-grid-emit name 'inside
+                    (cl-mapcar #'- (window-inside-pixel-edges window) edges))
+    (dolist (y (list 4 (- body 5)))
+      (dolist (offset '(0 1 5 7 8 12 15 16 20 23 28 34 40))
+        (posn-grid-ask name (- right offset) y (nth 0 edges) (nth 1 edges))
+        (posn-grid-ask name offset y (nth 0 edges) (nth 1 edges))))))
+
+(defun posn-grid-windows (name)
+  (delete-other-windows)
+  (switch-to-buffer "posn-grid-parts")
+  (erase-buffer)
+  (insert "abc\ndef\n")
+  (goto-char (point-min))
+  (split-window-right)
+  (posn-grid-parts (concat name "-beside"))
+  (delete-other-windows)
+  (split-window-below)
+  (posn-grid-parts (concat name "-above"))
+  (delete-other-windows))
+
+(defun posn-grid-run ()
+  ;; What hiding the tool bar does to the height of a frame is a different
+  ;; subject, so give the frame its size.
+  (set-frame-size nil 80 30)
+  (posn-grid-settle)
+  (posn-grid-text "plain"
+                  (lambda ()
+                    (insert "abcdef\nghi\n\nxyz longer line here\nlast")))
+  (posn-grid-text "tab" (lambda () (insert "ab\tcd\t\n\tx\ny\tq\n")))
+  (posn-grid-text "invisible"
+                  (lambda ()
+                    (insert "ab" (propertize "HIDDEN" 'invisible t)
+                            "cdefgh\nxx" (propertize "HIDDEN" 'invisible t)
+                            "\nlast\n")))
+  (posn-grid-text "display"
+                  (lambda ()
+                    (insert "ab" (propertize "X" 'display "string") "cd\nq"
+                            (propertize "  " 'display '(space :width 5))
+                            "r\nlast\n")
+                    (overlay-put (make-overlay 4 4) 'before-string "BEF")))
+  (posn-grid-text "numbers"
+                  (lambda ()
+                    (setq display-line-numbers t)
+                    (insert "abcdef\nghi\n\nxyz longer line here\nlast")))
+  (posn-grid-text "hscroll"
+                  (lambda ()
+                    (setq truncate-lines t)
+                    (insert "abcdefghijklmnop\nghi\n\n"
+                            "xyz longer line here\nlast")
+                    (set-window-hscroll nil 4)))
+  (posn-grid-text "margin"
+                  (lambda ()
+                    (insert "abcdef\nghi\n")
+                    (set-window-margins nil 3 2)))
+  (posn-grid-text "header"
+                  (lambda ()
+                    (setq header-line-format "HEAD")
+                    (insert "abcdef\nghi\n")))
+  (posn-grid-text "wrap"
+                  (lambda () (insert (make-string 200 ?a) "\nb\n")))
+  ;; One line to a paragraph.  The direction of a paragraph's other lines is
+  ;; a different subject.
+  (posn-grid-text "right-to-left"
+                  (lambda () (insert (string #x5e9 #x5dc #x5d5 #x5dd) " abc")))
+  (posn-grid-text "empty" #'ignore)
+  (let ((mouse-prefer-closest-glyph t))
+    (posn-grid-text "closest"
+                    (lambda () (insert "ab\tcd\t\n\tx\nlonger\tq\nlast"))))
+  (posn-grid-windows "bars")
+  (scroll-bar-mode -1)
+  (posn-grid-windows "plain")
+  (setq window-divider-default-right-width 6
+        window-divider-default-bottom-width 4
+        window-divider-default-places t)
+  (window-divider-mode 1)
+  (posn-grid-windows "dividers")
+  (let ((coding-system-for-write 'utf-8-unix))
+    (write-region (concat (mapconcat #'identity (nreverse posn-grid-lines) "\n")
+                          "\nPOSN-GRID-DONE\n")
+                  nil (getenv "NEOMACS_COMMIT_RESULT_FILE") nil 'silent)))
+
+(require 'cl-lib)
+(run-with-timer
+ 1 nil
+ (lambda ()
+   (condition-case err
+       (progn (posn-grid-run) (kill-emacs 0))
+     (error
+      (princ (format "posn-grid: %S\n" err) 'external-debugging-output)
+      (kill-emacs 1)))))

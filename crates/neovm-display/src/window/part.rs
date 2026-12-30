@@ -29,8 +29,8 @@
 //!   position at all.
 
 pub use neovm_eval::emacs_core::eval::data::window_state::{
-    PosnArea, TextAreaCoordinate, WindowChromeLine, WindowCoordinate, WindowPart,
-    WindowPartGeometry,
+    FringePlacement, GraphicalWindowTrim, PosnArea, TextAreaCoordinate, WindowChromeLine,
+    WindowCoordinate, WindowPart, WindowPartGeometry, WindowSides, WindowTrim,
 };
 
 /// The window part a presented region names, if it names one at all.

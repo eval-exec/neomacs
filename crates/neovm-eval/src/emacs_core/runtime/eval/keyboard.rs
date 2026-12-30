@@ -3727,6 +3727,20 @@ struct MousePosnMetrics {
     anchor_y: Option<i64>,
 }
 
+impl MousePosnMetrics {
+    fn of_graphical(posn: &crate::emacs_core::eval::data::shown_rows::GraphicalPosn<'_>) -> Self {
+        Self {
+            point: Some(posn.point.as_i64()),
+            col: Some(posn.col),
+            row: Some(posn.row),
+            width: Some(posn.width),
+            height: Some(posn.height),
+            anchor_x: Some(posn.dx),
+            anchor_y: Some(posn.dy),
+        }
+    }
+}
+
 /// Coordinate comparison precision for matching a cached
 /// `PresentedMouseObservation` against an incoming pointer event.
 #[derive(Clone, Copy, Debug)]
@@ -9911,6 +9925,33 @@ impl crate::emacs_core::eval::Context {
         );
     }
 
+    /// Which glyph a mouse position means: `mouse-prefer-closest-glyph`.
+    pub fn mouse_glyph_choice(&self) -> crate::emacs_core::eval::data::shown_rows::GlyphChoice {
+        use crate::emacs_core::eval::data::shown_rows::GlyphChoice;
+        let closest = self
+            .variables()
+            .value_in_buffer(
+                self.edit.buffers.current_buffer(),
+                intern("mouse-prefer-closest-glyph"),
+            )
+            .is_some_and(|value| value.is_truthy());
+        if closest {
+            GlyphChoice::Closest
+        } else {
+            GlyphChoice::Under
+        }
+    }
+
+    /// The `(STRING . INDEX)` of a posn on a graphical window.
+    pub fn graphical_posn_string(
+        &self,
+        posn: &crate::emacs_core::eval::data::shown_rows::GraphicalPosn<'_>,
+    ) -> Option<Value> {
+        let (root, index) = posn.string?;
+        let object = self.materialize(root).ok()?.value();
+        Some(Value::cons(object, Value::fixnum(i64::from(index))))
+    }
+
     fn mouse_fine_grained_tracking_enabled(&self) -> bool {
         let fine_grained = self
             .variables()
@@ -11255,6 +11296,7 @@ impl crate::emacs_core::eval::Context {
             crate::emacs_core::eval::data::window_state::WindowCoordinate::Buffer {
                 part,
                 at,
+                window_x,
                 ..
             } => {
                 // Single posn-space table shared with `make_presented_mouse_position`,
@@ -11265,6 +11307,19 @@ impl crate::emacs_core::eval::Context {
                         hit.geometry.posn_origins(),
                     )
                     .xy();
+                if let Some(posn) = frame.redisplay_snapshot(window_id).and_then(|snapshot| {
+                    snapshot.graphical_posn(part, window_x, at, eval.mouse_glyph_choice())
+                }) {
+                    return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
+                        time,
+                        window_or_frame: Value::make_window(window_id.0),
+                        area: part.area_symbol(),
+                        x: report_x,
+                        y: report_y,
+                        string: eval.graphical_posn_string(&posn),
+                        metrics: MousePosnMetrics::of_graphical(&posn),
+                    });
+                }
                 if let Some(snapshot) = frame.redisplay_snapshot(window_id)
                     && let Some(point) = snapshot.point_at_coords(at)
                 {
@@ -11538,6 +11593,39 @@ impl crate::emacs_core::eval::Context {
         let Some(active_window_presentation) = frame.active_window_presentation(window_id) else {
             return PresentedMousePosition::NoObservation;
         };
+        // A graphical window answers from the rows it shows, as `posn-at-x-y`
+        // does.
+        if let crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(
+            snapshot,
+        ) = active_window_presentation
+            && let Some(part) = part
+        {
+            let window_x = (x - outer.origin().x().get()).round() as i64;
+            let at = part.walk_coordinate(
+                window_x,
+                (y - outer.origin().y().get()).round() as i64,
+                (regions.text_body().origin().x().get() - outer.origin().x().get()).round() as i64,
+                snapshot.header_line_height + snapshot.tab_line_height,
+            );
+            if let Some(posn) =
+                snapshot.graphical_posn(part, window_x, at, eval.mouse_glyph_choice())
+            {
+                let string = eval
+                    .graphical_posn_string(&posn)
+                    .or_else(|| Self::presented_string_position_value(eval, frame, window_id, hit));
+                return PresentedMousePosition::Resolved(Self::mouse_posn_descriptor_value(
+                    MousePosnDescriptor {
+                        time,
+                        window_or_frame: Value::make_window(window_id.0),
+                        area,
+                        x: posn_x,
+                        y: posn_y,
+                        string,
+                        metrics: MousePosnMetrics::of_graphical(&posn),
+                    },
+                ));
+            }
+        }
         // Where the display walk rests for a click the publication put on no
         // text: past the last line that is the end of the buffer (GNU
         // `buffer_posn_from_coords`, src/dispnew.c:6261-6437).  `posn-at-x-y`

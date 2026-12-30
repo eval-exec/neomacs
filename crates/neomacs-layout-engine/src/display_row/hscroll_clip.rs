@@ -6,7 +6,7 @@
 //! point projection, truncation markers, and line-number placement are owned
 //! by the caller, which applies this crop before finalizing or caching a row.
 
-use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphRow};
+use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphRow, HiddenLineEnd};
 use std::ops::Range;
 
 /// An admitted logical advance that produced no TEXT primitive. Boundaries
@@ -29,6 +29,8 @@ pub(crate) struct GraphicalHscrollCrop {
     pub(crate) fully_hidden_text_range: Range<usize>,
     pub(crate) removed_advance_px: f32,
     pub(crate) first_retained_hidden_px: f32,
+    /// Set when no text of the line stays visible.
+    pub(crate) hidden_line_end: HiddenLineEnd,
 }
 
 impl GraphicalHscrollRowClip {
@@ -51,6 +53,7 @@ impl GraphicalHscrollRowClip {
         let start = self.protected_text_glyphs.min(text.len());
         let mut end = start;
         let mut advance = 0.0;
+        let mut last_advance = 0.0;
         let mut gaps = glyphless_advances
             .iter()
             .filter(|gap| gap.before_text_glyph >= start)
@@ -65,11 +68,13 @@ impl GraphicalHscrollRowClip {
                 end = index + 1;
                 continue;
             }
-            let next = advance + glyph.materialized_pixel_advance(self.char_width);
+            let glyph_advance = glyph.materialized_pixel_advance(self.char_width);
+            let next = advance + glyph_advance;
             if next > self.scroll_px {
                 break;
             }
             advance = next;
+            last_advance = glyph_advance;
             end = index + 1;
         }
         if end == text.len() {
@@ -84,6 +89,14 @@ impl GraphicalHscrollRowClip {
                 (self.scroll_px - advance).max(0.0)
             } else {
                 0.0
+            },
+            hidden_line_end: if end == text.len() {
+                HiddenLineEnd {
+                    gap_px: (self.scroll_px - advance).max(0.0),
+                    last_advance_px: last_advance,
+                }
+            } else {
+                HiddenLineEnd::default()
             },
         }
     }

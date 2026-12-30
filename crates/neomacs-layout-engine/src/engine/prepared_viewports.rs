@@ -428,6 +428,7 @@ impl PreparedViewports {
             snapshot.logical_cursor = None;
             snapshot.logical_cursor_dimensions = None;
             snapshot.phys_cursor = None;
+            snapshot.shown_rows = None;
             snapshot.layout_freshness = None;
             snapshot.window_end_record = None;
             snapshot.rows = prefix

@@ -1,0 +1,279 @@
+//! Each expected tuple is `(POINT, COL, ROW, DX, DY, WIDTH, HEIGHT)` of the
+//! posn GNU Emacs 31.1 printed for the same text and click, on a frame with
+//! 7x14 cells and a text area 560 pixels wide.
+
+use super::*;
+use crate::emacs_core::eval::data::window_state::{DisplayRowSnapshot, PresentedBodyRowSnapshot};
+use neomacs_display_protocol::Rect;
+use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+use neomacs_display_protocol::glyph_matrix::HiddenLineEnd;
+use neomacs_display_protocol::types::FaceId;
+
+const CELL: f32 = 7.0;
+const LINE: i64 = 14;
+
+type Posn = (i64, i64, i64, i64, i64, i64, i64);
+
+/// One screen line: its glyphs from left to right, and the 1-based position
+/// of its first and last characters.
+struct Line {
+    row: GlyphRow,
+    start: i64,
+    end: i64,
+    end_source: DisplayRowEndSource,
+}
+
+fn glyph(position: i64, width: f32) -> Glyph {
+    Glyph::char('x', FaceId::new(0), position as usize - 1).with_pixel_width(width)
+}
+
+fn line(start: i64, widths: &[f32], end_source: DisplayRowEndSource) -> Line {
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    row.glyphs[GlyphArea::Text.index()] = (start..)
+        .zip(widths)
+        .map(|(position, width)| glyph(position, *width))
+        .collect();
+    Line {
+        row,
+        start,
+        end: start + widths.len() as i64,
+        end_source,
+    }
+}
+
+fn newline(start: i64, text: usize) -> Line {
+    line(start, &vec![CELL; text], DisplayRowEndSource::BufferNewline)
+}
+
+fn last_line(start: i64, text: usize) -> Line {
+    let mut line = line(start, &vec![CELL; text], DisplayRowEndSource::Buffer);
+    line.row.ends_at_zv = true;
+    line
+}
+
+fn window(lines: Vec<Line>) -> WindowDisplaySnapshot {
+    let mut snapshot = WindowDisplaySnapshot {
+        regions_materialized: true,
+        ..Default::default()
+    };
+    snapshot.regions.outer = Rect::new(0.0, 0.0, 593.0, 490.0);
+    snapshot.regions.text_body = Rect::new(8.0, 0.0, 560.0, 476.0);
+    snapshot.regions.left_fringe = Some(Rect::new(0.0, 0.0, 8.0, 476.0));
+    snapshot.regions.right_fringe = Some(Rect::new(568.0, 0.0, 10.0, 476.0));
+    snapshot.regions.right_scroll_bar = Some(Rect::new(578.0, 0.0, 15.0, 476.0));
+    for (row, line) in (0..).zip(&lines) {
+        let y = row * LINE;
+        snapshot.rows.push(DisplayRowSnapshot {
+            row,
+            y,
+            height: LINE,
+            start_buffer_pos: Some(LispCharPos1::new(line.start)),
+            end_buffer_pos: Some(LispCharPos1::new(line.end)),
+            end_source: line.end_source,
+            ..Default::default()
+        });
+        snapshot.body_rows.push(PresentedBodyRowSnapshot {
+            output_row: row,
+            body_row: row,
+            body_y: y,
+        });
+    }
+    let rows: Vec<_> = lines
+        .into_iter()
+        .map(|line| MatrixRow::new(line.row))
+        .collect();
+    snapshot.shown_rows = Some(ShownRows::new(&rows, CELL, LINE as f32));
+    snapshot
+}
+
+fn part_posn(snapshot: &WindowDisplaySnapshot, part: WindowPart, x: i64, y: i64) -> Posn {
+    let at = part.walk_coordinate(x, y, 8, 0);
+    tuple(
+        &snapshot
+            .graphical_posn(part, x, at, GlyphChoice::Under)
+            .unwrap(),
+    )
+}
+
+fn text_posn(snapshot: &WindowDisplaySnapshot, x: i64, y: i64) -> Posn {
+    part_posn(snapshot, WindowPart::Text, x + 8, y)
+}
+
+fn closest_point(snapshot: &WindowDisplaySnapshot, x: i64) -> (i64, i64, i64) {
+    let at = TextAreaCoordinate::new(x, 3, 0);
+    let posn = snapshot
+        .graphical_posn(WindowPart::Text, x + 8, at, GlyphChoice::Closest)
+        .unwrap();
+    (posn.point.as_i64(), posn.col, posn.dx)
+}
+
+fn tuple(posn: &GraphicalPosn<'_>) -> Posn {
+    (
+        posn.point.as_i64(),
+        posn.col,
+        posn.row,
+        posn.dx,
+        posn.dy,
+        posn.width,
+        posn.height,
+    )
+}
+
+/// "abcdef\nghi\n\nlast"
+fn plain() -> WindowDisplaySnapshot {
+    window(vec![
+        newline(1, 6),
+        newline(8, 3),
+        newline(12, 0),
+        last_line(13, 4),
+    ])
+}
+
+#[test]
+fn offset_counts_from_the_glyph_under_the_click() {
+    let plain = plain();
+    assert_eq!(text_posn(&plain, 3, 3), (1, 0, 0, 3, 3, 7, 14));
+    assert_eq!(text_posn(&plain, 9, 3), (2, 1, 0, 2, 3, 7, 14));
+    assert_eq!(text_posn(&plain, 38, 3), (6, 5, 0, 3, 3, 7, 14));
+}
+
+#[test]
+fn columns_go_on_past_the_line_end() {
+    let plain = plain();
+    assert_eq!(text_posn(&plain, 87, 3), (7, 12, 0, 45, 3, 7, 14));
+    assert_eq!(text_posn(&plain, 38, 18), (11, 5, 1, 17, 4, 7, 14));
+    assert_eq!(text_posn(&plain, 38, 32), (12, 5, 2, 38, 4, 7, 14));
+}
+
+#[test]
+fn a_click_below_the_text_means_the_end_of_the_buffer() {
+    let plain = plain();
+    // The last line has no newline, so its last glyph's width still counts.
+    assert_eq!(text_posn(&plain, 0, 117), (17, 4, 3, -28, 75, 7, 14));
+    assert_eq!(text_posn(&plain, 38, 117), (17, 4, 3, 10, 75, 7, 14));
+    assert_eq!(text_posn(&plain, 213, 117), (17, 29, 3, 185, 75, 7, 14));
+}
+
+#[test]
+fn the_first_column_of_a_numbered_line_precedes_its_number() {
+    let mut row = newline(1, 6);
+    row.row.glyphs[GlyphArea::Text.index()].splice(
+        0..0,
+        (0..4).map(|_| {
+            Glyph::char_with_provenance('1', FaceId::new(0), GlyphProvenance::Mark)
+                .with_pixel_width(CELL)
+        }),
+    );
+    let mut numbered = window(vec![row]);
+    numbered.line_number_cols = 4;
+    assert_eq!(text_posn(&numbered, 0, 3), (1, 0, 0, 0, 3, 7, 14));
+    assert_eq!(text_posn(&numbered, 3, 3), (1, 4, 0, -25, 3, 7, 14));
+    assert_eq!(text_posn(&numbered, 38, 3), (2, 5, 0, 3, 3, 7, 14));
+    assert_eq!(text_posn(&numbered, 87, 3), (7, 12, 0, 17, 3, 7, 14));
+}
+
+#[test]
+fn a_line_scrolled_out_of_view_ends_left_of_the_text() {
+    let hidden = |mut line: Line, gap_px: f32, last_advance_px: f32| {
+        line.row.glyphs[GlyphArea::Text.index()].clear();
+        line.row.hidden_line_end = HiddenLineEnd {
+            gap_px,
+            last_advance_px,
+        };
+        line.start = line.end;
+        line
+    };
+    let scrolled = window(vec![
+        hidden(newline(18, 3), 7.0, 7.0),
+        hidden(newline(22, 0), 28.0, 0.0),
+        hidden(last_line(44, 4), 0.0, 7.0),
+    ]);
+    assert_eq!(text_posn(&scrolled, 0, 4), (21, 1, 0, 7, 4, 7, 14));
+    assert_eq!(text_posn(&scrolled, 38, 4), (21, 6, 0, 45, 4, 7, 14));
+    assert_eq!(text_posn(&scrolled, 9, 18), (22, 5, 1, 37, 4, 7, 14));
+    assert_eq!(text_posn(&scrolled, 213, 33), (48, 29, 2, 213, 5, 7, 14));
+}
+
+#[test]
+fn a_right_to_left_line_is_read_from_its_right_edge() {
+    // The array runs from left to right, so the first character is last.
+    let mut row = newline(10, 3);
+    row.row.glyphs[GlyphArea::Text.index()].reverse();
+    row.row.reversed_p = true;
+    let mut end = last_line(14, 0);
+    end.row.reversed_p = true;
+    let rtl = window(vec![row, end]);
+    assert_eq!(text_posn(&rtl, 0, 3), (13, 79, 0, 538, 3, 7, 14));
+    // The rightmost pixel is the first character.
+    let first = text_posn(&rtl, 559, 3);
+    assert_eq!((first.0, first.1, first.3), (10, 0, 0));
+    assert_eq!(text_posn(&rtl, 0, 17), (14, 79, 1, 559, 3, 553, 14));
+}
+
+#[test]
+fn a_wrapped_line_has_no_end_of_its_own() {
+    let wrapped = window(vec![
+        line(1, &[CELL; 80], DisplayRowEndSource::Buffer),
+        last_line(81, 2),
+    ]);
+    assert_eq!(text_posn(&wrapped, 559, 3), (80, 79, 0, 6, 3, 7, 14));
+    // The right fringe is behind the last column, where the next row starts.
+    assert_eq!(
+        part_posn(&wrapped, WindowPart::RightFringe, 570, 3),
+        (81, 0, 0, 10, 3, 0, 14)
+    );
+}
+
+#[test]
+fn the_closest_glyph_is_the_one_whose_edge_is_nearer() {
+    let wide = window(vec![line(
+        1,
+        &[CELL, 42.0, CELL],
+        DisplayRowEndSource::BufferNewline,
+    )]);
+    assert_eq!(closest_point(&wide, 27), (2, 1, 20));
+    // The offset still counts from the click, so it is negative.
+    assert_eq!(closest_point(&wide, 29), (3, 2, -20));
+    assert_eq!(closest_point(&wide, 54), (4, 3, -2));
+}
+
+#[test]
+fn the_parts_around_the_text_have_their_own_offsets() {
+    let plain = plain();
+    assert_eq!(
+        part_posn(&plain, WindowPart::LeftFringe, 2, 18),
+        (8, 0, 1, 2, 18, 7, 14)
+    );
+    assert_eq!(
+        part_posn(&plain, WindowPart::RightFringe, 570, 18),
+        (11, 0, 1, 10, 18, 7, 14)
+    );
+    // The border reaches down beside the mode line, below the text area.
+    let two_lines = window(vec![newline(1, 3), newline(5, 3), last_line(9, 0)]);
+    assert_eq!(
+        part_posn(&two_lines, WindowPart::VerticalBorder, 592, 485),
+        (9, 0, 2, 0, 485, 1, 14)
+    );
+    let bar = part_posn(&plain, WindowPart::VerticalScrollBar, 580, 18);
+    assert_eq!((bar.0, bar.3, bar.4, bar.5), (11, 580, 18, 15));
+}
+
+#[test]
+fn an_empty_margin_answers_by_the_row() {
+    let mut margins = plain();
+    margins.regions.left_margin = Some(Rect::new(0.0, 0.0, 21.0, 476.0));
+    margins.regions.left_fringe = Some(Rect::new(21.0, 0.0, 8.0, 476.0));
+    margins.regions.text_body = Rect::new(29.0, 0.0, 525.0, 476.0);
+    let posn = |x, y| {
+        let part = WindowPart::LeftMargin;
+        let at = part.walk_coordinate(x, y, 29, 0);
+        tuple(
+            &margins
+                .graphical_posn(part, x, at, GlyphChoice::Under)
+                .unwrap(),
+        )
+    };
+    assert_eq!(posn(2, 18), (8, 0, 1, 2, 4, 0, 14));
+    // Below the text the margin is one blank as wide as itself.
+    assert_eq!(posn(2, 131), (17, 0, 9, 2, 5, 21, 14));
+}

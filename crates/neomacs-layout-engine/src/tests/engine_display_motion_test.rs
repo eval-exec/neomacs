@@ -5934,19 +5934,23 @@ fn display_line_numbers_inline_overlay_and_prefix_match_painted_glyph_x() {
 
             let owner = neomacs_display_protocol::types::DisplayWindowId::new(window.0 as i64);
             let row = &display.retained_window_matrices[&owner].matrix.rows[ln - 1];
-            let mut painted_semi_x = None;
+            let mut painted_semi = None;
             let mut acc_x = 0.0_f32;
+            // A posn's column counts glyphs. A stretch is one glyph however
+            // wide it is: GNU 31.1 prints column 79 for line 25.
+            let mut col = 0_i64;
             for glyph in &row.glyphs[1] {
                 if matches!(
                     glyph.glyph_type,
                     neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch: ';' }
                 ) {
-                    painted_semi_x = Some(acc_x.round() as i64);
+                    painted_semi = Some((acc_x.round() as i64, col));
                     break;
                 }
                 acc_x += glyph.pixel_width;
+                col += i64::from(!glyph.padding);
             }
-            let painted_semi_x = painted_semi_x.unwrap_or_else(|| {
+            let (painted_semi_x, painted_semi_col) = painted_semi.unwrap_or_else(|| {
                 panic!("line {ln} (point_on_target={point_on_target}) must paint ';'")
             });
             let painted_eol_x = painted_semi_x + 8;
@@ -5970,7 +5974,7 @@ fn display_line_numbers_inline_overlay_and_prefix_match_painted_glyph_x() {
                                   (hit-blank (nth 1 (posn-at-x-y {} y-semi))))
                              (list (= x-semi {})
                                    (= x-eol {})
-                                   (= col-semi (/ {} 8))
+                                   (= col-semi {})
                                    (= hit-semi semi)
                                    (= hit-after-semi eol)
                                    (= hit-blank eol)
@@ -5981,7 +5985,7 @@ fn display_line_numbers_inline_overlay_and_prefix_match_painted_glyph_x() {
                     painted_eol_x + 24,
                     painted_semi_x,
                     painted_eol_x,
-                    painted_semi_x,
+                    painted_semi_col,
                 ))
                 .expect("posn check");
             let printed = neovm_core::emacs_core::print::print_value(&check);

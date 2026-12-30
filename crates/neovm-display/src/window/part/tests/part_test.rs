@@ -76,7 +76,10 @@ fn tty_window(header: i64, mode: i64) -> WindowPartGeometry {
         0,
         0,
         1,
-        true,
+        WindowSides {
+            leftmost: true,
+            rightmost: true,
+        },
     )
 }
 
@@ -140,9 +143,97 @@ fn a_chrome_coordinate_carries_no_text_area_witness() {
 #[test]
 fn the_last_column_of_a_non_rightmost_terminal_window_is_the_border() {
     let mut geometry = tty_window(0, 1);
-    geometry.rightmost = false;
+    geometry.sides.rightmost = false;
     geometry.right_x = 56;
     geometry.text_area_width = 56;
     assert_eq!(geometry.classify(55, 5), Some(WindowPart::VerticalBorder));
     assert_eq!(geometry.classify(54, 5), Some(WindowPart::Text));
+}
+
+/// The geometry of a graphical window with an 8 pixel left fringe, a 10 pixel
+/// right fringe and 7x14 cells.
+fn graphical_window(trim: GraphicalWindowTrim, margin: i64, rightmost: bool) -> WindowPartGeometry {
+    let around = trim.right_scroll_bar + trim.right_divider;
+    WindowPartGeometry::new(
+        Rect::new(0.0, 0.0, 400.0, 300.0),
+        0,
+        0,
+        14,
+        8 + margin,
+        400 - around - 18 - 2 * margin,
+        margin,
+        margin,
+        7,
+        WindowSides {
+            leftmost: true,
+            rightmost,
+        },
+    )
+    .with_trim(WindowTrim::Graphical(trim))
+}
+
+#[test]
+fn a_scroll_bar_is_not_the_fringe_beside_it() {
+    let trim = GraphicalWindowTrim {
+        right_scroll_bar: 15,
+        ..Default::default()
+    };
+    let geometry = graphical_window(trim, 14, false);
+    assert_eq!(
+        geometry.classify(385, 20),
+        Some(WindowPart::VerticalScrollBar)
+    );
+    assert_eq!(geometry.classify(384, 20), Some(WindowPart::RightMargin));
+    assert_eq!(geometry.classify(369, 20), Some(WindowPart::RightFringe));
+    // Beside the bar the mode line can be dragged to resize the window.
+    assert_eq!(
+        geometry.classify(394, 290),
+        Some(WindowPart::VerticalBorder)
+    );
+    assert_eq!(geometry.classify(393, 290), Some(WindowPart::ModeLine));
+}
+
+#[test]
+fn dividers_come_before_every_other_part() {
+    let trim = GraphicalWindowTrim {
+        right_divider: 4,
+        bottom_divider: 3,
+        horizontal_scroll_bar: 10,
+        ..Default::default()
+    };
+    let geometry = graphical_window(trim, 0, false);
+    assert_eq!(geometry.classify(396, 20), Some(WindowPart::RightDivider));
+    assert_eq!(geometry.classify(395, 20), Some(WindowPart::RightFringe));
+    assert_eq!(geometry.classify(396, 297), Some(WindowPart::BottomDivider));
+    assert_eq!(geometry.classify(20, 296), Some(WindowPart::ModeLine));
+    assert_eq!(
+        geometry.classify(20, 283),
+        Some(WindowPart::HorizontalScrollBar)
+    );
+    assert_eq!(geometry.classify(20, 272), Some(WindowPart::Text));
+}
+
+#[test]
+fn fringes_outside_the_margins_are_at_the_window_edge() {
+    let trim = GraphicalWindowTrim {
+        fringes: FringePlacement::OutsideMargins { left: 8, right: 10 },
+        ..Default::default()
+    };
+    let geometry = graphical_window(trim, 14, true);
+    assert_eq!(geometry.classify(3, 20), Some(WindowPart::LeftFringe));
+    assert_eq!(geometry.classify(10, 20), Some(WindowPart::LeftMargin));
+    assert_eq!(geometry.classify(380, 20), Some(WindowPart::RightMargin));
+    assert_eq!(geometry.classify(395, 20), Some(WindowPart::RightFringe));
+}
+
+#[test]
+fn only_a_scroll_bar_with_a_left_neighbour_can_be_dragged_at_the_mode_line() {
+    let trim = GraphicalWindowTrim {
+        left_scroll_bar: 17,
+        ..Default::default()
+    };
+    let mut geometry = graphical_window(trim, 0, true);
+    assert_eq!(geometry.classify(3, 290), Some(WindowPart::ModeLine));
+    geometry.sides.leftmost = false;
+    assert_eq!(geometry.classify(3, 290), Some(WindowPart::VerticalBorder));
 }

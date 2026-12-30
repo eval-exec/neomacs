@@ -369,6 +369,10 @@ impl ScrollCoverage {
         snapshot.points = body.geometry.points;
         snapshot.point_rows = body.geometry.point_rows;
         snapshot.rows = body.geometry.rows;
+        snapshot.shown_rows = snapshot
+            .shown_rows
+            .take()
+            .map(|shown| shown.with_rows(&admission.retained.matrix.rows));
         snapshot.body_rows = body.geometry.body_rows;
         snapshot.display_strings = neovm_core::window::PresentedWindowDisplayStrings::new(
             admission.display_strings,

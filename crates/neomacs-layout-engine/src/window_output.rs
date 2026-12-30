@@ -1929,6 +1929,7 @@ impl crate::output::row_request::DisplayCurrentRowMutation for CropCanonicalGrap
             clip.char_width,
         )
         .apply(row, &clip.glyphless_advances);
+        row.hidden_line_end = crop.hidden_line_end;
         let text = &mut row.glyphs[GlyphArea::Text.index()];
         if clip.projection.partial_tab_px > 0.0 {
             if let Some(first) = text.get_mut(clip.protected_text_glyphs) {
@@ -3474,6 +3475,7 @@ impl WindowOutputEmitter {
                 evaluator.frame_manager().posn_object_extent_mode(frame_id),
             ),
             posn_matrix: None,
+            shown_rows: None,
             window_id,
             content_kind,
             cell_origin,
