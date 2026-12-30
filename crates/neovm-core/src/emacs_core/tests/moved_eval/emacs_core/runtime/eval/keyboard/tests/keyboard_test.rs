@@ -4915,12 +4915,13 @@ fn deleted_window_in_active_presentation_never_leaks_to_mouse_edge_help_or_glyph
         .frame_manager()
         .get(frame_id)
         .expect("frame")
-        .last_mouse_glyph
+        .mouse_motion
+        .glyph
         .expect("recorded cell-grid glyph");
     assert_ne!(
         (glyph.x, glyph.y, glyph.width, glyph.height),
         (250, 40, 13, 21),
-        "last_mouse_glyph must not adopt a deleted window's presented glyph bounds"
+        "the remembered glyph must not adopt a deleted window's presented glyph bounds"
     );
 
     // 4. MousePress on the deleted window's divider must neither start a
@@ -5173,5 +5174,224 @@ fn pointer_hide_retries_after_host_refusal_and_syncs_child_frame_mouse_moves() {
             (root_id, false),
             (root_id, true),
         ]
+    );
+}
+
+/// Fixture for the pointer-motion rows: a live frame with an 8x16 cell grid
+/// and a reader of host events.
+struct PointerMotion {
+    eval: crate::emacs_core::Context,
+    frame: u64,
+}
+
+impl PointerMotion {
+    fn new() -> Self {
+        let mut eval = crate::test_utils::new_context();
+        let buffer = eval.buffer_manager_mut().create_buffer("pointer-motion");
+        let frame_id = eval
+            .frame_manager_mut()
+            .create_frame("pointer-motion", 800, 600, buffer);
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.char_width = 8.0;
+        frame.char_height = 16.0;
+        Self {
+            eval,
+            frame: frame_id.0,
+        }
+    }
+
+    fn track_mouse(&mut self, on: bool) {
+        self.eval
+            .obarray_mut()
+            .set_symbol_value("track-mouse", if on { Value::T } else { Value::NIL });
+    }
+
+    /// The head of the Lisp event `event` produces, if it produces one.
+    fn read(&mut self, event: InputEvent) -> Option<String> {
+        self.eval
+            .handle_read_char_input_event(event, TtyInputDecoding::KeyboardCodingSystem)
+            .expect("read the event")
+            .map(|event| crate::emacs_core::print_value(&event.cons_car()))
+    }
+
+    fn motion(&mut self, x: f32, y: f32) -> Option<String> {
+        let target_frame_id = self.frame;
+        self.read(InputEvent::MouseMove {
+            x,
+            y,
+            modifiers: Modifiers::none(),
+            target_frame_id,
+        })
+    }
+
+    fn press(&mut self, x: f32, y: f32) -> Option<String> {
+        let target_frame_id = self.frame;
+        self.read(InputEvent::MousePress {
+            button: MouseButton::Left,
+            x,
+            y,
+            modifiers: Modifiers::none(),
+            target_frame_id,
+        })
+    }
+}
+
+/// `mouse-drag-region` turns `track-mouse` on after the press.  On Windows and
+/// macOS GNU keeps the glyph the pointer was over, so a hand that trembles
+/// inside one character reads as a plain click; on X11 and PGTK the press
+/// forgets it and the first motion is reported.
+#[test]
+fn trembling_inside_a_glyph_during_a_click_follows_the_host_window_system() {
+    let mut pointer = PointerMotion::new();
+    assert_eq!(pointer.motion(10.0, 20.0), None, "nobody tracks the mouse");
+    assert_eq!(pointer.press(10.0, 20.0).as_deref(), Some("down-mouse-1"));
+    pointer.track_mouse(true);
+    let expected = if cfg!(any(windows, target_os = "macos")) {
+        None
+    } else {
+        Some("mouse-movement")
+    };
+    assert_eq!(pointer.motion(12.0, 22.0).as_deref(), expected);
+    assert_eq!(
+        pointer.motion(13.0, 21.0),
+        None,
+        "either way the glyph is remembered now"
+    );
+    assert_eq!(
+        pointer.motion(30.0, 20.0).as_deref(),
+        Some("mouse-movement"),
+        "another glyph is a movement everywhere"
+    );
+}
+
+/// GNU sets `f->mouse_moved` whether or not Lisp tracks the mouse, and a
+/// button press clears it: motion Lisp has not read stays readable until then.
+#[test]
+fn motion_nobody_read_is_reported_once_tracking_starts() {
+    let mut pointer = PointerMotion::new();
+    assert_eq!(pointer.motion(10.0, 20.0), None);
+    pointer.track_mouse(true);
+    assert_eq!(
+        pointer.motion(11.0, 20.0).as_deref(),
+        Some("mouse-movement"),
+        "the first motion was never read"
+    );
+    assert_eq!(pointer.motion(12.0, 20.0), None, "now it was");
+}
+
+/// A button event carries the pointer's position without being a movement.
+#[test]
+fn a_press_without_motion_updates_mouse_pixel_position() {
+    let mut pointer = PointerMotion::new();
+    pointer.press(34.0, 50.0);
+    let position =
+        crate::emacs_core::display_entries::builtin_mouse_pixel_position(&mut pointer.eval, &[])
+            .expect("mouse-pixel-position");
+    assert_eq!(
+        crate::emacs_core::print_value(&position.cons_cdr()),
+        "(34 . 50)"
+    );
+}
+
+/// GNU `buffer_posn_from_coords` walks to the end of the buffer for a click
+/// below its last line.  The position must not be the window's point, which
+/// says where the cursor is and not what was clicked.
+#[test]
+fn a_click_below_the_text_is_at_the_end_of_the_buffer() {
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval.buffer_manager_mut().create_buffer("below-text");
+    eval.buffer_manager_mut().set_current(buffer);
+    eval.buffer_manager_mut()
+        .get_mut(buffer)
+        .unwrap()
+        .insert("abcdefg");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("below-text", 200, 100, buffer);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    // The cursor is on the first character: the click is somewhere else.
+    eval.eval_str("(progn (goto-char 1) (set-window-point nil 1))")
+        .expect("move point");
+    let presentation = neomacs_display_protocol::PresentationId::new(1);
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).unwrap();
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.char_width = 8.0;
+        neovm_display::test_support::authority::prepare_and_activate_display_presentation_for_test(
+            frame,
+            crate::window::geometry::PresentationId::new(1),
+            vec![crate::window::WindowDisplaySnapshot {
+                point_rows: None,
+                window_id,
+                regions: crate::window::PresentedWindowRegions {
+                    outer: neomacs_display_protocol::types::Rect::new(10.0, 0.0, 180.0, 90.0),
+                    text_body: neomacs_display_protocol::types::Rect::new(20.0, 0.0, 160.0, 80.0),
+                    ..Default::default()
+                },
+                regions_materialized: true,
+                rows: vec![crate::window::DisplayRowSnapshot {
+                    row: 0,
+                    y: 0,
+                    height: 16,
+                    extra_line_spacing: 0,
+                    start_x: 0,
+                    start_col: 0,
+                    end_x: 56,
+                    end_col: 7,
+                    start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
+                    end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(8)),
+                    truncated_end_buffer_pos: None,
+                    end_source: Default::default(),
+                    leading_skip: Default::default(),
+                    fringe: Default::default(),
+                }],
+                body_rows: vec![crate::window::PresentedBodyRowSnapshot {
+                    output_row: 0,
+                    body_row: 0,
+                    body_y: 0,
+                }],
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+    }
+    let hit = neomacs_display_protocol::PresentedHitIndex::from_parts(
+        presentation,
+        vec![neomacs_display_protocol::PresentedHitRegion::new(
+            Some(neomacs_display_protocol::DisplayWindowId::new(
+                window_id.0 as i64,
+            )),
+            neomacs_display_protocol::PresentedRegionKind::TextBody,
+            neomacs_display_protocol::FrameRect::new(20.0, 0.0, 160.0, 80.0).unwrap(),
+            0,
+        )],
+        vec![],
+    )
+    .unwrap()
+    .resolve(neomacs_display_protocol::PresentedHitQuery::new(
+        settled_point(presentation, 100.0, 60.0),
+    ))
+    .unwrap();
+    assert!(hit.is_some(), "the click is in the text area");
+    feed(
+        &mut eval,
+        InputEvent::PresentedRegion {
+            presentation: 1,
+            hit,
+            x: 100.0,
+            y: 60.0,
+            target_frame_id: frame_id.0,
+        },
+        frame_id,
+    );
+    let position = crate::emacs_core::Context::make_mouse_position(100.0, 60.0, frame_id.0, &eval);
+    // POS (X . Y) TIMESTAMP OBJECT TEXTPOS (COL . ROW) IMAGE (DX . DY) (W . H)
+    assert_eq!(
+        crate::emacs_core::print_value(&position.cons_cdr()),
+        "(8 (80 . 60) 0 nil 8 (10 . 0) nil (24 . 60) (8 . 16))"
     );
 }

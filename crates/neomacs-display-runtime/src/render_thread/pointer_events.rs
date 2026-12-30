@@ -27,6 +27,18 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase};
 use winit::window::WindowId;
 
+/// Why a window event brought a pointer position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PointerReport {
+    /// The pointer moved or entered the window: the editor hears of it.
+    Motion,
+    /// A button event says where it happened.  The position travels in the
+    /// button's own event; GNU's ButtonPress and ButtonRelease handlers never
+    /// call `note_mouse_movement` (xterm.c, w32term.c, nsterm.m), so it is not
+    /// a movement for the editor to read.
+    Location,
+}
+
 // Embedded browsers own their distance policy and fractional viewport. Do not
 // impose the editor's integral Lisp boundary on their input.
 #[cfg(any(test, feature = "webview"))]
@@ -1390,10 +1402,14 @@ impl RenderApp {
         }
     }
 
-    pub(super) fn handle_cursor_moved(
+    /// Bring the window's pointer state (hover, cursor shape, web view) up to
+    /// date with `position`, and send the editor a motion event when `report`
+    /// says the pointer moved.
+    pub(super) fn handle_pointer_position(
         &mut self,
         window_id: WindowId,
         position: PhysicalPosition<f64>,
+        report: PointerReport,
     ) {
         self.record_idle_dim_activity(window_id);
         let modifiers = self.modifiers;
@@ -1590,7 +1606,7 @@ impl RenderApp {
             if dirty {
                 window_state.render.mark_dirty();
             }
-            if event.is_none() {
+            if report == PointerReport::Motion {
                 let position = PointerPosition {
                     x: ev_x,
                     y: ev_y,

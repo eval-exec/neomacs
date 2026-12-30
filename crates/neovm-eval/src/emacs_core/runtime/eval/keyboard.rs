@@ -7807,7 +7807,7 @@ impl crate::emacs_core::eval::Context {
                 modifiers,
                 target_frame_id,
             } => {
-                self.forget_last_mouse_glyph();
+                self.note_mouse_button_input_event(x, y, target_frame_id);
                 self.clear_current_message_for_keyboard_input()?;
                 // A drag of a window edge begins here, at the moment the
                 // command loop consumes the press rather than the moment the
@@ -7854,7 +7854,7 @@ impl crate::emacs_core::eval::Context {
                 y,
                 target_frame_id,
             } => {
-                self.forget_last_mouse_glyph();
+                self.note_mouse_button_input_event(x, y, target_frame_id);
                 self.clear_current_message_for_keyboard_input()?;
                 self.window_edge_drag.released(button);
                 // GNU keeps one down position per button and clears it on
@@ -7904,7 +7904,7 @@ impl crate::emacs_core::eval::Context {
                 modifiers,
                 target_frame_id,
             } => {
-                self.forget_last_mouse_glyph();
+                self.note_button_for_mouse_motion();
                 if !delta_x.is_finite()
                     || !delta_y.is_finite()
                     || (delta_x == 0.0 && delta_y == 0.0)
@@ -7949,7 +7949,7 @@ impl crate::emacs_core::eval::Context {
                 modifiers,
                 target_frame_id,
             } => {
-                self.forget_last_mouse_glyph();
+                self.note_button_for_mouse_motion();
                 if !delta_x.is_finite()
                     || !delta_y.is_finite()
                     || (delta_x == 0.0 && delta_y == 0.0)
@@ -8000,7 +8000,7 @@ impl crate::emacs_core::eval::Context {
                 modifiers,
                 target_frame_id,
             } => {
-                self.forget_last_mouse_glyph();
+                self.note_button_for_mouse_motion();
                 if !dx.is_finite()
                     || !dy.is_finite()
                     || !scale.is_finite()
@@ -8045,7 +8045,7 @@ impl crate::emacs_core::eval::Context {
                 y,
                 target_frame_id,
             } => {
-                self.forget_last_mouse_glyph();
+                self.note_button_for_mouse_motion();
                 // GNU keyboard.c:6872-6873 (`case TOUCH_END_EVENT:`):
                 // ignore touch-end events queued for a deleted frame.
                 let target_live = if target_frame_id == 0 {
@@ -8243,11 +8243,13 @@ impl crate::emacs_core::eval::Context {
             } => {
                 self.note_mouse_move_input_event(x, y, target_frame_id);
                 idle_policy.resume_idle(self);
+                // GNU notes every motion and only `some_mouse_moved` looks at
+                // `track-mouse` (src/keyboard.c:1292-1308).
+                self.note_mouse_glyph(x, y, target_frame_id);
                 if !self.track_mouse_enabled() {
-                    self.forget_last_mouse_glyph();
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                if !self.should_emit_mouse_movement(x, y, target_frame_id) {
+                if !self.take_unread_mouse_motion(target_frame_id) {
                     return Ok(ReadCharInputOutcome::SuppressedMotion);
                 }
                 self.clear_current_message_for_keyboard_input()?;
@@ -9624,28 +9626,30 @@ impl crate::emacs_core::eval::Context {
     }
 
     /// GNU `note_mouse_movement` + `remember_mouse_glyph`
-    /// (`src/pgtkterm.c:5899-5947`, `src/xdisp.c:2789-2820`): suppress
-    /// redundant `mouse-movement` events while the pointer remains within the
-    /// last reported glyph bounding box on the same frame.
-    fn should_emit_mouse_movement(&mut self, x: f32, y: f32, target_frame_id: u64) -> bool {
+    /// (`src/pgtkterm.c:5899-5947`, `src/xdisp.c:2789-2820`): motion that stays
+    /// inside the remembered glyph on the same frame is not a movement; motion
+    /// off it remembers the new glyph and sets `f->mouse_moved`.
+    fn note_mouse_glyph(&mut self, x: f32, y: f32, target_frame_id: u64) {
+        use crate::emacs_core::eval::data::command_loop::{
+            FrameMouseMotion, LastMouseMotionGlyph, UnreadMotion,
+        };
         let Some(frame_id) = self.resolve_input_frame_id(target_frame_id) else {
-            self.forget_last_mouse_glyph();
-            return true;
+            self.forget_mouse_motion();
+            return;
         };
         let Some(frame) = self.frames.get(frame_id) else {
-            self.forget_last_mouse_glyph();
-            return true;
+            self.forget_mouse_motion();
+            return;
         };
         let px = x.round() as i64;
         let py = y.round() as i64;
         let fine_grained = self.mouse_fine_grained_tracking_enabled();
 
-        if let Some(prev) = frame.last_mouse_glyph
+        if let Some(prev) = frame.mouse_motion.glyph
             && prev.contains(px, py)
+            && (!fine_grained || (prev.width <= 1 && prev.height <= 1))
         {
-            if !fine_grained || (prev.width <= 1 && prev.height <= 1) {
-                return false;
-            }
+            return;
         }
 
         let (rx, ry, rw, rh) = if fine_grained {
@@ -9683,28 +9687,65 @@ impl crate::emacs_core::eval::Context {
 
         // One remembered glyph per display (GNU `last_mouse_glyph_frame`):
         // motion on this frame forgets any other frame's rectangle.
-        self.forget_last_mouse_glyph();
+        self.forget_mouse_motion();
         if let Some(frame) = self.frames.get_mut(frame_id) {
-            frame.last_mouse_glyph = Some(
-                crate::emacs_core::eval::data::command_loop::LastMouseMotionGlyph {
+            frame.mouse_motion = FrameMouseMotion {
+                glyph: Some(LastMouseMotionGlyph {
                     x: rx,
                     y: ry,
                     width: rw,
                     height: rh,
-                },
-            );
+                }),
+                unread: UnreadMotion::Pending,
+            };
         }
-        true
     }
 
-    /// Forget the remembered mouse glyph on every frame, as GNU clears
+    /// GNU `some_mouse_moved` and the position hook that answers it: whether
+    /// the frame has motion Lisp has not read, which this reads.  Motion that
+    /// names no live frame has no glyph to stay inside of, so it is reported.
+    fn take_unread_mouse_motion(&mut self, target_frame_id: u64) -> bool {
+        use crate::emacs_core::eval::data::command_loop::UnreadMotion;
+        let Some(frame_id) = self.resolve_input_frame_id(target_frame_id) else {
+            return true;
+        };
+        let Some(frame) = self.frames.get_mut(frame_id) else {
+            return true;
+        };
+        std::mem::take(&mut frame.mouse_motion.unread) == UnreadMotion::Pending
+    }
+
+    /// Forget the pointer's glyph on every frame, as GNU clears
     /// `last_mouse_glyph_frame` (the next motion reports a movement).
-    fn forget_last_mouse_glyph(&mut self) {
+    fn forget_mouse_motion(&mut self) {
         for frame_id in self.frames.frame_list() {
             if let Some(frame) = self.frames.get_mut(frame_id) {
-                frame.last_mouse_glyph = None;
+                frame.mouse_motion = Default::default();
             }
         }
+    }
+
+    /// A button, scroll or touch event ends the motion before it: "any
+    /// subsequent mouse-movement Emacs events should reflect only motion after
+    /// the ButtonPress" (GNU w32term.c and xterm.c).
+    fn note_button_for_mouse_motion(&mut self) {
+        use crate::emacs_core::eval::data::command_loop::GlyphAfterButton;
+        for frame_id in self.frames.frame_list() {
+            if let Some(frame) = self.frames.get_mut(frame_id) {
+                frame.mouse_motion.after_button(GlyphAfterButton::HOST);
+            }
+        }
+    }
+
+    /// A button event also says where the pointer is, which is what
+    /// `mouse-position` answers with; it is not a movement.
+    fn note_mouse_button_input_event(&mut self, x: f32, y: f32, target_frame_id: u64) {
+        self.note_button_for_mouse_motion();
+        self.record_mouse_pixel_position(
+            self.resolve_input_frame_id(target_frame_id),
+            x.round() as i64,
+            y.round() as i64,
+        );
     }
 
     #[doc(hidden)]
@@ -10983,6 +11024,22 @@ impl crate::emacs_core::eval::Context {
         let Some(active_window_presentation) = frame.active_window_presentation(window_id) else {
             return PresentedMousePosition::NoObservation;
         };
+        // Where the display walk rests for a click the publication put on no
+        // text: past the last line that is the end of the buffer (GNU
+        // `buffer_posn_from_coords`, src/dispnew.c:6261-6437).  `posn-at-x-y`
+        // asks the same function, so an event and a query agree.
+        let walked_from_blank =
+            |snapshot: &crate::emacs_core::eval::data::window_state::WindowDisplaySnapshot| {
+                part.filter(|_| {
+                    region.kind() == neomacs_display_protocol::PresentedRegionKind::TextBody
+                })?
+                .text_area_coordinate(
+                    (x - regions.text_body().origin().x().get()).round() as i64,
+                    (y - outer.origin().y().get()).round() as i64,
+                    snapshot.header_line_height + snapshot.tab_line_height,
+                )
+                .and_then(|at| snapshot.point_at_coords(at))
+            };
         let metrics = match (active_window_presentation, hit.text_position()) {
             (
                 crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(
@@ -11037,13 +11094,7 @@ impl crate::emacs_core::eval::Context {
                     && frame.effective_window_system().is_none()
                     && frame.posn_object_extent_mode().enabled() =>
             {
-                let extent = crate::emacs_core::eval::data::window_state::WindowPart::Text
-                    .text_area_coordinate(
-                        (x - regions.text_body().origin().x().get()).round() as i64,
-                        (y - outer.origin().y().get()).round() as i64,
-                        snapshot.header_line_height + snapshot.tab_line_height,
-                    )
-                    .and_then(|at| snapshot.point_at_coords(at))
+                let extent = walked_from_blank(snapshot)
                     .map_or(
                         neomacs_display_protocol::posn_object_extent::PosnObjectExtent::Undrawn,
                         |point| {
@@ -11064,6 +11115,22 @@ impl crate::emacs_core::eval::Context {
                     height: Some(height),
                     anchor_x: None,
                     anchor_y: None,
+                }
+            }
+            (crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(snapshot), None)
+                if let Some(point) = walked_from_blank(snapshot) =>
+            {
+                let column_width = frame.char_width.max(1.0).round() as i64;
+                let (body_row, body_y) = snapshot.text_body_position(point.row, point.y);
+                MousePosnMetrics {
+                    point: Some(point.buffer_pos.as_i64()),
+                    col: Some(point.column_for_click(posn_x, column_width)),
+                    row: Some(body_row),
+                    // A row's end draws one blank of the frame's column width.
+                    width: Some(if point.width > 0 { point.width } else { column_width }),
+                    height: Some(point.height.max(1)),
+                    anchor_x: Some(posn_x.saturating_sub(point.x)),
+                    anchor_y: Some(posn_y.saturating_sub(body_y)),
                 }
             }
             (crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_), None)

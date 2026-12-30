@@ -1,5 +1,6 @@
 use super::RenderApp;
 use super::modifier_sides::{TrackedModifier, TrackedSide};
+use super::pointer_events::PointerReport;
 use super::state::effective_window_scale_factor;
 use crate::thread_comm::InputEvent;
 use neomacs_display_protocol::{ModifierEventKind, TransportModifierBits};
@@ -40,7 +41,7 @@ impl RenderApp {
                 ..
             } => {
                 if primary {
-                    self.handle_cursor_moved(window_id, position);
+                    self.handle_pointer_position(window_id, position, PointerReport::Location);
                     if let Some(button) = button.mouse_button() {
                         self.handle_mouse_input(window_id, state, button);
                     }
@@ -51,12 +52,12 @@ impl RenderApp {
                 position, primary, ..
             } => {
                 if primary {
-                    self.handle_cursor_moved(window_id, position);
+                    self.handle_pointer_position(window_id, position, PointerReport::Motion);
                 }
                 Ok(())
             }
             WindowEvent::PointerMoved { position, .. } => {
-                self.handle_cursor_moved(window_id, position);
+                self.handle_pointer_position(window_id, position, PointerReport::Motion);
                 Ok(())
             }
             WindowEvent::PointerLeft { .. } => {
