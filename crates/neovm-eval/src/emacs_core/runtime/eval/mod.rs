@@ -3638,6 +3638,7 @@ pub struct PopupMenuRequest {
     pub token: neomacs_display_protocol::menu::MenuToken,
     pub frame_id: neovm_value::display_vocab::FrameId,
     pub placement: neomacs_display_protocol::PopupPlacement,
+    pub paint: neomacs_display_protocol::menu::MenuPaint,
     pub title: Option<String>,
     pub entries: Vec<PopupMenuEntry>,
     /// The item on the first row: a terminal menu can be scrolled.

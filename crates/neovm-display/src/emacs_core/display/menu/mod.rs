@@ -1,5 +1,6 @@
 //! Evaluator-owned menu semantics. Presentation contains no Lisp values.
 
+use labels::PaneLabels;
 use neomacs_display_protocol::menu::{MenuAvailability, MenuIndicator, MenuItemKind};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::PopupMenuEntry;
@@ -8,11 +9,21 @@ use neovm_value::error::{Flow, LispCondition};
 use neovm_value::value::Value;
 use resolve::{ParsedMenuItem, parse};
 
+mod labels;
 pub mod native_menu_bar;
 mod resolve;
 
 mod separators;
 mod shortcuts;
+
+/// What a menu is shown on: GNU `is_tty_frame (Vmenu_updating_frame)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuSurface {
+    /// The window system's own menus, with submenus and check marks.
+    Toolkit,
+    /// Rows of text. A submenu is one row and opens as another menu.
+    Terminal,
+}
 
 #[derive(Debug, strum::Display)]
 enum MenuBuildError {
@@ -106,7 +117,7 @@ impl ResolvedMenu {
 pub(crate) fn resolve_popup(
     ctx: &mut Context,
     menu: Value,
-    is_tty: bool,
+    surface: MenuSurface,
     keymap_pane_title: bool,
 ) -> Result<ResolvedMenu, Flow> {
     let result = ResolvedMenu {
@@ -122,13 +133,13 @@ pub(crate) fn resolve_popup(
     let map = keymap::get_keymap_in_runtime(ctx, &menu, false, false)?;
     if keymap::is_list_keymap(&map, ctx.symbol_mode()) {
         result._roots.keep(map);
-        return finish_keymap_pane(ctx, map, is_tty, keymap_pane_title, result);
+        return finish_keymap_pane(ctx, map, surface, keymap_pane_title, result);
     }
     // `else if (CONSP (menu) && KEYMAPP (XCAR (menu)))`: the first
     // element must itself be a keymap object; the remaining elements are
     // resolved with the erroring `get_keymap` inside the branch.
     if menu.is_cons() && keymap::is_list_keymap(&menu.cons_car(), ctx.symbol_mode()) {
-        return resolve_keymap_list(ctx, menu, is_tty, keymap_pane_title, result);
+        return resolve_keymap_list(ctx, menu, surface, keymap_pane_title, result);
     }
     // `else { title = Fcar (menu); CHECK_STRING (title); list_of_panes
     // (Fcdr (menu)); }`
@@ -140,7 +151,7 @@ pub(crate) fn resolve_popup(
 fn finish_keymap_pane(
     ctx: &mut Context,
     map: Value,
-    is_tty: bool,
+    surface: MenuSurface,
     keymap_pane_title: bool,
     mut out: ResolvedMenu,
 ) -> Result<ResolvedMenu, Flow> {
@@ -152,7 +163,7 @@ fn finish_keymap_pane(
     if keymap_pane_title {
         push_label_row(prompt, &mut out);
     }
-    append(ctx, map, is_tty, &mut MenuTraversal::default(), &mut out)?;
+    append(ctx, map, surface, &mut MenuTraversal::default(), &mut out)?;
     Ok(out)
 }
 
@@ -164,7 +175,7 @@ fn finish_keymap_pane(
 fn resolve_keymap_list(
     ctx: &mut Context,
     menu: Value,
-    is_tty: bool,
+    surface: MenuSurface,
     keymap_pane_title: bool,
     mut out: ResolvedMenu,
 ) -> Result<ResolvedMenu, Flow> {
@@ -196,7 +207,7 @@ fn resolve_keymap_list(
             out._roots.keep(pane_name);
             push_label_row(pane_name, &mut out);
         }
-        append(ctx, *map, is_tty, &mut MenuTraversal::default(), &mut out)?;
+        append(ctx, *map, surface, &mut MenuTraversal::default(), &mut out)?;
     }
     Ok(out)
 }
@@ -258,7 +269,10 @@ fn resolve_old_fashioned(menu: Value, mut out: ResolvedMenu) -> Result<ResolvedM
                     );
                 }
             } else {
-                push_event_entry(&mut out, MenuItemKind::Separator, String::new(), Value::NIL);
+                let kind = MenuItemKind::Separator {
+                    availability: MenuAvailability::Enabled,
+                };
+                push_event_entry(&mut out, kind, String::new(), Value::NIL);
             }
             items = items.cons_cdr();
         }
@@ -345,7 +359,10 @@ fn push_label_row(value: Value, out: &mut ResolvedMenu) {
         return;
     }
     if let Some(label) = value.as_runtime_string_owned() {
-        push_list_entry(out, MenuItemKind::Label, label);
+        let kind = MenuItemKind::Label {
+            availability: MenuAvailability::Disabled,
+        };
+        push_list_entry(out, kind, label);
     }
 }
 
@@ -373,7 +390,7 @@ fn push_event_entry(out: &mut ResolvedMenu, kind: MenuItemKind, label: String, e
 fn append(
     ctx: &mut Context,
     map: Value,
-    is_tty: bool,
+    surface: MenuSurface,
     traversal: &mut MenuTraversal,
     out: &mut ResolvedMenu,
 ) -> Result<(), Flow> {
@@ -401,6 +418,7 @@ fn append(
         map
     };
     let mut bindings = Vec::new();
+    let mut labels = PaneLabels::new(surface, out.entries.len());
     let mut seen = std::collections::HashSet::new();
     keymap::list_keymap_for_each_binding_recursive(
         &map,
@@ -413,11 +431,14 @@ fn append(
         ctx.symbol_mode(),
     );
     for (key, def) in bindings {
-        let Some(ParsedMenuItem {
-            entry,
-            child,
-            availability,
-        }) = parse(ctx, def, traversal.path.len() as u32, is_tty, &out._roots)?
+        let Some(ParsedMenuItem { entry, child }) = parse(
+            ctx,
+            def,
+            traversal.path.len() as u32,
+            &mut labels,
+            &mut out.entries,
+            &out._roots,
+        )?
         else {
             continue;
         };
@@ -426,13 +447,15 @@ fn append(
         }
         let child = child.filter(|_| entry.enabled());
         traversal.path.push(key);
-        out.events.push(match availability {
+        out.events.push(match entry.kind.availability() {
             MenuAvailability::Enabled => out._roots.keep(Value::list(traversal.path.clone())),
             MenuAvailability::Disabled => Value::NIL,
         });
         out.entries.push(entry);
-        if !is_tty && let Some(child) = child {
-            append(ctx, child, is_tty, traversal, out)?;
+        if surface == MenuSurface::Toolkit
+            && let Some(child) = child
+        {
+            append(ctx, child, surface, traversal, out)?;
         }
         traversal.path.pop();
     }

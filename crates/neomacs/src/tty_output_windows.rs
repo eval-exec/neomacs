@@ -1,10 +1,13 @@
 //! Windows output mode and screen-buffer ownership.
 //! Crossterm owns handles; the cursor adapter uses Microsoft windows-sys bindings.
 use super::super::tty_init;
+use super::{MenuCursor, MenuRow};
 use crossterm::Command;
 use crossterm_winapi::{Console, ConsoleMode, ScreenBuffer};
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
-use neomacs_display_runtime::backend::tty::rif::painter::TtyPainter;
+use neomacs_display_runtime::backend::tty::rif::painter::{
+    CellOutput, TtyPainter, encode_cells_with,
+};
 use neomacs_display_runtime::backend::tty::rif::{CellAttrs, TerminalCursorShape, TtyCell, TtyRif};
 use neovm_core::emacs_core::terminal::w32bell::{MessageBeep, message_beep};
 use neovm_core::emacs_core::terminal::w32console::{
@@ -367,32 +370,47 @@ pub(crate) fn ring_bell() -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn popup_line(row: usize, col: usize, text: &str, inverse: bool) -> io::Result<()> {
+pub(crate) fn draw_menu(col: usize, rows: &[MenuRow], cursor: MenuCursor) -> io::Result<()> {
     with_session(|session| {
         if session.vt {
-            let highlight = if inverse { "\x1b[7m" } else { "" };
-            let reset = if inverse { "\x1b[0m" } else { "" };
-            session.console().write_char_buffer(
-                format!("\x1b[{};{}H{highlight}{text}{reset}", row + 1, col + 1).as_bytes(),
-            )?;
-        } else {
-            session.move_to(row, col)?;
-            let attrs = CellAttrs {
-                inverse,
-                ..CellAttrs::default()
-            };
-            let default_attributes =
-                w32_console_legacy_char_attr().unwrap_or(session.original_attributes);
             session
                 .console()
-                .set_text_attribute(legacy_attributes(&attrs, default_attributes))?;
-            let result = session.console().write_char_buffer(text.as_bytes());
-            let restored = session.console().set_text_attribute(default_attributes);
-            result?;
-            restored?;
+                .write_char_buffer(&vt_menu(col, rows, cursor))?;
+            return Ok(());
         }
-        Ok(())
+        cursor_info::set(session.screen(), 99, false)?;
+        let default_attributes =
+            w32_console_legacy_char_attr().unwrap_or(session.original_attributes);
+        let drawn = rows.iter().try_for_each(|MenuRow { row, text, attrs }| {
+            session.move_to(*row, col)?;
+            let console = session.console();
+            console.set_text_attribute(legacy_attributes(attrs, default_attributes))?;
+            console.write_char_buffer(text.as_bytes()).map(|_| ())
+        });
+        let restored = session.console().set_text_attribute(default_attributes);
+        drawn.and(restored)?;
+        match cursor {
+            MenuCursor::Hidden => Ok(()),
+            MenuCursor::HiddenAt { row, col } => session.move_to(row, col),
+        }
     })
+}
+
+/// The bytes that draw a menu on a console that processes escape sequences.
+fn vt_menu(col: usize, rows: &[MenuRow], cursor: MenuCursor) -> Vec<u8> {
+    let caps = TtyAttributeCapabilities::full_with_color_cells(16_777_216);
+    let mut bytes = b"\x1b[?25l".to_vec();
+    let goto = |row: usize, col: usize| format!("\x1b[{};{}H", row + 1, col + 1).into_bytes();
+    for MenuRow { row, text, attrs } in rows {
+        bytes.extend(goto(*row, col));
+        encode_cells_with(&super::menu_cells(text, *attrs), &caps, |part| match part {
+            CellOutput::Control(part) | CellOutput::Text(part) => bytes.extend_from_slice(part),
+        });
+    }
+    if let MenuCursor::HiddenAt { row, col } = cursor {
+        bytes.extend(goto(row, col));
+    }
+    bytes
 }
 
 #[cfg(test)]

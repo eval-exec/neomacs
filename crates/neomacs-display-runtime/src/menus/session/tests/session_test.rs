@@ -35,7 +35,9 @@ fn item(label: &str, enabled: bool, depth: u32) -> PopupMenuItem {
 
 fn separator(depth: u32) -> PopupMenuItem {
     PopupMenuItem {
-        kind: neomacs_display_protocol::menu::MenuItemKind::Separator,
+        kind: neomacs_display_protocol::menu::MenuItemKind::Separator {
+            availability: neomacs_display_protocol::menu::MenuAvailability::Enabled,
+        },
         help: None,
         label: String::new(),
         shortcut: String::new(),

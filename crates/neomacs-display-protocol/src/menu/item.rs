@@ -26,8 +26,26 @@ pub enum MenuItemKind {
     Submenu {
         availability: MenuAvailability,
     },
-    Label,
-    Separator,
+    /// Text without a command.
+    Label {
+        availability: MenuAvailability,
+    },
+    Separator {
+        availability: MenuAvailability,
+    },
+}
+
+impl MenuItemKind {
+    /// GNU `MENU_ITEMS_ITEM_ENABLE`. Every item has it, and a terminal menu
+    /// shows it even for an item that does nothing.
+    pub const fn availability(self) -> MenuAvailability {
+        match self {
+            Self::Command { availability, .. }
+            | Self::Submenu { availability }
+            | Self::Label { availability }
+            | Self::Separator { availability } => availability,
+        }
+    }
 }
 
 impl super::PopupMenuItem {
@@ -36,12 +54,12 @@ impl super::PopupMenuItem {
             MenuItemKind::Command { availability, .. } | MenuItemKind::Submenu { availability } => {
                 availability == MenuAvailability::Enabled
             }
-            MenuItemKind::Label | MenuItemKind::Separator => false,
+            MenuItemKind::Label { .. } | MenuItemKind::Separator { .. } => false,
         }
     }
 
     pub fn separator(&self) -> bool {
-        matches!(self.kind, MenuItemKind::Separator)
+        matches!(self.kind, MenuItemKind::Separator { .. })
     }
     pub fn submenu(&self) -> bool {
         matches!(self.kind, MenuItemKind::Submenu { .. })
@@ -50,9 +68,9 @@ impl super::PopupMenuItem {
     pub fn indicator(&self) -> MenuIndicator {
         match self.kind {
             MenuItemKind::Command { indicator, .. } => indicator,
-            MenuItemKind::Submenu { .. } | MenuItemKind::Label | MenuItemKind::Separator => {
-                MenuIndicator::None
-            }
+            MenuItemKind::Submenu { .. }
+            | MenuItemKind::Label { .. }
+            | MenuItemKind::Separator { .. } => MenuIndicator::None,
         }
     }
 

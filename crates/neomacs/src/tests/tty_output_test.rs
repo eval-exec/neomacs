@@ -370,3 +370,38 @@ fn a_padded_visible_bell_does_not_slow_down_painting() {
     assert!(caps.bell.requires_padding());
     assert!(!caps.needs_padding);
 }
+
+#[test]
+fn a_menu_is_one_write_with_the_cursor_hidden_on_the_active_item() {
+    let mut database = Database(
+        [
+            ("cm", b"<%p1%d,%p2%d>".as_slice()),
+            ("vi", b"HIDE"),
+            ("so", b"ON"),
+            ("se", b"OFF"),
+            ("me", b"RESET"),
+        ]
+        .into(),
+    );
+    let caps = Capabilities::from_database(&mut database, "").unwrap();
+    let row = |row, text: &str, inverse| MenuRow {
+        row,
+        text: text.to_owned(),
+        attrs: CellAttrs {
+            inverse,
+            ..CellAttrs::default()
+        },
+    };
+    let rows = [row(4, " One ", false), row(5, " Two ", true)];
+    let drawn = |cursor| {
+        let output = caps.menu(9, &rows, cursor, 80, 24).unwrap();
+        String::from_utf8(output.bytes).unwrap()
+    };
+    let hidden = drawn(MenuCursor::Hidden);
+    assert!(hidden.starts_with("HIDE<4,9> One "), "{hidden}");
+    assert!(hidden.contains("<5,9>ON Two "), "{hidden}");
+    assert_eq!(
+        drawn(MenuCursor::HiddenAt { row: 5, col: 9 }),
+        format!("{hidden}<5,9>")
+    );
+}

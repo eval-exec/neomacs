@@ -1232,7 +1232,9 @@ fn render_command_show_popup_menu() {
             depth: 0,
         },
         PopupMenuItem {
-            kind: neomacs_display_protocol::menu::MenuItemKind::Separator,
+            kind: neomacs_display_protocol::menu::MenuItemKind::Separator {
+                availability: neomacs_display_protocol::menu::MenuAvailability::Enabled,
+            },
             help: None,
             label: String::new(),
             shortcut: String::new(),
@@ -1617,7 +1619,9 @@ fn popup_menu_item_construction() {
 #[test]
 fn popup_menu_item_separator() {
     let sep = PopupMenuItem {
-        kind: neomacs_display_protocol::menu::MenuItemKind::Separator,
+        kind: neomacs_display_protocol::menu::MenuItemKind::Separator {
+            availability: neomacs_display_protocol::menu::MenuAvailability::Enabled,
+        },
         help: None,
         label: String::new(),
         shortcut: String::new(),

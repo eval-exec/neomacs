@@ -269,3 +269,21 @@ fn native_console_window_size_reads_srwindow_not_scrollback_buffer() {
         );
     }
 }
+
+#[test]
+fn a_menu_has_its_colors_on_a_vt_console() {
+    let rows = [MenuRow {
+        row: 4,
+        text: " One ".to_owned(),
+        attrs: CellAttrs {
+            fg: Some(TerminalColor::Direct { r: 1, g: 2, b: 3 }),
+            bold: true,
+            ..CellAttrs::default()
+        },
+    }];
+    let bytes = vt_menu(9, &rows, MenuCursor::HiddenAt { row: 4, col: 9 });
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.starts_with("\x1b[?25l\x1b[5;10H"), "{text:?}");
+    assert!(text.contains("38;2;1;2;3"), "{text:?}");
+    assert!(text.ends_with(" One \x1b[0m\x1b[5;10H"), "{text:?}");
+}

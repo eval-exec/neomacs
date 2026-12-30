@@ -5,6 +5,8 @@ use super::*;
 use crate::face::{Color, Face, FaceDecoration, SpecifiedColor, UnderlineColorOperation};
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
+use neomacs_display_protocol::menu::TerminalMenuFaces;
+use neomacs_display_protocol::terminal_attributes::CellAttrs;
 use neovm_value::error::Flow;
 use neovm_value::gc_trace::GcTrace;
 use strum::IntoEnumIterator;
@@ -1354,3 +1356,115 @@ pub(crate) fn initialize_new_terminal_frame_faces(
 #[cfg(test)]
 #[path = "tests/realization_boundaries_test.rs"]
 mod boundary_tests;
+
+/// What a terminal writes for a realized face: GNU `realize_tty_face`
+/// (src/xfaces.c) and the choice of colors in `turn_on_face` (src/term.c).
+fn terminal_attributes(face: &Face) -> CellAttrs {
+    /// `face->foreground` or `face->background`.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Pixel {
+        DefaultForeground,
+        DefaultBackground,
+        Color(TerminalColor),
+    }
+    impl Pixel {
+        fn new(color: Option<Color>, specification: Option<&SpecifiedColor>, own: Self) -> Self {
+            if let Some(terminal) = color.and_then(|color| color.terminal) {
+                return Self::Color(terminal);
+            }
+            match specification {
+                Some(SpecifiedColor::FrameForeground) => Self::DefaultForeground,
+                Some(SpecifiedColor::FrameBackground) => Self::DefaultBackground,
+                _ => own,
+            }
+        }
+        fn written(self) -> Option<TerminalColor> {
+            match self {
+                Self::Color(color) => Some(color),
+                Self::DefaultForeground | Self::DefaultBackground => None,
+            }
+        }
+    }
+
+    let specifications = &face.color_specifications;
+    let mut foreground = Pixel::new(
+        face.foreground,
+        specifications.foreground.as_deref(),
+        Pixel::DefaultForeground,
+    );
+    let mut background = Pixel::new(
+        face.background,
+        specifications.background.as_deref(),
+        Pixel::DefaultBackground,
+    );
+    if face.inverse_video == Some(true) {
+        std::mem::swap(&mut foreground, &mut background);
+    }
+    // Only standout can show a default color on the other side, and in
+    // standout GNU writes each color to the side it came from.
+    let standout = foreground == Pixel::DefaultBackground || background == Pixel::DefaultForeground;
+    if standout {
+        std::mem::swap(&mut foreground, &mut background);
+    }
+    let (underline, underline_color) = match &face.underline {
+        FaceDecoration::Enabled(underline) => (
+            underline.style.gnu_code(),
+            underline.color.and_then(|color| color.terminal),
+        ),
+        FaceDecoration::Unspecified | FaceDecoration::Disabled => (0, None),
+    };
+    CellAttrs {
+        fg: foreground.written(),
+        bg: background.written(),
+        // The numbers of GNU's `normal' slant and `medium' weight.
+        bold: face.weight.is_some_and(|weight| weight.gnu_numeric() > 100),
+        italic: face.slant.is_some_and(|slant| slant.gnu_numeric() != 100),
+        underline,
+        underline_color,
+        strikethrough: face.strike_through == Some(true),
+        inverse: standout,
+    }
+}
+
+/// The faces of a menu on a terminal frame, as GNU `tty_menu_activate`
+/// (src/term.c) derives them with `lookup_derived_face`.
+pub(crate) fn terminal_menu_faces(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+) -> TerminalMenuFaces {
+    eval.sync_runtime_faces_for_frame(frame);
+    let table = eval.face_table().clone();
+    let mut default = table.resolve("default");
+    default.inherit = None;
+    default.doc = None;
+    let selected = table.resolve("tty-menu-selected-face");
+    let disabled = default.merge(&table.resolve("tty-menu-disabled-face"));
+    let enabled = default.merge(&table.resolve("tty-menu-enabled-face"));
+    let faces = [
+        disabled.merge(&selected),
+        enabled.merge(&selected),
+        disabled,
+        enabled,
+    ];
+    // Looking up a color can run Lisp.
+    let mut roots = Vec::new();
+    for face in &faces {
+        face.trace_roots(&mut roots);
+    }
+    let _roots = RealizationRoots::from_values(roots);
+    let [pointed_disabled, pointed_enabled, disabled, enabled] = faces.map(|mut face| {
+        face.inherit = None;
+        face.doc = None;
+        terminal_attributes(&eval.realize_display_face_for_frame(frame, &face))
+    });
+    TerminalMenuFaces {
+        disabled,
+        enabled,
+        pointed_disabled,
+        pointed_enabled,
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/terminal_attributes_test.rs"]
+mod terminal_attributes_tests;
