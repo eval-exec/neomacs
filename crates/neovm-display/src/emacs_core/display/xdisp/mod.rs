@@ -1147,6 +1147,20 @@ fn extract_display_min_width(
 /// row's own left edge.  Both conventions live here because the scanner has to
 /// know where the prefix is while it is walking; a caller that passed only
 /// FROM could not tell it.
+/// Whether an offscreen display walk should rewind `line_start` from `from`
+/// to the beginning of `from`'s visible display line (GNU
+/// `back_to_previous_visible_line_start`, `src/xdisp.c:7808-7878`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LineStartRewind {
+    /// Start directly at `line_start` without rewinding past preceding
+    /// invisible, composed, or `display`-replaced newlines.
+    #[default]
+    None,
+    /// Rewind from `from` to the start of its visible display line after
+    /// initial `start_display` fontification.
+    VisibleDisplayLine,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MeasuredRange {
     /// First byte of FROM's display line: where the walk starts, and what the
@@ -1160,6 +1174,9 @@ pub(crate) struct MeasuredRange {
     pub(crate) from: EmacsBytePos,
     /// GNU's TO, exclusive.
     pub(crate) to: EmacsBytePos,
+    /// Whether the walker should resolve `line_start` through
+    /// `visible_display_line_start_byte` after initial fontification.
+    pub(crate) rewind: LineStartRewind,
 }
 
 impl MeasuredRange {
@@ -1171,6 +1188,7 @@ impl MeasuredRange {
             line_start: from,
             from,
             to,
+            rewind: LineStartRewind::None,
         }
     }
 }
@@ -1362,6 +1380,15 @@ impl MeasurePropEnv {
 
     /// True when an overlay-free buffer cannot produce `display` or active
     /// `invisible` anywhere under `textget`.
+    fn buffer_has_no_display(&self, buf: &Buffer) -> bool {
+        use neovm_value::value::text_props::PropertyNamePresence::DefinitelyAbsent;
+        if !buf.overlays().is_empty() || self.has_default_display || self.has_display_alias {
+            return false;
+        }
+        buf.text_props_property_name_presence(self.display_sym) == DefinitelyAbsent
+            && buf.text_props_property_name_presence(self.category_sym) == DefinitelyAbsent
+    }
+
     fn buffer_has_no_display_or_invis(&self, buf: &Buffer) -> bool {
         use neovm_value::value::text_props::PropertyNamePresence::DefinitelyAbsent;
         if !buf.overlays().is_empty() {
@@ -8570,15 +8597,19 @@ pub fn builtin_window_text_pixel_size_ctx(
         let Some(buf) = eval.edit.buffers.get(buf_id) else {
             return Ok(Value::cons(Value::fixnum(0), Value::fixnum(0)));
         };
-        let line_start = if y_offset.is_some() {
-            from_pos
+        let (line_start, rewind) = if y_offset.is_some() {
+            (from_pos, LineStartRewind::None)
         } else {
-            display_line_start_byte(buf, from_pos)
+            (
+                display_line_start_byte(buf, from_pos),
+                LineStartRewind::VisibleDisplayLine,
+            )
         };
         MeasuredRange {
             line_start,
             from: from_pos,
             to: to_pos,
+            rewind,
         }
     };
 

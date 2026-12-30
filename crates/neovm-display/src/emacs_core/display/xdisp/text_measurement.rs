@@ -56,9 +56,58 @@ impl TextMeasurement {
 
     /// Only an absent frontend permits the startup/batch cell approximation.
     pub(super) fn measure(
-        self,
+        mut self,
         eval: &mut neovm_eval::emacs_core::eval::Context,
     ) -> Result<RegionTextMetrics, Flow> {
+        if self.y_limit == Some(0.0) {
+            return Ok(RegionTextMetrics::EMPTY);
+        }
+        if matches!(
+            eval.window_layout_query_adapter(),
+            neovm_eval::emacs_core::eval::data::window_layout_query::WindowLayoutQueryAdapter::Unavailable
+        ) {
+            return self.fallback(eval);
+        }
+        if self.range.rewind == LineStartRewind::VisibleDisplayLine {
+            let resolved_range = eval.with_display_buffer_current(
+                self.buffer,
+                |eval| -> Result<Option<MeasuredRange>, Flow> {
+                    let Some(anchors) = AnchoredPositions::capture(
+                        eval,
+                        self.buffer,
+                        [self.range.from, self.range.to],
+                    ) else {
+                        return Ok(None);
+                    };
+                    let mut prop_env = MeasurePropEnv::read(eval, self.buffer);
+                    let (line_start, ran_lisp) = display_iterator::visible_display_line_start_byte(
+                        eval,
+                        self.frame,
+                        self.buffer,
+                        self.range.from,
+                        &mut prop_env,
+                    )?;
+                    let (from, to) = if ran_lisp {
+                        let Some([moved_from, moved_to]) = anchors.resolve(eval) else {
+                            return Ok(None);
+                        };
+                        (moved_from, moved_to)
+                    } else {
+                        (self.range.from, self.range.to)
+                    };
+                    Ok(Some(MeasuredRange {
+                        line_start,
+                        from,
+                        to,
+                        rewind: LineStartRewind::None,
+                    }))
+                },
+            )??;
+            let Some(resolved_range) = resolved_range else {
+                return Ok(RegionTextMetrics::EMPTY);
+            };
+            self.range = resolved_range;
+        }
         let Self {
             frame,
             window,
@@ -72,9 +121,6 @@ impl TextMeasurement {
             y_limit,
             ..
         } = self;
-        if y_limit == Some(0.0) {
-            return Ok(RegionTextMetrics::EMPTY);
-        }
         let source = eval
             .edit
             .buffers
