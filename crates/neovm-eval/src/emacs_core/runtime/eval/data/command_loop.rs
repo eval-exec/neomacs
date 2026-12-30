@@ -104,8 +104,7 @@ impl neovm_value::gc_trace::GcTrace for PresentedInteractions {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct ReadKeySequenceState {
+struct ReadKeySequenceBuffers {
     raw_events: Vec<Value>,
     translated_events: Vec<Value>,
     /// The mouse events that got a key for their area in this read: GNU
@@ -114,14 +113,30 @@ pub(crate) struct ReadKeySequenceState {
     expanded_mouse_events: Vec<Value>,
 }
 
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) struct ReadKeySequenceState {
+    buffers: Option<Box<ReadKeySequenceBuffers>>,
+}
+
+impl PartialEq for ReadKeySequenceState {
+    fn eq(&self, other: &Self) -> bool {
+        self.raw_events() == other.raw_events()
+            && self.translated_events() == other.translated_events()
+            && self.expanded_mouse_events() == other.expanded_mouse_events()
+    }
+}
+
 impl neovm_value::gc_trace::GcTrace for ReadKeySequenceState {
     fn trace_roots(&self, roots: &mut Vec<Value>) {
-        for events in [
-            &self.raw_events,
-            &self.translated_events,
-            &self.expanded_mouse_events,
-        ] {
-            roots.extend(events.iter().copied());
+        if let Some(buffers) = &self.buffers {
+            for events in [
+                &buffers.raw_events,
+                &buffers.translated_events,
+                &buffers.expanded_mouse_events,
+            ] {
+                roots.extend(events.iter().copied());
+            }
         }
     }
 }
@@ -131,21 +146,33 @@ impl ReadKeySequenceState {
         Self::default()
     }
 
+    fn buffers_mut(&mut self) -> &mut ReadKeySequenceBuffers {
+        self.buffers.get_or_insert_with(Default::default)
+    }
+
     pub fn reset(&mut self) {
-        self.raw_events.clear();
-        self.translated_events.clear();
-        self.expanded_mouse_events.clear();
+        if let Some(buffers) = &mut self.buffers {
+            buffers.raw_events.clear();
+            buffers.translated_events.clear();
+            buffers.expanded_mouse_events.clear();
+        }
     }
 
     /// Remember that the key before `event` says where the mouse was.
     pub(crate) fn mark_expanded(&mut self, event: Value) {
         if !self.is_expanded(&event) {
-            self.expanded_mouse_events.push(event);
+            self.buffers_mut().expanded_mouse_events.push(event);
         }
     }
 
     pub(crate) fn is_expanded(&self, event: &Value) -> bool {
-        self.expanded_mouse_events.contains(event)
+        self.expanded_mouse_events().contains(event)
+    }
+
+    fn expanded_mouse_events(&self) -> &[Value] {
+        self.buffers
+            .as_deref()
+            .map_or(&[], |buffers| &buffers.expanded_mouse_events)
     }
 
     /// Where the last of `events` starts, with the key for its area: GNU
@@ -160,30 +187,39 @@ impl ReadKeySequenceState {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn push_input_event(&mut self, event: Value) {
-        self.raw_events.push(event);
-        self.translated_events.push(event);
+        let buffers = self.buffers_mut();
+        buffers.raw_events.push(event);
+        buffers.translated_events.push(event);
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn replace_translated_events(&mut self, events: Vec<Value>) {
-        self.translated_events = events;
+        self.buffers_mut().translated_events = events;
     }
 
     pub(crate) fn replace_events(&mut self, events: Vec<Value>) {
-        self.raw_events = events.clone();
-        self.translated_events = events;
+        let buffers = self.buffers_mut();
+        buffers.raw_events = events.clone();
+        buffers.translated_events = events;
     }
 
     pub(crate) fn raw_events(&self) -> &[Value] {
-        &self.raw_events
+        self.buffers
+            .as_deref()
+            .map_or(&[], |buffers| &buffers.raw_events)
     }
 
     pub(crate) fn translated_events(&self) -> &[Value] {
-        &self.translated_events
+        self.buffers
+            .as_deref()
+            .map_or(&[], |buffers| &buffers.translated_events)
     }
 
     pub fn snapshot(&self) -> (Vec<Value>, Vec<Value>) {
-        (self.translated_events.clone(), self.raw_events.clone())
+        (
+            self.translated_events().to_vec(),
+            self.raw_events().to_vec(),
+        )
     }
 }
 
@@ -331,20 +367,17 @@ impl neovm_value::gc_trace::GcTrace for KeyEchoState {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SuspendedKeyReaderState {
     sequence: ReadKeySequenceState,
-    last_read_menu_rejected: bool,
 }
 
 impl SuspendedKeyReaderState {
     pub(crate) fn take(keyboard: &mut KBoard) -> Self {
         Self {
             sequence: std::mem::take(&mut keyboard.current_key_sequence),
-            last_read_menu_rejected: std::mem::take(&mut keyboard.last_read_menu_rejected),
         }
     }
 
     pub(crate) fn restore(self, keyboard: &mut KBoard) {
         keyboard.current_key_sequence = self.sequence;
-        keyboard.last_read_menu_rejected = self.last_read_menu_rejected;
     }
 
     pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
@@ -668,14 +701,6 @@ pub struct KBoard {
     /// Quail also binds the Lisp function to nil during its nested reads.
     /// The saved-reader call scopes this flag across normal and error returns.
     pub(crate) in_input_method_function: bool,
-    /// True when the most recently finished key-sequence read ended with the
-    /// user rejecting a mouse popup menu -- GNU's `read_char` returning Qt,
-    /// which `read_key_sequence` reports as its -1 result
-    /// (keyboard.c:11297-11302).  Cleared by `begin_key_sequence_read`, so it
-    /// describes only the read that just returned, never an earlier one.
-    /// KBoard-local like GNU's `used_mouse_menu`, and it fits the padding
-    /// next to the other boolean state.
-    pub(crate) last_read_menu_rejected: bool,
     /// Whether this keyboard's `system-key-alist` has already been initialized
     /// from X11 `vendor-specific-keysyms` (`src/xterm.c:30882-30907`).
     /// Fits in the padding next to the other flag fields.
@@ -864,7 +889,6 @@ impl KBoard {
             executing_kbd_macro_iterations: 0,
             dribble: None,
             in_input_method_function: false,
-            last_read_menu_rejected: false,
             system_key_alist_init: SystemKeyAlistInit::Uninitialized,
             last_mouse_click: None,
             button_down: [None; 5],

@@ -224,17 +224,25 @@ fn every_context_offset_is_mains() {
     // - Boxing `KeyEchoState::Immediate(Box<ImmediateKeyEcho>)` shrinks
     //   `KeyEchoState` from 48B (88B after #1589 added `text: LispString`)
     //   to 8B (-40 from 1176, -80 from 1216), restoring `CommandLoop` to
-    //   1136 bytes. JIT Context offsets come from `offset_of!`, so no baked
-    //   offset moves with them.
-    const COMMAND_LOOP_GROWTH: usize = 0;
+    //   1136 bytes.
+    // - Boxing `ReadKeySequenceState` buffers (`Option<Box<..>>`, 8B vs 48B
+    //   prior / 72B after #1639 added `expanded_mouse_events`) shrinks
+    //   `CommandLoop` from 1136 -> 1096 (-40). JIT Context offsets come from
+    //   `offset_of!`, so no baked offset moves with them.
+    const COMMAND_LOOP_REDUCTION: usize = 40;
     assert_eq!(
         size_of::<crate::emacs_core::eval::data::command_loop::KeyEchoState>(),
         8,
         "KeyEchoState size (niche-optimized Box)"
     );
     assert_eq!(
+        size_of::<crate::emacs_core::eval::data::command_loop::ReadKeySequenceState>(),
+        8,
+        "ReadKeySequenceState size (niche-optimized Option<Box>)"
+    );
+    assert_eq!(
         size_of::<crate::emacs_core::eval::data::command_loop::CommandLoop>(),
-        1136,
+        1136 - COMMAND_LOOP_REDUCTION,
         "CommandLoop size"
     );
     // #1211 replaces `automatic_retired_processes: Option<Vec<ProcessId>>`
@@ -264,7 +272,10 @@ fn every_context_offset_is_mains() {
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
-        40328 + COMMAND_LOOP_GROWTH - AUTOMATIC_EPHEMERONS_REDUCTION - NAMED_CALL_CACHE_REDUCTION
+        40328
+            - COMMAND_LOOP_REDUCTION
+            - AUTOMATIC_EPHEMERONS_REDUCTION
+            - NAMED_CALL_CACHE_REDUCTION
             + TEST_EXTRA
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
@@ -279,7 +290,10 @@ fn every_context_offset_is_mains() {
     #[cfg(not(debug_assertions))]
     assert_eq!(
         size_of::<Context>(),
-        40320 + COMMAND_LOOP_GROWTH - AUTOMATIC_EPHEMERONS_REDUCTION - NAMED_CALL_CACHE_REDUCTION
+        40320
+            - COMMAND_LOOP_REDUCTION
+            - AUTOMATIC_EPHEMERONS_REDUCTION
+            - NAMED_CALL_CACHE_REDUCTION
             + TEST_EXTRA
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
@@ -949,7 +963,11 @@ fn every_context_offset_is_mains() {
             // `command_loop` sits at 464; every later pin moves with it.
             // `automatic_ephemerons` follows the last pinned field, so its
             // reduction shows only in the totals above.
-            + if pinned > 464 { COMMAND_LOOP_GROWTH } else { 0 }
+            - if pinned > 464 {
+                COMMAND_LOOP_REDUCTION
+            } else {
+                0
+            }
             + if pinned > 2800 { debug_extra } else { 0 }
             + if pinned > 3264 { INTERACTIVE_EXTRA } else { 0 }
             + if pinned > 3536 { MINIBUFFER_EXTRA } else { 0 }

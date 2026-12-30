@@ -1620,7 +1620,7 @@ fn r6_c2_core_interrupt_for_input_event_overwrites_main_owned_cg_press() {
 
 /// #18052 r6 Finding C1 (real `keyboard.rs::read_key_sequence_with_options` path):
 /// Drives the real rejected-menu branch (`down-mouse-3` -> `x-popup-menu` -> `nil`
-/// -> `last_read_menu_rejected = true` -> `keyboard.rs:4358-4359`) while Main owns
+/// -> `KeySequenceReadOutcome::MenuRejected`) while Main owns
 /// 1 undrained `C-g` press under `inhibit-quit = t`. Verifies the real path
 /// consumes the undrained press and counts exactly 1 `force_quit_count` (a raw
 /// write at `keyboard.rs:4358` would leave `pending == 1` and bump `force_quit_count`
