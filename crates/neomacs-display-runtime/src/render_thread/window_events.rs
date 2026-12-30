@@ -499,8 +499,8 @@ impl RenderApp {
                     self.modifier_state = winit::keyboard::ModifiersState::empty();
                     self.modifiers = 0;
                 }
-                let retirements = if focused {
-                    Vec::new()
+                let (retirements, cleared_preedit) = if focused {
+                    (Vec::new(), false)
                 } else {
                     let menu_owns_focus = self.menus.owns_parent(window_id);
                     self.frame_windows
@@ -509,26 +509,35 @@ impl RenderApp {
                             let active = window.render.chrome.interaction.menu_bar_active;
                             let compact = window.render.chrome.interaction.compact_bar_menu_active;
                             let retirements = window.render.cancel_pointer_interaction().1;
-                            if menu_owns_focus {
+                            let cleared_preedit = if menu_owns_focus {
                                 // A native menu's keyboard grab must not erase
                                 // the heading used for hover/click switching.
                                 window.render.chrome.interaction.menu_bar_active = active;
                                 window.render.chrome.interaction.compact_bar_menu_active = compact;
+                                false
                             } else {
                                 // Focus left the window for another surface or
                                 // app; clear any active IME preedit so stale
                                 // composition state cannot suppress keyboard
-                                // input or disable RetainedStatic on return.
+                                // input or strand an inline preedit overlay.
                                 // Keep the cached IME cursor area intact so we
                                 // do not emit IMK Mach IPC during focus-loss
                                 // teardown or strand candidate boxes at (0, 0)
                                 // on focus return.
                                 let _ = window.render.clear_ime_preedit();
-                            }
-                            retirements
+                                window.render.clear_ime_preedit_for_evaluator()
+                            };
+                            (retirements, cleared_preedit)
                         })
                         .unwrap_or_default()
                 };
+                if cleared_preedit {
+                    self.comms.send_input(InputEvent::ImePreedit {
+                        text: None,
+                        cursor_range: None,
+                        emacs_frame_id: emacs_fid,
+                    });
+                }
                 // GNU whole-frame active/inactive alpha follows native focus,
                 // including a loss with no evaluator content change.
                 self.comms
@@ -955,15 +964,41 @@ impl RenderApp {
                     tracing::info!("IME enabled");
                 }
                 winit::event::Ime::Disabled => {
-                    if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
+                    let emacs_frame_id = self.keyboard_frame_for_window_event(window_id);
+                    let cleared_evaluator_preedit = if let Some(window_state) =
+                        self.frame_windows.get_by_winit_mut(window_id)
+                    {
                         window_state.disable_ime();
+                        window_state.render.clear_ime_preedit_for_evaluator()
+                    } else {
+                        false
+                    };
+                    if cleared_evaluator_preedit {
+                        self.comms.send_input(InputEvent::ImePreedit {
+                            text: None,
+                            cursor_range: None,
+                            emacs_frame_id,
+                        });
                     }
                     tracing::info!("IME disabled");
                 }
                 winit::event::Ime::Commit(text) => {
                     tracing::debug!("IME Commit: '{}'", text);
-                    if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
+                    let emacs_frame_id = self.keyboard_frame_for_window_event(window_id);
+                    let cleared_evaluator_preedit = if let Some(window_state) =
+                        self.frame_windows.get_by_winit_mut(window_id)
+                    {
                         let _ = window_state.render.clear_ime_preedit();
+                        window_state.render.clear_ime_preedit_for_evaluator()
+                    } else {
+                        false
+                    };
+                    if cleared_evaluator_preedit {
+                        self.comms.send_input(InputEvent::ImePreedit {
+                            text: None,
+                            cursor_range: None,
+                            emacs_frame_id,
+                        });
                     }
                     for ch in text.chars() {
                         if ch != '\0' {
@@ -971,7 +1006,7 @@ impl RenderApp {
                                 key: FrontendKey::Character(ch),
                                 modifiers: 0,
                                 pressed: true,
-                                emacs_frame_id: self.keyboard_frame_for_window_event(window_id),
+                                emacs_frame_id,
                             });
                             self.record_idle_dim_activity(window_id);
                             self.record_typing_speed_keypress(window_id);
@@ -980,14 +1015,34 @@ impl RenderApp {
                 }
                 winit::event::Ime::Preedit(text, cursor_range) => {
                     tracing::debug!("IME Preedit: '{}' cursor: {:?}", text, cursor_range);
-                    if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
-                        let _ = window_state.render.set_ime_preedit(text, cursor_range);
+                    let emacs_frame_id = self.keyboard_frame_for_window_event(window_id);
+                    let notify_evaluator = if let Some(window_state) =
+                        self.frame_windows.get_by_winit_mut(window_id)
+                    {
+                        let _ = window_state
+                            .render
+                            .set_ime_preedit(text.clone(), cursor_range);
+                        let notify = window_state.render.update_ime_preedit_for_evaluator(
+                            emacs_frame_id,
+                            text.clone(),
+                            cursor_range,
+                        );
                         if let Some(target) = window_state.render.cursor.target_cloned() {
                             Self::update_frame_window_ime_cursor_area_if_needed(
                                 window_state,
                                 &target,
                             );
                         }
+                        notify
+                    } else {
+                        false
+                    };
+                    if notify_evaluator {
+                        self.comms.send_input(InputEvent::ImePreedit {
+                            text: (!text.is_empty()).then_some(text),
+                            cursor_range,
+                            emacs_frame_id,
+                        });
                     }
                 }
             },

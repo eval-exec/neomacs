@@ -1985,6 +1985,19 @@ pub enum InputEvent {
     },
     /// Window-manager close request.
     WindowClose { emacs_frame_id: u64 },
+    /// GNU `PREEDIT_TEXT_EVENT` (`src/keyboard.c:4306, 7297-7298`,
+    /// `src/gtkutil.c:6412-6447`): native input-method preedit update.
+    ///
+    /// `read_char` builds `(preedit-text TEXT-OR-NIL)` (putting `'cursor t` on
+    /// the preedit caret character when `cursor_range` is supplied) and runs
+    /// its `special-event-map` binding (`x-preedit-text` in
+    /// `lisp/term/neo-win.el`), which installs a window-local `before-string`
+    /// overlay laid out inline at point so following text reflows.
+    ImePreedit {
+        text: Option<String>,
+        cursor_range: Option<(usize, usize)>,
+        emacs_frame_id: u64,
+    },
     /// A TTY connection was lost, rather than a window being closed.
     /// GNU keyboard.c:8129 deletes the whole terminal with `noelisp`;
     /// graphical display loss has a different backend-specific ordering.
@@ -2621,6 +2634,7 @@ impl InputEvent {
             | Self::SystemFontRenderingChanged { .. }
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
+            | Self::ImePreedit { .. }
             | Self::TtyHangup { .. }
             | Self::DisplayDisconnected
             | Self::ThreadEvent { .. }
@@ -2753,6 +2767,7 @@ impl InputEvent {
             | Self::SystemFontRenderingChanged { .. }
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
+            | Self::ImePreedit { .. }
             | Self::TtyHangup { .. }
             | Self::DisplayDisconnected
             | Self::ThreadEvent { .. }
@@ -2860,6 +2875,7 @@ impl InputEvent {
             | Self::SystemFontRenderingChanged { .. }
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
+            | Self::ImePreedit { .. }
             | Self::TtyHangup { .. }
             | Self::DisplayDisconnected
             | Self::ThreadEvent { .. }
@@ -2907,7 +2923,8 @@ impl InputEvent {
             | Self::WindowIconifyChanged { emacs_frame_id, .. }
             | Self::WindowFrameInsetsChanged { emacs_frame_id, .. }
             | Self::Focus { emacs_frame_id, .. }
-            | Self::WindowClose { emacs_frame_id, .. } => {
+            | Self::WindowClose { emacs_frame_id, .. }
+            | Self::ImePreedit { emacs_frame_id, .. } => {
                 if *emacs_frame_id != 0 {
                     out.push(*emacs_frame_id);
                 }
@@ -3091,6 +3108,7 @@ impl InputEvent {
             | Self::SystemFontRenderingChanged { .. }
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
+            | Self::ImePreedit { .. }
             | Self::TtyHangup { .. }
             | Self::DisplayDisconnected
             // A THREAD_EVENT is an input event, never the quit character.
@@ -7395,6 +7413,157 @@ impl crate::emacs_core::eval::Context {
             InputEvent::WindowClose { emacs_frame_id } => {
                 self.handle_window_close_input_event(emacs_frame_id, idle_policy)?;
                 Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::ImePreedit {
+                text,
+                cursor_range,
+                emacs_frame_id,
+            } => {
+                if frame_already_routed {
+                    self.select_keyboard_input_kboard(emacs_frame_id);
+                } else {
+                    self.route_keyboard_input_to_frame(emacs_frame_id);
+                }
+                if self.command_loop.keyboard.has_unread_selection_event() {
+                    // Deliver the synthesized `switch-frame` first so
+                    // `x-preedit-text` targets the same frame and window as
+                    // subsequent committed `KeyPress` events.
+                    self.command_loop.keyboard.pending_input_events.push_front(
+                        InputEvent::FrameSwitchDeferred(Box::new(InputEvent::ImePreedit {
+                            text,
+                            cursor_range,
+                            emacs_frame_id,
+                        })),
+                    );
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                // GNU `PREEDIT_TEXT_EVENT` (`src/keyboard.c:4306, 7297-7298`,
+                // `src/gtkutil.c:6412-6447`): build `(preedit-text TEXT-OR-NIL)`
+                // with `'cursor t` at the IME caret when non-empty, then run
+                // its `special-event-map` binding (`x-preedit-text`).
+                let arg = match text.as_deref() {
+                    Some(text) if !text.is_empty() => {
+                        let string_val = Value::string(text);
+                        let schars = text.chars().count();
+                        if schars > 0
+                            && let Some((start_byte, _)) = cursor_range
+                        {
+                            let cursor_char = text
+                                .char_indices()
+                                .take_while(|&(byte_idx, _)| byte_idx < start_byte)
+                                .count();
+                            let prop_start = cursor_char.min(schars - 1);
+                            let prop_end = (cursor_char + 1).min(schars);
+                            let root_scope = self.save_specpdl_roots();
+                            self.push_specpdl_root(string_val);
+                            let put_res =
+                                neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
+                                    self,
+                                    Value::fixnum(prop_start as i64),
+                                    Value::fixnum(prop_end as i64),
+                                    Value::symbol("cursor"),
+                                    Value::T,
+                                    string_val,
+                                );
+                            self.restore_specpdl_roots(root_scope);
+                            put_res?;
+                        }
+                        string_val
+                    }
+                    _ => Value::NIL,
+                };
+                let event = Value::list(vec![Value::symbol("preedit-text"), arg]);
+                // Whenever the preedit's source frame differs from the
+                // currently selected frame (e.g. `read-key-sequence` deferred
+                // a synthesized `switch-frame` mid-prefix, across both the
+                // replayed first update and any subsequent updates from that
+                // frame), temporarily select the source frame, its selected
+                // window's buffer (unrecorded via `Context::select_current_buffer`),
+                // and that window's point inside RAII `ExcursionScope` guards so
+                // edit-tracking markers restore the prior frame, buffer, and
+                // point cleanly on both normal and error exits while preserving
+                // any deferred `switch-frame`.
+                let target_selection = if emacs_frame_id != 0 {
+                    let target_fid = neovm_value::display_vocab::FrameId(emacs_frame_id);
+                    let current_fid = self.frames.selected_frame().map(|f| f.id);
+                    if current_fid != Some(target_fid) {
+                        self.frames
+                            .get(target_fid)
+                            .and_then(|f| f.selected_window())
+                            .and_then(|w| match w {
+                                crate::emacs_core::eval::data::window_state::Window::Leaf {
+                                    buffer_id,
+                                    point,
+                                    ..
+                                } => Some((current_fid, target_fid, *buffer_id, *point)),
+                                crate::emacs_core::eval::data::window_state::Window::Internal {
+                                    ..
+                                } => None,
+                            })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let dispatch_res = if let Some((prev_fid, target_fid, target_buf, target_point)) =
+                    target_selection
+                {
+                    let prev_buf = self.edit.buffers.current_buffer_id();
+                    let run_on_target_frame =
+                        |ctx: &mut Self| -> Result<bool, neovm_value::error::Flow> {
+                            let switched_frame = ctx.frames.select_frame(target_fid);
+                            if switched_frame
+                                && let Some(byte_pos) = ctx
+                                    .edit
+                                    .buffers
+                                    .get(target_buf)
+                                    .map(|b| b.lisp_pos_to_emacs_byte_pos(target_point))
+                            {
+                                let _ = ctx
+                                    .buffer_manager_view_mut()
+                                    .goto_buffer_emacs_byte_pos(target_buf, byte_pos);
+                            }
+                            let res = ctx.execute_special_event_if_bound(event);
+                            if switched_frame && let Some(prev_fid) = prev_fid {
+                                let _ = ctx.frames.select_frame(prev_fid);
+                            }
+                            res
+                        };
+                    let mut outer_excursion = super::specpdl::ExcursionScope::enter(self);
+                    let inner_outcome = {
+                        let ctx = outer_excursion.context();
+                        // When `target_buf` differs from `prev_buf`, switch
+                        // buffers and enter the inner excursion BEFORE
+                        // selecting `target_fid` so the inner excursion never
+                        // associates `target_buf`'s pre-load point with
+                        // `target_fid`'s window. When `target_buf == prev_buf`,
+                        // `outer_excursion` already preserves the shared
+                        // buffer's point.
+                        if prev_buf != Some(target_buf) {
+                            let _ = ctx.select_current_buffer(
+                                target_buf,
+                                neovm_edit::buffer::BufferRecording::Unrecorded,
+                            );
+                            let mut inner_excursion = super::specpdl::ExcursionScope::enter(ctx);
+                            let handler_res = run_on_target_frame(inner_excursion.context());
+                            inner_excursion
+                                .finish(handler_res.map(Value::bool_val))
+                                .map(|v| v.is_truthy())
+                        } else {
+                            run_on_target_frame(ctx)
+                        }
+                    };
+                    outer_excursion
+                        .finish(inner_outcome.map(Value::bool_val))
+                        .map(|v| v.is_truthy())
+                } else {
+                    self.execute_special_event_if_bound(event)
+                };
+                if dispatch_res? {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::TtyHangup { terminal_id } => {
                 self.delete_input_terminal_noelisp(terminal_id)?;

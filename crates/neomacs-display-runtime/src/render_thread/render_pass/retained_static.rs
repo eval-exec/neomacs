@@ -454,7 +454,7 @@ pub(super) fn build_filled_box_cursor_cells(
 /// alpha. Falling back to the full render whenever dimming is active keeps
 /// both correct.
 pub(super) fn window_has_active_overlays(render: &GuiFrameRenderState) -> bool {
-    render.has_ime_preedit()
+    render.draws_transient_preedit_overlay()
         || render.overlays.idle_dim.active
         // The FPS counter is redrawn from a live timer every frame; the
         // retained scene would freeze it, so a full render is required

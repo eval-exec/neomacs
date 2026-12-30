@@ -377,3 +377,146 @@ fn live_overlay_composition_stale_retries_live_then_falls_back_to_captured() {
     );
     assert_eq!(live2, cap2, "captured fallback frame must match captured");
 }
+
+#[test]
+fn inline_ime_preedit_before_string_reflows_following_text_and_scales_with_buffer_face() {
+    let (mut eval, frame, _, _) = incr_editing_frame("ab\n", 800, 300);
+    realize_test_gui_frame(&mut eval, frame);
+    eval.eval_str(
+        r#"(progn
+             (setq mode-line-format nil)
+             (goto-char 2)
+             (setq x-preedit-overlay nil)
+             (defalias 'x-preedit-text
+               (lambda (event)
+                 (interactive "e")
+                 (if x-preedit-overlay
+                     (progn
+                       (delete-overlay x-preedit-overlay)
+                       (setq x-preedit-overlay nil)))
+                 (if (nth 1 event)
+                     (let ((string (copy-sequence (nth 1 event))))
+                       (put-text-property 0 (length string) 'face '(:underline t) string)
+                       (setq x-preedit-overlay (make-overlay (point) (point)))
+                       (overlay-put x-preedit-overlay 'window (selected-window))
+                       (overlay-put x-preedit-overlay 'before-string string))))))"#,
+    )
+    .expect("setup x-preedit-text");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    let collect_row_chars = |state: &neomacs_display_protocol::glyph_matrix::FrameDisplayState| {
+        let mut chars = Vec::new();
+        state.for_each_glyph(|glyph| {
+            if let FrameGlyph::Char {
+                char: ch,
+                x,
+                width,
+                face_id,
+                ..
+            } = glyph
+            {
+                let face = state.faces.get(&face_id);
+                let font_size = face.map_or(0.0, |f| f.font_size);
+                let underlined = face.is_some_and(|f| {
+                    !matches!(
+                        f.underline_style,
+                        neomacs_display_protocol::UnderlineStyle::None
+                    )
+                });
+                chars.push((ch, x, width, font_size, underlined));
+            }
+        });
+        chars
+    };
+
+    // 1. Baseline: "ab" with point between 'a' and 'b'.
+    let baseline = match engine.redisplay_frame_attempt(&mut eval, frame) {
+        FrameLayoutAttempt::Prepared(state) => collect_row_chars(&state),
+        _ => panic!("expected baseline frame"),
+    };
+    assert_eq!(baseline.len(), 2, "baseline glyphs: {baseline:?}");
+    assert_eq!(baseline[0].0, 'a');
+    assert_eq!(baseline[1].0, 'b');
+    let baseline_a_x = baseline[0].1;
+    let baseline_b_x = baseline[1].1;
+    let baseline_font_size = baseline[0].3;
+    assert!(baseline_b_x > baseline_a_x);
+
+    // 2. Active inline preedit "ben" at point (2): inserts underlined "ben"
+    // between 'a' and 'b', reflowing 'b' right by the shaped width of "ben"
+    // and matching the buffer's active font size.
+    eval.eval_str(r#"(x-preedit-text '(preedit-text "ben"))"#)
+        .expect("install preedit overlay");
+    let preedit = match engine.redisplay_frame_attempt(&mut eval, frame) {
+        FrameLayoutAttempt::Prepared(state) => collect_row_chars(&state),
+        _ => panic!("expected preedit frame"),
+    };
+    let text: String = preedit.iter().map(|c| c.0).collect();
+    assert_eq!(
+        text, "abenb",
+        "inline preedit must sit between 'a' and 'b': {preedit:?}"
+    );
+    assert!(!preedit[0].4, "'a' must not be underlined");
+    assert!(
+        preedit[1].4 && preedit[2].4 && preedit[3].4,
+        "preedit chars must be underlined: {preedit:?}"
+    );
+    assert!(!preedit[4].4, "following 'b' must not be underlined");
+    let preedit_width: f32 = preedit[1..4].iter().map(|c| c.2).sum();
+    assert!(
+        (preedit[4].1 - (baseline_b_x + preedit_width)).abs() < 0.5,
+        "following 'b' must reflow right by preedit width ({preedit_width}): baseline_b_x={baseline_b_x}, preedit={preedit:?}"
+    );
+    for ch in &preedit[1..4] {
+        assert!(
+            (ch.3 - baseline_font_size).abs() < 0.01,
+            "inline preedit must match buffer font size {baseline_font_size}: {ch:?}"
+        );
+    }
+
+    // 3. Buffer-local face remapping (same mechanism as `text-scale-mode`)
+    // scales inline preedit glyphs identically to surrounding buffer text.
+    eval.eval_str("(set (make-local-variable 'face-remapping-alist) '((default (:height 1.5))))")
+        .expect("scale buffer default face");
+    let scaled = match engine.redisplay_frame_attempt(&mut eval, frame) {
+        FrameLayoutAttempt::Prepared(state) => collect_row_chars(&state),
+        _ => panic!("expected scaled preedit frame"),
+    };
+    let scaled_text: String = scaled.iter().map(|c| c.0).collect();
+    assert_eq!(scaled_text, "abenb");
+    let scaled_a_size = scaled[0].3;
+    assert!(
+        scaled_a_size > baseline_font_size * 1.2,
+        "face remapping must enlarge buffer font size: baseline={baseline_font_size}, scaled={scaled_a_size}"
+    );
+    for ch in &scaled[1..4] {
+        assert!(
+            (ch.3 - scaled_a_size).abs() < 0.01,
+            "inline preedit must scale identically to buffer text ({scaled_a_size}): {ch:?}"
+        );
+    }
+    assert!(
+        scaled[4].1 > preedit[4].1,
+        "enlarged inline preedit must reflow following 'b' further right: unscaled={}, scaled={}",
+        preedit[4].1,
+        scaled[4].1
+    );
+
+    // 4. Clearing preedit removes the overlay and reflows 'b' back.
+    eval.eval_str("(set (make-local-variable 'face-remapping-alist) nil)")
+        .expect("reset face remapping");
+    eval.eval_str("(x-preedit-text '(preedit-text nil))")
+        .expect("clear preedit overlay");
+    let cleared = match engine.redisplay_frame_attempt(&mut eval, frame) {
+        FrameLayoutAttempt::Prepared(state) => collect_row_chars(&state),
+        _ => panic!("expected cleared frame"),
+    };
+    let cleared_text: String = cleared.iter().map(|c| c.0).collect();
+    assert_eq!(cleared_text, "ab");
+    assert!(
+        (cleared[1].1 - baseline_b_x).abs() < 0.5,
+        "clearing preedit must reflow 'b' back to baseline_b_x={baseline_b_x}, got {}",
+        cleared[1].1
+    );
+}

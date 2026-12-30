@@ -462,6 +462,41 @@ fn window_close_preserves_frame_id_for_keyboard_owner() {
 }
 
 #[test]
+fn ime_preedit_preserves_text_cursor_range_and_frame_id() {
+    let active = DisplayEvent::ImePreedit {
+        text: Some("ben".to_string()),
+        cursor_range: Some((3, 3)),
+        emacs_frame_id: 42,
+    };
+    match convert_display_event(&active) {
+        Some(KbInputEvent::ImePreedit {
+            text,
+            cursor_range,
+            emacs_frame_id,
+        }) => {
+            assert_eq!(text.as_deref(), Some("ben"));
+            assert_eq!(cursor_range, Some((3, 3)));
+            assert_eq!(emacs_frame_id, 42);
+        }
+        other => panic!("unexpected active preedit event: {other:?}"),
+    }
+
+    let cleared = DisplayEvent::ImePreedit {
+        text: None,
+        cursor_range: None,
+        emacs_frame_id: 42,
+    };
+    match convert_display_event(&cleared) {
+        Some(KbInputEvent::ImePreedit {
+            text: None,
+            cursor_range: None,
+            emacs_frame_id: 42,
+        }) => {}
+        other => panic!("unexpected cleared preedit event: {other:?}"),
+    }
+}
+
+#[test]
 fn display_disconnected_maps_to_distinct_event_not_window_close() {
     let event = convert_display_event(&DisplayEvent::DisplayDisconnected);
     assert!(

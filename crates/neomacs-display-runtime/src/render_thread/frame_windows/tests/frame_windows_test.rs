@@ -4314,6 +4314,124 @@ fn render_ime_preedit_mutations_only_dirty_on_actual_change() {
 }
 
 #[test]
+fn inline_ime_preedit_presentation_suppresses_transient_overlay_while_tracking_session() {
+    let mut window = test_window_state_with_focus(42, true);
+    assert_eq!(
+        window.render.input_method.presentation(),
+        ImePreeditPresentation::InlineLayout
+    );
+
+    assert!(
+        window
+            .render
+            .set_ime_preedit("ben".to_string(), Some((3, 3)))
+    );
+    // Active composition still suppresses raw keystrokes and anchors the OS
+    // candidate panel via `has_ime_preedit()`, while inline layout prevents
+    // double-rendering a floating renderer overlay.
+    assert!(window.render.has_ime_preedit());
+    assert!(!window.render.draws_transient_preedit_overlay());
+    assert!(
+        window
+            .render
+            .input_method
+            .transient_overlay_preedit()
+            .is_none()
+    );
+
+    // Explicit fallback presentation re-enables transient overlay rendering.
+    window
+        .render
+        .input_method
+        .set_presentation(ImePreeditPresentation::TransientOverlay);
+    assert!(window.render.draws_transient_preedit_overlay());
+    assert_eq!(
+        window
+            .render
+            .input_method
+            .transient_overlay_preedit()
+            .map(|p| p.text.as_str()),
+        Some("ben")
+    );
+
+    assert!(window.render.clear_ime_preedit());
+    assert!(!window.render.has_ime_preedit());
+    assert!(!window.render.draws_transient_preedit_overlay());
+}
+
+#[test]
+fn evaluator_ime_preedit_clear_survives_render_cursor_hide_and_stays_change_only() {
+    let mut window = test_window_state_with_focus(42, true);
+
+    // Repeated empty updates/clears before any composition emit nothing.
+    assert!(
+        !window
+            .render
+            .update_ime_preedit_for_evaluator(42, String::new(), None)
+    );
+    assert!(!window.render.clear_ime_preedit_for_evaluator());
+
+    // Start composition on both render and evaluator tracks.
+    assert!(
+        window
+            .render
+            .set_ime_preedit("ni".to_string(), Some((2, 2)))
+    );
+    assert!(
+        window
+            .render
+            .update_ime_preedit_for_evaluator(42, "ni".to_string(), Some((2, 2)))
+    );
+    // Identical update for the same frame is a no-op.
+    assert!(
+        !window
+            .render
+            .update_ime_preedit_for_evaluator(42, "ni".to_string(), Some((2, 2)))
+    );
+    // Same text/cursor after an intra-window focus change to a child frame
+    // MUST still notify the evaluator for the new target frame.
+    assert!(
+        window
+            .render
+            .update_ime_preedit_for_evaluator(99, "ni".to_string(), Some((2, 2)))
+    );
+
+    // Simulate `sync_render_cursor` clearing render-side preedit when the
+    // window temporarily hides its cursor.
+    assert!(window.render.clear_ime_preedit());
+    assert!(!window.render.has_ime_preedit());
+
+    // Final empty Preedit("", None) must STILL notify the evaluator to remove
+    // the inline overlay, and subsequent empty updates/clears stay no-ops.
+    assert!(
+        window
+            .render
+            .update_ime_preedit_for_evaluator(99, String::new(), None)
+    );
+    assert!(
+        !window
+            .render
+            .update_ime_preedit_for_evaluator(99, String::new(), None)
+    );
+    assert!(!window.render.clear_ime_preedit_for_evaluator());
+
+    // Same guarantee for Disabled / Commit / Focus-loss clear path.
+    assert!(
+        window
+            .render
+            .set_ime_preedit("hao".to_string(), Some((3, 3)))
+    );
+    assert!(
+        window
+            .render
+            .update_ime_preedit_for_evaluator(42, "hao".to_string(), Some((3, 3)))
+    );
+    assert!(window.render.clear_ime_preedit());
+    assert!(window.render.clear_ime_preedit_for_evaluator());
+    assert!(!window.render.clear_ime_preedit_for_evaluator());
+}
+
+#[test]
 fn initial_window_presentation_policy_decisions_cover_all_visibilities() {
     // MapAtCreate (Linux/Windows): passes requested visibility at create time,
     // and only miniaturizes post-create when iconified.
