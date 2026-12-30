@@ -17,7 +17,10 @@ use crate::window::DisplayFrameManagerExt;
 use adjust_size::{DeviceSize, SizeUnit, TextSizeChange, adjust_frame_size};
 #[doc(hidden)]
 pub use cycling::{builtin_next_frame, builtin_previous_frame};
-use position::{FrameCoordinateOrigin, FramePositionSpec, apply_frame_position, window_placement};
+use position::{
+    FrameCoordinateOrigin, FramePositionSpec, apply_frame_position, current_window_placement,
+    window_placement,
+};
 #[doc(hidden)]
 pub use selection::{builtin_handle_switch_frame, builtin_select_frame};
 
@@ -2632,19 +2635,19 @@ fn reconcile_gui_frame_host_parent(
                 }
             }
             GuiFrameHostParentState::NeedsTopLevelSync { previous_parent } => {
-                let Some(position) = eval.frame_manager().get(fid).and_then(|frame| {
+                let Some(placement) = eval.frame_manager().get(fid).and_then(|frame| {
                     frame.effective_window_system()?;
                     if frame.host_parent_epoch != epoch {
                         return None;
                     }
-                    Some((frame.left_pos, frame.top_pos))
+                    Some(current_window_placement(frame))
                 }) else {
                     return Ok(());
                 };
-                if let (Ok(x), Ok(y)) = (i32::try_from(position.0), i32::try_from(position.1)) {
+                if let Some(placement) = placement {
                     eval.frame_host(FrameHostRequest::Position {
                         frame: fid.0,
-                        placement: neomacs_display_protocol::WindowPlacement::at(x, y),
+                        placement,
                     })?;
                 }
                 sync_gui_frame_alpha(eval, fid)?;

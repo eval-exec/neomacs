@@ -443,7 +443,14 @@ impl RenderApp {
                         Some(event_loop.owned_display_handle()),
                     );
 
-                    super::window_position::place_at_far_edge(window.as_ref(), pending_position);
+                    if let super::window_position::FarEdgePlacementOutcome::Applied {
+                        reported_outer_position,
+                    } =
+                        super::window_position::place_at_far_edge(window.as_ref(), pending_position)
+                        && let Some(primary) = self.frame_windows.primary_window_mut()
+                    {
+                        primary.mark_pending_position_applied_at_startup(reported_outer_position);
+                    }
                     super::frame_windows::apply_initial_reveal(
                         window.as_ref(),
                         presentation_policy.post_configure_reveal(visibility),

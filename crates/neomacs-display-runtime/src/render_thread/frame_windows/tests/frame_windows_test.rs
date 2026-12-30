@@ -2572,7 +2572,7 @@ fn a_position_for_a_pending_primary_window_is_kept_until_it_goes_active() {
     assert!(matches!(
         mgr.get(42).expect("primary").lifecycle,
         FrameLifecycle::Pending {
-            pending_position: Some(position),
+            pending_position: Some(PendingWindowPlacement::Unapplied(position)),
             ..
         } if position == neomacs_display_protocol::WindowPlacement::at(200, 300)
     ));
@@ -2580,7 +2580,7 @@ fn a_position_for_a_pending_primary_window_is_kept_until_it_goes_active() {
     assert!(matches!(
         mgr.get(42).expect("primary").lifecycle,
         FrameLifecycle::Pending {
-            pending_position: Some(position),
+            pending_position: Some(PendingWindowPlacement::Unapplied(position)),
             ..
         } if position == neomacs_display_protocol::WindowPlacement::at(10, 20)
     ));
@@ -2625,6 +2625,32 @@ fn a_far_edge_position_waits_for_the_active_window() {
     // does not consume the offset.
     assert_eq!(window.take_pending_position(), None);
     assert_eq!(window.pending_position(), Some(far));
+
+    // Recording startup far-edge placement marks it AppliedAtStartup so
+    // activation can preserve a user drag while GPU startup was in flight.
+    window.mark_pending_position_applied_at_startup(Some((900, 60)));
+    assert!(matches!(
+        window.lifecycle,
+        FrameLifecycle::Pending {
+            pending_position: Some(PendingWindowPlacement::AppliedAtStartup {
+                placement,
+                placed_outer_position: Some((900, 60)),
+            }),
+            ..
+        } if placement == far
+    ));
+
+    // A later Lisp move while still Pending overrides the startup record as
+    // Unapplied so activation applies the new request.
+    let updated = neomacs_display_protocol::WindowPlacement::at(120, 80);
+    window.set_outer_position(updated);
+    assert!(matches!(
+        window.lifecycle,
+        FrameLifecycle::Pending {
+            pending_position: Some(PendingWindowPlacement::Unapplied(placement)),
+            ..
+        } if placement == updated
+    ));
 }
 
 #[test]

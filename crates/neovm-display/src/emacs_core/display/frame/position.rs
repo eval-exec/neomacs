@@ -87,6 +87,13 @@ impl FramePositionSpec {
         Some(Self(kind))
     }
 
+    fn far_edge_offset(self) -> Option<i32> {
+        match self.0 {
+            PositionKind::FarEdge(offset) => i32::try_from(offset).ok(),
+            PositionKind::Absolute(_) | PositionKind::Proportional(_) => None,
+        }
+    }
+
     fn resolve(self, parent_extent: Option<u32>, child_extent: u32) -> i64 {
         match self.0 {
             PositionKind::Absolute(offset) => i64::from(offset),
@@ -121,8 +128,12 @@ pub(crate) fn window_placement(
     if left.is_none() && top.is_none() {
         return None;
     }
-    let edge = |spec: Option<FramePositionSpec>, current: i64| match spec.map(|spec| spec.0) {
-        None => i32::try_from(current).ok().map(WindowEdgeOffset::Near),
+    let edge = |spec: Option<FramePositionSpec>, pending_far: Option<i32>, current: i64| match spec
+        .map(|spec| spec.0)
+    {
+        None => pending_far
+            .map(WindowEdgeOffset::Far)
+            .or_else(|| i32::try_from(current).ok().map(WindowEdgeOffset::Near)),
         Some(PositionKind::Absolute(offset)) => Some(WindowEdgeOffset::Near(offset)),
         Some(PositionKind::FarEdge(offset)) => {
             i32::try_from(offset).ok().map(WindowEdgeOffset::Far)
@@ -130,8 +141,22 @@ pub(crate) fn window_placement(
         Some(PositionKind::Proportional(_)) => None,
     };
     Some(WindowPlacement {
-        left: edge(left, frame.left_pos)?,
-        top: edge(top, frame.top_pos)?,
+        left: edge(left, frame.pending_far_edge_offsets.left, frame.left_pos)?,
+        top: edge(top, frame.pending_far_edge_offsets.top, frame.top_pos)?,
+    })
+}
+
+/// Window placement corresponding to `frame`'s current position, preserving any
+/// unconfirmed far-edge offset on either axis.
+pub(crate) fn current_window_placement(frame: &Frame) -> Option<WindowPlacement> {
+    let axis = |pending_far: Option<i32>, current: i64| {
+        pending_far
+            .map(WindowEdgeOffset::Far)
+            .or_else(|| i32::try_from(current).ok().map(WindowEdgeOffset::Near))
+    };
+    Some(WindowPlacement {
+        left: axis(frame.pending_far_edge_offsets.left, frame.left_pos)?,
+        top: axis(frame.pending_far_edge_offsets.top, frame.top_pos)?,
     })
 }
 
@@ -169,8 +194,8 @@ pub(crate) fn apply_frame_position(
     // client-drawn external bars.
     let parent_width = parent.map(crate::window::Frame::native_width_px);
     let far_edge = |spec: &FramePositionSpec| matches!(spec.0, PositionKind::FarEdge(_));
-    let display_end = if parent.is_none()
-        && frame.effective_window_system().is_some()
+    let is_top_level_gui = parent.is_none() && frame.effective_window_system().is_some();
+    let display_end = if is_top_level_gui
         && (left.as_ref().is_some_and(far_edge) || top.as_ref().is_some_and(far_edge))
     {
         crate::emacs_core::display::desktop::display_end(
@@ -185,7 +210,7 @@ pub(crate) fn apply_frame_position(
     } else {
         frame.width.saturating_add(insets.horizontal())
     };
-    let left = left.map(|spec| {
+    let resolved_left = left.map(|spec| {
         let extent = parent_width.or(display_end.filter(|_| far_edge(&spec)).map(|end| end.0));
         spec.resolve(extent, own_width)
     });
@@ -195,16 +220,26 @@ pub(crate) fn apply_frame_position(
     } else {
         frame.height.saturating_add(insets.vertical())
     };
-    let top = top.map(|spec| {
+    let resolved_top = top.map(|spec| {
         let extent = parent_height.or(display_end.filter(|_| far_edge(&spec)).map(|end| end.1));
         spec.resolve(extent, own_height)
     });
     let frame = frames
         .get_mut(fid)
         .expect("position target was just resolved");
-    let moved = left.is_some_and(|left| frame.left_pos != left)
-        || top.is_some_and(|top| frame.top_pos != top);
-    frame.record_position(left, top);
+    let moved = resolved_left.is_some_and(|left| frame.left_pos != left)
+        || resolved_top.is_some_and(|top| frame.top_pos != top);
+    frame.record_position(resolved_left, resolved_top);
+    if is_top_level_gui {
+        if let Some(spec) = left {
+            frame.pending_far_edge_offsets.left = spec.far_edge_offset();
+        }
+        if let Some(spec) = top {
+            frame.pending_far_edge_offsets.top = spec.far_edge_offset();
+        }
+    } else {
+        frame.pending_far_edge_offsets.clear();
+    }
     moved
 }
 
