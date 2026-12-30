@@ -63,6 +63,15 @@ const PROBE_EL: &str = r#";;; -*- lexical-binding: t; -*-
         (set-frame-size nil 90 32)
         (sit-for 0.3)
         (mac-mf-snap "after-set-size")
+        ;; Screens can have different scales; the count must not depend on it.
+        (dolist (screen (cdr (display-monitor-attributes-list)))
+          (let ((area (cdr (assq 'geometry screen))))
+            (set-frame-position nil (+ (nth 0 area) 100) (+ (nth 1 area) 100))
+            (sit-for 0.5)
+            (mac-mf-snap "other-screen")
+            (set-frame-position nil 180 140)
+            (sit-for 0.5)
+            (mac-mf-snap "main-screen")))
         (with-temp-file (getenv "NEOMACS_MAC_MOVE_RESULT")
           (dolist (line (nreverse mac-mf-log))
             (insert line "\n"))
@@ -168,8 +177,9 @@ fn macos_programmatic_moves_and_maximize_do_not_fire_move_frame_functions_like_g
 
     let (gnu, gnu_out) = observe(&root, &gnu_artifacts, &oracle.executable_path());
     let (actual, neo_out) = observe(&root, &neo_artifacts, &neo);
-    assert_eq!(gnu.len(), 6, "GNU output:\n{gnu_out}");
-    assert_eq!(actual.len(), 6, "Neomacs output:\n{neo_out}");
+    // Two more rows for every screen besides the main one.
+    assert!(gnu.len() >= 6, "GNU output:\n{gnu_out}");
+    assert_eq!(actual.len(), gnu.len(), "Neomacs output:\n{neo_out}");
 
     for (g, a) in gnu.iter().zip(actual.iter()) {
         assert_eq!(a.tag, g.tag);
@@ -253,6 +263,16 @@ fn macos_programmatic_moves_and_maximize_do_not_fire_move_frame_functions_like_g
             (180, actual[2].top),
             "Neomacs must restore the pre-maximize origin at {}:\n{neo_out}",
             actual[idx].tag
+        );
+    }
+
+    // Moves between screens settle where they were asked to.
+    for (g, a) in gnu.iter().zip(&actual).skip(6) {
+        assert_eq!(
+            (a.left, a.top),
+            (g.left, g.top),
+            "position diverged at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+            a.tag
         );
     }
 }

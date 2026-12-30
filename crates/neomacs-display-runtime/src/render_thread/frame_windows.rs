@@ -774,15 +774,9 @@ impl GuiFrameNativeWindowState {
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
-        physical_x: i32,
-        physical_y: i32,
+        (x, y): (i32, i32),
         notify: crate::thread_comm::WindowMoveNotify,
     ) {
-        let (x, y) = super::state::emacs_pixels_from_window_position(
-            physical_x,
-            physical_y,
-            self.scale_factor,
-        );
         if self.last_reported_outer_position == Some((x, y)) {
             return;
         }
@@ -803,21 +797,24 @@ impl GuiFrameNativeWindowState {
         physical_x: i32,
         physical_y: i32,
     ) {
-        let (x, y) = super::state::emacs_pixels_from_window_position(
-            physical_x,
-            physical_y,
-            self.scale_factor,
-        );
+        // An AppKit move is queued with the scale the window had when it moved.
+        // Where the window is now does not depend on that.
+        let live = if self.move_gate.suppresses_programmatic() {
+            self.emacs_outer_position()
+        } else {
+            None
+        };
+        let (x, y) = live.unwrap_or_else(|| {
+            super::state::emacs_pixels_from_window_position(
+                physical_x,
+                physical_y,
+                self.scale_factor,
+            )
+        });
         match self.move_gate.action_for_moved_event((x, y)) {
             MovedEventAction::DropStaleIntermediate => {}
             MovedEventAction::Publish(notify) => {
-                self.publish_moved_position_with_notify(
-                    comms,
-                    emacs_frame_id,
-                    physical_x,
-                    physical_y,
-                    notify,
-                );
+                self.publish_moved_position_with_notify(comms, emacs_frame_id, (x, y), notify);
             }
         }
     }
@@ -828,9 +825,26 @@ impl GuiFrameNativeWindowState {
         emacs_frame_id: u64,
         notify: crate::thread_comm::WindowMoveNotify,
     ) {
-        if let Ok(pos) = self.window.outer_position() {
-            self.publish_moved_position_with_notify(comms, emacs_frame_id, pos.x, pos.y, notify);
+        if let Some(position) = self.emacs_outer_position() {
+            self.publish_moved_position_with_notify(comms, emacs_frame_id, position, notify);
         }
+    }
+
+    /// Where the window is, in Emacs pixels.
+    ///
+    /// AppKit changes a window's scale as soon as it is on another screen, and
+    /// winit converts with that scale.  `scale_factor` follows with the resize
+    /// event, so it can still be the one of the screen the window left.
+    pub(super) fn emacs_outer_position(&self) -> Option<(i32, i32)> {
+        let position = self.window.outer_position().ok()?;
+        let scale = if cfg!(target_os = "macos") {
+            effective_window_scale_factor(self.window.scale_factor())
+        } else {
+            self.scale_factor
+        };
+        Some(super::state::emacs_pixels_from_window_position(
+            position.x, position.y, scale,
+        ))
     }
 
     pub(super) fn observe_and_publish_initial_outer_position(
@@ -3841,13 +3855,7 @@ impl GuiFrameWindowState {
                         native.placement_before_tool_bar = None;
                     }
                 }
-                let settled = native.window.outer_position().ok().map(|pos| {
-                    super::state::emacs_pixels_from_window_position(
-                        pos.x,
-                        pos.y,
-                        native.scale_factor,
-                    )
-                });
+                let settled = native.emacs_outer_position();
                 native
                     .move_gate
                     .on_programmatic_position_request((x, y), settled);
