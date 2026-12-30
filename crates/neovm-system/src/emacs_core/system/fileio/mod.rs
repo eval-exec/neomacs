@@ -5956,7 +5956,9 @@ pub(crate) fn builtin_insert_file_contents(
     let replace_mode = match args.get(4) {
         None => InsertFileReplaceMode::None,
         Some(v) if v.is_nil() => InsertFileReplaceMode::None,
-        Some(v) if v.is_symbol_named("if-regular", eval.symbol_mode()) => {
+        // GNU `Finsert_file_contents` (`src/fileio.c:4263`) tests identity
+        // (`EQ (replace, Qif_regular)`), not symbol name.
+        Some(v) if neovm_value::value::eq_value(v, &Value::symbol("if-regular")) => {
             InsertFileReplaceMode::IfRegular
         }
         Some(_) => InsertFileReplaceMode::Always,

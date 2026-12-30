@@ -131,10 +131,15 @@ fn oracle_insert_file_contents_non_regular_file_rules() {
    (list (insert-file-contents "/dev/null" nil nil nil 'if-regular)
          (buffer-string)))
  (with-temp-buffer
+   (insert "old")
+   (condition-case err
+       (insert-file-contents "/dev/null" nil nil nil (make-symbol "if-regular"))
+     (error (list err (buffer-string)))))
+ (with-temp-buffer
    (condition-case err (insert-file-contents "/dev/null" nil 0) (error err))))
 "#;
     let expect = expect_test::expect![[
-        r#""OK ((file-error \"not a regular file\" \"/dev/null\") (file-error \"not a regular file\" \"/dev/null\") (file-error \"not a regular file\" \"/dev/null\") (file-error \"not a regular file\" \"/dev/null\") ((\"/dev/null\" 0) \"\") (file-error \"can use a start position only in a regular file\" \"/dev/null\"))""#
+        r#""OK ((file-error \"not a regular file\" \"/dev/null\") (file-error \"not a regular file\" \"/dev/null\") (file-error \"not a regular file\" \"/dev/null\") (file-error \"not a regular file\" \"/dev/null\") ((\"/dev/null\" 0) \"\") ((file-error \"not a regular file\" \"/dev/null\") \"old\") (file-error \"can use a start position only in a regular file\" \"/dev/null\"))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
