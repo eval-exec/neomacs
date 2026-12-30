@@ -9449,6 +9449,27 @@ impl Context {
             PlatformSurface::W32 => ScrollInputPolicy::generic(),
         }
     }
+
+    /// Snapshot the NS window variables, `nsterm.m`'s C globals. Off the NS
+    /// surface they do not exist, so a shared init file cannot change them.
+    pub fn ns_settings(&self) -> neomacs_display_protocol::NsSettings {
+        use crate::platform_surface::{PlatformSurface, platform_surface};
+
+        let defaults = neomacs_display_protocol::NsSettings::default();
+        if platform_surface() != PlatformSurface::Ns {
+            return defaults;
+        }
+        let truth = |name: &str, default: bool| {
+            self.builtin_var_value_by_name(name)
+                .map_or(default, |value| value.is_truthy())
+        };
+        neomacs_display_protocol::NsSettings {
+            native_fullscreen: truth("ns-use-native-fullscreen", defaults.native_fullscreen),
+            auto_hide_menu_bar: truth("ns-auto-hide-menu-bar", defaults.auto_hide_menu_bar),
+            click_through: truth("ns-click-through", defaults.click_through),
+            antialias_text: truth("ns-antialias-text", defaults.antialias_text),
+        }
+    }
 }
 
 #[doc(hidden)]

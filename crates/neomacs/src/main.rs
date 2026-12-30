@@ -3286,6 +3286,17 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
+    fn set_ns_settings(
+        &mut self,
+        settings: neomacs_display_protocol::NsSettings,
+    ) -> Result<(), String> {
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetNsSettings(settings)),
+            "failed to publish the NS window variables",
+        )
+    }
+
     fn set_gui_frame_fullscreen(
         &mut self,
         frame_id: neovm_core::window::FrameId,

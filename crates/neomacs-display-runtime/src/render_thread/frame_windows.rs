@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use winit::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
 use winit::event_loop::ActiveEventLoop;
-use winit::monitor::Fullscreen;
 use winit::window::{
     ImeCapabilities, ImeEnableRequest, ImeHint, ImePurpose, ImeRequest, ImeRequestData, Window,
     WindowId,
@@ -42,6 +41,7 @@ use neomacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use neovm_core::window::GuiFrameGeometryHints;
 
 use crate::thread_comm::{WindowFullscreenMode, WindowVisibility};
+use crate::window_chrome::fullscreen::{self as window_fullscreen, FullscreenStyle};
 
 /// Unique across resize, device loss, destruction and recreation (no handle ABA).
 pub(super) fn next_surface_generation() -> u64 {
@@ -760,8 +760,25 @@ impl GuiFrameNativeWindowState {
             self.scale_factor,
         );
     }
+
+    /// Return from fullscreen. AppKit drops the tool bar of a window without a
+    /// title bar, which one that fills the screen in place is, so attach it
+    /// again before anything measures the window.
+    fn leave_fullscreen(
+        &mut self,
+        #[cfg(target_os = "macos")] tool_bar_host: &mut super::macos_tool_bar::MacosToolBarHost,
+    ) {
+        window_fullscreen::leave(self.window.as_ref());
+        #[cfg(target_os = "macos")]
+        tool_bar_host.sync_window_decorations(
+            self.window.as_ref(),
+            self.chrome.decorations_enabled,
+            &mut self.macos_tool_bar,
+        );
+    }
+
     pub(super) fn observed_fullscreen_mode(&self) -> WindowFullscreenMode {
-        if self.window.fullscreen().is_some() {
+        if window_fullscreen::is_fullscreen(self.window.as_ref()) {
             WindowFullscreenMode::Fullboth
         } else if self.window.is_maximized() {
             WindowFullscreenMode::Maximized
@@ -917,7 +934,10 @@ impl GuiFrameNativeWindowState {
         let bottom = to_logical(insets.bottom);
         #[cfg(target_os = "macos")]
         let (top, tool_bar_height) = {
-            if top == 0 && self.chrome.decorations_enabled && self.window.fullscreen().is_none() {
+            if top == 0
+                && self.chrome.decorations_enabled
+                && !window_fullscreen::is_fullscreen(self.window.as_ref())
+            {
                 let (title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
                     self.window.as_ref(),
                     true,
@@ -981,7 +1001,7 @@ impl GuiFrameNativeWindowState {
 
     /// The screen decides the size of the window, not its content.
     fn is_fullscreen_or_maximized(&self) -> bool {
-        self.window.fullscreen().is_some()
+        window_fullscreen::is_fullscreen(self.window.as_ref())
             || self.window.is_maximized()
             || matches!(
                 self.last_reported_fullscreen,
@@ -3654,7 +3674,12 @@ impl GuiFrameWindowState {
         }
     }
 
-    pub(super) fn set_fullscreen_mode(&mut self, mode: WindowFullscreenMode) {
+    fn set_fullscreen_mode(
+        &mut self,
+        mode: WindowFullscreenMode,
+        style: FullscreenStyle,
+        #[cfg(target_os = "macos")] tool_bar_host: &mut super::macos_tool_bar::MacosToolBarHost,
+    ) {
         let FrameLifecycle::Active { native, .. } = &mut self.lifecycle else {
             return;
         };
@@ -3664,18 +3689,22 @@ impl GuiFrameWindowState {
             .on_programmatic_fullscreen_request(mode, current_observed);
         match mode {
             WindowFullscreenMode::Fullscreen | WindowFullscreenMode::Fullboth => {
-                native
-                    .window
-                    .set_fullscreen(Some(Fullscreen::Borderless(None)));
+                window_fullscreen::enter(native.window.as_ref(), style);
                 native.chrome.is_fullscreen = true;
             }
             WindowFullscreenMode::Maximized => {
-                native.window.set_fullscreen(None);
+                native.leave_fullscreen(
+                    #[cfg(target_os = "macos")]
+                    tool_bar_host,
+                );
                 native.window.set_maximized(true);
                 native.chrome.is_fullscreen = false;
             }
             WindowFullscreenMode::None => {
-                native.window.set_fullscreen(None);
+                native.leave_fullscreen(
+                    #[cfg(target_os = "macos")]
+                    tool_bar_host,
+                );
                 native.window.set_maximized(false);
                 native.chrome.is_fullscreen = false;
             }
@@ -5722,6 +5751,29 @@ impl GuiFrameWindowManager {
         } else {
             self.windows.get_mut(&FrameKey::Adopted(emacs_frame_id))
         }
+    }
+
+    /// Change the fullscreen state of one frame's window and return the window,
+    /// or `None` if the frame has none.
+    pub(super) fn set_fullscreen_mode(
+        &mut self,
+        emacs_frame_id: u64,
+        mode: WindowFullscreenMode,
+        style: FullscreenStyle,
+    ) -> Option<&mut GuiFrameWindowState> {
+        let key = if self.is_primary_frame_id(emacs_frame_id) {
+            self.primary_frame_key()
+        } else {
+            FrameKey::Adopted(emacs_frame_id)
+        };
+        let window = self.windows.get_mut(&key)?;
+        window.set_fullscreen_mode(
+            mode,
+            style,
+            #[cfg(target_os = "macos")]
+            &mut self.macos_tool_bar,
+        );
+        Some(window)
     }
 
     /// Resolve the native top-level window that owns a presented frame.

@@ -67,6 +67,10 @@ pub mod window_cmds_host {
         pub shown_child_frames: Rc<RefCell<Vec<crate::window::FrameId>>>,
         pub removed_child_frames: Rc<RefCell<Vec<crate::window::FrameId>>>,
         pub fullscreen_changes: Rc<RefCell<Vec<(crate::window::FrameId, FrameFullscreen)>>>,
+        pub ns_settings: Rc<Cell<neomacs_display_protocol::NsSettings>>,
+        /// `ns-use-native-fullscreen` as this host knew it at each request to
+        /// realize a frame or change its fullscreen state.
+        pub native_fullscreen_at_request: Rc<RefCell<Vec<bool>>>,
         pub visibility_changes:
             Rc<RefCell<Vec<(crate::window::FrameId, crate::window::FrameVisibility)>>>,
         pub focus_requests: Rc<
@@ -234,6 +238,9 @@ pub mod window_cmds_host {
             self.events
                 .borrow_mut()
                 .push(RecordedHostEvent::Realize(request.frame_id));
+            self.native_fullscreen_at_request
+                .borrow_mut()
+                .push(self.ns_settings.get().native_fullscreen);
             if self.fail_realize.get() {
                 return Err("realize rejected".into());
             }
@@ -340,6 +347,9 @@ pub mod window_cmds_host {
             self.events
                 .borrow_mut()
                 .push(RecordedHostEvent::Realize(request.frame_id));
+            self.native_fullscreen_at_request
+                .borrow_mut()
+                .push(self.ns_settings.get().native_fullscreen);
             if self.fail_realize.get() {
                 return Err("realize rejected".into());
             }
@@ -364,11 +374,22 @@ pub mod window_cmds_host {
             Ok(())
         }
 
+        fn set_ns_settings(
+            &mut self,
+            settings: neomacs_display_protocol::NsSettings,
+        ) -> Result<(), String> {
+            self.ns_settings.set(settings);
+            Ok(())
+        }
+
         fn set_gui_frame_fullscreen(
             &mut self,
             frame_id: crate::window::FrameId,
             fullscreen: FrameFullscreen,
         ) -> Result<(), String> {
+            self.native_fullscreen_at_request
+                .borrow_mut()
+                .push(self.ns_settings.get().native_fullscreen);
             self.fullscreen_changes
                 .borrow_mut()
                 .push((frame_id, fullscreen));

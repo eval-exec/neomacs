@@ -559,6 +559,10 @@ pub enum WindowCommand {
         frame: FrameRef,
         icon: WindowIconCommand,
     },
+    /// The NS window variables at a point in the command order, ahead of a
+    /// command that depends on them. Frames carry them otherwise.
+    #[cfg(target_os = "macos")]
+    SetNsSettings(neomacs_display_protocol::NsSettings),
     /// Set fullscreen/maximized state for a GUI frame window.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
     SetWindowFullscreen {

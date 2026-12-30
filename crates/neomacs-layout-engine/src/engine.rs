@@ -7946,6 +7946,7 @@ impl LayoutEngine {
         };
 
         frame_display_state.scroll_input_policy = evaluator.scroll_input_policy();
+        frame_display_state.ns_settings = evaluator.ns_settings();
         let sealed_face_arena = match face_seal.seal(&frame_display_state.faces, frame_face_epoch) {
             Ok(arena) => arena,
             Err(error) => {

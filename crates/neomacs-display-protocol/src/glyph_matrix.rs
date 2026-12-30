@@ -2287,6 +2287,8 @@ pub struct ScrollBarItem {
 pub struct FrameDisplayState {
     #[serde(default)]
     pub scroll_input_policy: crate::ScrollInputPolicy,
+    #[serde(default)]
+    pub ns_settings: crate::NsSettings,
     /// Bounded body coverage, separate from authoritative query geometry.
     #[serde(default)]
     pub scroll_coverage: Vec<std::sync::Arc<crate::scroll_coverage::ScrollCoverage>>,
@@ -2893,6 +2895,7 @@ impl FrameDisplayState {
     pub fn new(frame_cols: usize, frame_rows: usize, char_width: f32, char_height: f32) -> Self {
         Self {
             scroll_input_policy: crate::ScrollInputPolicy::default(),
+            ns_settings: crate::NsSettings::default(),
             scroll_coverage: Vec::new(),
             prepared_scroll_admissions: Vec::new(),
             scroll_coverage_renewals: Vec::new(),
@@ -3005,6 +3008,7 @@ impl FrameDisplayState {
         let mut state = Self::new(frame_cols, frame_rows, buf.char_width, buf.char_height);
         state.presentation_id = buf.presentation_id;
         state.scroll_input_policy = buf.scroll_input_policy;
+        state.ns_settings = buf.ns_settings;
         state.frame_placement = buf.frame_placement;
         state.presented_hit_index = buf.presented_hit_index().clone();
         state.frame_pixel_width = buf.width;
@@ -3292,6 +3296,7 @@ impl FrameDisplayState {
         let mut media = super::FrameMediaInventory::default();
         buf.presentation_id = self.presentation_id;
         buf.scroll_input_policy = self.scroll_input_policy;
+        buf.ns_settings = self.ns_settings;
         buf.input_checkpoint = self.input_checkpoint.clone();
         buf.scroll_surfaces = self
             .scroll_coverage

@@ -587,6 +587,12 @@ impl RenderApp {
         Self::update_frame_window_ime_cursor_area_if_needed(window_state, &cursor_sync.target);
     }
 
+    /// Apply the NS window variables the evaluator published.
+    #[cfg(target_os = "macos")]
+    pub(super) fn adopt_ns_settings(&mut self, settings: neomacs_display_protocol::NsSettings) {
+        self.ns_settings = settings;
+    }
+
     /// Get latest frame from Emacs (non-blocking).
     pub(super) fn poll_frame(&mut self) {
         self.frame_windows.tick_top_level_child_frames();
@@ -652,6 +658,8 @@ impl RenderApp {
                     reflow: reflow_imprints,
                     ..
                 } = display_state;
+                #[cfg(target_os = "macos")]
+                self.adopt_ns_settings(frame.ns_settings);
 
                 // ── Observation point: inspect what will be rendered ──
                 // `NEOMACS_DUMP_FRAME_GLYPHS=1`   → counts + role/text + raw glyph Debug.

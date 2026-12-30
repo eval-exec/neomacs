@@ -9636,7 +9636,10 @@ pub fn builtin_x_create_frame(
     // worker (S3b.1 hop-roots): root their lists.
     eval.routed_host_hop(
         &[parameters, defaults_value.unwrap_or(Value::NIL)][..],
-        |eval| super::display::ensure_daemon_graphical_connection(eval, display),
+        |eval| {
+            super::display::ensure_daemon_graphical_connection(eval, display)?;
+            eval.publish_ns_settings()
+        },
     )?;
     // GNU xfns.c supplies mode-derived defaults through gui_default_parameter
     // at creation, never through redisplay. Preserve explicit nil/zero and

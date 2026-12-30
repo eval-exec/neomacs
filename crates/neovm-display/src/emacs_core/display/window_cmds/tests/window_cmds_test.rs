@@ -6579,6 +6579,42 @@ fn modify_frame_parameters_fullscreen_maximized_updates_live_gui_frame() {
     );
 }
 
+/// GNU reads `ns-use-native-fullscreen` while it changes the frame
+/// (`src/nsterm.m:8958`), so a `let` around the change decides, and a new
+/// frame uses the value that was current when Lisp created it.
+#[test]
+fn fullscreen_requests_carry_the_current_ns_use_native_fullscreen() {
+    crate::test_utils::init_test_tracing();
+    neovm_eval::test_support::authority::with_platform_surface_for_test("ns", &mut || {
+        let mut ev = Context::new(crate::test_utils::unit_runtime());
+        let host = RecordingDisplayHost::new();
+        let native = host.native_fullscreen_at_request.clone();
+        ev.set_display_host(Box::new(host));
+        let buf = ev.edit.buffers.create_buffer("*scratch*");
+        ev.edit.buffers.set_current(buf);
+        let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
+        ev.frame_manager_mut()
+            .get_mut(fid)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        ev.set_variable("terminal-frame", Value::make_frame(fid.0));
+
+        let out = ev.eval_str_each(
+            "(progn
+               (defvar ns-use-native-fullscreen t)
+               (let ((ns-use-native-fullscreen nil))
+                 (modify-frame-parameters nil '((fullscreen . fullboth))))
+               (modify-frame-parameters nil '((fullscreen . nil)))
+               (let ((ns-use-native-fullscreen nil))
+                 (x-create-frame '((fullscreen . fullboth))))
+               nil)",
+        );
+
+        assert!(out[0].is_ok(), "fullscreen requests failed: {:?}", out[0]);
+        assert_eq!(*native.borrow(), [false, true, false]);
+    });
+}
+
 #[test]
 fn gui_frame_metrics_default_minibuffer_is_one_line() {
     // Regression for the Doom "echo area is two lines" bug. A frame without its
