@@ -936,13 +936,12 @@ pub trait DisplayHost {
     ) -> Result<(), String> {
         Ok(())
     }
-    /// Move a top-level GUI frame's outer window to absolute display
-    /// coordinates, in the same pixel units as the frame's size.
+    /// Move a top-level GUI frame's outer window, in the same pixel units as
+    /// the frame's size.  The host resolves offsets from the far edges.
     fn set_gui_frame_position(
         &mut self,
         _frame_id: FrameId,
-        _x: i32,
-        _y: i32,
+        _placement: neomacs_display_protocol::WindowPlacement,
     ) -> Result<(), String> {
         Ok(())
     }

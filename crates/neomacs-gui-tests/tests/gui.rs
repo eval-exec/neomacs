@@ -164,6 +164,8 @@ mod macos_frame_stacking_oracle;
 mod macos_make_frame_geometry_oracle;
 #[path = "macos_move_frame_functions_oracle.rs"]
 mod macos_move_frame_functions_oracle;
+#[path = "macos_negative_position_oracle.rs"]
+mod macos_negative_position_oracle;
 #[path = "macos_ns_appearance_titlebar.rs"]
 mod macos_ns_appearance_titlebar;
 #[path = "macos_parent_frame_oracle.rs"]

@@ -10401,6 +10401,31 @@ impl Frame {
         self.parameters.insert_initial_default(key, value)
     }
 
+    /// Record where the frame is, in `left_pos`, `top_pos` and the `left` and
+    /// `top` parameters.  `None` leaves that coordinate alone.
+    ///
+    /// GNU `gui_report_frame_params` (`src/frame.c`) reports a position off
+    /// the left or top edge as `(+ N)`, because a bare negative number means
+    /// an offset from the opposite edge when it is given back.
+    pub fn record_position(&mut self, left: Option<i64>, top: Option<i64>) {
+        let graphical = self.effective_window_system().is_some();
+        let parameter = |position: i64| {
+            if graphical && position < 0 {
+                Value::list(vec![Value::symbol("+"), Value::fixnum(position)])
+            } else {
+                Value::fixnum(position)
+            }
+        };
+        if let Some(left) = left {
+            self.left_pos = left;
+            self.set_parameter(Value::symbol("left"), parameter(left));
+        }
+        if let Some(top) = top {
+            self.top_pos = top;
+            self.set_parameter(Value::symbol("top"), parameter(top));
+        }
+    }
+
     pub fn set_parameter(&mut self, key: Value, value: Value) -> Option<Value> {
         // Only successful decoding changes the backend state. The raw value
         // remains observable even when the GUI parameter handler later errors.

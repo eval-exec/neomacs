@@ -49,7 +49,10 @@ fn on_worker(ev: &mut Context, form: &str) -> String {
 fn a_worker_moves_the_native_window() {
     let (mut ev, host, root) = hosted();
     assert_eq!(on_worker(&mut ev, "(set-frame-position nil 120 80)"), "ok");
-    assert_eq!(*host.positions.borrow(), vec![(root, 120, 80)]);
+    assert_eq!(
+        *host.positions.borrow(),
+        vec![(root, neomacs_display_protocol::WindowPlacement::at(120, 80))]
+    );
 }
 
 #[test]

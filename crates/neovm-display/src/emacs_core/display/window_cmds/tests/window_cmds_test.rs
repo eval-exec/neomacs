@@ -7,6 +7,7 @@ use crate::window::DisplayFrameTestExt;
 use crate::window::display::WindowDisplayContextExt;
 use crate::window::{DisplayFrameExt, DisplayFrameManagerCrateExt, DisplayFrameManagerExt};
 use crate::window::{FrameFullscreen, FrameParam};
+use neomacs_display_protocol::{WindowEdgeOffset, WindowPlacement};
 use neovm_edit::buffer::{EmacsBytePos, LispCharPos1};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::{FontPxProbeResult, GuiFrameHostSize};
@@ -69,17 +70,31 @@ fn gui_frame_position_requests_move_the_native_window() {
          (set-frame-position nil -10 40) \
          (modify-frame-parameters nil '((top . 60))) \
          (modify-frame-parameters nil '((left . (- 0)))) \
-         (frame-position)",
+         (modify-frame-parameters nil '((left . (+ -30)) (top . (- 5)))) \
+         (modify-frame-parameters nil '((left . 0.5) (top . 5)))",
     );
     assert!(results.iter().all(Result::is_ok), "{results:?}");
-    // Only fully absolute requests reach the host.  A lone edge would take
-    // the other edge from the stored position, which is not read back from
-    // the native window and here is the unresolved far-edge -10; a far-edge
-    // offset needs the window's outer size and the workarea.
-    assert_eq!(
-        *positions.borrow(),
-        vec![(root, 0, 0), (root, 120, 80), (root, 10, 20)]
-    );
+    // An edge that was not given keeps the frame's current position.  There
+    // is no monitor snapshot here, so a far-edge offset leaves the frame at
+    // the offset itself until the window reports back.
+    let near = WindowEdgeOffset::Near;
+    let far = WindowEdgeOffset::Far;
+    let expected: Vec<_> = [
+        (near(0), near(0)),
+        (near(120), near(80)),
+        (near(10), near(20)),
+        (near(30), near(20)),
+        (near(30), near(50)),
+        (far(-10), near(40)),
+        (near(-10), near(60)),
+        (far(0), near(60)),
+        (near(-30), far(-5)),
+    ]
+    .into_iter()
+    .map(|(left, top)| (root, WindowPlacement { left, top }))
+    .collect();
+    // The proportional position needs the workarea and moves nothing.
+    assert_eq!(*positions.borrow(), expected);
 }
 
 #[test]
@@ -4760,7 +4775,10 @@ fn parent_frame_change_creates_and_destroys_the_native_window() {
     assert_eq!(*removed.borrow(), vec![moved, moved]);
     let requested: Vec<_> = realized.borrow().iter().map(|r| r.frame_id).collect();
     assert_eq!(requested, vec![moved]);
-    assert_eq!(*positions.borrow(), vec![(moved, 0, 0)]);
+    assert_eq!(
+        *positions.borrow(),
+        vec![(moved, WindowPlacement::at(0, 0))]
+    );
     assert_eq!(destroyed.borrow().len(), 1);
 }
 
@@ -5062,7 +5080,86 @@ fn x_create_frame_gives_a_later_window_its_columns_and_position() {
             .expect("window request");
         assert_eq!(request.width, frame.width);
     }
-    assert_eq!(*positions.borrow(), vec![(placed, 500, 400)]);
+    assert_eq!(
+        *positions.borrow(),
+        vec![(placed, WindowPlacement::at(500, 400))]
+    );
+}
+
+/// GNU `gui_figure_window_size` (`src/frame.c`): a new frame's negative
+/// `left` counts from the right edge, and an edge that is not given is zero.
+#[test]
+fn a_new_gui_frame_passes_far_edges_to_its_window() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let host = RecordingDisplayHost::new();
+    let positions = host.positions.clone();
+    ev.set_display_host(Box::new(host));
+    let mut create = |left: Option<i64>, top: Option<i64>| {
+        let params = [("left", left), ("top", top)]
+            .into_iter()
+            .filter_map(|(name, value)| {
+                value.map(|value| Value::cons(Value::symbol(name), Value::fixnum(value)))
+            })
+            .collect();
+        super::builtin_x_create_frame(&mut ev, &[Value::list(params)]).expect("x-create-frame");
+    };
+    create(Some(-10), Some(-20));
+    create(Some(-10), None);
+    create(None, Some(-20));
+    let near = WindowEdgeOffset::Near;
+    let far = WindowEdgeOffset::Far;
+    let placed: Vec<_> = positions
+        .borrow()
+        .iter()
+        .map(|(_, placement)| (placement.left, placement.top))
+        .collect();
+    assert_eq!(
+        placed,
+        vec![
+            (far(-10), far(-20)),
+            (far(-10), near(0)),
+            (near(0), far(-20)),
+        ]
+    );
+}
+
+/// `ns_set_offset` (`src/nsterm.m`) does not record the sign, so on Cocoa
+/// `set-frame-position` takes a negative offset literally; X11 and W32 count
+/// it from the far edge.  GNU reports a position off the near edge as
+/// `(+ N)`, which `modify-frame-parameters` reads back as the same place.
+#[test]
+fn set_frame_position_is_literal_on_cocoa() {
+    for (window_system, left) in [
+        ("ns", WindowEdgeOffset::Near(-30)),
+        ("x", WindowEdgeOffset::Far(-30)),
+    ] {
+        let mut ev = Context::new(crate::test_utils::unit_runtime());
+        let buf = ev.buffer_manager_mut().create_buffer("*scratch*");
+        let root = ev.frame_manager_mut().create_frame("Root", 800, 600, buf);
+        ev.frame_manager_mut()
+            .get_mut(root)
+            .unwrap()
+            .set_window_system(Some(Value::symbol(window_system)));
+        let host = RecordingDisplayHost::new();
+        let positions = host.positions.clone();
+        ev.set_display_host(Box::new(host));
+        ev.eval_str("(set-frame-position nil -30 40)")
+            .expect("set-frame-position");
+        let top = WindowEdgeOffset::Near(40);
+        assert_eq!(
+            *positions.borrow(),
+            vec![(root, WindowPlacement { left, top })],
+            "{window_system}"
+        );
+        let reported = ev
+            .eval_str(
+                "(and (equal (frame-parameter nil 'left) '(+ -30)) \
+                      (equal (frame-parameter nil 'top) 40))",
+            )
+            .expect("frame-parameter");
+        assert_eq!(reported, Value::T, "{window_system}");
+    }
 }
 
 #[test]

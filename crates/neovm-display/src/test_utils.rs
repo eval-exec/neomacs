@@ -93,7 +93,14 @@ pub mod window_cmds_host {
         pub initial_gui_defaults: Option<crate::emacs_core::display_host::InitialGuiFrameDefaults>,
         pub prepare_initial_calls: Rc<Cell<usize>>,
         pub finished: Rc<RefCell<Vec<GuiFrameHostRequest>>>,
-        pub positions: Rc<RefCell<Vec<(crate::window::FrameId, i32, i32)>>>,
+        pub positions: Rc<
+            RefCell<
+                Vec<(
+                    crate::window::FrameId,
+                    neomacs_display_protocol::WindowPlacement,
+                )>,
+            >,
+        >,
         /// Frames whose opacity state the host released.
         pub retired_alpha: Rc<RefCell<Vec<crate::window::FrameId>>>,
         /// Makes the opacity release fail, the first native release of a
@@ -351,10 +358,9 @@ pub mod window_cmds_host {
         fn set_gui_frame_position(
             &mut self,
             frame_id: crate::window::FrameId,
-            x: i32,
-            y: i32,
+            placement: neomacs_display_protocol::WindowPlacement,
         ) -> Result<(), String> {
-            self.positions.borrow_mut().push((frame_id, x, y));
+            self.positions.borrow_mut().push((frame_id, placement));
             Ok(())
         }
 

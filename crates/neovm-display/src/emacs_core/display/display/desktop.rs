@@ -76,6 +76,33 @@ pub fn monitor_rect_in_display_pixels(monitor: &NeomacsMonitorInfo) -> Option<[i
     Some([x, y, w, h].map(|v| v.round() as i64))
 }
 
+/// The right and bottom ends of the display that a far-edge frame position
+/// counts from, in frame pixels.
+///
+/// GNU NS uses the screen with the menu bar (`compute_offset`,
+/// `src/nsterm.m`), which the snapshot lists first.  X11 and W32 use the ends
+/// of the whole desktop (`x_calc_absolute_position`, `src/xterm.c`;
+/// `w32_calc_absolute_position`, `src/w32term.c`).
+pub(crate) fn display_end(monitors: &[NeomacsMonitorInfo]) -> Option<(u32, u32)> {
+    display_end_with_convention(monitors, DisplayPixelConvention::current())
+}
+
+fn display_end_with_convention(
+    monitors: &[NeomacsMonitorInfo],
+    convention: DisplayPixelConvention,
+) -> Option<(u32, u32)> {
+    let counted = match convention {
+        DisplayPixelConvention::MacPoints => monitors.get(..1)?,
+        DisplayPixelConvention::DevicePixels => monitors,
+    };
+    counted
+        .iter()
+        .filter_map(|monitor| convention.rect(monitor).ok())
+        .map(|(x, y, width, height)| (x + width, y + height))
+        .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
+        .map(|(right, bottom)| (right.round() as u32, bottom.round() as u32))
+}
+
 pub(super) struct DesktopExtent {
     pub width: i64,
     pub height: i64,
@@ -198,5 +225,47 @@ impl DesktopMmExtent {
             width: (width > 0).then_some(width),
             height: (height > 0).then_some(height),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DisplayPixelConvention, display_end_with_convention};
+    use neovm_eval::emacs_core::builtins::NeomacsMonitorInfo;
+
+    fn monitor(x: i32, y: i32, width: i32, height: i32, scale: f64) -> NeomacsMonitorInfo {
+        NeomacsMonitorInfo {
+            x,
+            y,
+            width,
+            height,
+            workarea: None,
+            scale,
+            width_mm: 0,
+            height_mm: 0,
+            name: None,
+        }
+    }
+
+    #[test]
+    fn far_edges_are_the_main_screen_on_ns_and_the_desktop_elsewhere() {
+        let main = monitor(0, 0, 2560, 1440, 1.0);
+        let right = monitor(5120, 646, 3456, 2234, 2.0);
+        let ends = |monitors: &[_], convention| display_end_with_convention(monitors, convention);
+        let both = [main, right];
+        assert_eq!(
+            ends(&both, DisplayPixelConvention::MacPoints),
+            Some((2560, 1440))
+        );
+        assert_eq!(
+            ends(&both, DisplayPixelConvention::DevicePixels),
+            Some((8576, 2880))
+        );
+        let retina = [monitor(0, 0, 3456, 2234, 2.0)];
+        assert_eq!(
+            ends(&retina, DisplayPixelConvention::MacPoints),
+            Some((1728, 1117))
+        );
+        assert_eq!(ends(&[], DisplayPixelConvention::MacPoints), None);
     }
 }

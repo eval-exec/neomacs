@@ -307,9 +307,12 @@ impl RenderApp {
                 #[cfg(not(target_os = "macos"))]
                 let _ = snapshot;
             }
-            WindowCommand::SetWindowPosition { frame, x, y } => {
+            WindowCommand::SetWindowPosition { frame, placement } => {
                 let emacs_frame_id = frame.raw_id();
-                if self.frame_windows.set_outer_position(emacs_frame_id, x, y) {
+                if self
+                    .frame_windows
+                    .set_outer_position(emacs_frame_id, placement)
+                {
                     if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
                         let target_fid = window_state.render.emacs_frame_id;
                         window_state.sync_programmatic_outer_position(&self.comms, target_fid);

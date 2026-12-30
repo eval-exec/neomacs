@@ -63,6 +63,7 @@ pub mod visual_config;
 pub mod webview_capabilities;
 pub mod window_animation;
 pub mod window_chrome;
+pub mod window_placement;
 pub mod windows_app_identity;
 pub mod x11_colors;
 pub mod xterm_palette;
@@ -92,6 +93,7 @@ pub use modifier_policy::*;
 pub use popup_placement::*;
 pub use present_mapping::*;
 pub use window_chrome::*;
+pub use window_placement::*;
 pub use windows_app_identity::*;
 
 pub use child_frame_animation::*;

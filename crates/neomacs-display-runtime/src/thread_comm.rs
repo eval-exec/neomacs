@@ -622,9 +622,12 @@ pub enum WindowCommand {
     UpdateNativeToolBar {
         snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
     },
-    /// Move a GUI frame's outer window to Emacs pixel coordinates.
+    /// Move a GUI frame's outer window, in Emacs pixels.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
-    SetWindowPosition { frame: FrameRef, x: i32, y: i32 },
+    SetWindowPosition {
+        frame: FrameRef,
+        placement: neomacs_display_protocol::WindowPlacement,
+    },
     /// Request window inner size change
     SetWindowSize { width: u32, height: u32 },
     /// Request resizing a specific GUI frame window.

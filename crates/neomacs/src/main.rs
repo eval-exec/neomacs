@@ -1691,7 +1691,7 @@ struct GuiStartupParameters {
     /// Outer position requested for the adopted frame before its window is
     /// published.  Held here like the rest of `pending_request`, so a frame
     /// abandoned before publication leaves nothing for a later one to inherit.
-    pending_position: Option<(i32, i32)>,
+    pending_position: Option<neomacs_display_protocol::WindowPlacement>,
     /// `icon-type` requested before the opening window is published. Held
     /// with `pending_request` so an abandoned constructor does not leave an
     /// icon on the next frame.
@@ -3409,18 +3409,17 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     fn set_gui_frame_position(
         &mut self,
         frame_id: neovm_core::window::FrameId,
-        x: i32,
-        y: i32,
+        placement: neomacs_display_protocol::WindowPlacement,
     ) -> Result<(), String> {
         if self.pending_primary_request_mut(frame_id).is_some()
             && let Some(startup) = self.gui_startup.as_mut()
         {
-            startup.pending_position = Some((x, y));
+            startup.pending_position = Some(placement);
             return Ok(());
         }
         let frame = self.frame_ref_for_gui_frame(frame_id);
         self.send_render_command(
-            RenderCommand::Window(WindowCommand::SetWindowPosition { frame, x, y }),
+            RenderCommand::Window(WindowCommand::SetWindowPosition { frame, placement }),
             "failed to move GUI frame",
         )
     }

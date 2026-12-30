@@ -399,8 +399,7 @@ pub enum FrameAppearanceMode {
 pub enum FrameHostRequest {
     Position {
         frame: u64,
-        x: i32,
-        y: i32,
+        placement: neomacs_display_protocol::WindowPlacement,
     },
     Undecorated {
         frame: u64,

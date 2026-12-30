@@ -853,7 +853,9 @@ fn window_moved_event_updates_frame_position_and_left_top_parameters() {
     );
 
     // Secondary monitor positioned to the left of the primary display produces
-    // negative outer coordinates; those must round-trip intact.
+    // negative outer coordinates; those must round-trip intact.  The parameter
+    // is `(+ -1440)`: GNU `gui_report_frame_params` (`src/frame.c`) does not
+    // report a bare negative number, which would mean the right edge.
     tx.send(
         neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowMoved {
             x: -1440,
@@ -877,7 +879,7 @@ fn window_moved_event_updates_frame_position_and_left_top_parameters() {
             .unwrap(),
         Value::list(vec![
             Value::cons(Value::fixnum(-1440), Value::fixnum(120)),
-            Value::fixnum(-1440),
+            Value::list(vec![Value::symbol("+"), Value::fixnum(-1440)]),
             Value::fixnum(120),
         ])
     );

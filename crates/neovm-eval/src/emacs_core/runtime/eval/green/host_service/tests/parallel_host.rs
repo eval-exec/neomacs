@@ -192,8 +192,7 @@ fn p1_hop_weak_probe(ctx: &mut Context, weak_ht: Value, root_it_val: Value) -> E
 fn p1_stale_frame_hop(ctx: &mut Context) -> EvalResult {
     ctx.frame_host(crate::host_effect::contracts::FrameHostRequest::Position {
         frame: 999,
-        x: 10,
-        y: 20,
+        placement: neomacs_display_protocol::WindowPlacement::at(10, 20),
     })?;
     Ok(Value::T)
 }
