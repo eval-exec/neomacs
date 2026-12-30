@@ -18,7 +18,7 @@ use adjust_size::{DeviceSize, SizeUnit, TextSizeChange, adjust_frame_size};
 #[doc(hidden)]
 pub use cycling::{builtin_next_frame, builtin_previous_frame};
 use position::{
-    FrameCoordinateOrigin, FramePositionSpec, apply_frame_position, current_window_placement,
+    FrameCoordinateOrigin, FramePositionSpec, OmittedAxisPolicy, apply_frame_position,
     window_placement,
 };
 #[doc(hidden)]
@@ -1221,7 +1221,7 @@ pub fn builtin_set_frame_position(
     if moved {
         mark_frame_geometry_changed(eval, fid);
     }
-    move_gui_frame_window(eval, fid, Some(x), Some(y))?;
+    move_gui_frame_window(eval, fid, Some(x), Some(y), OmittedAxisPolicy::KeepCurrent)?;
     Ok(Value::T)
 }
 
@@ -1233,6 +1233,7 @@ pub(crate) fn move_gui_frame_window(
     fid: FrameId,
     left: Option<FramePositionSpec>,
     top: Option<FramePositionSpec>,
+    omitted: OmittedAxisPolicy,
 ) -> Result<(), Flow> {
     let Some(frame) = eval.frame_manager().get(fid) else {
         return Ok(());
@@ -1240,7 +1241,7 @@ pub(crate) fn move_gui_frame_window(
     if frame.effective_window_system().is_none() || frame.parent_frame.as_frame_id().is_some() {
         return Ok(());
     }
-    let Some(placement) = window_placement(frame, left, top) else {
+    let Some(placement) = window_placement(left, top, omitted) else {
         return Ok(());
     };
     eval.frame_host(
@@ -1309,7 +1310,13 @@ pub fn builtin_set_frame_size_and_position_pixelwise(
         if apply_frame_position(eval.frame_manager_mut(), fid, Some(left), Some(top)) {
             mark_frame_geometry_changed(eval, fid);
         }
-        move_gui_frame_window(eval, fid, Some(left), Some(top))?;
+        move_gui_frame_window(
+            eval,
+            fid,
+            Some(left),
+            Some(top),
+            OmittedAxisPolicy::KeepCurrent,
+        )?;
     } else {
         let frame = eval
             .frame_manager_mut()
@@ -2635,19 +2642,19 @@ fn reconcile_gui_frame_host_parent(
                 }
             }
             GuiFrameHostParentState::NeedsTopLevelSync { previous_parent } => {
-                let Some(placement) = eval.frame_manager().get(fid).and_then(|frame| {
+                let Some(position) = eval.frame_manager().get(fid).and_then(|frame| {
                     frame.effective_window_system()?;
                     if frame.host_parent_epoch != epoch {
                         return None;
                     }
-                    Some(current_window_placement(frame))
+                    Some((frame.left_pos, frame.top_pos))
                 }) else {
                     return Ok(());
                 };
-                if let Some(placement) = placement {
+                if let (Ok(x), Ok(y)) = (i32::try_from(position.0), i32::try_from(position.1)) {
                     eval.frame_host(FrameHostRequest::Position {
                         frame: fid.0,
-                        placement,
+                        placement: neomacs_display_protocol::WindowPlacement::at(x, y),
                     })?;
                 }
                 sync_gui_frame_alpha(eval, fid)?;
@@ -3759,7 +3766,13 @@ fn modify_frame_parameters_rooted(
     }
 
     apply_frame_param_redisplay_effect(eval, fid, pending_redisplay_effect);
-    move_gui_frame_window(eval, fid, requested_left, requested_top)?;
+    move_gui_frame_window(
+        eval,
+        fid,
+        requested_left,
+        requested_top,
+        OmittedAxisPolicy::KeepCurrent,
+    )?;
 
     Ok(Value::NIL)
 }

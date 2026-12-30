@@ -4,7 +4,7 @@
 //! gui_set_frame_parameters. In particular, (+ -10) is NOT the same as -10.
 
 use crate::emacs_core::window_cmds::expect_int;
-use crate::window::{Frame, FrameId, FrameManager};
+use crate::window::{FrameId, FrameManager};
 use neomacs_display_protocol::{WindowEdgeOffset, WindowPlacement};
 use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::value::Value;
@@ -87,13 +87,6 @@ impl FramePositionSpec {
         Some(Self(kind))
     }
 
-    fn far_edge_offset(self) -> Option<i32> {
-        match self.0 {
-            PositionKind::FarEdge(offset) => i32::try_from(offset).ok(),
-            PositionKind::Absolute(_) | PositionKind::Proportional(_) => None,
-        }
-    }
-
     fn resolve(self, parent_extent: Option<u32>, child_extent: u32) -> i64 {
         match self.0 {
             PositionKind::Absolute(offset) => i64::from(offset),
@@ -113,27 +106,36 @@ impl FramePositionSpec {
     }
 }
 
-/// What to ask of the native window of a top-level `frame`, or `None` when it
+/// How an omitted axis (`None`) is encoded when placing a top-level native window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OmittedAxisPolicy {
+    /// New frame (`gui_figure_window_size`): an omitted axis defaults to `0`.
+    DefaultZero,
+    /// Existing frame (`gui_set_frame_parameters_1`): an omitted axis leaves
+    /// the native window's current coordinate untouched (`Keep`), avoiding any
+    /// race with in-flight far-edge placement or asynchronous `WindowMoved`
+    /// reports.
+    KeepCurrent,
+}
+
+/// What to ask of the native window of a top-level frame, or `None` when it
 /// should stay where it is.
 ///
-/// GNU's `gui_set_frame_parameters_1` (src/frame.c) takes an edge that was
-/// not given from `f->left_pos` or `f->top_pos`, and `gui_figure_window_size`
-/// starts from zero for a new frame, which is what a new frame holds here.
 /// A proportional edge needs the workarea; it does not move the window yet.
 pub(crate) fn window_placement(
-    frame: &Frame,
     left: Option<FramePositionSpec>,
     top: Option<FramePositionSpec>,
+    omitted: OmittedAxisPolicy,
 ) -> Option<WindowPlacement> {
     if left.is_none() && top.is_none() {
         return None;
     }
-    let edge = |spec: Option<FramePositionSpec>, pending_far: Option<i32>, current: i64| match spec
-        .map(|spec| spec.0)
-    {
-        None => pending_far
-            .map(WindowEdgeOffset::Far)
-            .or_else(|| i32::try_from(current).ok().map(WindowEdgeOffset::Near)),
+    let default_axis = match omitted {
+        OmittedAxisPolicy::DefaultZero => WindowEdgeOffset::Near(0),
+        OmittedAxisPolicy::KeepCurrent => WindowEdgeOffset::Keep,
+    };
+    let edge = |spec: Option<FramePositionSpec>| match spec.map(|spec| spec.0) {
+        None => Some(default_axis),
         Some(PositionKind::Absolute(offset)) => Some(WindowEdgeOffset::Near(offset)),
         Some(PositionKind::FarEdge(offset)) => {
             i32::try_from(offset).ok().map(WindowEdgeOffset::Far)
@@ -141,22 +143,8 @@ pub(crate) fn window_placement(
         Some(PositionKind::Proportional(_)) => None,
     };
     Some(WindowPlacement {
-        left: edge(left, frame.pending_far_edge_offsets.left, frame.left_pos)?,
-        top: edge(top, frame.pending_far_edge_offsets.top, frame.top_pos)?,
-    })
-}
-
-/// Window placement corresponding to `frame`'s current position, preserving any
-/// unconfirmed far-edge offset on either axis.
-pub(crate) fn current_window_placement(frame: &Frame) -> Option<WindowPlacement> {
-    let axis = |pending_far: Option<i32>, current: i64| {
-        pending_far
-            .map(WindowEdgeOffset::Far)
-            .or_else(|| i32::try_from(current).ok().map(WindowEdgeOffset::Near))
-    };
-    Some(WindowPlacement {
-        left: axis(frame.pending_far_edge_offsets.left, frame.left_pos)?,
-        top: axis(frame.pending_far_edge_offsets.top, frame.top_pos)?,
+        left: edge(left)?,
+        top: edge(top)?,
     })
 }
 
@@ -230,16 +218,6 @@ pub(crate) fn apply_frame_position(
     let moved = resolved_left.is_some_and(|left| frame.left_pos != left)
         || resolved_top.is_some_and(|top| frame.top_pos != top);
     frame.record_position(resolved_left, resolved_top);
-    if is_top_level_gui {
-        if let Some(spec) = left {
-            frame.pending_far_edge_offsets.left = spec.far_edge_offset();
-        }
-        if let Some(spec) = top {
-            frame.pending_far_edge_offsets.top = spec.far_edge_offset();
-        }
-    } else {
-        frame.pending_far_edge_offsets.clear();
-    }
     moved
 }
 

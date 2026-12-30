@@ -4853,26 +4853,6 @@ pub enum GuiFrameHostParentState {
     NeedsFocusRedirectSync { previous_parent: Option<FrameId> },
 }
 
-/// Unconfirmed far-edge offsets for a top-level GUI frame, per axis.
-///
-/// While a far-edge offset is still awaiting the native window's resolved
-/// position (`WindowMoved`), `left_pos` and `top_pos` only hold a Lisp
-/// estimate. A subsequent single-axis move on the other axis keeps the
-/// pending far-edge offset here instead of turning that estimate into a
-/// `Near` coordinate.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PendingFarEdgeOffsets {
-    pub left: Option<i32>,
-    pub top: Option<i32>,
-}
-
-impl PendingFarEdgeOffsets {
-    pub const fn clear(&mut self) {
-        self.left = None;
-        self.top = None;
-    }
-}
-
 /// A frame (top-level window/screen).
 pub struct Frame {
     /// GNU `f->change_stamp`: the epoch bumped each time the window change
@@ -4970,10 +4950,6 @@ pub struct Frame {
     /// parent for child frames.
     pub left_pos: i64,
     pub top_pos: i64,
-    /// Unconfirmed far-edge offsets requested for a top-level GUI frame, per
-    /// axis. Cleared once the native window reports its resolved position via
-    /// [`Frame::record_native_position`].
-    pub pending_far_edge_offsets: PendingFarEdgeOffsets,
     /// Native OS window-manager decoration insets in logical Emacs pixels
     /// between the outer native window (`left_pos`, `top_pos`) and the
     /// frame's content rectangle (`width`, `height`).
@@ -10284,7 +10260,6 @@ impl Frame {
             height,
             left_pos: 0,
             top_pos: 0,
-            pending_far_edge_offsets: PendingFarEdgeOffsets::default(),
             native_frame_insets: neovm_value::display_vocab::NativeFrameInsets::ZERO,
             window_system: None,
             display_identity: FrameDisplayIdentity::default(),
@@ -10522,13 +10497,6 @@ impl Frame {
             self.top_pos = top;
             self.set_parameter(Value::symbol("top"), parameter(top));
         }
-    }
-
-    /// Record the outer position reported by the native window and clear any
-    /// unconfirmed far-edge offsets now that exact native coordinates are known.
-    pub fn record_native_position(&mut self, left: i64, top: i64) {
-        self.pending_far_edge_offsets.clear();
-        self.record_position(Some(left), Some(top));
     }
 
     pub fn set_parameter(&mut self, key: Value, value: Value) -> Option<Value> {

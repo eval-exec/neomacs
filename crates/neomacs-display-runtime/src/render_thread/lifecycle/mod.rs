@@ -443,18 +443,31 @@ impl RenderApp {
                         Some(event_loop.owned_display_handle()),
                     );
 
-                    if let super::window_position::FarEdgePlacementOutcome::Applied {
-                        reported_outer_position,
-                    } =
-                        super::window_position::place_at_far_edge(window.as_ref(), pending_position)
-                        && let Some(primary) = self.frame_windows.primary_window_mut()
-                    {
-                        primary.mark_pending_position_applied_at_startup(reported_outer_position);
-                    }
+                    let startup_placement = super::window_position::place_at_far_edge(
+                        window.as_ref(),
+                        pending_position,
+                    );
                     super::frame_windows::apply_initial_reveal(
                         window.as_ref(),
                         presentation_policy.post_configure_reveal(visibility),
                     );
+                    if let super::window_position::FarEdgePlacementOutcome::Applied {
+                        requested_emacs_position,
+                        placed_outer_size,
+                    } = startup_placement
+                        && let Some(primary) = self.frame_windows.primary_window_mut()
+                    {
+                        // Observe the outer position AFTER reveal so macOS
+                        // `orderFront:` workarea/Dock clamping is part of the
+                        // startup baseline rather than looking like a user drag.
+                        let placed_outer_position =
+                            window.outer_position().ok().map(|p| (p.x, p.y));
+                        primary.mark_pending_position_applied_at_startup(
+                            requested_emacs_position,
+                            placed_outer_size,
+                            placed_outer_position,
+                        );
+                    }
                     let primary_sched_id = self.frame_windows.primary_event_frame_id();
                     if let Some(ws) = self.frame_windows.primary_window() {
                         let _ = self.frame_coordinator.set_visible(

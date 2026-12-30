@@ -302,6 +302,7 @@ impl RenderApp {
                     primary.lifecycle.chrome().clone()
                 },
                 last_reported_outer_position: None,
+                last_requested_outer_position: None,
                 last_reported_fullscreen: None,
                 last_reported_frame_insets: None,
                 last_swapchain_background: None,

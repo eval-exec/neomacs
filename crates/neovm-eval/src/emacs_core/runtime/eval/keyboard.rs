@@ -3248,7 +3248,7 @@ fn apply_window_moved_input_event_in_keyboard_runtime(
     let left = i64::from(x);
     let top = i64::from(y);
     let changed = frame.left_pos != left || frame.top_pos != top;
-    frame.record_native_position(left, top);
+    frame.record_position(Some(left), Some(top));
     changed.then_some(fid)
 }
 

@@ -2628,20 +2628,37 @@ fn a_far_edge_position_waits_for_the_active_window() {
 
     // Recording startup far-edge placement marks it AppliedAtStartup so
     // activation can preserve a user drag while GPU startup was in flight.
-    window.mark_pending_position_applied_at_startup(Some((900, 60)));
+    window.mark_pending_position_applied_at_startup((900, 60), (317, 176), Some((900, 60)));
     assert!(matches!(
         window.lifecycle,
         FrameLifecycle::Pending {
-            pending_position: Some(PendingWindowPlacement::AppliedAtStartup {
-                placement,
-                placed_outer_position: Some((900, 60)),
-            }),
+            pending_position: Some(PendingWindowPlacement::AppliedAtStartup(applied)),
             ..
-        } if placement == far
+        } if applied.placement == far
+            && applied.requested_emacs_position == (900, 60)
+            && applied.placed_outer_size == (317, 176)
+            && applied.placed_outer_position == Some((900, 60))
     ));
 
-    // A later Lisp move while still Pending overrides the startup record as
-    // Unapplied so activation applies the new request.
+    // A partial-axis (`Keep`) Lisp move while still Pending merges onto the
+    // existing far-edge axis and marks the merged placement Unapplied.
+    let partial = neomacs_display_protocol::WindowPlacement {
+        left: neomacs_display_protocol::WindowEdgeOffset::Keep,
+        top: neomacs_display_protocol::WindowEdgeOffset::Near(80),
+    };
+    window.set_outer_position(partial);
+    assert!(matches!(
+        window.lifecycle,
+        FrameLifecycle::Pending {
+            pending_position: Some(PendingWindowPlacement::Unapplied(placement)),
+            ..
+        } if placement == neomacs_display_protocol::WindowPlacement {
+            left: neomacs_display_protocol::WindowEdgeOffset::Far(-10),
+            top: neomacs_display_protocol::WindowEdgeOffset::Near(80),
+        }
+    ));
+
+    // A full Lisp move while still Pending overrides both axes as Unapplied.
     let updated = neomacs_display_protocol::WindowPlacement::at(120, 80);
     window.set_outer_position(updated);
     assert!(matches!(
