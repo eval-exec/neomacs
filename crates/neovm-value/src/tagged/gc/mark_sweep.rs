@@ -1671,6 +1671,10 @@ impl TaggedHeap {
                     sink.children(font.fields.iter().copied());
                     sink.children([font.extra.get()]);
                 }
+                VecLikeType::FontEntity => {
+                    let entity = &(*(ptr as *const FontEntityObj)).data;
+                    sink.children(entity.slots.iter().copied());
+                }
                 VecLikeType::CharTable => {
                     let o = &*(ptr as *const CharTableObj);
                     sink.children([

@@ -956,6 +956,7 @@ impl StructuralHasher {
                 | VecLikeType::Lambda
                 | VecLikeType::Font
                 | VecLikeType::FontSpec
+                | VecLikeType::FontEntity
                 | VecLikeType::Macro
                 | VecLikeType::ByteCode
                 | VecLikeType::Timer
@@ -1114,6 +1115,7 @@ fn is_provably_immutable_value(value: Value) -> bool {
             | VecLikeType::Lambda
             | VecLikeType::Font
             | VecLikeType::FontSpec
+            | VecLikeType::FontEntity
             | VecLikeType::Macro
             | VecLikeType::ByteCode
             | VecLikeType::Timer

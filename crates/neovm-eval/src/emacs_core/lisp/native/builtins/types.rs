@@ -376,6 +376,7 @@ pub fn builtin_cl_type_of(args: &[Value]) -> EvalResult {
         ValueKind::Veclike(VecLikeType::Record) => unreachable!(),
         ValueKind::Veclike(VecLikeType::Font) => "font-object",
         ValueKind::Veclike(VecLikeType::FontSpec) => "font-spec",
+        ValueKind::Veclike(VecLikeType::FontEntity) => "font-entity",
         ValueKind::Veclike(VecLikeType::WindowConfiguration) => "window-configuration",
         ValueKind::Veclike(VecLikeType::TsParser) => "treesit-parser",
         ValueKind::Veclike(VecLikeType::TsNode) => "treesit-node",

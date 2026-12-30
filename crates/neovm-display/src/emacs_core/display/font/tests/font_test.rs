@@ -5403,11 +5403,13 @@ fn font_put_allows_extra_properties_on_font_object_and_entity() {
 
     // Built-in font-spec properties must still signal wrong-type-argument font-spec
     // on font-objects and font-entities (GNU `src/font.c:4374-4386`).
-    let entity = Value::vector(vec![
-        Value::keyword(FONT_ENTITY_TAG),
-        Value::keyword("family"),
-        Value::symbol("TestFamily"),
-    ]);
+    let mut entity_slots = [Value::NIL; neovm_value::display_vocab::FontEntitySlot::COUNT];
+    entity_slots[neovm_value::display_vocab::FontEntitySlot::Family.index()] =
+        Value::symbol("TestFamily");
+    let entity = Value::make_font_entity(neovm_value::tagged::header::FontEntityData::new(
+        entity_slots,
+        neovm_value::tagged::header::FontEntityInternal::default(),
+    ));
     assert_eq!(
         font_put(&[entity, Value::symbol("my-prop"), Value::fixnum(99)]).unwrap(),
         Value::fixnum(99),

@@ -1045,6 +1045,12 @@ impl TaggedHeap {
                 }
                 self.mark_or_push_child(font.extra.load_atomic(), "font-extra");
             }
+            VecLikeType::FontEntity => {
+                let entity = unsafe { &(*(ptr as *const FontEntityObj)).data };
+                for val in entity.slots.iter_atomic() {
+                    self.mark_or_push_child(val, "font-entity-slot");
+                }
+            }
             VecLikeType::HashTable => {
                 let obj = ptr as *const HashTableObj;
                 let tables = self.collector_tables();
@@ -2023,6 +2029,9 @@ impl TaggedHeap {
                         drop(Box::from_raw(ptr as *mut RecordObj))
                     },
                     VecLikeType::Font => unsafe { drop(Box::from_raw(ptr as *mut FontObj)) },
+                    VecLikeType::FontEntity => unsafe {
+                        drop(Box::from_raw(ptr as *mut FontEntityObj))
+                    },
                     VecLikeType::Overlay => unsafe { drop(Box::from_raw(ptr as *mut OverlayObj)) },
                     VecLikeType::Marker => unsafe { drop(Box::from_raw(ptr as *mut MarkerObj)) },
                     VecLikeType::Buffer => unsafe { drop(Box::from_raw(ptr as *mut BufferObj)) },

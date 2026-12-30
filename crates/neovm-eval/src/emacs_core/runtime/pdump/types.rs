@@ -117,6 +117,8 @@ pub enum DumpValue {
     TsCompiledQuery(DumpHeapRef),
     /// An opaque 13-slot `font-spec` pseudovector (`PVEC_FONT`, `FONT_SPEC_MAX`).
     FontSpec(DumpHeapRef),
+    /// An opaque 14-slot `font-entity` pseudovector (`PVEC_FONT`, `FONT_ENTITY_MAX`).
+    FontEntity(DumpHeapRef),
     HashTable(DumpHeapRef),
     Obarray(DumpHeapRef),
     Lambda(DumpHeapRef),
@@ -198,6 +200,14 @@ pub enum DumpHeapObject {
     },
     /// An opaque 13-slot `font-spec` pseudovector (`PVEC_FONT`, `FONT_SPEC_MAX`).
     FontSpec(Vec<DumpValue>),
+    /// An opaque 14-slot `font-entity` pseudovector (`PVEC_FONT`,
+    /// `FONT_ENTITY_MAX`) plus portable host metadata (`file`,
+    /// `postscript_name`; session-local `handle` is cleared on reload).
+    FontEntity {
+        slots: Vec<DumpValue>,
+        file: Option<DumpLispString>,
+        postscript_name: Option<DumpLispString>,
+    },
     Marker(DumpMarker),
     Overlay(DumpOverlay),
     Buffer(DumpBufferId),

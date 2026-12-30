@@ -686,6 +686,11 @@ pub enum VecLikeType {
     /// unforgeable type tag so `vectorp`, `recordp`, `arrayp`, and `sequencep`
     /// are all `nil` while `equal`/`sxhash-equal` compare all 13 slots.
     FontSpec = 41,
+    /// Opaque `font-entity` pseudovector (GNU `PVEC_FONT` of length
+    /// `FONT_ENTITY_MAX = 14`). Uses `FontEntityObj` with 14 fixed GNU slots
+    /// (`0..=11` spec properties, `12` extra alist, `13` opened-font cache)
+    /// plus typed host identity metadata kept out of Lisp property space.
+    FontEntity = 42,
 }
 
 impl VecLikeType {}
@@ -2117,6 +2122,111 @@ impl FontObjectData {
 pub(crate) struct FontObj {
     pub header: VecLikeHeader,
     pub data: FontObjectData,
+}
+
+/// Host identity metadata attached to an opaque `font-entity` pseudovector.
+/// Kept outside the 14 GNU Lisp slots so internal bookkeeping cannot leak into
+/// Lisp `font-get`, `print`, or `FONT_EXTRA_INDEX`.
+#[derive(Debug, Default)]
+pub struct FontEntityInternal {
+    /// Session-local host catalog handle (`0` = absent / cleared by pdump reload),
+    /// stored atomically so a reloaded entity can lazily re-resolve and cache its
+    /// fresh session handle without mutating any Lisp slot.
+    handle: std::sync::atomic::AtomicU32,
+    /// Underlying font file path if known by the host.
+    pub file: Option<crate::heap_types::LispString>,
+    /// PostScript name if known by the host.
+    pub postscript_name: Option<crate::heap_types::LispString>,
+}
+
+impl Clone for FontEntityInternal {
+    fn clone(&self) -> Self {
+        Self::new(
+            self.handle(),
+            self.file.clone(),
+            self.postscript_name.clone(),
+        )
+    }
+}
+
+impl PartialEq for FontEntityInternal {
+    fn eq(&self, other: &Self) -> bool {
+        self.handle() == other.handle()
+            && self.file == other.file
+            && self.postscript_name == other.postscript_name
+    }
+}
+
+impl Eq for FontEntityInternal {}
+
+impl FontEntityInternal {
+    /// Construct typed host metadata for a `font-entity`.
+    pub fn new(
+        handle: Option<crate::display_vocab::FontEntityHandle>,
+        file: Option<crate::heap_types::LispString>,
+        postscript_name: Option<crate::heap_types::LispString>,
+    ) -> Self {
+        Self {
+            handle: std::sync::atomic::AtomicU32::new(handle.map_or(0, |h| h.get())),
+            file,
+            postscript_name,
+        }
+    }
+
+    /// Return the session-local host handle if bound in this session.
+    #[inline]
+    pub fn handle(&self) -> Option<crate::display_vocab::FontEntityHandle> {
+        crate::display_vocab::FontEntityHandle::new(
+            self.handle.load(std::sync::atomic::Ordering::Acquire),
+        )
+    }
+
+    /// Cache a newly resolved session-local host handle on this entity.
+    #[inline]
+    pub fn set_handle(&self, handle: crate::display_vocab::FontEntityHandle) {
+        self.handle
+            .store(handle.get(), std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Payload for an opaque `font-entity` pseudovector (`PVEC_FONT`,
+/// `FONT_ENTITY_MAX = 14`).
+#[derive(Clone, Debug)]
+pub struct FontEntityData {
+    /// Fixed 14 GNU `FONT_ENTITY_MAX` Lisp slots (`0..=11` fixed spec slots,
+    /// `12` = `FONT_EXTRA_INDEX`, `13` = `FONT_OBJLIST_INDEX`).
+    pub slots: LispValueVec,
+    /// Typed host identity metadata (never exposed as Lisp font properties).
+    pub internal: FontEntityInternal,
+}
+
+impl FontEntityData {
+    /// Construct a `font-entity` payload from 14 fixed slots and typed host metadata.
+    pub fn new(
+        slots: [TaggedValue; crate::display_vocab::FontEntitySlot::COUNT],
+        internal: FontEntityInternal,
+    ) -> Self {
+        Self {
+            slots: LispValueVec::owned(slots.into()),
+            internal,
+        }
+    }
+
+    /// Construct an empty `font-entity` payload (14 `nil` slots, empty metadata).
+    pub fn empty() -> Self {
+        Self::new(
+            [TaggedValue::NIL; crate::display_vocab::FontEntitySlot::COUNT],
+            FontEntityInternal::default(),
+        )
+    }
+}
+
+/// Heap-allocated `font-entity` pseudovector (`PVEC_FONT`).
+#[repr(C)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) struct FontEntityObj {
+    pub header: VecLikeHeader,
+    pub data: FontEntityData,
 }
 
 /// Heap-allocated overlay.

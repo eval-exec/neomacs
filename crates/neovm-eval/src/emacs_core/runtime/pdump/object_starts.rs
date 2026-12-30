@@ -191,6 +191,7 @@ fn object_span_row(
         | DumpHeapObject::Obarray { .. }
         | DumpHeapObject::TsCompiledQuery { .. }
         | DumpHeapObject::FontSpec(_)
+        | DumpHeapObject::FontEntity { .. }
         | DumpHeapObject::Subr { .. }
         | DumpHeapObject::Buffer(_)
         | DumpHeapObject::Window(_)
@@ -518,6 +519,7 @@ fn span_record_from_heap(heap: &DumpTaggedHeap, index: usize) -> LoadedObjectSpa
                 | DumpHeapObject::Record(_)
                 | DumpHeapObject::TsCompiledQuery { .. }
                 | DumpHeapObject::FontSpec(_)
+                | DumpHeapObject::FontEntity { .. }
                 | DumpHeapObject::Free,
             )
             | None => None,
@@ -537,6 +539,7 @@ fn span_record_from_heap(heap: &DumpTaggedHeap, index: usize) -> LoadedObjectSpa
             | DumpHeapObject::BoolVector { .. }
             | DumpHeapObject::TsCompiledQuery { .. }
             | DumpHeapObject::FontSpec(_)
+            | DumpHeapObject::FontEntity { .. }
             | DumpHeapObject::ByteCode(_)
             | DumpHeapObject::Subr { .. }
             | DumpHeapObject::Buffer(_)

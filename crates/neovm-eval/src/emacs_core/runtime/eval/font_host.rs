@@ -456,8 +456,11 @@ pub struct FontSpecRequestWire {
     selection: u8,
     frame: u64,
     driver: Option<neovm_value::intern::SymId>,
+    foundry: Option<WireText>,
     family: Option<WireText>,
     registry: Option<WireText>,
+    file: Option<WireText>,
+    postscript_name: Option<WireText>,
     lang: Option<WireText>,
     weight: Option<u16>,
     slant: Option<u16>,
@@ -476,8 +479,11 @@ impl FontSpecRequestWire {
             },
             frame: request.frame_id.0,
             driver: request.driver,
+            foundry: wire_text(&request.foundry),
             family: wire_text(&request.family),
             registry: wire_text(&request.registry),
+            file: wire_text(&request.file),
+            postscript_name: wire_text(&request.postscript_name),
             lang: wire_text(&request.lang),
             weight: request.weight.map(|weight| weight.dump_code()),
             slant: request.slant.map(|slant| slant.gnu_numeric()),
@@ -497,8 +503,11 @@ impl FontSpecRequestWire {
             },
             frame_id: FrameId(self.frame),
             driver: self.driver,
+            foundry: self.foundry.map(WireText::into_lisp),
             family: self.family.map(WireText::into_lisp),
             registry: self.registry.map(WireText::into_lisp),
+            file: self.file.map(WireText::into_lisp),
+            postscript_name: self.postscript_name.map(WireText::into_lisp),
             lang: self.lang.map(WireText::into_lisp),
             weight: self
                 .weight
@@ -1293,6 +1302,146 @@ impl Context {
             FontHostReply::HostError(message) => Err(message),
             _ => Err("unexpected font host reply".to_owned()),
         })
+    }
+
+    /// Return `entity`'s session-local host handle, lazily re-resolving it from
+    /// the entity's saved Lisp slots when `None` (for example after reloading a
+    /// portable dump) and caching the fresh handle back onto `entity`.
+    pub fn resolve_font_entity_handle_where_hosted(
+        &mut self,
+        frame_id: neovm_value::display_vocab::FrameId,
+        entity: neovm_value::value::Value,
+    ) -> Result<Result<Option<neovm_value::display_vocab::FontEntityHandle>, String>, Flow> {
+        use neovm_value::display_vocab::{FontEntitySlot, FontSlant, FontWeight, FontWidth};
+        use neovm_value::intern::resolve_sym;
+
+        let Some(entity_data) = entity.as_font_entity_data() else {
+            return Ok(Ok(None));
+        };
+        if let Some(handle) = entity_data.internal.handle() {
+            return Ok(Ok(Some(handle)));
+        }
+
+        let slot_text = |slot: FontEntitySlot| {
+            entity
+                .font_entity_slot(slot)
+                .and_then(|val| match val.kind() {
+                    neovm_value::value::ValueKind::String => val.as_lisp_string().cloned(),
+                    neovm_value::value::ValueKind::Symbol(id) => {
+                        Some(neovm_value::intern::resolve_sym_lisp_string(id).clone())
+                    }
+                    _ => None,
+                })
+        };
+        let driver = entity
+            .font_entity_slot(FontEntitySlot::Type)
+            .filter(|val| !val.is_nil())
+            .and_then(|val| val.as_bare_symbol_id());
+        let foundry = slot_text(FontEntitySlot::Foundry);
+        let family = slot_text(FontEntitySlot::Family);
+        let registry = slot_text(FontEntitySlot::Registry);
+        let file = entity_data.internal.file.clone();
+        let postscript_name = entity_data.internal.postscript_name.clone();
+        let weight = entity
+            .font_entity_slot(FontEntitySlot::Weight)
+            .and_then(|val| val.as_bare_symbol_id())
+            .and_then(|id| FontWeight::from_symbol(resolve_sym(id)));
+        let slant = entity
+            .font_entity_slot(FontEntitySlot::Slant)
+            .and_then(|val| val.as_bare_symbol_id())
+            .and_then(|id| FontSlant::from_symbol(resolve_sym(id)));
+        let width = entity
+            .font_entity_slot(FontEntitySlot::Width)
+            .and_then(|val| val.as_bare_symbol_id())
+            .and_then(|id| FontWidth::from_symbol(resolve_sym(id)));
+
+        let request = super::FontSpecResolveRequest {
+            selection: super::FontSpecSelection::Enumerate,
+            frame_id,
+            driver,
+            foundry: foundry.clone(),
+            family,
+            registry,
+            file: file.clone(),
+            postscript_name: postscript_name.clone(),
+            lang: None,
+            weight,
+            slant,
+            width,
+            otf: None,
+            script: None,
+        };
+
+        let matched = match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => match self
+                .with_local_display_host(|_ctx, host| host.resolve_font_for_spec(request))
+                .expect("LocalMain has host")
+            {
+                Ok(matched) => matched,
+                Err(error) => return Ok(Err(error)),
+            },
+            super::HostRouteTier::NoHost => return Ok(Ok(None)),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {
+                let encoded = match crate::host_effect::encoded::encode(
+                    &FontSpecRequestWire::from_request(&request),
+                ) {
+                    Ok(encoded) => encoded,
+                    Err(error) => return Ok(Err(error)),
+                };
+                let roots = [entity];
+                let reply = self.routed_host_hop(roots.as_slice(), |eval| {
+                    eval.green_host_font(FontHostRequest::ResolveForSpec(encoded))
+                })?;
+                match reply {
+                    FontHostReply::SpecMatch(Some(bytes)) => {
+                        match crate::host_effect::encoded::decode(&bytes)
+                            .ok()
+                            .and_then(|wire| wire.into_match())
+                        {
+                            Some(matched) => Some(matched),
+                            None => return Ok(Err("host reply decoding failed".to_owned())),
+                        }
+                    }
+                    FontHostReply::SpecMatch(None) => None,
+                    FontHostReply::HostError(message) => return Ok(Err(message)),
+                    _ => return Ok(Err("unexpected font host reply".to_owned())),
+                }
+            }
+        };
+
+        // Guard against any host returning a sibling face that does not match
+        // the saved entity's identity metadata (`file`, `postscript_name`,
+        // `foundry`). Leave the handle unset on mismatch rather than caching
+        // the wrong face.
+        let identity_matches = |candidate: &super::ResolvedFontSpecMatch| -> bool {
+            let file_ok = file
+                .as_ref()
+                .is_none_or(|want| candidate.file.as_ref() == Some(want));
+            let ps_ok = postscript_name.as_ref().is_none_or(|want| {
+                candidate.postscript_name.as_ref().is_some_and(|got| {
+                    match (want.as_utf8_str(), got.as_utf8_str()) {
+                        (Some(w), Some(g)) => w.eq_ignore_ascii_case(g),
+                        _ => want == got,
+                    }
+                })
+            });
+            let foundry_ok = foundry.as_ref().is_none_or(|want| {
+                candidate.foundry.as_ref().is_some_and(|got| {
+                    match (want.as_utf8_str(), got.as_utf8_str()) {
+                        (Some(w), Some(g)) => w.eq_ignore_ascii_case(g),
+                        _ => want == got,
+                    }
+                })
+            });
+            file_ok && ps_ok && foundry_ok
+        };
+        let handle = matched
+            .filter(identity_matches)
+            .and_then(|m| m.coverage_handle);
+        if let (Some(handle), Some(entity_data)) = (handle, entity.as_font_entity_data()) {
+            entity_data.internal.set_handle(handle);
+        }
+        Ok(Ok(handle))
     }
 }
 

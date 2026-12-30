@@ -501,6 +501,7 @@ fn validate_alias_list(aliases: &DumpAliasList) -> Result<(), DumpError> {
             | DumpValue::Record(_)
             | DumpValue::TsCompiledQuery(_)
             | DumpValue::FontSpec(_)
+            | DumpValue::FontEntity(_)
             | DumpValue::HashTable(_)
             | DumpValue::Obarray(_)
             | DumpValue::Lambda(_)

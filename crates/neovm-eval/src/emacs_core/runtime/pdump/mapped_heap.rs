@@ -923,6 +923,7 @@ fn extract_tagged_heap_payloads(
             | DumpHeapObject::Obarray { .. }
             | DumpHeapObject::TsCompiledQuery { .. }
             | DumpHeapObject::FontSpec(_)
+            | DumpHeapObject::FontEntity { .. }
             | DumpHeapObject::Buffer(_)
             | DumpHeapObject::Window(_)
             | DumpHeapObject::Frame(_)
@@ -1010,6 +1011,7 @@ fn extract_tagged_heap_payloads(
             | DumpHeapObject::BoolVector { .. }
             | DumpHeapObject::TsCompiledQuery { .. }
             | DumpHeapObject::FontSpec(_)
+            | DumpHeapObject::FontEntity { .. }
             | DumpHeapObject::Buffer(_)
             | DumpHeapObject::Window(_)
             | DumpHeapObject::Frame(_)
@@ -1394,6 +1396,7 @@ impl MappedHeapBuilder {
                 | DumpHeapObject::Obarray { .. }
                 | DumpHeapObject::TsCompiledQuery { .. }
                 | DumpHeapObject::FontSpec(_)
+                | DumpHeapObject::FontEntity { .. }
                 | DumpHeapObject::Buffer(_)
                 | DumpHeapObject::Window(_)
                 | DumpHeapObject::Frame(_)
@@ -1775,6 +1778,7 @@ impl MappedHeapBuilder {
             | DumpValue::Record(_)
             | DumpValue::TsCompiledQuery(_)
             | DumpValue::FontSpec(_)
+            | DumpValue::FontEntity(_)
             | DumpValue::HashTable(_)
             | DumpValue::Obarray(_)
             | DumpValue::Lambda(_)
@@ -1858,6 +1862,7 @@ fn mapped_heap_ref_target(value: &DumpValue, heap: &DumpTaggedHeap) -> Option<(u
         | DumpValue::Obarray(_)
         | DumpValue::TsCompiledQuery(_)
             | DumpValue::FontSpec(_)
+            | DumpValue::FontEntity(_)
         | DumpValue::Subr(_)
         | DumpValue::Buffer(_)
         | DumpValue::Window(_)

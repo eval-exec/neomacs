@@ -5,7 +5,8 @@
 use super::{GnuByteOffsetMapEntry, Op};
 use crate::intern::SymId;
 use crate::tagged::header::{
-    ByteCodeObj, FontObj, HashTableObj, LambdaObj, LispValueVec, MacroObj, ObarrayObj, RecordObj,
+    ByteCodeObj, FontEntityObj, FontObj, HashTableObj, LambdaObj, LispValueVec, MacroObj,
+    ObarrayObj, RecordObj,
 };
 use crate::tagged::value::TaggedValue;
 
@@ -103,6 +104,25 @@ impl super::TaggedHeap {
                     .variation_coords
                     .capacity()
                     .saturating_mul(size_of::<neovm_display_identity::font::FontVariationCoord>()),
+            )
+    }
+
+    pub(super) fn font_entity_object_bytes(obj: &FontEntityObj) -> usize {
+        size_of::<FontEntityObj>()
+            .saturating_add(Self::lisp_value_vec_storage_bytes(&obj.data.slots))
+            .saturating_add(
+                obj.data
+                    .internal
+                    .file
+                    .as_ref()
+                    .map_or(0, |s| s.owned_capacity()),
+            )
+            .saturating_add(
+                obj.data
+                    .internal
+                    .postscript_name
+                    .as_ref()
+                    .map_or(0, |s| s.owned_capacity()),
             )
     }
 

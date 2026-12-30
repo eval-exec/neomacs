@@ -1275,3 +1275,113 @@ fn font_extra_properties_propagate_through_list_find_and_open_font() {
         "(en (dev2 nil (rphf)) (1 2) nil nil en latin \"u\" (dev2 nil (rphf)) (1 2) (3 4) plain-sym Neo\\ Mono \"custom-ent-file\" \"custom-ent-full\" (3 4) t mutated-on-obj updated-on-entity 2 2 2 t ((14 . bogus)) ((14 . bogus)) \"spec-file\" \"spec-full\" \"spec-file\" \"spec-full\")"
     );
 }
+
+#[test]
+fn host_font_entity_is_opaque_pseudovector_and_prints_without_extra_or_objlist() {
+    crate::test_utils::init_test_tracing();
+    let form = "(let* ((spec (font-spec :family \"Neo Mono\" :lang 'en)) \
+                       (e1 (find-font spec)) \
+                       (e2 (find-font spec)) \
+                       (ht (make-hash-table :test 'equal)) \
+                       (printed-before (prin1-to-string e1)) \
+                       (eq-before (equal e1 e2)) \
+                       (hash-eq-before (= (sxhash-equal e1) (sxhash-equal e2))) \
+                       (_ (puthash e1 'hit ht)) \
+                       (ht-hit (gethash e2 ht)) \
+                       (_ (font-put e1 :custom 'v1)) \
+                       (printed-after-extra (prin1-to-string e1)) \
+                       (f14 (open-font e1 14)) \
+                       (printed-after-open (prin1-to-string e1)) \
+                       (eq-after-open (equal e1 e2))) \
+                  (list (type-of e1) (fontp e1) (fontp e1 'font-entity) \
+                        (fontp e1 'font-spec) (fontp e1 'font-object) \
+                        (vectorp e1) (recordp e1) (arrayp e1) (sequencep e1) \
+                        (font-get e1 :neomacs-entity-handle) \
+                        (font-get e1 :neomacs-opened-fonts) \
+                        eq-before hash-eq-before ht-hit eq-after-open \
+                        printed-before \
+                        (equal printed-before printed-after-extra) \
+                        (equal printed-before printed-after-open) \
+                        (fontp f14 'font-object)))";
+    assert_eq!(
+        on_fresh_main(form).0,
+        "(font-entity t t nil nil nil nil nil nil nil nil t t hit nil \"#<font-entity neo-driver neo Neo\\\\ Mono nil iso10646-1 bold normal normal nil nil 100 0>\" t t t)"
+    );
+}
+
+#[test]
+fn reloaded_font_entity_without_handle_rehydrates_for_open_font_and_coverage() {
+    crate::test_utils::init_test_tracing();
+    use neovm_value::display_vocab::FontEntitySlot;
+    use neovm_value::tagged::header::{FontEntityData, FontEntityInternal};
+
+    let (mut ctx, _state) = hosted();
+    // Simulate a pdump-reloaded `font-entity`: populated Lisp slots, cleared handle (`None`).
+    let mut slots = [Value::NIL; FontEntitySlot::COUNT];
+    slots[FontEntitySlot::Type.index()] = Value::symbol("neo-driver");
+    slots[FontEntitySlot::Foundry.index()] = Value::symbol("neo");
+    slots[FontEntitySlot::Family.index()] = Value::symbol("Neo Mono");
+    slots[FontEntitySlot::Registry.index()] = Value::symbol("iso10646-1");
+    slots[FontEntitySlot::Weight.index()] = Value::symbol("bold");
+    slots[FontEntitySlot::Slant.index()] = Value::symbol("normal");
+    slots[FontEntitySlot::Width.index()] = Value::symbol("normal");
+    slots[FontEntitySlot::Spacing.index()] = Value::fixnum(100);
+    slots[FontEntitySlot::Avgwidth.index()] = Value::fixnum(0);
+    let reloaded =
+        Value::make_font_entity(FontEntityData::new(slots, FontEntityInternal::default()));
+    assert_eq!(
+        reloaded.as_font_entity_data().unwrap().internal.handle(),
+        None
+    );
+    ctx.obarray_mut()
+        .set_symbol_value("reloaded-entity", reloaded);
+
+    let out = eval(
+        &mut ctx,
+        "(let* ((cov (font-has-char-p reloaded-entity ?a)) \
+                (opened (open-font reloaded-entity 14)) \
+                (opened-again (open-font reloaded-entity 14))) \
+           (list cov (fontp opened 'font-object) (eq opened opened-again)))",
+    );
+    assert_eq!(out, "(t t t)");
+    assert!(
+        reloaded
+            .as_font_entity_data()
+            .unwrap()
+            .internal
+            .handle()
+            .is_some(),
+        "handle must be lazily re-resolved and cached on the reloaded entity"
+    );
+    assert!(
+        crate::emacs_core::font::font_name_value(&reloaded).is_some_and(|v| v.is_string()),
+        "font_name_value must project an opaque font-entity to its XLFD string"
+    );
+
+    // A reloaded entity whose saved file metadata does not match the host's
+    // resolved sibling face must NOT cache the mismatched handle.
+    let mismatched = Value::make_font_entity(FontEntityData::new(
+        slots,
+        FontEntityInternal::new(
+            None,
+            Some(neovm_value::heap_types::LispString::from_utf8(
+                "/nonexistent/other-face.ttf",
+            )),
+            None,
+        ),
+    ));
+    ctx.obarray_mut()
+        .set_symbol_value("mismatched-entity", mismatched);
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(list (font-has-char-p mismatched-entity ?a) (open-font mismatched-entity 14))"
+        ),
+        "(nil nil)"
+    );
+    assert_eq!(
+        mismatched.as_font_entity_data().unwrap().internal.handle(),
+        None,
+        "mismatched face must leave the handle unset"
+    );
+}
