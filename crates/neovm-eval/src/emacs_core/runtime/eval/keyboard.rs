@@ -977,6 +977,26 @@ enum KeySequenceKeyPublication {
     NoEvent,
 }
 
+/// Typed outcome of reading a key sequence, mirroring GNU `read_key_sequence`
+/// (`src/keyboard.c:10960-11934`) without boolean side-channels or empty-vec
+/// sentinels.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum KeySequenceReadOutcome {
+    /// A key sequence completed (bound or undefined).
+    Sequence {
+        keys: Vec<Value>,
+        binding: ReadCommandBinding,
+    },
+    /// The active keyboard macro iteration ended with no requeued events
+    /// pending (GNU `read_key_sequence` returning 0 at `at_end_of_macro_p`).
+    KeyboardMacroIterationEnd,
+    /// Input reached EOF before completing a sequence (GNU returning 0).
+    InputEnd,
+    /// The user dismissed a mouse popup menu (GNU `read_char` returning `Qt`
+    /// and `read_key_sequence` returning -1, `src/keyboard.c:11297-11302`).
+    MenuRejected,
+}
+
 /// What GNU `read_char` returns from the place where a mouse menu may supply
 /// the next key (src/keyboard.c:2909-2931).
 #[derive(Clone, Copy, Debug)]
@@ -5945,26 +5965,28 @@ impl crate::emacs_core::eval::Context {
             // GNU command_loop_1 calls `read_key_sequence` directly, not
             // `read_key_sequence_vs`, so a rejected menu is its typed -1 result
             // rather than the quit the Lisp-facing reader converts it to.
-            let (keys, binding) = this.read_echoed_key_sequence(options)?;
-            if this.command_loop.keyboard.kboard.last_read_menu_rejected {
-                return Ok(CommandKeySequenceRead::End(
+            match this.read_echoed_key_sequence(options)? {
+                KeySequenceReadOutcome::MenuRejected => Ok(CommandKeySequenceRead::End(
                     CommandKeySequenceEnd::MenuRejected,
-                ));
-            }
-            if keys.is_empty() && binding.executed().is_nil() {
-                // The zero-length result is a macro-iteration boundary when the
-                // macro is (still) exhausted -- GNU's `at_end_of_macro_p` check
-                // ran mid-read -- and an ordinary EOF from command input
-                // otherwise.  Keeping the typed distinction lets `command_loop_1`
-                // end the iteration instead of dispatching an undefined sequence.
-                let end = if this.command_input_kbd_macro_iteration_is_exhausted() {
-                    CommandKeySequenceEnd::KeyboardMacroIteration
-                } else {
-                    CommandKeySequenceEnd::Input
-                };
-                Ok(CommandKeySequenceRead::End(end))
-            } else {
-                Ok(CommandKeySequenceRead::Command { keys, binding })
+                )),
+                KeySequenceReadOutcome::KeyboardMacroIterationEnd => Ok(
+                    CommandKeySequenceRead::End(CommandKeySequenceEnd::KeyboardMacroIteration),
+                ),
+                KeySequenceReadOutcome::InputEnd => {
+                    Ok(CommandKeySequenceRead::End(CommandKeySequenceEnd::Input))
+                }
+                KeySequenceReadOutcome::Sequence { keys, binding } => {
+                    if keys.is_empty() && binding.executed().is_nil() {
+                        let end = if this.command_input_kbd_macro_iteration_is_exhausted() {
+                            CommandKeySequenceEnd::KeyboardMacroIteration
+                        } else {
+                            CommandKeySequenceEnd::Input
+                        };
+                        Ok(CommandKeySequenceRead::End(end))
+                    } else {
+                        Ok(CommandKeySequenceRead::Command { keys, binding })
+                    }
+                }
             }
         })
     }
@@ -6031,9 +6053,6 @@ impl crate::emacs_core::eval::Context {
         self.command_loop.clear_raw_command_keys();
         self.key_reader_scopes
             .begin_key_sequence_publication(&self.command_loop.keyboard.kboard.command_keys);
-        // GNU reports a rejected menu purely as read_key_sequence's -1
-        // return, so the state cannot outlive the read that produced it.
-        self.command_loop.keyboard.kboard.last_read_menu_rejected = false;
         self.assign_by_id(LAST_NONMENU_EVENT.id(), Value::NIL);
     }
 
@@ -6229,27 +6248,34 @@ impl crate::emacs_core::eval::Context {
         options: ReadKeySequenceOptions,
     ) -> Result<(Vec<Value>, ReadCommandBinding), neovm_value::error::Flow> {
         self.with_key_reader_scope(|this| -> Result<_, neovm_value::error::Flow> {
-            let read = this.read_echoed_key_sequence(options)?;
-            if this.command_loop.keyboard.kboard.last_read_menu_rejected {
-                // Owner-scoped write: GNU `Vquit_flag = Qt` (`keyboard.c:11929-11933`)
-                // overwrites this owner's undrained `C-g` press (preventing a
-                // spurious TTY 2nd-C-g emergency escape under `inhibit-quit`) while
-                // never touching a `ParallelActive` peer's press (#18052 r5 Finding C).
-                this.overwrite_owned_quit_flag(Value::T);
-                this.maybe_quit()?;
+            match this.read_echoed_key_sequence(options)? {
+                KeySequenceReadOutcome::Sequence { keys, binding } => Ok((keys, binding)),
+                KeySequenceReadOutcome::KeyboardMacroIterationEnd
+                | KeySequenceReadOutcome::InputEnd => {
+                    Ok((Vec::new(), ReadCommandBinding::unremapped(Value::NIL)))
+                }
+                KeySequenceReadOutcome::MenuRejected => {
+                    // Owner-scoped write: GNU `Vquit_flag = Qt` (`keyboard.c:11929-11933`)
+                    // overwrites this owner's undrained `C-g` press (preventing a
+                    // spurious TTY 2nd-C-g emergency escape under `inhibit-quit`) while
+                    // never touching a `ParallelActive` peer's press (#18052 r5 Finding C).
+                    this.overwrite_owned_quit_flag(Value::T);
+                    this.maybe_quit()?;
+                    Ok((Vec::new(), ReadCommandBinding::unremapped(Value::NIL)))
+                }
             }
-            Ok(read)
         })
     }
 
-    /// Returns the key events and the command pair GNU's `done` label
-    /// publishes: the keymaps' binding plus its one-level remapping.  The
-    /// command loop executes the latter and records the former, so it must
-    /// not run `command-remapping` again.
+    /// Returns the typed outcome of reading a key sequence (including the key
+    /// events and command pair GNU's `done` label publishes: the keymaps'
+    /// binding plus its one-level remapping). The command loop executes the
+    /// latter and records the former, so it must not run `command-remapping`
+    /// again.
     fn read_key_sequence_inner(
         &mut self,
         options: ReadKeySequenceOptions,
-    ) -> Result<(Vec<Value>, ReadCommandBinding), neovm_value::error::Flow> {
+    ) -> Result<KeySequenceReadOutcome, neovm_value::error::Flow> {
         use super::keymap_lookup::resolve_active_key_binding;
         use crate::emacs_core::eval::keymap_lookup::{
             DefaultBindingMode, resolve_prefix_keymap_binding_in_obarray,
@@ -6306,7 +6332,7 @@ impl crate::emacs_core::eval::Context {
                     self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                     self.command_loop
                         .set_command_key_sequences(Vec::new(), Vec::new());
-                    return Ok((Vec::new(), ReadCommandBinding::unremapped(Value::NIL)));
+                    return Ok(KeySequenceReadOutcome::KeyboardMacroIterationEnd);
                 }
                 let read_event = match self.read_char_event_with_timeout_for_key_sequence() {
                     Ok(Some(event)) => event,
@@ -6319,7 +6345,7 @@ impl crate::emacs_core::eval::Context {
                         self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                         self.command_loop
                             .set_command_key_sequences(Vec::new(), Vec::new());
-                        return Ok((Vec::new(), ReadCommandBinding::unremapped(Value::NIL)));
+                        return Ok(KeySequenceReadOutcome::InputEnd);
                     }
                     Err(err) => {
                         self.restore_delayed_selection_event(&mut delayed_selection_event);
@@ -6740,7 +6766,10 @@ impl crate::emacs_core::eval::Context {
                         self.restore_delayed_selection_event(&mut delayed_selection_event);
                         self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                         let (translated, _) = self.command_loop.keyboard.key_sequence_snapshot();
-                        return Ok((translated, binding));
+                        return Ok(KeySequenceReadOutcome::Sequence {
+                            keys: translated,
+                            binding,
+                        });
                     }
                     if self.translate_upper_case_key_bindings_enabled()
                         && let Some(applied_shift_translation) =
@@ -6761,7 +6790,10 @@ impl crate::emacs_core::eval::Context {
                     self.restore_delayed_selection_event(&mut delayed_selection_event);
                     self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                     let (translated, _) = self.command_loop.keyboard.key_sequence_snapshot();
-                    return Ok((translated, binding));
+                    return Ok(KeySequenceReadOutcome::Sequence {
+                        keys: translated,
+                        binding,
+                    });
                 }
             }
 
@@ -6806,8 +6838,7 @@ impl crate::emacs_core::eval::Context {
                         // done here once for both consumers of the -1 result.
                         self.command_loop
                             .set_command_key_sequences(Vec::new(), Vec::new());
-                        self.command_loop.keyboard.kboard.last_read_menu_rejected = true;
-                        return Ok((Vec::new(), ReadCommandBinding::unremapped(Value::NIL)));
+                        return Ok(KeySequenceReadOutcome::MenuRejected);
                     }
                     // GNU: `read_char` returns the selected event; back in
                     // `read_key_sequence` it lands in `keybuf[t++] = key`
@@ -6867,7 +6898,10 @@ impl crate::emacs_core::eval::Context {
             self.restore_delayed_selection_event(&mut delayed_selection_event);
             self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
             let (translated, _) = self.command_loop.keyboard.key_sequence_snapshot();
-            return Ok((translated, binding));
+            return Ok(KeySequenceReadOutcome::Sequence {
+                keys: translated,
+                binding,
+            });
         }
     }
 
