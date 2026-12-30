@@ -193,6 +193,9 @@ impl ScanListsForwardScanner {
                         ) {
                             Ok(Some(scanner)) => {
                                 self.phase = ScanListsForwardPhase::InComment { scanner };
+                                if tick_quit(&mut self.quit_steps) {
+                                    return SyntaxScanPause::PollQuit;
+                                }
                                 continue;
                             }
                             Ok(None) => {}
@@ -301,6 +304,7 @@ impl ScanListsForwardScanner {
                         &byte_prop_cache,
                         policy.comment_end_escape,
                         comment_prop_byte,
+                        &mut self.quit_steps,
                     ) {
                         CommentScanPause::Finished(complete) => {
                             self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
@@ -559,6 +563,9 @@ impl ScanSexpsForwardScanner {
                         ) {
                             Ok(Some(scanner)) => {
                                 self.phase = ScanSexpsForwardPhase::SkipIgnoredComment { scanner };
+                                if tick_quit(&mut self.quit_steps) {
+                                    return SyntaxScanPause::PollQuit;
+                                }
                                 continue;
                             }
                             Ok(None) => {}
@@ -636,6 +643,7 @@ impl ScanSexpsForwardScanner {
                         &byte_prop_cache,
                         policy.comment_end_escape,
                         comment_prop_byte,
+                        &mut self.quit_steps,
                     ) {
                         CommentScanPause::Finished(complete) => {
                             self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
@@ -692,6 +700,9 @@ impl ScanSexpsForwardScanner {
                                     depth: cur_depth,
                                     scanner,
                                 };
+                                if tick_quit(&mut self.quit_steps) {
+                                    return SyntaxScanPause::PollQuit;
+                                }
                                 continue;
                             }
                             Ok(None) => {}
@@ -741,6 +752,7 @@ impl ScanSexpsForwardScanner {
                         &byte_prop_cache,
                         policy.comment_end_escape,
                         comment_prop_byte,
+                        &mut self.quit_steps,
                     ) {
                         CommentScanPause::Finished(_) => {
                             self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
@@ -1034,5 +1046,96 @@ pub(super) fn drive_scan_sexps_forward<H: TextHost>(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neovm_edit::buffer::BufferId;
+
+    fn make_c_comment_buffer(text: &str) -> (Buffer, SyntaxTable) {
+        crate::test_utils::init_test_tracing();
+        let mut buf = Buffer::new(
+            BufferId(99),
+            Value::string("c-comments"),
+            neovm_edit::buffer::shared::SavedPointBeforeCommand::new_editor_global(),
+        );
+        buf.insert(text);
+        buf.widen();
+        buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
+        let mut table = SyntaxTable::new_standard();
+        // Set up C-style `/* ... */` comments: `/` is `. 14`, `*` is `. 23`.
+        table.modify_syntax_entry(
+            '/',
+            SyntaxEntry {
+                class: SyntaxClass::Punctuation,
+                matching_char: None,
+                flags: SyntaxFlags::COMMENT_START_FIRST | SyntaxFlags::COMMENT_END_SECOND,
+            },
+        );
+        table.modify_syntax_entry(
+            '*',
+            SyntaxEntry {
+                class: SyntaxClass::Punctuation,
+                matching_char: None,
+                flags: SyntaxFlags::COMMENT_START_SECOND | SyntaxFlags::COMMENT_END_FIRST,
+            },
+        );
+        (buf, table)
+    }
+
+    #[test]
+    fn adjacent_short_comments_trigger_quit_poll_in_lists_and_sexps() {
+        // 35,000 adjacent 4-char `/**/` comments inside `(...)` accumulate >
+        // 65,536 outer+comment steps even though every comment has zero body
+        // characters.
+        let mut text = String::with_capacity(35_000 * 4 + 2);
+        text.push('(');
+        for _ in 0..35_000 {
+            text.push_str("/**/");
+        }
+        text.push(')');
+        let (buf, table) = make_c_comment_buffer(&text);
+        let prop_cache = SyntaxPropRange::new(SyntaxProperties::Ignore);
+        let policy = SexpScanPolicy {
+            ignore_comments: true,
+            multibyte_syntax_as_symbol: false,
+            comment_end_escape: CommentEndEscapePolicy::EnderAlwaysTerminates,
+        };
+
+        // 1. `ScanListsForwardScanner` must pause with `PollQuit` while skipping
+        //    adjacent comments and finish at the closing `)`.
+        let mut lists = ScanListsForwardScanner::new(0, 1, 0);
+        let mut list_quit_polls = 0usize;
+        let list_result = loop {
+            match lists.step(&buf, &table, &prop_cache, policy, None) {
+                SyntaxScanPause::PollQuit => list_quit_polls += 1,
+                SyntaxScanPause::Finished(outcome) => break outcome,
+                SyntaxScanPause::Propertize(_) => unreachable!(),
+            }
+        };
+        assert_eq!(list_result.expect("balanced list"), Some(text.len()));
+        assert!(
+            list_quit_polls >= 1,
+            "expected PollQuit across 20,000 adjacent comments in scan-lists, got {list_quit_polls}"
+        );
+
+        // 2. `ScanSexpsForwardScanner` must also pause with `PollQuit` inside
+        //    `InListComment` and finish at the closing `)`.
+        let mut sexps = ScanSexpsForwardScanner::new(0, 1);
+        let mut sexp_quit_polls = 0usize;
+        let sexp_result = loop {
+            match sexps.step(&buf, &table, &prop_cache, policy, None) {
+                SyntaxScanPause::PollQuit => sexp_quit_polls += 1,
+                SyntaxScanPause::Finished(outcome) => break outcome,
+                SyntaxScanPause::Propertize(_) => unreachable!(),
+            }
+        };
+        assert_eq!(sexp_result.expect("balanced sexp"), Some(text.len()));
+        assert!(
+            sexp_quit_polls >= 1,
+            "expected PollQuit across 20,000 adjacent comments in scan-sexps, got {sexp_quit_polls}"
+        );
     }
 }

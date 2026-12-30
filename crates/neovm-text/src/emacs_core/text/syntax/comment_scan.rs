@@ -40,7 +40,6 @@ pub(super) struct ForwardCommentScanner {
     pos: EmacsBytePos,
     remaining: u64,
     phase: ForwardCommentPhase,
-    quit_steps: u32,
 }
 
 impl ForwardCommentScanner {
@@ -50,7 +49,6 @@ impl ForwardCommentScanner {
             pos: start,
             remaining: count,
             phase: ForwardCommentPhase::Seeking,
-            quit_steps: 0,
         }
     }
 
@@ -61,7 +59,6 @@ impl ForwardCommentScanner {
             pos: after_opener,
             remaining: 1,
             phase: ForwardCommentPhase::InBody { flavor, nesting: 1 },
-            quit_steps: 0,
         }
     }
 
@@ -72,7 +69,6 @@ impl ForwardCommentScanner {
             pos: after_opener,
             remaining: 1,
             phase: ForwardCommentPhase::InFence,
-            quit_steps: 0,
         }
     }
 
@@ -95,8 +91,9 @@ impl ForwardCommentScanner {
         prop_cache: &SyntaxPropByteRun<'_>,
         escape_policy: CommentEndEscapePolicy,
     ) -> bool {
+        let mut quit_steps = 0u32;
         loop {
-            match self.step(buf, table, prop_cache, escape_policy, None) {
+            match self.step(buf, table, prop_cache, escape_policy, None, &mut quit_steps) {
                 CommentScanPause::Finished(ok) => return ok,
                 CommentScanPause::PollQuit => {}
                 CommentScanPause::Propertize(_) => {
@@ -107,13 +104,17 @@ impl ForwardCommentScanner {
     }
 
     #[inline]
-    fn tick_quit(&mut self) -> bool {
-        self.quit_steps = self.quit_steps.wrapping_add(1);
-        (self.quit_steps & 0xffff) == 0
+    fn tick_quit(quit_steps: &mut u32) -> bool {
+        *quit_steps = quit_steps.wrapping_add(1);
+        (*quit_steps & 0xffff) == 0
     }
 
     /// Advance the scan until it finishes, crosses `propertized_end_byte`, or
     /// hits a periodic quit checkpoint.
+    ///
+    /// Callers embedding this scanner inside an outer syntax scan pass their
+    /// shared `quit_steps` counter so adjacent short comments still accumulate
+    /// toward the outer `rarely_quit` checkpoint.
     pub(super) fn step(
         &mut self,
         buf: &Buffer,
@@ -121,6 +122,7 @@ impl ForwardCommentScanner {
         prop_cache: &SyntaxPropByteRun<'_>,
         escape_policy: CommentEndEscapePolicy,
         propertized_end_byte: Option<EmacsBytePos>,
+        quit_steps: &mut u32,
     ) -> CommentScanPause {
         let max = buf.accessible_emacs_byte_region().end();
 
@@ -164,7 +166,7 @@ impl ForwardCommentScanner {
                                 if let Some(flavor) = capabilities.opener {
                                     self.pos = unit2.end;
                                     self.phase = ForwardCommentPhase::InBody { flavor, nesting: 1 };
-                                    if self.tick_quit() {
+                                    if Self::tick_quit(quit_steps) {
                                         return CommentScanPause::PollQuit;
                                     }
                                     continue;
@@ -177,7 +179,7 @@ impl ForwardCommentScanner {
                         || (class == SyntaxClass::EndComment && unit.ch == '\n')
                     {
                         self.pos = unit.end;
-                        if self.tick_quit() {
+                        if Self::tick_quit(quit_steps) {
                             return CommentScanPause::PollQuit;
                         }
                         continue;
@@ -187,7 +189,7 @@ impl ForwardCommentScanner {
                         let flavor = CommentFlavor::single(flags);
                         self.pos = unit.end;
                         self.phase = ForwardCommentPhase::InBody { flavor, nesting: 1 };
-                        if self.tick_quit() {
+                        if Self::tick_quit(quit_steps) {
                             return CommentScanPause::PollQuit;
                         }
                         continue;
@@ -196,7 +198,7 @@ impl ForwardCommentScanner {
                     if class == SyntaxClass::CommentFence {
                         self.pos = unit.end;
                         self.phase = ForwardCommentPhase::InFence;
-                        if self.tick_quit() {
+                        if Self::tick_quit(quit_steps) {
                             return CommentScanPause::PollQuit;
                         }
                         continue;
@@ -237,7 +239,7 @@ impl ForwardCommentScanner {
                         } else {
                             self.phase = ForwardCommentPhase::InBody { flavor, nesting };
                         }
-                        if self.tick_quit() {
+                        if Self::tick_quit(quit_steps) {
                             return CommentScanPause::PollQuit;
                         }
                         continue;
@@ -268,7 +270,7 @@ impl ForwardCommentScanner {
                             None => pt2,
                         };
                         self.phase = ForwardCommentPhase::InBody { flavor, nesting };
-                        if self.tick_quit() {
+                        if Self::tick_quit(quit_steps) {
                             return CommentScanPause::PollQuit;
                         }
                         continue;
@@ -313,7 +315,7 @@ impl ForwardCommentScanner {
                         } else {
                             self.phase = ForwardCommentPhase::InBody { flavor, nesting };
                         }
-                        if self.tick_quit() {
+                        if Self::tick_quit(quit_steps) {
                             return CommentScanPause::PollQuit;
                         }
                         continue;
@@ -328,7 +330,7 @@ impl ForwardCommentScanner {
                         self.pos = unit2.end;
                         nesting += 1;
                         self.phase = ForwardCommentPhase::InBody { flavor, nesting };
-                        if self.tick_quit() {
+                        if Self::tick_quit(quit_steps) {
                             return CommentScanPause::PollQuit;
                         }
                         continue;
@@ -336,7 +338,7 @@ impl ForwardCommentScanner {
 
                     self.pos = unit.end;
                     self.phase = ForwardCommentPhase::InBody { flavor, nesting };
-                    if self.tick_quit() {
+                    if Self::tick_quit(quit_steps) {
                         return CommentScanPause::PollQuit;
                     }
                 }
@@ -371,7 +373,7 @@ impl ForwardCommentScanner {
                             Some(unit2) => unit2.end,
                             None => pt2,
                         };
-                        if self.tick_quit() {
+                        if Self::tick_quit(quit_steps) {
                             return CommentScanPause::PollQuit;
                         }
                         continue;
@@ -382,7 +384,7 @@ impl ForwardCommentScanner {
                         self.remaining -= 1;
                         self.phase = ForwardCommentPhase::Seeking;
                     }
-                    if self.tick_quit() {
+                    if Self::tick_quit(quit_steps) {
                         return CommentScanPause::PollQuit;
                     }
                 }
@@ -416,6 +418,7 @@ pub fn drive_forward_comment_forward<H: TextHost>(
     }
 
     let mut scanner = ForwardCommentScanner::new(start_byte, count);
+    let mut quit_steps = 0u32;
     let mut propertize_stalled = false;
 
     loop {
@@ -454,6 +457,7 @@ pub fn drive_forward_comment_forward<H: TextHost>(
                 &prop_cache,
                 policy.comment_end_escape(),
                 propertized_end_byte,
+                &mut quit_steps,
             )
         };
 

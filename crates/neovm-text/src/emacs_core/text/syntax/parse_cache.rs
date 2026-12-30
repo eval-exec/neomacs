@@ -1285,6 +1285,8 @@ struct Record {
     chunk: usize,
     /// The last loop top before TO is at or after this.
     near_from: usize,
+    /// Optional next character position where the caller wants a `PollQuit` pause.
+    next_quit_char: Option<usize>,
     taken: Vec<LoopState>,
     /// The last grid state taken (`floor` when none).
     grid_taken: usize,
@@ -1295,12 +1297,22 @@ struct Record {
 impl Record {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn new(floor: usize, grid_frontier: usize, to_char: usize) -> Self {
+        Self::with_quit_polling(floor, grid_frontier, to_char, None)
+    }
+
+    fn with_quit_polling(
+        floor: usize,
+        grid_frontier: usize,
+        to_char: usize,
+        next_quit_char: Option<usize>,
+    ) -> Self {
         let chunk = chunk_chars();
         Self {
             floor,
             grid_next: grid_frontier.max(floor).saturating_add(chunk),
             chunk,
             near_from: to_char.saturating_sub(2),
+            next_quit_char,
             taken: Vec::new(),
             grid_taken: floor,
             near_end: None,
@@ -1314,7 +1326,12 @@ impl ScanMode for Record {
     const RECORD_DESCRIPTORS: bool = true;
 
     fn first_target(&self) -> usize {
-        self.grid_next.min(self.near_from).max(self.floor + 1)
+        let base = self.grid_next.min(self.near_from);
+        let with_quit = match self.next_quit_char {
+            Some(quit_at) => base.min(quit_at),
+            None => base,
+        };
+        with_quit.max(self.floor + 1)
     }
 
     fn at_loop_top(&mut self, top: LoopTop<'_>) -> TopAction {
@@ -1328,10 +1345,21 @@ impl ScanMode for Record {
                 self.near_end = Some(top.to_state());
             }
         }
+        if let Some(quit_at) = self.next_quit_char
+            && at >= quit_at
+        {
+            self.next_quit_char =
+                Some(at.saturating_add(super::pps_propertize::QUIT_POLL_INTERVAL));
+            return TopAction::Pause;
+        }
         let next = if at >= self.near_from {
             at + 1
         } else {
             self.grid_next.min(self.near_from)
+        };
+        let next = match self.next_quit_char {
+            Some(quit_at) => next.min(quit_at),
+            None => next,
         };
         TopAction::Continue(next.max(self.floor + 1))
     }
@@ -1437,6 +1465,286 @@ pub(super) fn parse_partial_sexp_cached(
         escape_policy,
         mode,
     )
+}
+
+fn scan_props_for_cache<'a, H: crate::emacs_core::text_host::TextHost>(
+    eval: &'a H,
+    buf: &Buffer,
+    honor: bool,
+) -> SyntaxProperties<'a> {
+    let props = SyntaxProperties::for_scan_with_symbols(
+        honor,
+        eval.variables(),
+        eval.buffers(),
+        eval.symbol_mode(),
+    );
+    match props {
+        SyntaxProperties::Honor(resolver)
+            if resolver.supports_presence_coalescing()
+                && buf.can_ignore_syntax_properties_with_exposed_plists() =>
+        {
+            SyntaxProperties::Ignore
+        }
+        _ => props,
+    }
+}
+
+/// Cache-aware `parse-partial-sexp` driver that preserves L1/L2 exact hits,
+/// resumes, and recording while polling `eval.maybe_quit()?` every
+/// [`super::pps_propertize::QUIT_POLL_INTERVAL`] characters whenever a scan
+/// actually traverses a long uncached span.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn parse_partial_sexp_cached_in_host<H: crate::emacs_core::text_host::TextHost>(
+    eval: &mut H,
+    from: i64,
+    to: i64,
+    target_depth: Option<i64>,
+    stop_before: bool,
+    start: PartialParseState,
+    from_oldstate: bool,
+    commentstop: CommentStopMode,
+    honor: bool,
+    mode: ParseCacheMode,
+) -> Result<(PartialParseState, i64), Flow> {
+    let quit_interval = super::pps_propertize::QUIT_POLL_INTERVAL;
+    let span = (to - from).max(0) as usize;
+
+    // Short spans never reach a mid-scan quit checkpoint; go straight through
+    // the synchronous cached entry point with zero extra work.
+    if span < quit_interval {
+        let escape_policy = CommentEndEscapePolicy::for_context(eval);
+        let buf = eval
+            .buffers()
+            .current_buffer()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        let table = SyntaxTable::for_buffer(buf);
+        let props = scan_props_for_cache(eval, buf, honor);
+        return Ok(parse_partial_sexp_cached_with_start(
+            buf,
+            &table,
+            from,
+            to,
+            target_depth,
+            stop_before,
+            start,
+            from_oldstate,
+            commentstop,
+            props,
+            escape_policy,
+            mode,
+        ));
+    }
+
+    // Long span: first check whether the cache can serve this query directly or
+    // would bypass caching (e.g. non-direct Lisp property resolvers).
+    let (from_char, to_char, can_cache, exact_hit, l1_resume_plan) = {
+        let escape_policy = CommentEndEscapePolicy::for_context(eval);
+        let buf = eval
+            .buffers()
+            .current_buffer()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        let table = SyntaxTable::for_buffer(buf);
+        let props = scan_props_for_cache(eval, buf, honor);
+        let (from_char, to_char) = clamped_parse_range(buf, from, to);
+        let direct_scan = match &props {
+            SyntaxProperties::Honor(resolver) => buf.direct_syntax_scan(
+                resolver,
+                CharRange::new(CharPos0::new(from_char), CharPos0::new(to_char)),
+            ),
+            _ => None,
+        };
+        let can_cache = !(props.symbol_mode() == neovm_value::tagged::SymbolMode::Positioned
+            || (matches!(props, SyntaxProperties::Honor(_)) && direct_scan.is_none()));
+        if !can_cache {
+            (from_char, to_char, false, None, None)
+        } else {
+            let key = RunKey {
+                from_char,
+                start: start.clone(),
+                from_oldstate,
+                target_depth,
+                stop_before,
+                commentstop,
+                env: EnvKey::of(buf, &table, props, escape_policy),
+            };
+            let (found, _) = buf.with_syntax_parse_cache(|cache, _| cache.lookup(&key, to_char));
+            match found {
+                Found::Exact(state, stop) => {
+                    count(|stats| {
+                        stats.queries += 1;
+                        stats.exact += 1;
+                    });
+                    maybe_write_stats_file();
+                    (from_char, to_char, true, Some((state, stop)), None)
+                }
+                Found::Resume { at, grid_frontier } => (
+                    from_char,
+                    to_char,
+                    true,
+                    None,
+                    Some((key, Some(at), grid_frontier)),
+                ),
+                Found::Miss { grid_frontier, .. } => (
+                    from_char,
+                    to_char,
+                    true,
+                    None,
+                    Some((key, None, grid_frontier)),
+                ),
+            }
+        }
+    };
+
+    if let Some(hit) = exact_hit {
+        return Ok(hit);
+    }
+
+    if !can_cache {
+        count(|stats| {
+            stats.queries += 1;
+            stats.bypassed += 1;
+        });
+        return super::pps_propertize::parse_partial_sexp_with_quit_polling(
+            eval,
+            from,
+            to,
+            target_depth,
+            stop_before,
+            start,
+            from_oldstate,
+            commentstop,
+        );
+    }
+
+    // Option-free long queries (the common `syntax-ppss` case): step in
+    // `quit_interval` chunks through `parse_partial_sexp_cached_with_start` so
+    // L1 + L2 canonical runs record and resume every chunk while `maybe_quit()`
+    // runs between chunks.
+    if target_depth.is_none() && !stop_before && commentstop == CommentStopMode::None {
+        let mut chunk_to = from.saturating_add(quit_interval as i64).min(to);
+        loop {
+            let (state, stop) = {
+                let escape_policy = CommentEndEscapePolicy::for_context(eval);
+                let buf = eval
+                    .buffers()
+                    .current_buffer()
+                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+                let table = SyntaxTable::for_buffer(buf);
+                let props = scan_props_for_cache(eval, buf, honor);
+                parse_partial_sexp_cached_with_start(
+                    buf,
+                    &table,
+                    from,
+                    chunk_to,
+                    None,
+                    false,
+                    start.clone(),
+                    from_oldstate,
+                    CommentStopMode::None,
+                    props,
+                    escape_policy,
+                    mode,
+                )
+            };
+            if chunk_to >= to {
+                return Ok((state, stop));
+            }
+            eval.maybe_quit()?;
+            chunk_to = chunk_to.saturating_add(quit_interval as i64).min(to);
+        }
+    }
+
+    // Optioned long queries (`target_depth`, `stop_before`, or `commentstop`):
+    // drive L1 recording directly with periodic `PollQuit` pauses and store
+    // the finished run + exact result into the cache.
+    let (key, resume_at, grid_frontier) = l1_resume_plan.expect("cacheable non-exact plan");
+    let (mut entry, record_from) = match resume_at {
+        Some(at) => {
+            let pos = at.char_pos;
+            count(|stats| {
+                stats.queries += 1;
+                stats.resumes += 1;
+                stats.skipped_chars += (pos - from_char) as u64;
+            });
+            (
+                Entry::Resume {
+                    at,
+                    first_syntax: None,
+                },
+                pos,
+            )
+        }
+        None => {
+            count(|stats| {
+                stats.queries += 1;
+                stats.recorded += 1;
+            });
+            (
+                Entry::Fresh {
+                    from_char,
+                    state: key.start.clone(),
+                    from_oldstate,
+                },
+                from_char,
+            )
+        }
+    };
+    let mut record = Record::with_quit_polling(
+        record_from,
+        grid_frontier,
+        to_char,
+        Some(record_from.saturating_add(quit_interval)),
+    );
+    loop {
+        let end = {
+            let escape_policy = CommentEndEscapePolicy::for_context(eval);
+            let buf = eval
+                .buffers()
+                .current_buffer()
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+            let table = SyntaxTable::for_buffer(buf);
+            let props = scan_props_for_cache(eval, buf, honor);
+            let direct_scan = match &props {
+                SyntaxProperties::Honor(resolver) => buf.direct_syntax_scan(
+                    resolver,
+                    CharRange::new(CharPos0::new(from_char), CharPos0::new(to_char)),
+                ),
+                _ => None,
+            };
+            run_parse_loop_with_direct_syntax(
+                buf,
+                &table,
+                entry,
+                to_char,
+                target_depth,
+                stop_before,
+                commentstop,
+                props,
+                escape_policy,
+                direct_scan.as_ref(),
+                &mut record,
+            )
+        };
+        match end {
+            ScanEnd::Paused(at) => {
+                eval.maybe_quit()?;
+                entry = Entry::Resume {
+                    at,
+                    first_syntax: None,
+                };
+            }
+            ScanEnd::Finished(finish) => {
+                let result = ExactResult::of(&finish, to_char);
+                if let Some(buf) = eval.buffers().current_buffer() {
+                    buf.with_syntax_parse_cache(|cache, _| {
+                        cache.store(key, record, Some(result));
+                    });
+                }
+                maybe_write_stats_file();
+                return Ok((finish.state, finish.stop));
+            }
+        }
+    }
 }
 
 /// `parse-partial-sexp` of `buf` through the cache with a pre-validated
