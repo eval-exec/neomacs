@@ -184,9 +184,16 @@ impl WatchId {
 ///
 /// Native descriptors may be reused; logical slots are never reused within an
 /// evaluator lifetime, so stale events cannot alias a later registration.
-#[derive(Default)]
+/// Slots start at `1` to match Linux `inotify_add_watch(2)` watch descriptors
+/// (`wd >= 1`, GNU `src/inotify.c`).
 pub(super) struct WatchIdAllocator {
     next_slot: i64,
+}
+
+impl Default for WatchIdAllocator {
+    fn default() -> Self {
+        Self { next_slot: 1 }
+    }
 }
 
 impl WatchIdAllocator {

@@ -39,9 +39,8 @@ crate::common::platform_twin_test!(
                (error (cons (car err) (cdr err)))))
            '((-1 . 0) (0 . -1) (0 . "id") ("wd" . 0) (0 0)))
    (let ((w (inotify-add-watch "/tmp" '(modify) #'ignore)))
-     (list (consp w)
-           (integerp (car w))
-           (integerp (cdr w))
+     (list w
+           (inotify-valid-p (cons 0 0))
            (inotify-valid-p w)
            (inotify-rm-watch w)
            (inotify-valid-p w)
@@ -52,7 +51,7 @@ crate::common::platform_twin_test!(
 "#;
 
         let expect = expect_test::expect![[
-            r#""OK (t t t t nil (file-notify-error \"Invalid descriptor \" \"No such file or directory\" 0) (wrong-type-argument stringp 0) (file-notify-error \"Could not add watch for file\" \"No such file or directory\" \"/tmp/neomacs-oracle-inotify-missing-path\") (file-notify-error \"Unknown aspect\" \"Invalid argument\" neomacs-unknown-aspect) (file-notify-error \"Unknown aspect\" \"Invalid argument\" isdir) (file-notify-error \"Unknown aspect\" \"Invalid argument\" q-overflow) ((file-notify-error \"Invalid descriptor \" \"Invalid argument\" -1 . 0) (file-notify-error \"Invalid descriptor \" \"Invalid argument\" 0 . -1) (file-notify-error \"Invalid descriptor \" \"Invalid argument\" 0 . \"id\") (file-notify-error \"Invalid descriptor \" \"Invalid argument\" \"wd\" . 0) (file-notify-error \"Invalid descriptor \" \"Invalid argument\" 0 0)) (t t t t t nil t t))""#
+            r#""OK (t t t t nil (file-notify-error \"Invalid descriptor \" \"No such file or directory\" 0) (wrong-type-argument stringp 0) (file-notify-error \"Could not add watch for file\" \"No such file or directory\" \"/tmp/neomacs-oracle-inotify-missing-path\") (file-notify-error \"Unknown aspect\" \"Invalid argument\" neomacs-unknown-aspect) (file-notify-error \"Unknown aspect\" \"Invalid argument\" isdir) (file-notify-error \"Unknown aspect\" \"Invalid argument\" q-overflow) ((file-notify-error \"Invalid descriptor \" \"Invalid argument\" -1 . 0) (file-notify-error \"Invalid descriptor \" \"Invalid argument\" 0 . -1) (file-notify-error \"Invalid descriptor \" \"Invalid argument\" 0 . \"id\") (file-notify-error \"Invalid descriptor \" \"Invalid argument\" \"wd\" . 0) (file-notify-error \"Invalid descriptor \" \"Invalid argument\" 0 0)) ((1 . 0) nil t t nil t t))""#
         ]];
         crate::common::assert_oracle_parity_expect(form, expect);
     }

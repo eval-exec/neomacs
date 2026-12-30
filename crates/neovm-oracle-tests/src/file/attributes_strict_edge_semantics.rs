@@ -175,3 +175,29 @@ fn oracle_file_attributes_handler_and_expand_error_edges() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[cfg(unix)]
+#[test]
+fn oracle_file_attributes_special_file_mode_type_letters() {
+    let form = r#"
+(let* ((dir (make-temp-file "neomacs-special-modes-" t))
+       (fifo (expand-file-name "pipe" dir))
+       (sock (expand-file-name "sock" dir)))
+  (unwind-protect
+      (progn
+        (call-process "mkfifo" nil nil nil fifo)
+        (make-network-process :name "neomacs-special-modes-sock"
+                              :family 'local
+                              :server t
+                              :service sock)
+        (list
+         (aref (file-attribute-modes (file-attributes "/dev/null")) 0)
+         (aref (file-attribute-modes (file-attributes "/dev/null" 'string)) 0)
+         (aref (file-attribute-modes (file-attributes fifo)) 0)
+         (aref (file-attribute-modes (file-attributes sock)) 0)))
+    (ignore-errors (delete-process "neomacs-special-modes-sock"))
+    (ignore-errors (delete-directory dir t))))
+"#;
+    let expect = expect_test::expect![[r#""OK (99 99 112 115)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

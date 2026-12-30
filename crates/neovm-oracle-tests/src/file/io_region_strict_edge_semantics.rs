@@ -111,3 +111,30 @@ fn oracle_write_region_intersperses_annotation_hook_output() {
     let expect = expect_test::expect![[r#""OK \"[STAMP] line\\n\"""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[cfg(unix)]
+#[test]
+fn oracle_insert_file_contents_non_regular_file_rules() {
+    let form = r#"
+(list
+ (condition-case err (find-file-noselect "/dev/null") (error err))
+ (with-temp-buffer
+   (condition-case err (insert-file-contents "/dev/null" t) (error err)))
+ (with-temp-buffer
+   (let ((default-directory "/dev/"))
+     (condition-case err (insert-file-contents "null" t) (error err))))
+ (with-temp-buffer
+   (insert "old")
+   (condition-case err (insert-file-contents "/dev/null" nil nil nil t) (error err)))
+ (with-temp-buffer
+   (insert "old")
+   (list (insert-file-contents "/dev/null" nil nil nil 'if-regular)
+         (buffer-string)))
+ (with-temp-buffer
+   (condition-case err (insert-file-contents "/dev/null" nil 0) (error err))))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK ((file-error \"not a regular file\" \"/dev/null\") (file-error \"not a regular file\" \"/dev/null\") (file-error \"not a regular file\" \"/dev/null\") (file-error \"not a regular file\" \"/dev/null\") ((\"/dev/null\" 0) \"\") (file-error \"can use a start position only in a regular file\" \"/dev/null\"))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
