@@ -398,7 +398,7 @@ fn gnu_font_style_tables_are_constant_symbols() {
 fn font_c_pure_primitives_validate_and_project_font_values() {
     crate::test_utils::init_test_tracing();
     let font_object = build_font_object(&RuntimeFace::new("default"));
-    let font_spec = Value::vector(vec![Value::keyword("font-spec")]);
+    let font_spec = Value::make_empty_font_spec();
 
     assert!(
         font_face_attributes(&[font_object, Value::NIL])
@@ -988,8 +988,10 @@ fn font_spec_style_symbols_casefold_and_preserve_aliases_like_gnu() {
         Some("wide")
     );
 
+    // GNU `Ffont_put` (`src/font.c:4391`) always returns the original VAL,
+    // while `font-get` returns the normalized alias symbol.
     let put = font_put(&[spec, Value::keyword("weight"), Value::symbol("EXTRABOLD")]).unwrap();
-    assert_eq!(put.as_bare_symbol_name(), Some("extrabold"));
+    assert_eq!(put.as_bare_symbol_name(), Some("EXTRABOLD"));
     assert_eq!(
         font_get(&[spec, Value::keyword("weight")])
             .unwrap()
@@ -1019,9 +1021,10 @@ fn font_get_and_put() {
     let size = font_get(&[spec, Value::keyword("size")]).unwrap();
     assert_eq!(size.as_int(), Some(14));
 
-    // Overwrite existing property.
+    // Overwrite existing property: GNU `Ffont_put` returns original VAL
+    // ("Serif"), while `font-get` returns the interned symbol `Serif`.
     let put_family = font_put(&[spec, Value::keyword("family"), Value::string("Serif")]).unwrap();
-    assert_eq!(put_family.as_bare_symbol_name(), Some("Serif"));
+    assert_eq!(put_family.as_utf8_str(), Some("Serif"));
     let family2 = font_get(&[spec, Value::keyword("family")]).unwrap();
     assert_eq!(family2.as_bare_symbol_name(), Some("Serif"));
 }
@@ -1067,10 +1070,7 @@ fn font_get_non_vector() {
 #[test]
 fn list_fonts_returns_list_or_nil() {
     crate::test_utils::init_test_tracing();
-    let result = call_font_builtin!(
-        list_fonts,
-        vec![Value::vector(vec![Value::keyword(FONT_SPEC_TAG)])]
-    );
+    let result = call_font_builtin!(list_fonts, vec![Value::make_empty_font_spec()]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -1089,10 +1089,7 @@ fn eval_list_fonts_accepts_live_frame_designator() {
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
     let result = list_fonts(
         &mut eval,
-        &[
-            Value::vector(vec![Value::keyword(FONT_SPEC_TAG)]),
-            Value::make_frame(frame_id),
-        ],
+        &[Value::make_empty_font_spec(), Value::make_frame(frame_id)],
     )
     .unwrap();
     assert!(result.is_nil());
@@ -1101,10 +1098,7 @@ fn eval_list_fonts_accepts_live_frame_designator() {
 #[test]
 fn find_font_returns_nil_for_font_spec() {
     crate::test_utils::init_test_tracing();
-    let result = call_font_builtin!(
-        find_font,
-        vec![Value::vector(vec![Value::keyword(FONT_SPEC_TAG)])]
-    );
+    let result = call_font_builtin!(find_font, vec![Value::make_empty_font_spec()]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -1123,10 +1117,7 @@ fn eval_find_font_accepts_live_frame_designator() {
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
     let result = find_font(
         &mut eval,
-        &[
-            Value::vector(vec![Value::keyword(FONT_SPEC_TAG)]),
-            Value::make_frame(frame_id),
-        ],
+        &[Value::make_empty_font_spec(), Value::make_frame(frame_id)],
     )
     .unwrap();
     assert!(result.is_nil());
@@ -1440,7 +1431,7 @@ fn font_family_list_interns_into_the_bound_obarray() {
 #[test]
 fn font_xlfd_name_returns_xlfd() {
     crate::test_utils::init_test_tracing();
-    let result = font_xlfd_name(&[Value::vector(vec![Value::keyword(FONT_SPEC_TAG)])]).unwrap();
+    let result = font_xlfd_name(&[Value::make_empty_font_spec()]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("-*-*-*-*-*-*-*-*-*-*-*-*-*-*"));
 }
 
@@ -1476,7 +1467,7 @@ fn font_xlfd_name_uses_gnu_spacing_buckets() {
 fn font_xlfd_name_too_many_args() {
     crate::test_utils::init_test_tracing();
     let result = font_xlfd_name(&[
-        Value::vector(vec![Value::keyword(FONT_SPEC_TAG)]),
+        Value::make_empty_font_spec(),
         Value::NIL,
         Value::NIL,
         Value::NIL,

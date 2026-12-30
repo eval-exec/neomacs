@@ -115,6 +115,8 @@ pub enum DumpValue {
     /// A compiled tree-sitter query (`PVEC_TS_COMPILED_QUERY`, GNU
     /// `dump_treesit_compiled_query`).
     TsCompiledQuery(DumpHeapRef),
+    /// An opaque 13-slot `font-spec` pseudovector (`PVEC_FONT`, `FONT_SPEC_MAX`).
+    FontSpec(DumpHeapRef),
     HashTable(DumpHeapRef),
     Obarray(DumpHeapRef),
     Lambda(DumpHeapRef),
@@ -194,6 +196,8 @@ pub enum DumpHeapObject {
         language: DumpValue,
         source: DumpValue,
     },
+    /// An opaque 13-slot `font-spec` pseudovector (`PVEC_FONT`, `FONT_SPEC_MAX`).
+    FontSpec(Vec<DumpValue>),
     Marker(DumpMarker),
     Overlay(DumpOverlay),
     Buffer(DumpBufferId),

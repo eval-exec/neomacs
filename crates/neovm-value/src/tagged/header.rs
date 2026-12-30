@@ -663,8 +663,8 @@ pub enum VecLikeType {
     /// Internal sub character table (like GNU's PVEC_SUB_CHAR_TABLE).
     SubCharTable = 33,
     Record = 34,
-    /// Opened font object (GNU `PVEC_FONT`). Font specs and entities remain
-    /// ordinary tagged vectors; only runtime-opened fonts use this opaque tag.
+    /// Opened font object (GNU `PVEC_FONT`). Font specs use `FontSpec` below;
+    /// font entities remain tagged vectors until migrated.
     Font = 35,
     Macro = 36,
     ByteCode = 37,
@@ -678,6 +678,11 @@ pub enum VecLikeType {
     /// The stable [`VideoId`] names a session across native decoder recovery;
     /// it is deliberately a different identity domain from glyph ids.
     VideoHandle = 40,
+    /// Opaque `font-spec` pseudovector (GNU `PVEC_FONT` of length
+    /// `FONT_SPEC_MAX = 13`). Uses `RecordObj` fixed 13-slot storage with an
+    /// unforgeable type tag so `vectorp`, `recordp`, `arrayp`, and `sequencep`
+    /// are all `nil` while `equal`/`sxhash-equal` compare all 13 slots.
+    FontSpec = 41,
 }
 
 impl VecLikeType {}

@@ -2025,6 +2025,109 @@ pub fn text_prop_means_invisible(prop: Value, invisibility_spec: Value) -> Invis
     }
 }
 
+/// Fixed slot indices of an opaque `font-spec` pseudovector, matching GNU
+/// `enum font_property_index` (`src/font.h:114-164`, `FONT_SPEC_MAX = 13`).
+#[repr(usize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FontSpecSlot {
+    Type = 0,
+    Foundry = 1,
+    Family = 2,
+    Adstyle = 3,
+    Registry = 4,
+    Weight = 5,
+    Slant = 6,
+    Width = 7,
+    Size = 8,
+    Dpi = 9,
+    Spacing = 10,
+    Avgwidth = 11,
+    Extra = 12,
+}
+
+impl FontSpecSlot {
+    /// Total number of slots in a `font-spec` pseudovector (`FONT_SPEC_MAX`).
+    pub const COUNT: usize = 13;
+
+    /// All 13 slots in GNU `font-spec` order.
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Type,
+        Self::Foundry,
+        Self::Family,
+        Self::Adstyle,
+        Self::Registry,
+        Self::Weight,
+        Self::Slant,
+        Self::Width,
+        Self::Size,
+        Self::Dpi,
+        Self::Spacing,
+        Self::Avgwidth,
+        Self::Extra,
+    ];
+
+    /// The 12 fixed property slots (`0..FONT_EXTRA_INDEX`).
+    pub const FIXED_SLOTS: [Self; 12] = [
+        Self::Type,
+        Self::Foundry,
+        Self::Family,
+        Self::Adstyle,
+        Self::Registry,
+        Self::Weight,
+        Self::Slant,
+        Self::Width,
+        Self::Size,
+        Self::Dpi,
+        Self::Spacing,
+        Self::Avgwidth,
+    ];
+
+    /// Map a keyword/property name (with or without leading `:`) to its fixed
+    /// `FontSpecSlot` (`0..12`). Extra properties (`:name`, `:lang`, `:otf`,
+    /// `:script`, custom symbols) return `None` and live in `Self::Extra`.
+    pub fn from_keyword_name(name: &str) -> Option<Self> {
+        match name.trim_start_matches(':') {
+            "type" => Some(Self::Type),
+            "foundry" => Some(Self::Foundry),
+            "family" => Some(Self::Family),
+            "adstyle" => Some(Self::Adstyle),
+            "registry" => Some(Self::Registry),
+            "weight" => Some(Self::Weight),
+            "slant" => Some(Self::Slant),
+            "width" => Some(Self::Width),
+            "size" => Some(Self::Size),
+            "dpi" => Some(Self::Dpi),
+            "spacing" => Some(Self::Spacing),
+            "avgwidth" => Some(Self::Avgwidth),
+            _ => None,
+        }
+    }
+
+    /// Keyword name without leading `:` for this slot.
+    pub const fn keyword_name(self) -> &'static str {
+        match self {
+            Self::Type => "type",
+            Self::Foundry => "foundry",
+            Self::Family => "family",
+            Self::Adstyle => "adstyle",
+            Self::Registry => "registry",
+            Self::Weight => "weight",
+            Self::Slant => "slant",
+            Self::Width => "width",
+            Self::Size => "size",
+            Self::Dpi => "dpi",
+            Self::Spacing => "spacing",
+            Self::Avgwidth => "avgwidth",
+            Self::Extra => "extra",
+        }
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
 /// Font-vector tag spellings (GNU font-spec/font-entity/font-object).
 pub const FONT_SPEC_TAG: &str = "font-spec";
 pub const FONT_ENTITY_TAG: &str = "font-entity";
@@ -2045,9 +2148,9 @@ pub fn is_tagged_font_vector(val: &Value, tag: &str) -> bool {
     }
 }
 
-/// GNU `cl-type-of`'s font-vector classification.
+/// GNU `cl-type-of`'s font classification.
 pub fn font_value_type_symbol(val: &Value) -> Option<&'static str> {
-    if is_tagged_font_vector(val, FONT_SPEC_TAG) {
+    if val.is_font_spec() {
         Some(FONT_SPEC_TAG)
     } else if is_tagged_font_vector(val, FONT_ENTITY_TAG) {
         Some(FONT_ENTITY_TAG)

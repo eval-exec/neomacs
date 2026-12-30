@@ -369,8 +369,8 @@ use num_enum::{IntoPrimitive, TryFromPrimitive};
 use strum::{EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
 use super::font::{
-    FONT_SPEC_TAG, FrameFontRealization, default_face_font_attr_affects_frame_font,
-    font_name_value, font_spec_from_name, font_string_text, font_value_fields, font_value_text,
+    FrameFontRealization, default_face_font_attr_affects_frame_font, font_name_value,
+    font_spec_from_name, font_string_text, font_value_fields, font_value_text,
     font_vector_get_flexible, frame_device_designator_p, frame_id_from_designator,
     frame_parameter_for_face_attribute, is_font, is_font_entity, is_font_spec,
     live_frame_designator_in_state, live_frame_font_attribute_fallback,
@@ -1925,12 +1925,7 @@ fn clear_lisp_face_font_prop(vector: Value, attr: LFaceAttr) -> Option<Value> {
         return None;
     }
 
-    let mut out = Vec::with_capacity(fields.len());
-    out.push(Value::keyword(FONT_SPEC_TAG));
-    let mut i = 1;
-    while i + 1 < fields.len() {
-        let key = fields.at(i);
-        let val = fields.at(i + 1);
+    let kept = fields.pairs().into_iter().filter(|(key, _)| {
         let key_norm = key.as_bare_symbol_name().map(|s| s.trim_start_matches(':'));
         let drop_prop = match key_norm {
             // GNU `copy_font_spec` drops font-object-only slots and clears `:name`.
@@ -1970,13 +1965,9 @@ fn clear_lisp_face_font_prop(vector: Value, attr: LFaceAttr) -> Option<Value> {
             },
             None => false,
         };
-        if !drop_prop {
-            out.push(key);
-            out.push(val);
-        }
-        i += 2;
-    }
-    let cleared = Value::vector(out);
+        !drop_prop
+    });
+    let cleared = super::font::font_spec_from_pairs(kept);
     set_lisp_face_vector_attr(vector, LFaceAttr::Font, cleared);
     Some(cleared)
 }

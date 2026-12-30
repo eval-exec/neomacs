@@ -910,8 +910,14 @@ impl TaggedHeap {
         self.alloc_record_like(VecLikeType::TsCompiledQuery, items)
     }
 
+    /// Allocate an opaque `font-spec` pseudovector (`PVEC_FONT`, 13 slots).
+    pub(crate) fn alloc_font_spec(&mut self, items: Vec<TaggedValue>) -> TaggedValue {
+        self.add_memory_use_count(MemoryUseCountSlot::VectorCells, items.len() as u64);
+        self.alloc_record_like(VecLikeType::FontSpec, items)
+    }
+
     /// Shared `RecordObj` page allocator for records, window configurations,
-    /// tree-sitter nodes, and compiled tree-sitter queries.
+    /// tree-sitter nodes, compiled tree-sitter queries, and font-specs.
     /// `add_memory_use_count` is the caller's job (all currently count
     /// `VectorCells`).
     pub(super) fn alloc_record_like(
@@ -925,6 +931,7 @@ impl TaggedHeap {
                 | VecLikeType::WindowConfiguration
                 | VecLikeType::TsNode
                 | VecLikeType::TsCompiledQuery
+                | VecLikeType::FontSpec
         ));
         // SAFETY: the `ptr::write` immediately below initializes the slot header and payload.
         let ptr = unsafe { self.record_arena.alloc_slot() };
@@ -1306,7 +1313,8 @@ impl TaggedHeap {
                 VecLikeType::Record
                 | VecLikeType::WindowConfiguration
                 | VecLikeType::TsNode
-                | VecLikeType::TsCompiledQuery => {
+                | VecLikeType::TsCompiledQuery
+                | VecLikeType::FontSpec => {
                     Self::value_vec_payload_layout(&(*(header as *const RecordObj)).data)
                 }
                 VecLikeType::Font => {

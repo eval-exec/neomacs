@@ -1676,25 +1676,20 @@ fn ascii_open_spec(font_spec: &Value) -> Value {
 }
 
 fn font_spec_vector_from_cons(font_spec: &Value) -> Value {
-    let mut elems = vec![Value::keyword(crate::emacs_core::font::FONT_SPEC_TAG)];
+    let mut pairs = Vec::new();
     if let Some(family) = crate::emacs_core::font::font_string_text(&font_spec.cons_car()) {
-        elems.push(Value::keyword("family"));
-        elems.push(Value::string(family));
+        pairs.push((Value::keyword("family"), Value::string(family)));
     }
     if let Some(registry) = crate::emacs_core::font::font_string_text(&font_spec.cons_cdr()) {
-        elems.push(Value::keyword("registry"));
-        elems.push(Value::string(registry));
+        pairs.push((Value::keyword("registry"), Value::string(registry)));
     }
-    Value::vector(elems)
+    crate::emacs_core::font::font_spec_from_pairs(pairs)
 }
 
 /// GNU `Fnew_fontset`'s ASCII font: the XLFD with registry `iso8859-1`.
 fn fontset_ascii_xlfd_for_new_fontset(name: &str) -> Option<FontNameSpelling> {
-    let mut elems = vec![Value::keyword(crate::emacs_core::font::FONT_SPEC_TAG)];
-    if !crate::emacs_core::font::font_parse_name_value(&mut elems, &Value::string(name)).ok()? {
-        return None;
-    }
-    let xlfd = super::font::fontset_xlfd_with_registry(&Value::vector(elems), "iso8859-1")?;
+    let spec = super::font::font_spec_from_name(name).ok()??;
+    let xlfd = super::font::fontset_xlfd_with_registry(&spec, "iso8859-1")?;
     Some(FontNameSpelling::from_utf8(&xlfd))
 }
 
@@ -1746,13 +1741,19 @@ fn parse_font_spec_entry_with_scripts(
                     ))],
                 ));
             }
-            let mut spec = parse_font_vector(&elems, script_representative_chars);
+            let mut spec = parse_font_vector(
+                crate::emacs_core::font::FontValueFields::from(&elems),
+                script_representative_chars,
+            );
             spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
             Ok(FontSpecEntry::Font(spec))
         }
-        ValueKind::Veclike(VecLikeType::Vector) => {
-            let items = value.as_vector_data().unwrap().clone();
-            let mut spec = parse_font_vector(&items, script_representative_chars);
+        ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::Vector | VecLikeType::Font)
+            if crate::emacs_core::font::is_font(value) =>
+        {
+            let fields = crate::emacs_core::font::font_value_fields(value)
+                .expect("validated font exposes fields");
+            let mut spec = parse_font_vector(fields, script_representative_chars);
             spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
             Ok(FontSpecEntry::Font(spec))
         }
@@ -1764,7 +1765,7 @@ fn parse_font_spec_entry_with_scripts(
 }
 
 fn parse_font_vector(
-    items: &[Value],
+    items: crate::emacs_core::font::FontValueFields<'_>,
     script_representative_chars: Option<&Value>,
 ) -> StoredFontSpec {
     // GNU reads the spec's slots (`AREF (font_spec, FONT_FAMILY_INDEX)` and
@@ -1863,8 +1864,10 @@ fn script_representative_chars_for(
 /// GNU `font_pixel_size` (`src/font.c`): a fixnum is already pixels, nil is
 /// absent, and a float is points. DPI is recorded only for the point form;
 /// the frame resolution supplies it at open time when the spec has none.
-fn parse_stored_font_size(items: &[Value]) -> Option<StoredFontSize> {
-    let size = font_vector_get_flexible(items, "size")?;
+fn parse_stored_font_size(
+    items: crate::emacs_core::font::FontValueFields<'_>,
+) -> Option<StoredFontSize> {
+    let size = crate::emacs_core::font::font_vector_get_flexible(items, "size")?;
     if size.is_nil() {
         return None;
     }
@@ -1872,7 +1875,8 @@ fn parse_stored_font_size(items: &[Value]) -> Option<StoredFontSize> {
         return Some(StoredFontSize::Pixels(pixels));
     }
     let points = size.as_float()?;
-    let dpi = font_vector_get_flexible(items, "dpi").and_then(|value| value.as_fixnum());
+    let dpi = crate::emacs_core::font::font_vector_get_flexible(items, "dpi")
+        .and_then(|value| value.as_fixnum());
     Some(StoredFontSize::Points {
         bits: points.to_bits(),
         dpi,
@@ -2084,7 +2088,7 @@ fn expand_target(
             if enforce_ascii_rules && code < 0x80 {
                 return Err(signal(
                     "error",
-                    vec![Value::string("Can't set a font for partial ASCII range")],
+                    vec![Value::string("Can’t set a font for partial ASCII range")],
                 ));
             }
             Ok(vec![FontsetTarget::Range(code, code)])
@@ -2100,7 +2104,7 @@ fn expand_target(
             if enforce_ascii_rules && from < 0x80 && !(from == 0 && to >= 0x7F) {
                 return Err(signal(
                     "error",
-                    vec![Value::string("Can't set a font for partial ASCII range")],
+                    vec![Value::string("Can’t set a font for partial ASCII range")],
                 ));
             }
             Ok(vec![FontsetTarget::Range(from, to)])
@@ -2238,24 +2242,7 @@ fn value_symbol_text(value: &Value) -> Option<String> {
     }
 }
 
-fn font_vector_get_flexible(items: &[Value], prop: &str) -> Option<Value> {
-    let prop_norm = prop.trim_start_matches(':');
-    let mut index = 1usize;
-    while index + 1 < items.len() {
-        let key_norm = match items[index].kind() {
-            ValueKind::Symbol(id) => resolve_sym(id).trim_start_matches(':'),
-            _ => {
-                index += 2;
-                continue;
-            }
-        };
-        if key_norm == prop_norm {
-            return Some(items[index + 1]);
-        }
-        index += 2;
-    }
-    None
-}
+use crate::emacs_core::font::font_vector_get_flexible;
 
 /// GNU `fontset_from_font` target (`src/fontset.c`).
 ///
@@ -2386,11 +2373,10 @@ pub fn install_frame_fontset_for_font(
     if specific.is_empty() {
         return None;
     }
-    let spec = Value::vector(vec![
-        Value::keyword("font-spec"),
+    let spec = crate::emacs_core::font::font_spec_from_pairs([(
         Value::keyword("registry"),
         Value::string(opened.registry.clone()),
-    ]);
+    )]);
     let entry = parse_font_spec_entry(&spec, font_encoding_alist).ok()?;
     let mut slot = registry().write().ok()?;
     slot.install_auto_fontset(

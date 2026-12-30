@@ -1415,6 +1415,12 @@ impl TaggedValue {
         self.veclike_type() == Some(VecLikeType::Font)
     }
 
+    /// True if this value is an opaque `font-spec` pseudovector.
+    #[inline]
+    pub fn is_font_spec(self) -> bool {
+        self.veclike_type() == Some(VecLikeType::FontSpec)
+    }
+
     /// True if this value is a window configuration (veclike with the
     /// WindowConfiguration type tag). Opaque to vector/array/sequence predicates.
     #[inline]
@@ -1513,6 +1519,7 @@ impl TaggedValue {
                 VecLikeType::ModuleFunction => "module-function",
                 VecLikeType::TsNode => "treesit-node",
                 VecLikeType::TsCompiledQuery => "treesit-compiled-query",
+                VecLikeType::FontSpec => "font-spec",
                 VecLikeType::CharTable => "char-table",
                 VecLikeType::SubCharTable => "sub-char-table",
                 VecLikeType::Obarray => "obarray",

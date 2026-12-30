@@ -1030,7 +1030,8 @@ impl TaggedHeap {
             VecLikeType::Record
             | VecLikeType::WindowConfiguration
             | VecLikeType::TsNode
-            | VecLikeType::TsCompiledQuery => {
+            | VecLikeType::TsCompiledQuery
+            | VecLikeType::FontSpec => {
                 let obj = ptr as *const RecordObj;
                 for val in unsafe { (*obj).data.iter_atomic() } {
                     self.mark_or_push_child(val, "record-slot");
@@ -2015,7 +2016,8 @@ impl TaggedHeap {
                     VecLikeType::Record
                     | VecLikeType::WindowConfiguration
                     | VecLikeType::TsNode
-                    | VecLikeType::TsCompiledQuery => unsafe {
+                    | VecLikeType::TsCompiledQuery
+                    | VecLikeType::FontSpec => unsafe {
                         drop(Box::from_raw(ptr as *mut RecordObj))
                     },
                     VecLikeType::Font => unsafe { drop(Box::from_raw(ptr as *mut FontObj)) },
@@ -2756,6 +2758,7 @@ impl TaggedHeap {
                         | VecLikeType::WindowConfiguration
                         | VecLikeType::TsNode
                         | VecLikeType::TsCompiledQuery
+                        | VecLikeType::FontSpec
                 ),
                 "record arena slot {slot:p} carries an unrelated tag ({tag:?})",
             );

@@ -14,13 +14,18 @@ fn string(text: &str) -> Value {
     Value::string(text)
 }
 
-fn font_spec(pairs: &[(&str, Value)]) -> Value {
-    let mut items = vec![Value::keyword(FONT_SPEC_TAG)];
+fn font_spec(pairs: &[(&'static str, Value)]) -> Value {
+    let mut slots = [Value::NIL; FontSpecSlot::COUNT];
+    let mut extra = Value::NIL;
     for (name, value) in pairs {
-        items.push(Value::from_sym_id(intern(name)));
-        items.push(*value);
+        if let Some(slot) = FontSpecSlot::from_keyword_name(name) {
+            slots[slot.index()] = *value;
+        } else {
+            extra = Value::cons(Value::cons(Value::keyword(name), *value), extra);
+        }
     }
-    Value::vector(items)
+    slots[FontSpecSlot::Extra.index()] = extra;
+    Value::make_font_spec(slots)
 }
 
 #[test]

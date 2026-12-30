@@ -29,8 +29,7 @@ use smallvec::SmallVec;
 use strum::{EnumString, IntoStaticStr};
 
 use crate::emacs_core::font::{
-    FONT_SPEC_TAG, font_value_fields, font_value_text, font_vector_get_flexible, is_font,
-    is_font_spec,
+    font_value_fields, font_value_text, font_vector_get_flexible, is_font, is_font_spec,
 };
 use crate::face::{
     Face as RuntimeFace, FontSlant, FontWeight, FontWidth, LFACE_ATTRS, LFACE_VECTOR_SIZE,
@@ -1085,20 +1084,18 @@ impl FontSpecPropKey {
 }
 
 fn copy_font_spec_value(font: Value) -> Value {
-    let mut out = vec![Value::keyword(FONT_SPEC_TAG)];
-    if let Some(fields) = font_value_fields(&font) {
-        let mut i = 1;
-        while i + 1 < fields.len() {
-            let key = fields.at(i);
-            let val = fields.at(i + 1);
-            if !FontSpecPropKey::from_value(key).is_some_and(FontSpecPropKey::is_object_only) {
-                out.push(key);
-                out.push(val);
-            }
-            i += 2;
-        }
-    }
-    Value::vector(out)
+    let pairs = font_value_fields(&font)
+        .map(|fields| {
+            fields
+                .pairs()
+                .into_iter()
+                .filter(|(key, _)| {
+                    !FontSpecPropKey::from_value(*key).is_some_and(FontSpecPropKey::is_object_only)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    crate::emacs_core::font::font_spec_from_pairs(pairs)
 }
 
 /// Mirrors GNU `merge_font_spec` (`src/font.c:4185-4208`):
@@ -1111,29 +1108,21 @@ fn merge_font_spec_values(from: Value, to: Value) -> Value {
 
     // 1. Copy `to`'s extra properties (everything outside standard/object slots).
     if let Some(fields) = font_value_fields(&to) {
-        let mut i = 1;
-        while i + 1 < fields.len() {
-            let key = fields.at(i);
-            let val = fields.at(i + 1);
+        for (key, val) in fields.pairs() {
             if !FontSpecPropKey::from_value(key).is_some_and(FontSpecPropKey::is_standard_or_object)
             {
                 pairs.push((key, val));
             }
-            i += 2;
         }
     }
 
     // 2. Overlay all of `from`'s standard slots (excluding object-only fields)
     //    and `from`'s extra properties (excluding `:font-entity`).
     if let Some(fields) = font_value_fields(&from) {
-        let mut i = 1;
-        while i + 1 < fields.len() {
-            let key = fields.at(i);
-            let val = fields.at(i + 1);
+        for (key, val) in fields.pairs() {
             if FontSpecPropKey::from_value(key)
                 .is_some_and(FontSpecPropKey::is_skipped_in_merge_from)
             {
-                i += 2;
                 continue;
             }
             let key_norm = key.as_bare_symbol_name().map(|s| s.trim_start_matches(':'));
@@ -1144,17 +1133,10 @@ fn merge_font_spec_values(from: Value, to: Value) -> Value {
             } else {
                 pairs.push((key, val));
             }
-            i += 2;
         }
     }
 
-    let mut out = Vec::with_capacity(1 + pairs.len() * 2);
-    out.push(Value::keyword(FONT_SPEC_TAG));
-    for (k, v) in pairs {
-        out.push(k);
-        out.push(v);
-    }
-    Value::vector(out)
+    crate::emacs_core::font::font_spec_from_pairs(pairs)
 }
 
 /// Canonical face weight symbol name matching GNU `weight_table[i].names[0]`
@@ -1198,17 +1180,13 @@ fn font_spec_with_updates(
     if let Some(font) = spec
         && let Some(fields) = font_value_fields(&font)
     {
-        let mut i = 1;
-        while i + 1 < fields.len() {
-            let key = fields.at(i);
-            let val = fields.at(i + 1);
+        for (key, val) in fields.pairs() {
             let prop = FontSpecPropKey::from_value(key);
             let drop_key = prop.is_some_and(FontSpecPropKey::is_object_only)
                 || (clear_size && prop == Some(FontSpecPropKey::Size));
             if !drop_key {
                 pairs.push((key, val));
             }
-            i += 2;
         }
     }
     if let Some(adstyle) = set_adstyle {
@@ -1221,13 +1199,7 @@ fn font_spec_with_updates(
             pairs.push((Value::keyword(FontSpecPropKey::Adstyle.as_str()), adstyle));
         }
     }
-    let mut out = Vec::with_capacity(1 + pairs.len() * 2);
-    out.push(Value::keyword(FONT_SPEC_TAG));
-    for (k, v) in pairs {
-        out.push(k);
-        out.push(v);
-    }
-    Value::vector(out)
+    crate::emacs_core::font::font_spec_from_pairs(pairs)
 }
 
 /// Mirrors GNU `merge_face_vectors` lines `src/xfaces.c:2351-2383`:

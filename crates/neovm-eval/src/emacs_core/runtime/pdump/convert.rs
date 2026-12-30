@@ -338,6 +338,9 @@ impl DumpEncoder {
             ValueKind::Veclike(VecLikeType::TsCompiledQuery) => {
                 DumpValue::TsCompiledQuery(dump_heap_ref(self.value_to_heap_ref(v)))
             }
+            ValueKind::Veclike(VecLikeType::FontSpec) => {
+                DumpValue::FontSpec(dump_heap_ref(self.value_to_heap_ref(v)))
+            }
             ValueKind::Veclike(VecLikeType::Font) => {
                 panic!("pdump: opened font objects are runtime display resources")
             }
@@ -804,6 +807,7 @@ impl<'a> LoadDecoder<'a> {
             | DumpHeapObject::Obarray { .. }
             | DumpHeapObject::BoolVector { .. }
             | DumpHeapObject::TsCompiledQuery { .. }
+            | DumpHeapObject::FontSpec(_)
             | DumpHeapObject::ByteCode(_)
             | DumpHeapObject::Marker(_)
             | DumpHeapObject::Overlay(_)
@@ -1359,6 +1363,7 @@ impl<'a> LoadDecoder<'a> {
             | VecLikeType::TsCompiledQuery
             | VecLikeType::Sqlite
             | VecLikeType::Font
+            | VecLikeType::FontSpec
             | VecLikeType::Timer
             | VecLikeType::SurfaceHandle
             | VecLikeType::VideoHandle) => {
@@ -1771,6 +1776,7 @@ impl<'a> LoadDecoder<'a> {
                 | VecLikeType::SubCharTable
                 | VecLikeType::Record
                 | VecLikeType::Font
+                | VecLikeType::FontSpec
                 | VecLikeType::ByteCode
                 | VecLikeType::Timer
                 | VecLikeType::SurfaceHandle
@@ -1949,6 +1955,7 @@ impl<'a> LoadDecoder<'a> {
             | DumpHeapObject::Obarray { .. }
             | DumpHeapObject::BoolVector { .. }
             | DumpHeapObject::TsCompiledQuery { .. }
+            | DumpHeapObject::FontSpec(_)
             | DumpHeapObject::ByteCode(_)
             | DumpHeapObject::Marker(_)
             | DumpHeapObject::Overlay(_)
@@ -2239,6 +2246,7 @@ impl<'a> LoadDecoder<'a> {
                 // with `(language, source)` in pass 2.
                 neovm_text::emacs_core::treesit::make_query_value(0, Value::NIL, Value::NIL)
             }
+            DumpHeapObject::FontSpec(_) => Value::make_empty_font_spec(),
             DumpHeapObject::Marker(marker) => {
                 let data = neovm_value::heap_types::LispMarker::new(
                     match marker.buffer {
@@ -2861,6 +2869,12 @@ impl<'a> LoadDecoder<'a> {
                     value, lang, src,
                 );
             }
+            DumpHeapObject::FontSpec(slots) => {
+                for (index, dump_slot) in slots.iter().enumerate() {
+                    let loaded = self.load_value(dump_slot);
+                    let _ = value.set_font_spec_slot_index(index, loaded);
+                }
+            }
             DumpHeapObject::Marker(marker) => {
                 let _ = value.with_marker_data_mut(|data| {
                     match marker.buffer {
@@ -2953,6 +2967,11 @@ impl<'a> LoadDecoder<'a> {
                     stack.push(language);
                     stack.push(source);
                 }
+                DumpHeapObject::FontSpec(slots) => {
+                    for slot in slots {
+                        stack.push(slot);
+                    }
+                }
                 // No Lisp children.
                 DumpHeapObject::BoolVector { .. } => {}
                 DumpHeapObject::Str { text_props, .. } => {
@@ -3009,6 +3028,7 @@ impl<'a> LoadDecoder<'a> {
             DumpValue::SubCharTable(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
             DumpValue::Record(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
             DumpValue::TsCompiledQuery(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
+            DumpValue::FontSpec(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
             DumpValue::HashTable(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
             DumpValue::Obarray(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
             DumpValue::BoolVector(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
@@ -3053,6 +3073,7 @@ impl<'a> LoadDecoder<'a> {
             DumpValue::SubCharTable(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
             DumpValue::Record(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
             DumpValue::TsCompiledQuery(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
+            DumpValue::FontSpec(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
             DumpValue::HashTable(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
             DumpValue::Obarray(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
             DumpValue::BoolVector(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
@@ -3113,6 +3134,7 @@ fn restored_file_object_descriptor_is_discardable(object: &DumpHeapObject) -> bo
         | DumpHeapObject::Obarray { .. }
         | DumpHeapObject::BoolVector { .. }
         | DumpHeapObject::TsCompiledQuery { .. }
+        | DumpHeapObject::FontSpec(_)
         | DumpHeapObject::Float(_)
         | DumpHeapObject::ByteCode(_)
         | DumpHeapObject::Marker(_)
@@ -3135,6 +3157,7 @@ fn dump_value_heap_ref(value: &DumpValue) -> Option<TaggedHeapRef> {
         | DumpValue::SubCharTable(id)
         | DumpValue::Record(id)
         | DumpValue::TsCompiledQuery(id)
+        | DumpValue::FontSpec(id)
         | DumpValue::HashTable(id)
         | DumpValue::Obarray(id)
         | DumpValue::BoolVector(id)
@@ -3765,6 +3788,10 @@ fn dump_heap_object_from_value(encoder: &mut DumpEncoder, value: Value) -> DumpH
                 language: encoder.dump_value(&language),
                 source: encoder.dump_value(&source),
             }
+        }
+        ValueKind::Veclike(VecLikeType::FontSpec) => {
+            let slots = value.as_font_spec_data().expect("font-spec slots").to_vec();
+            DumpHeapObject::FontSpec(slots.iter().map(|slot| encoder.dump_value(slot)).collect())
         }
         ValueKind::Veclike(VecLikeType::Overlay) => DumpHeapObject::Overlay(dump_overlay(
             encoder,
@@ -7090,6 +7117,7 @@ fn check_coding_value_domains(
         | DumpValue::BoolVector(_)
         | DumpValue::Record(_)
         | DumpValue::TsCompiledQuery(_)
+        | DumpValue::FontSpec(_)
         | DumpValue::HashTable(_)
         | DumpValue::Obarray(_)
         | DumpValue::Lambda(_)
@@ -7261,6 +7289,9 @@ fn load_coding_value(decoder: &mut LoadDecoder<'_>, value: &DumpValue) -> Result
                 loaded.kind(),
                 ValueKind::Veclike(VecLikeType::TsCompiledQuery)
             )
+        }
+        DumpValue::FontSpec(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::FontSpec))
         }
         DumpValue::HashTable(_) => {
             matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::HashTable))
