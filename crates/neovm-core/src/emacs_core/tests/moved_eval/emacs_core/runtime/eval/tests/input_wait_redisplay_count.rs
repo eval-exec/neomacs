@@ -711,6 +711,7 @@ fn tracked_motion(frame: u64, x: f32, y: f32) -> InputEvent {
         y,
         modifiers: crate::keyboard::Modifiers::none(),
         target_frame_id: frame,
+        time: neomacs_display_protocol::frame_time::observe_platform_now(),
     }
 }
 

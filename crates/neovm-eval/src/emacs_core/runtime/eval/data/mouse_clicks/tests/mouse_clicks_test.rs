@@ -1,0 +1,151 @@
+use super::*;
+use neomacs_display_protocol::frame_time::observe_platform_now;
+use std::time::Duration;
+
+const FUZZ: ClickFuzz = ClickFuzz::new(3);
+const LIMIT: DoubleClickTime = DoubleClickTime::Within(500);
+const LEFT: ClickSource = ClickSource::Button(MouseButton::Left);
+const HERE: ClickPoint = ClickPoint { x: 100, y: 50 };
+
+fn at(milliseconds: u64) -> EventTime {
+    static START: OnceLock<EventTime> = OnceLock::new();
+    START
+        .get_or_init(observe_platform_now)
+        .plus(Duration::from_millis(milliseconds))
+}
+
+fn count(count: ClickCount) -> u32 {
+    count.0.get()
+}
+
+#[test]
+fn clicks_in_a_row_have_no_upper_limit_but_their_name_does() {
+    let mut clicks = MouseClicks::default();
+    let names: Vec<_> = (0..5)
+        .map(|n| {
+            let pressed = clicks.press(LEFT, HERE, at(n * 100), FUZZ, LIMIT);
+            assert_eq!(clicks.release(MouseButton::Left, HERE), pressed);
+            (count(pressed), pressed.modifier())
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (1, ""),
+            (2, "double-"),
+            (3, "triple-"),
+            (4, "triple-"),
+            (5, "triple-")
+        ]
+    );
+}
+
+#[test]
+fn the_time_limit_is_exclusive() {
+    for (gap, expected) in [(499, 2), (500, 1)] {
+        let mut clicks = MouseClicks::default();
+        clicks.press(LEFT, HERE, at(0), FUZZ, LIMIT);
+        assert_eq!(
+            count(clicks.press(LEFT, HERE, at(gap), FUZZ, LIMIT)),
+            expected,
+            "{gap} ms"
+        );
+    }
+}
+
+#[test]
+fn double_click_time_can_be_t_or_nil() {
+    for (value, expected) in [
+        (Value::T, DoubleClickTime::Unlimited),
+        (Value::NIL, DoubleClickTime::Never),
+        (Value::fixnum(-1), DoubleClickTime::Never),
+        (Value::fixnum(700), DoubleClickTime::Within(700)),
+    ] {
+        assert_eq!(DoubleClickTime::from_value(value), expected);
+    }
+    for (limit, gap, expected) in [
+        (DoubleClickTime::Unlimited, 1_000_000, 2),
+        (DoubleClickTime::Never, 1, 1),
+        (DoubleClickTime::Within(0), 0, 1),
+    ] {
+        let mut clicks = MouseClicks::default();
+        clicks.press(LEFT, HERE, at(0), FUZZ, limit);
+        assert_eq!(
+            count(clicks.press(LEFT, HERE, at(gap), FUZZ, limit)),
+            expected
+        );
+    }
+}
+
+#[test]
+fn another_button_place_or_a_wheel_turn_starts_again() {
+    let far = ClickPoint { x: 104, y: 50 };
+    let near = ClickPoint { x: 103, y: 47 };
+    let wheel = ClickSource::Wheel(WheelDirection::Up);
+    for (source, place, expected) in [
+        (LEFT, near, 2),
+        (LEFT, far, 1),
+        (ClickSource::Button(MouseButton::Right), HERE, 1),
+        (wheel, HERE, 1),
+    ] {
+        let mut clicks = MouseClicks::default();
+        clicks.press(LEFT, HERE, at(0), FUZZ, LIMIT);
+        assert_eq!(
+            count(clicks.press(source, place, at(10), FUZZ, LIMIT)),
+            expected,
+            "{source:?} {place:?}"
+        );
+    }
+    let mut clicks = MouseClicks::default();
+    clicks.press(wheel, HERE, at(0), FUZZ, LIMIT);
+    assert_eq!(count(clicks.press(wheel, HERE, at(10), FUZZ, LIMIT)), 2);
+    let down = ClickSource::Wheel(WheelDirection::Down);
+    assert_eq!(count(clicks.press(down, HERE, at(20), FUZZ, LIMIT)), 1);
+}
+
+#[test]
+fn a_click_after_a_drag_is_single() {
+    let mut mouse = MouseButtons::default();
+    mouse.count(LEFT, HERE, at(0), FUZZ, LIMIT);
+    mouse.hold(MouseButton::Left, Value::T, HERE, 4);
+    let press = mouse
+        .release(MouseButton::Left, HERE)
+        .expect("the button was down");
+    assert_eq!((press.place, press.line_number_cols), (HERE, Some(4)));
+    mouse.end_drag();
+    assert_eq!(count(mouse.count(LEFT, HERE, at(10), FUZZ, LIMIT)), 1);
+}
+
+#[test]
+fn a_release_without_a_press_is_no_event() {
+    let mut mouse = MouseButtons::default();
+    assert_eq!(mouse.release(MouseButton::Left, HERE), None);
+    mouse.count(LEFT, HERE, at(0), FUZZ, LIMIT);
+    mouse.hold(MouseButton::Left, Value::T, HERE, 0);
+    assert_eq!(mouse.release(MouseButton::Right, HERE), None);
+    assert!(mouse.release(MouseButton::Left, HERE).is_some());
+    assert_eq!(mouse.release(MouseButton::Left, HERE), None);
+}
+
+#[test]
+fn a_drag_begins_at_the_fuzz() {
+    let to = |x| ClickPoint { x, y: 50 };
+    assert!(!FUZZ.dragged(HERE, to(102)));
+    assert!(FUZZ.dragged(HERE, to(103)));
+    assert!(ClickFuzz::new(0).dragged(HERE, HERE));
+    assert!(ClickFuzz::new(-1).dragged(HERE, HERE));
+    assert_eq!(FUZZ.in_characters(), ClickFuzz::new(0));
+}
+
+#[test]
+fn a_wheel_turn_goes_the_way_of_its_larger_part() {
+    use WheelDirection::*;
+    for (x, y, expected) in [
+        (0.0, 1.0, Up),
+        (0.0, -1.0, Down),
+        (2.0, 1.0, Left),
+        (-2.0, 1.0, Right),
+    ] {
+        assert_eq!(WheelDirection::of_delta(x, y), expected);
+    }
+}

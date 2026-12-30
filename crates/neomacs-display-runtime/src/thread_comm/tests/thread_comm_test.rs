@@ -154,6 +154,7 @@ fn unpresented_pointer(x: f32, y: f32, target_frame_id: u64, action: PointerActi
             x,
             y,
             target_frame_id,
+            time: neomacs_display_protocol::frame_time::observe_platform_now(),
         },
         target: PointerTarget::Unpresented,
         action,
@@ -518,7 +519,8 @@ fn input_event_mouse_button_construction() {
                 PointerPosition {
                     x: 50.5,
                     y: 100.3,
-                    target_frame_id: 0
+                    target_frame_id: 0,
+                    time: position.time,
                 }
             );
             assert_eq!(button, 1);
@@ -749,6 +751,7 @@ fn a_file_drop_carries_dropped_paths_and_presentation_qualified_position() {
             x: 120.0,
             y: 45.0,
             target_frame_id: 7,
+            time: neomacs_display_protocol::frame_time::observe_platform_now(),
         },
         target: PointerTarget::Presented {
             presentation: 11,
@@ -770,6 +773,7 @@ fn a_file_drop_carries_dropped_paths_and_presentation_qualified_position() {
                     x: 120.0,
                     y: 45.0,
                     target_frame_id: 7,
+                    time: position.time,
                 }
             );
             assert_eq!(

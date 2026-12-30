@@ -9,6 +9,7 @@ use crate::emacs_core::reader::*;
 use crate::host_input::HostInputPublisher;
 use crate::test_utils::{eval_with_ldefs_boot_autoloads, runtime_startup_eval_all};
 use crate::window::DisplayFrameManagerExt;
+use neomacs_display_protocol::frame_time::observe_platform_now;
 use neovm_edit::buffer::{CharPos0, LispCharPos1};
 use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_value::error::{EvalResult, Flow, FlowKind, FlowRef, FlowResultExt as _, signal};
@@ -3493,6 +3494,7 @@ fn input_pending_p_ignores_mouse_move_without_track_mouse() {
         y: 20.0,
         modifiers: crate::keyboard::Modifiers::none(),
         target_frame_id: 0,
+        time: observe_platform_now(),
     })
     .expect("queue mouse move");
 
@@ -3511,6 +3513,7 @@ fn input_pending_p_reports_mouse_move_with_track_mouse() {
         y: 20.0,
         modifiers: crate::keyboard::Modifiers::none(),
         target_frame_id: 0,
+        time: observe_platform_now(),
     })
     .expect("queue mouse move");
 
@@ -3528,6 +3531,7 @@ fn read_char_skips_mouse_move_without_track_mouse() {
         y: 20.0,
         modifiers: crate::keyboard::Modifiers::none(),
         target_frame_id: 0,
+        time: observe_platform_now(),
     })
     .expect("queue mouse move");
     tx.send(crate::keyboard::InputEvent::key_press(
@@ -3550,6 +3554,7 @@ fn read_char_returns_mouse_move_with_track_mouse() {
         y: 20.0,
         modifiers: crate::keyboard::Modifiers::none(),
         target_frame_id: 0,
+        time: observe_platform_now(),
     })
     .expect("queue mouse move");
     tx.send(crate::keyboard::InputEvent::key_press(
@@ -3575,6 +3580,7 @@ fn read_char_mouse_move_updates_mouse_position_even_without_track_mouse() {
         y: 40.0,
         modifiers: crate::keyboard::Modifiers::none(),
         target_frame_id: 0,
+        time: observe_platform_now(),
     })
     .expect("queue mouse move");
     tx.send(crate::keyboard::InputEvent::key_press(
@@ -3618,6 +3624,7 @@ fn read_char_coalesces_pending_mouse_move_burst_and_preserves_final_endpoint_bef
         y: 20.0,
         modifiers: crate::keyboard::Modifiers::none(),
         target_frame_id: fid.0,
+        time: observe_platform_now(),
     })
     .expect("queue mouse press");
     for i in 0..200_u32 {
@@ -3626,6 +3633,7 @@ fn read_char_coalesces_pending_mouse_move_burst_and_preserves_final_endpoint_bef
             y: 20.0 + i as f32,
             modifiers: crate::keyboard::Modifiers::none(),
             target_frame_id: fid.0,
+            time: observe_platform_now(),
         })
         .expect("queue mouse move");
     }
@@ -3634,6 +3642,8 @@ fn read_char_coalesces_pending_mouse_move_burst_and_preserves_final_endpoint_bef
         x: 209.0,
         y: 219.0,
         target_frame_id: fid.0,
+        modifiers: crate::keyboard::Modifiers::none(),
+        time: observe_platform_now(),
     })
     .expect("queue mouse release");
 
@@ -3702,6 +3712,7 @@ fn read_char_honors_mouse_fine_grained_tracking_nil_vs_t() {
             y,
             modifiers: crate::keyboard::Modifiers::none(),
             target_frame_id: fid.0,
+            time: observe_platform_now(),
         })
         .expect("queue mouse move");
         tx.send(crate::keyboard::InputEvent::key_press(
@@ -3739,6 +3750,7 @@ fn read_char_honors_mouse_fine_grained_tracking_nil_vs_t() {
             y,
             modifiers: crate::keyboard::Modifiers::none(),
             target_frame_id: fid.0,
+            time: observe_platform_now(),
         })
         .expect("queue mouse move");
         tx.send(crate::keyboard::InputEvent::key_press(
@@ -3980,6 +3992,7 @@ fn read_char_mouse_move_sets_help_echo_even_without_track_mouse() {
         y: 4.0,
         modifiers: crate::keyboard::Modifiers::none(),
         target_frame_id: 0,
+        time: observe_platform_now(),
     })
     .expect("queue mouse move");
     tx.send(crate::keyboard::InputEvent::key_press(

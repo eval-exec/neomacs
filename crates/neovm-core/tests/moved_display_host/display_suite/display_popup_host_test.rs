@@ -259,6 +259,7 @@ fn a_window_system_popup_ignores_the_tty_menu_map() {
             y: 18.0,
             modifiers: neovm_eval::emacs_core::eval::keyboard::Modifiers::none(),
             target_frame_id: 0,
+            time: neomacs_display_protocol::frame_time::observe_platform_now(),
         },
     )
     .unwrap();
@@ -759,6 +760,7 @@ fn x_popup_menu_preserves_heading_click_queued_before_old_cancellation() {
             anchor_width: 144.0,
             anchor_height: 18.0,
             emacs_frame_id: frame.0,
+            time: neomacs_display_protocol::frame_time::observe_platform_now(),
         },
     )
     .unwrap();

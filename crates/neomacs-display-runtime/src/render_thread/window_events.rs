@@ -1145,6 +1145,7 @@ impl RenderApp {
             x,
             y,
             target_frame_id,
+            time: neomacs_display_protocol::frame_time::observe_platform_now(),
         };
         let target = match Self::positioned_pointer_target(&window_state.render, owner, position) {
             Ok(target) => target,

@@ -16,6 +16,7 @@ use crate::thread_comm::{
 };
 use neomacs_display_protocol::PresentationFramePoint;
 use neomacs_display_protocol::frame_chrome::{ChromeAction, FrameChromeKind};
+use neomacs_display_protocol::frame_time::observe_platform_now;
 #[cfg(any(test, feature = "webview"))]
 use neomacs_webview::WebViewScrollDelta;
 #[cfg(feature = "webview")]
@@ -515,6 +516,7 @@ impl RenderApp {
             menu_x: hit.menu_x,
             anchor: hit.anchor,
             emacs_frame_id,
+            time: observe_platform_now(),
         }
     }
 
@@ -819,6 +821,7 @@ impl RenderApp {
             } else {
                 target.frame_id()
             },
+            time: observe_platform_now(),
         }
     }
 
@@ -1287,6 +1290,7 @@ impl RenderApp {
                         x: ev_x,
                         y: ev_y,
                         target_frame_id: target_fid,
+                        time: observe_platform_now(),
                     };
                     let action = PointerAction::Button {
                         button: btn,
@@ -1395,7 +1399,7 @@ impl RenderApp {
                 window_state.render.trigger_click_halo(
                     x,
                     y,
-                    neomacs_display_protocol::frame_time::observe_platform_now(),
+                    observe_platform_now(),
                     self.effects.click_halo.duration_ms,
                 );
             }
@@ -1611,6 +1615,7 @@ impl RenderApp {
                     x: ev_x,
                     y: ev_y,
                     target_frame_id: target_fid,
+                    time: observe_platform_now(),
                 };
                 match Self::positioned_pointer_input_event(
                     &window_state.render,
@@ -1710,6 +1715,7 @@ impl RenderApp {
                     x: ev_x,
                     y: ev_y,
                     target_frame_id: target_fid,
+                    time: observe_platform_now(),
                 };
                 let target = match Self::positioned_pointer_target(
                     &window_state.render,
@@ -1897,6 +1903,7 @@ impl RenderApp {
                 x: ev_x,
                 y: ev_y,
                 target_frame_id: target_fid,
+                time: observe_platform_now(),
             };
             // Update per-device pinch accumulation before target lookup so a
             // transient target failure never drops a finite delta or leaves

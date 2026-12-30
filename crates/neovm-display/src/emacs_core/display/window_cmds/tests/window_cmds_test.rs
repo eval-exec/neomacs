@@ -6026,6 +6026,7 @@ fn locked_out_input_waits_until_the_lock_is_released() {
             y: 0.0,
             modifiers: Default::default(),
             target_frame_id: secondary.0,
+            time: neomacs_display_protocol::frame_time::observe_platform_now(),
         });
     assert!(
         ev.drain_ready_input_event_for_read_char(IdleTransitionPolicy::Preserve)
