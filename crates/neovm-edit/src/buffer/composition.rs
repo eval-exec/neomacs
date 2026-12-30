@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use neovm_value::tagged::SymbolMode;
 use neovm_value::value::Value;
 
-use super::{Buffer, BufferManager, CharPos0, CharRange};
+use super::{Buffer, CharPos0, CharRange};
 
 /// A half-open character range selected by GNU's automatic-composition rule
 /// table.
@@ -127,11 +127,6 @@ pub struct CompositionWidthEnv {
     pub control_char_width: ControlCharWidth,
 }
 
-/// Callback computing `(width, length)` for a stored `composition` property
-/// at 1-based buffer position `charpos1` under live `CompositionWidthEnv`.
-pub type CompositionWidthFn =
-    fn(Value, &BufferManager, i64, CompositionWidthEnv) -> Option<(i64, i64)>;
-
 #[doc(hidden)]
 pub struct CompositionSeams {
     pub(crate) spans: fn(&Buffer, Value, &str, usize, SymbolMode) -> Vec<AutomaticCompositionSpan>,
@@ -141,7 +136,7 @@ pub struct CompositionSeams {
     /// Width and character length of the composition whose property value is
     /// PROP at 1-based position CHARPOS1 (GNU `get_composition_id`); the
     /// caller resolves the property itself.
-    pub(crate) width: CompositionWidthFn,
+    pub(crate) width: fn(Value, &Buffer, i64, CompositionWidthEnv) -> Option<(i64, i64)>,
 }
 
 impl CompositionSeams {
@@ -178,11 +173,11 @@ impl CompositionSeams {
     pub(crate) fn width_of(
         &self,
         prop: Value,
-        buffers: &BufferManager,
+        buffer: &Buffer,
         charpos1: i64,
         env: CompositionWidthEnv,
     ) -> Option<(i64, i64)> {
-        (self.width)(prop, buffers, charpos1, env)
+        (self.width)(prop, buffer, charpos1, env)
     }
 }
 
@@ -205,7 +200,7 @@ impl CompositionSeams {
         spans: fn(&Buffer, Value, &str, usize, SymbolMode) -> Vec<AutomaticCompositionSpan>,
         ascii_no_rules: fn(Value, SymbolMode) -> bool,
         composition_symbol: fn() -> Value,
-        width: CompositionWidthFn,
+        width: fn(Value, &Buffer, i64, CompositionWidthEnv) -> Option<(i64, i64)>,
     ) -> Self {
         Self {
             spans,

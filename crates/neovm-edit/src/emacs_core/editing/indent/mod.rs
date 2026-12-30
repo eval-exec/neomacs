@@ -3356,7 +3356,7 @@ fn composition_run_at<'a, Vars: EditVariableRead<'a>>(
         if run_start != charpos0 {
             return None;
         }
-        let (width, length) = seams.width_of(prop, buffers, charpos1, width_env())?;
+        let (width, length) = seams.width_of(prop, buf, charpos1, width_env())?;
         let len_usize = usize::try_from(length).ok()?;
         if len_usize == 0 || run_end.get().saturating_sub(run_start.get()) != len_usize {
             return None;
@@ -3375,7 +3375,7 @@ fn composition_run_at<'a, Vars: EditVariableRead<'a>>(
     if prop.is_nil() {
         return None;
     }
-    let (width, length) = seams.width_of(prop, buffers, charpos1, width_env())?;
+    let (width, length) = seams.width_of(prop, buf, charpos1, width_env())?;
     let len_usize = usize::try_from(length).ok()?;
     if len_usize == 0 {
         return None;

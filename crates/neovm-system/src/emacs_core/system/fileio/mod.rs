@@ -810,6 +810,7 @@ fn is_cross_device_rename_error(err: &std::io::Error) -> bool {
     crate::emacs_core::errno::Errno::from_io(err).get() == libc::EXDEV
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn rename_path_with_cross_device_fallback<F>(
     from_path: &Path,
@@ -829,8 +830,8 @@ where
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-
 fn rename_regular_file_by_copy_delete(
     from_path: &Path,
     to_path: &Path,
