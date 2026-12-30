@@ -4,6 +4,7 @@
 //! under `tty-menu-navigation-map` (lisp/menu-bar.el).
 
 use crate::support::*;
+use neomacs_tui_tests::TuiSession;
 use std::time::Duration;
 
 const FIXTURE: &str = r#";;; -*- lexical-binding: t -*-
@@ -31,6 +32,8 @@ const FIXTURE: &str = r#";;; -*- lexical-binding: t -*-
 (define-key global-map [down-mouse-3] (choose pick))
 (define-key global-map [down-mouse-2] (choose long))
 (define-key global-map [C-down-mouse-3] (choose lines))
+(global-set-key [mode-line mouse-1]
+  (lambda (event) (interactive "e") (message "mode line of %s" (posn-window (event-end event)))))
 "#;
 
 /// Bytes an xterm sends for the mouse at a one-based column and row.
@@ -51,16 +54,36 @@ const DOWN: &[u8] = b"\x1b[B";
 const UP: &[u8] = b"\x1b[A";
 const RET: &[u8] = b"\r";
 
-/// Send every scenario's input a step at a time, compare the whole screen
-/// after each step, and check the item GNU says was chosen. The terminal has
-/// 160 columns and 50 rows.
-fn assert_same_choices(scenarios: &[(&str, &[Vec<u8>], &str)]) {
+/// Both editors with the fixture loaded, and the directory that holds it.
+fn boot_with_menus() -> (TuiSession, TuiSession, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("fixture directory");
     let fixture = directory.path().join("menu-mouse.el");
     #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::write(&fixture, FIXTURE).expect("write the fixture");
-    let (mut gnu, mut neo) = boot_pair(&format!("-l {}", fixture.display()));
-    for (name, steps, chosen) in scenarios {
+    let (gnu, neo) = boot_pair(&format!("-l {}", fixture.display()));
+    (gnu, neo, directory)
+}
+
+/// Send every scenario's input a step at a time, compare the whole screen
+/// after each step, and check the item GNU says was chosen. The terminal has
+/// 160 columns and 50 rows.
+fn assert_same_choices(scenarios: &[(&str, &[Vec<u8>], &str)]) {
+    let said: Vec<String> = scenarios
+        .iter()
+        .map(|(_, _, chosen)| format!("chose {chosen}"))
+        .collect();
+    let scenarios: Vec<_> = scenarios
+        .iter()
+        .zip(&said)
+        .map(|((name, steps, _), said)| (*name, *steps, said.as_str()))
+        .collect();
+    assert_same_choices_say(&scenarios);
+}
+
+/// Like [`assert_same_choices`], but check how the echo area starts.
+fn assert_same_choices_say(scenarios: &[(&str, &[Vec<u8>], &str)]) {
+    let (mut gnu, mut neo, _directory) = boot_with_menus();
+    for (name, steps, said) in scenarios {
         for (index, input) in steps.iter().enumerate() {
             send_both_raw(&mut gnu, &mut neo, input);
             std::thread::sleep(Duration::from_millis(400));
@@ -71,12 +94,11 @@ fn assert_same_choices(scenarios: &[(&str, &[Vec<u8>], &str)]) {
                 "{name}: after step {index}"
             );
         }
-        let chosen = format!("chose {chosen}");
         assert!(
             gnu.text_grid()
                 .last()
-                .is_some_and(|row| row.trim_end() == chosen),
-            "{name}: GNU must say {chosen:?}: {:?}",
+                .is_some_and(|row| row.starts_with(said)),
+            "{name}: GNU must say {said:?}: {:?}",
             gnu.text_grid()
         );
     }
@@ -200,4 +222,52 @@ fn the_wheel_and_the_arrows_wrap_and_scroll() {
             "(item59)",
         ),
     ]);
+}
+
+#[test]
+fn a_click_on_the_menu_bar_opens_the_menu_under_the_mouse() {
+    let (mut gnu, mut neo, _directory) = boot_with_menus();
+    let bar = gnu.text_grid().swap_remove(0);
+    let column = |heading: &str| {
+        let start = bar.find(heading).expect("the heading is in the menu bar");
+        u16::try_from(start + 1).expect("a column of the terminal")
+    };
+    for (name, column, heading) in [
+        ("the first letter of a heading", column("Edit"), "Edit >"),
+        (
+            "the last letter of a heading",
+            column("Options") + 6,
+            "Options >",
+        ),
+        ("the first heading", column("File"), "File >"),
+        ("the blank after a heading", column("Edit") + 4, "Edit >"),
+        ("the last heading", column("Help"), "Help >"),
+        ("beside the headings", 120, "File >"),
+    ] {
+        send_both_raw(&mut gnu, &mut neo, &press(0, column, 1));
+        send_both_raw(&mut gnu, &mut neo, &release(0, column, 1));
+        std::thread::sleep(Duration::from_millis(500));
+        read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+        // The items below the heading depend on the window system that the
+        // editor was built for.
+        let gnu_bar = gnu.text_grid().swap_remove(0);
+        assert!(gnu_bar.contains(heading), "GNU, {name}: {gnu_bar:?}");
+        assert_eq!(neo.text_grid()[0], gnu_bar, "{name}");
+        send_both_raw(&mut gnu, &mut neo, b"\x07");
+        std::thread::sleep(Duration::from_millis(300));
+        read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+        assert_eq!(neo.text_grid(), gnu.text_grid(), "after closing: {name}");
+    }
+}
+
+/// A terminal sends a click as bytes that `input-decode-map` makes an event
+/// of. The event is on the mode line, not in the text, all the same. The click
+/// is on the dashes, which have no keymap of their own.
+#[test]
+fn a_click_on_the_mode_line_is_not_a_click_in_the_text() {
+    assert_same_choices_say(&[(
+        "the mode line",
+        &[press(0, 140, 49), release(0, 140, 49)],
+        "mode line of #<window",
+    )]);
 }

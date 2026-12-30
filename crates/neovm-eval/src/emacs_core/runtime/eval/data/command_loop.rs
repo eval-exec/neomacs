@@ -108,6 +108,22 @@ impl neovm_value::gc_trace::GcTrace for PresentedInteractions {
 pub(crate) struct ReadKeySequenceState {
     raw_events: Vec<Value>,
     translated_events: Vec<Value>,
+    /// The mouse events that got a key for their area in this read: GNU
+    /// `fake_prefixed_keys`. They are known by identity, and kept alive here
+    /// so that no later event can take the place of one.
+    expanded_mouse_events: Vec<Value>,
+}
+
+impl neovm_value::gc_trace::GcTrace for ReadKeySequenceState {
+    fn trace_roots(&self, roots: &mut Vec<Value>) {
+        for events in [
+            &self.raw_events,
+            &self.translated_events,
+            &self.expanded_mouse_events,
+        ] {
+            roots.extend(events.iter().copied());
+        }
+    }
 }
 
 impl ReadKeySequenceState {
@@ -118,6 +134,28 @@ impl ReadKeySequenceState {
     pub fn reset(&mut self) {
         self.raw_events.clear();
         self.translated_events.clear();
+        self.expanded_mouse_events.clear();
+    }
+
+    /// Remember that the key before `event` says where the mouse was.
+    pub(crate) fn mark_expanded(&mut self, event: Value) {
+        if !self.is_expanded(&event) {
+            self.expanded_mouse_events.push(event);
+        }
+    }
+
+    pub(crate) fn is_expanded(&self, event: &Value) -> bool {
+        self.expanded_mouse_events.contains(event)
+    }
+
+    /// Where the last of `events` starts, with the key for its area: GNU
+    /// `last_real_key_start`. Dropping the event keeps what is before it.
+    pub(crate) fn last_event_start(&self, events: &[Value]) -> usize {
+        match events {
+            [] => 0,
+            [before @ .., last] if self.is_expanded(last) => before.len().saturating_sub(1),
+            [before @ .., _] => before.len(),
+        }
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -310,14 +348,9 @@ impl SuspendedKeyReaderState {
     }
 
     pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
-        for event in self
-            .sequence
-            .raw_events()
-            .iter()
-            .chain(self.sequence.translated_events())
-        {
-            visit(*event);
-        }
+        let mut roots = Vec::new();
+        neovm_value::gc_trace::GcTrace::trace_roots(&self.sequence, &mut roots);
+        roots.into_iter().for_each(visit);
     }
 }
 
@@ -1151,13 +1184,7 @@ impl neovm_value::gc_trace::GcTrace for KBoard {
             roots.push(press.position);
         }
         roots.extend(self.unread_events.iter().copied());
-        roots.extend(self.current_key_sequence.raw_events().iter().copied());
-        roots.extend(
-            self.current_key_sequence
-                .translated_events()
-                .iter()
-                .copied(),
-        );
+        self.current_key_sequence.trace_roots(roots);
         roots.extend(self.command_keys.iter().copied());
         roots.extend(self.raw_command_keys.iter().copied());
         roots.extend(self.recent_input_events.iter().copied());
