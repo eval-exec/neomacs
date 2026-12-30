@@ -1435,6 +1435,12 @@ pub(super) enum ImePreeditPresentation {
 #[derive(Default)]
 pub(super) struct InputMethodState {
     preedit: Option<ImePreedit>,
+    /// Last preedit state emitted to the evaluator (`InputEvent::ImePreedit`),
+    /// tracked independently of cursor visibility so `sync_render_cursor`
+    /// clearing render-side preedit on a hidden cursor cannot suppress the
+    /// eventual clear transition (`Preedit("", None)`, `Commit`, `Disabled`,
+    /// or focus loss) to Lisp.
+    evaluator_preedit: Option<ImePreedit>,
     presentation: ImePreeditPresentation,
 }
 
@@ -1450,6 +1456,23 @@ impl InputMethodState {
         }
         self.preedit = next;
         true
+    }
+
+    pub(super) fn replace_evaluator_preedit(
+        &mut self,
+        text: String,
+        cursor_range: Option<(usize, usize)>,
+    ) -> bool {
+        let next = (!text.is_empty()).then_some(ImePreedit { text, cursor_range });
+        if self.evaluator_preedit == next {
+            return false;
+        }
+        self.evaluator_preedit = next;
+        true
+    }
+
+    pub(super) fn clear_evaluator_preedit(&mut self) -> bool {
+        self.evaluator_preedit.take().is_some()
     }
 
     pub(super) fn clear(&mut self) {
@@ -2431,6 +2454,19 @@ impl GuiFrameRenderState {
 
     pub(super) fn has_ime_preedit(&self) -> bool {
         self.input_method.has_preedit()
+    }
+
+    pub(super) fn update_ime_preedit_for_evaluator(
+        &mut self,
+        text: String,
+        cursor_range: Option<(usize, usize)>,
+    ) -> bool {
+        self.input_method
+            .replace_evaluator_preedit(text, cursor_range)
+    }
+
+    pub(super) fn clear_ime_preedit_for_evaluator(&mut self) -> bool {
+        self.input_method.clear_evaluator_preedit()
     }
 
     pub(super) fn draws_transient_preedit_overlay(&self) -> bool {

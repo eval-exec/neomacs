@@ -3343,6 +3343,80 @@ fn ime_preedit_input_event_dispatches_gnu_preedit_text_special_event() {
 }
 
 #[test]
+fn ime_preedit_routes_to_source_frame_before_running_handler() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let buf1 = ev.edit.buffers.create_buffer("*ime-frame-1*");
+    let buf2 = ev.edit.buffers.create_buffer("*ime-frame-2*");
+    ev.edit.buffers.set_current(buf1);
+    let f1 = ev.frame_manager_mut().create_frame("F1", 80, 24, buf1);
+    let f2 = ev.frame_manager_mut().create_frame("F2", 80, 24, buf2);
+    // F1 is selected, while IME composition arrives from focused frame F2.
+    assert!(ev.frame_manager_mut().select_frame(f1));
+    ev.eval_str_each(
+        r#"(progn
+             (setq test-preedit-target-buffer nil)
+             (defalias 'command-execute
+               (lambda (cmd &optional _record keys _special)
+                 (funcall cmd (aref keys 0))))
+             (defalias 'test-switch-frame
+               (lambda (event)
+                 (interactive "e")
+                 (select-frame (nth 1 event))))
+             (defalias 'test-preedit-record-buffer
+               (lambda (_event)
+                 (interactive "e")
+                 (setq test-preedit-target-buffer
+                       (buffer-name (window-buffer (selected-window))))))
+             (setq special-event-map (make-sparse-keymap))
+             (define-key special-event-map [switch-frame] #'test-switch-frame)
+             (define-key special-event-map [preedit-text] #'test-preedit-record-buffer))"#,
+    );
+
+    let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::ImePreedit {
+        text: Some("ben".to_string()),
+        cursor_range: Some((3, 3)),
+        emacs_frame_id: f2.0,
+    })
+    .expect("queue F2 preedit");
+    tx.send(
+        crate::emacs_core::eval::keyboard::InputEvent::key_press_in_frame(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('z'),
+            f2.0,
+        ),
+    )
+    .expect("queue F2 key");
+    drop(tx);
+
+    let switch_ev = ev.eval_str("(read-event)").expect("first read-event");
+    ev.set_variable("test-switch-ev", switch_ev);
+    assert_eq!(
+        ev.eval_str("(car test-switch-ev)")
+            .expect("check switch-frame before preedit"),
+        Value::symbol("switch-frame"),
+        "source frame mismatch must deliver `switch-frame` before running `preedit-text`"
+    );
+    assert_eq!(
+        ev.eval_str("test-preedit-target-buffer")
+            .expect("preedit must not have run on F1"),
+        Value::NIL
+    );
+    ev.eval_str("(select-frame (nth 1 test-switch-ev))")
+        .expect("apply handle-switch-frame");
+
+    let got = ev.eval_str("(read-event)").expect("second read-event");
+    assert_eq!(got, Value::fixnum(i64::from('z' as u32)));
+    assert_eq!(
+        ev.eval_str("test-preedit-target-buffer")
+            .expect("target buffer")
+            .as_utf8_str(),
+        Some("*ime-frame-2*"),
+        "preedit handler must target the source frame's window/buffer, not the previously selected frame"
+    );
+}
+
+#[test]
 fn nested_recursive_edit_propagates_top_level_and_runs_unwind_cleanup() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();

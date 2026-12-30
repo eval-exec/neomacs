@@ -7415,8 +7415,28 @@ impl crate::emacs_core::eval::Context {
                 Ok(ReadCharInputOutcome::Consumed)
             }
             InputEvent::ImePreedit {
-                text, cursor_range, ..
+                text,
+                cursor_range,
+                emacs_frame_id,
             } => {
+                if frame_already_routed {
+                    self.select_keyboard_input_kboard(emacs_frame_id);
+                } else {
+                    self.route_keyboard_input_to_frame(emacs_frame_id);
+                }
+                if self.command_loop.keyboard.has_unread_selection_event() {
+                    // Deliver the synthesized `switch-frame` first so
+                    // `x-preedit-text` targets the same frame and window as
+                    // subsequent committed `KeyPress` events.
+                    self.command_loop.keyboard.pending_input_events.push_front(
+                        InputEvent::FrameSwitchDeferred(Box::new(InputEvent::ImePreedit {
+                            text,
+                            cursor_range,
+                            emacs_frame_id,
+                        })),
+                    );
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
                 // GNU `PREEDIT_TEXT_EVENT` (`src/keyboard.c:4306, 7297-7298`,
                 // `src/gtkutil.c:6412-6447`): build `(preedit-text TEXT-OR-NIL)`
                 // with `'cursor t` at the IME caret when non-empty, then run

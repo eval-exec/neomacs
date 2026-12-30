@@ -524,7 +524,8 @@ impl RenderApp {
                                 // do not emit IMK Mach IPC during focus-loss
                                 // teardown or strand candidate boxes at (0, 0)
                                 // on focus return.
-                                window.render.clear_ime_preedit()
+                                let _ = window.render.clear_ime_preedit();
+                                window.render.clear_ime_preedit_for_evaluator()
                             };
                             (retirements, cleared_preedit)
                         })
@@ -964,16 +965,15 @@ impl RenderApp {
                 }
                 winit::event::Ime::Disabled => {
                     let emacs_frame_id = self.keyboard_frame_for_window_event(window_id);
-                    let had_preedit = if let Some(window_state) =
+                    let cleared_evaluator_preedit = if let Some(window_state) =
                         self.frame_windows.get_by_winit_mut(window_id)
                     {
-                        let had_preedit = window_state.render.has_ime_preedit();
                         window_state.disable_ime();
-                        had_preedit
+                        window_state.render.clear_ime_preedit_for_evaluator()
                     } else {
                         false
                     };
-                    if had_preedit {
+                    if cleared_evaluator_preedit {
                         self.comms.send_input(InputEvent::ImePreedit {
                             text: None,
                             cursor_range: None,
@@ -985,14 +985,15 @@ impl RenderApp {
                 winit::event::Ime::Commit(text) => {
                     tracing::debug!("IME Commit: '{}'", text);
                     let emacs_frame_id = self.keyboard_frame_for_window_event(window_id);
-                    let cleared_preedit = if let Some(window_state) =
+                    let cleared_evaluator_preedit = if let Some(window_state) =
                         self.frame_windows.get_by_winit_mut(window_id)
                     {
-                        window_state.render.clear_ime_preedit()
+                        let _ = window_state.render.clear_ime_preedit();
+                        window_state.render.clear_ime_preedit_for_evaluator()
                     } else {
                         false
                     };
-                    if cleared_preedit {
+                    if cleared_evaluator_preedit {
                         self.comms.send_input(InputEvent::ImePreedit {
                             text: None,
                             cursor_range: None,
@@ -1015,23 +1016,26 @@ impl RenderApp {
                 winit::event::Ime::Preedit(text, cursor_range) => {
                     tracing::debug!("IME Preedit: '{}' cursor: {:?}", text, cursor_range);
                     let emacs_frame_id = self.keyboard_frame_for_window_event(window_id);
-                    let changed = if let Some(window_state) =
+                    let notify_evaluator = if let Some(window_state) =
                         self.frame_windows.get_by_winit_mut(window_id)
                     {
-                        let changed = window_state
+                        let _ = window_state
                             .render
                             .set_ime_preedit(text.clone(), cursor_range);
+                        let notify = window_state
+                            .render
+                            .update_ime_preedit_for_evaluator(text.clone(), cursor_range);
                         if let Some(target) = window_state.render.cursor.target_cloned() {
                             Self::update_frame_window_ime_cursor_area_if_needed(
                                 window_state,
                                 &target,
                             );
                         }
-                        changed
+                        notify
                     } else {
                         false
                     };
-                    if changed {
+                    if notify_evaluator {
                         self.comms.send_input(InputEvent::ImePreedit {
                             text: (!text.is_empty()).then_some(text),
                             cursor_range,
