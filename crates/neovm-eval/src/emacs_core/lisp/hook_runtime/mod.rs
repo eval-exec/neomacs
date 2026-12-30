@@ -179,72 +179,83 @@ fn walk_hook_value_authorized<R: HookRuntime>(
             for value in hook_args.iter().copied() {
                 runtime.push_hook_root(value);
             }
-            let current_fn_slot = runtime
-                .hook_context_mut()
-                .push_specpdl_root_slot(Value::NIL);
-            let mut outer = LiveTail::raw_cons(runtime.hook_context_mut(), hook_value);
-            let mut inner: Option<LiveTail> = None;
+            // `LiveTail` and `current_fn_slot` allocate slots on `Context`'s
+            // specpdl even when `R` (such as the bytecode `Vm` adapter) roots
+            // `push_hook_root` on its own stack. Give those cursor slots an
+            // explicit specpdl root scope so they are always reclaimed on exit.
+            let cursor_roots = runtime.hook_context_mut().save_specpdl_roots();
+            let result = (|| -> EvalResult {
+                let current_fn_slot = runtime
+                    .hook_context_mut()
+                    .push_specpdl_root_slot(Value::NIL);
+                let mut outer = LiveTail::raw_cons(runtime.hook_context_mut(), hook_value);
+                let mut inner: Option<LiveTail> = None;
 
-            while let Some(item) = outer.next(runtime.hook_context_mut())? {
-                if item.is_t() {
-                    if !inherit_global {
-                        continue;
-                    }
-                    // GNU `src/eval.c:3031`: look up `Fdefault_value (sym)`
-                    // lazily when `t` is reached.
-                    let global_vals = super::data::default_value_1(
-                        runtime.hook_context_mut(),
-                        Value::from_sym_id(hook_sym),
-                    )?;
-                    match hook_value_layout(runtime.hook_context(), global_vals) {
-                        HookValueLayout::Empty => continue,
-                        HookValueLayout::Single => {
-                            runtime
-                                .hook_context_mut()
-                                .set_specpdl_root_slot(&current_fn_slot, global_vals);
-                            if let HookWalkStep::Stop(ret) = step(runtime, global_vals)? {
-                                return Ok(ret);
-                            }
+                while let Some(item) = outer.next(runtime.hook_context_mut())? {
+                    if item.is_t() {
+                        if !inherit_global {
+                            continue;
                         }
-                        HookValueLayout::FunctionList => {
-                            let global_tail = match inner.as_mut() {
-                                Some(existing) => {
-                                    existing.reset(runtime.hook_context_mut(), global_vals);
-                                    existing
-                                }
-                                None => inner.insert(LiveTail::raw_cons(
-                                    runtime.hook_context_mut(),
-                                    global_vals,
-                                )),
-                            };
-                            while let Some(global_fn) =
-                                global_tail.next(runtime.hook_context_mut())?
-                            {
-                                // GNU `src/eval.c:3048`: ignore `t` inside a
-                                // global hook list to avoid endless recursion.
-                                if global_fn.is_t() {
-                                    runtime.hook_context_mut().maybe_quit()?;
-                                    continue;
-                                }
+                        // GNU `src/eval.c:3031`: look up `Fdefault_value (sym)`
+                        // lazily when `t` is reached.
+                        let global_vals = super::data::default_value_1(
+                            runtime.hook_context_mut(),
+                            Value::from_sym_id(hook_sym),
+                        )?;
+                        match hook_value_layout(runtime.hook_context(), global_vals) {
+                            HookValueLayout::Empty => continue,
+                            HookValueLayout::Single => {
                                 runtime
                                     .hook_context_mut()
-                                    .set_specpdl_root_slot(&current_fn_slot, global_fn);
-                                if let HookWalkStep::Stop(ret) = step(runtime, global_fn)? {
+                                    .set_specpdl_root_slot(&current_fn_slot, global_vals);
+                                if let HookWalkStep::Stop(ret) = step(runtime, global_vals)? {
                                     return Ok(ret);
                                 }
                             }
+                            HookValueLayout::FunctionList => {
+                                let global_tail = match inner.as_mut() {
+                                    Some(existing) => {
+                                        existing.reset(runtime.hook_context_mut(), global_vals);
+                                        existing
+                                    }
+                                    None => inner.insert(LiveTail::raw_cons(
+                                        runtime.hook_context_mut(),
+                                        global_vals,
+                                    )),
+                                };
+                                while let Some(global_fn) =
+                                    global_tail.next(runtime.hook_context_mut())?
+                                {
+                                    // GNU `src/eval.c:3048`: ignore `t` inside a
+                                    // global hook list to avoid endless recursion.
+                                    if global_fn.is_t() {
+                                        runtime.hook_context_mut().maybe_quit()?;
+                                        continue;
+                                    }
+                                    runtime
+                                        .hook_context_mut()
+                                        .set_specpdl_root_slot(&current_fn_slot, global_fn);
+                                    if let HookWalkStep::Stop(ret) = step(runtime, global_fn)? {
+                                        return Ok(ret);
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        runtime
+                            .hook_context_mut()
+                            .set_specpdl_root_slot(&current_fn_slot, item);
+                        if let HookWalkStep::Stop(ret) = step(runtime, item)? {
+                            return Ok(ret);
                         }
                     }
-                } else {
-                    runtime
-                        .hook_context_mut()
-                        .set_specpdl_root_slot(&current_fn_slot, item);
-                    if let HookWalkStep::Stop(ret) = step(runtime, item)? {
-                        return Ok(ret);
-                    }
                 }
-            }
-            Ok(empty_result)
+                Ok(empty_result)
+            })();
+            runtime
+                .hook_context_mut()
+                .restore_specpdl_roots(cursor_roots);
+            result
         }),
     }
 }
@@ -843,15 +854,12 @@ mod hook_walk_authorization_tests {
             &mut self,
             f: impl FnOnce(&mut Self) -> Result<T, Flow>,
         ) -> Result<T, Flow> {
-            let roots = self.ctx.save_specpdl_roots();
-            let result = f(self);
-            self.ctx.restore_specpdl_roots(roots);
-            result
+            // Deliberately do NOT save/restore `Context` specpdl roots here,
+            // mirroring the bytecode `Vm` adapter which tracks only VM roots.
+            f(self)
         }
 
-        fn push_hook_root(&mut self, value: Value) {
-            self.ctx.push_specpdl_root(value);
-        }
+        fn push_hook_root(&mut self, _value: Value) {}
     }
 
     fn probe_value(runtime: &mut CountingRuntime) -> (SymId, Value) {
@@ -1131,5 +1139,42 @@ mod hook_walk_authorization_tests {
             crate::emacs_core::print::print_value(&void_def),
             "((void-variable test-live-void-def-hook) (local))"
         );
+    }
+
+    #[test]
+    fn non_specpdl_adapter_reclaims_live_tail_cursor_roots() {
+        // Mirrors `Vm`'s `HookRuntime` adapter (`with_hook_root_scope` does not
+        // save/restore `Context` specpdl roots): both plain list walks, global
+        // `t`-expansion walks, and signaling walks must leave `specpdl` depth
+        // unchanged.
+        let mut runtime = CountingRuntime {
+            ctx: Context::new(crate::test_utils::unit_runtime()),
+            calls: 0,
+            signal_first: false,
+        };
+        runtime
+            .ctx
+            .eval_str(
+                r#"(progn
+  (defvar adapter-hook nil)
+  (set-default 'adapter-hook '(g1 g2))
+  (set (make-local-variable 'adapter-hook) '(l1 t l2)))"#,
+            )
+            .expect("setup adapter-hook");
+        let sym = hook_symbol_by_name(&runtime.ctx, "adapter-hook");
+        let value = hook_value_by_id(&runtime.ctx, sym).expect("adapter-hook value");
+
+        let depth_before = runtime.ctx.specpdl().len();
+        run_hook_value(&mut runtime, sym, value, &[], true).expect("local+global walk");
+        assert_eq!(runtime.calls, 4);
+        assert_eq!(runtime.ctx.specpdl().len(), depth_before);
+
+        // Also verify cleanup when a callback signals partway through.
+        runtime.ctx.shutdown_phase = ShutdownPhase::Running;
+        runtime.calls = 0;
+        runtime.signal_first = true;
+        let err = run_hook_value(&mut runtime, sym, value, &[], true).expect_err("signal walk");
+        assert!(err.is_signal());
+        assert_eq!(runtime.ctx.specpdl().len(), depth_before);
     }
 }
