@@ -72,10 +72,27 @@ impl TextMeasurement {
             let resolved_range = eval.with_display_buffer_current(
                 self.buffer,
                 |eval| -> Result<Option<MeasuredRange>, Flow> {
+                    // GNU fixes the `TO = t` trimmed endpoint before
+                    // `start_display` runs `fontification-functions`
+                    // (`src/xdisp.c:11780-11812`), matching `DisplayStopIterator::prepare`.
+                    let initial_to = if self.trim {
+                        let Some(buf) = eval.edit.buffers.get(self.buffer) else {
+                            return Ok(None);
+                        };
+                        let mut bytes = Vec::new();
+                        buf.copy_emacs_byte_range_to(
+                            EmacsByteRange::new(self.range.from, self.range.to),
+                            &mut bytes,
+                        );
+                        let trimmed_len = trim_window_text_to_non_empty_line_end(&bytes).len();
+                        EmacsBytePos::new(self.range.from.get() + trimmed_len)
+                    } else {
+                        self.range.to
+                    };
                     let Some(anchors) = AnchoredPositions::capture(
                         eval,
                         self.buffer,
-                        [self.range.from, self.range.to],
+                        [self.range.from, initial_to.max(self.range.from)],
                     ) else {
                         return Ok(None);
                     };
@@ -89,7 +106,7 @@ impl TextMeasurement {
                         self.range.from,
                     )?;
                     let (from_after_fontify, to_after_fontify) = match fontify_visit {
-                        StopVisit::Quiet => (self.range.from, self.range.to),
+                        StopVisit::Quiet => (self.range.from, initial_to),
                         StopVisit::RanLisp => {
                             let Some([moved_from, moved_to]) = anchors.resolve(eval) else {
                                 return Ok(None);
@@ -125,6 +142,7 @@ impl TextMeasurement {
                 return Ok(RegionTextMetrics::EMPTY);
             };
             self.range = resolved_range;
+            self.trim = false;
         }
         let Self {
             frame,
