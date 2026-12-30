@@ -504,8 +504,7 @@ fn shifted_position_fails_closed_for_wrapped_final_published_row_with_unfontifie
         let last = snap
             .rows
             .iter()
-            .filter(|r| r.start_buffer_pos.is_some())
-            .last()
+            .rfind(|r| r.start_buffer_pos.is_some())
             .expect("last published row");
         assert!(
             last.y + 1 < body_bottom,
@@ -559,8 +558,7 @@ fn shifted_position_fails_closed_for_wrapped_final_published_row_with_unfontifie
         let last2 = snap2
             .rows
             .iter()
-            .filter(|r| r.start_buffer_pos.is_some())
-            .last()
+            .rfind(|r| r.start_buffer_pos.is_some())
             .expect("last2 row");
         let wrap_off = (last2.end_buffer_pos.expect("end pos").as_i64() + 1)
             - (line_starts2[last_line] as i64);
@@ -693,8 +691,7 @@ fn shifted_position_fails_closed_for_wrapped_display_span_on_final_published_row
         let last = snap
             .rows
             .iter()
-            .filter(|r| r.start_buffer_pos.is_some())
-            .last()
+            .rfind(|r| r.start_buffer_pos.is_some())
             .expect("last published row");
         let last_line = line_starts
             .iter()
@@ -741,8 +738,7 @@ fn shifted_position_fails_closed_for_wrapped_display_span_on_final_published_row
         let last2 = snap2
             .rows
             .iter()
-            .filter(|r| r.start_buffer_pos.is_some())
-            .last()
+            .rfind(|r| r.start_buffer_pos.is_some())
             .expect("last2 row");
         let chars_on_row = (last2.end_buffer_pos.expect("end pos").as_i64() + 1)
             - (line_starts2[last_line] as i64);
