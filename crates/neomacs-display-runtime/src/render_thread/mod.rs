@@ -55,6 +55,7 @@ mod render_quality;
 mod scroll_input;
 mod startup;
 mod state;
+mod window_position;
 #[cfg(target_os = "windows")]
 pub(crate) use state::effective_window_scale_factor;
 mod surface_readback;

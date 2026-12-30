@@ -36,7 +36,7 @@ use neomacs_display_protocol::frame_time::{EventTime, observe_platform_now};
 use neomacs_display_protocol::{
     DeviceScale, FrameRect, GeometrySize, LogicalPixels, PresentMapping, PresentationExtent,
     PresentationFramePoint, PresentationId, PresentedHit, PresentedHitError, PresentedHitQuery,
-    RetainedImageSet, SurfaceState,
+    RetainedImageSet, SurfaceState, WindowPlacement,
 };
 use neomacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use neovm_core::window::GuiFrameGeometryHints;
@@ -656,6 +656,12 @@ pub(crate) struct GuiFrameNativeWindowState {
     /// Per-window native macOS `NSToolbar` owner (zero TLS).
     #[cfg(target_os = "macos")]
     pub(super) macos_tool_bar: Option<super::macos_tool_bar::WindowToolBarState>,
+    /// A far-edge position that was applied before the frame's first redisplay
+    /// decided on its tool bar.  GNU attaches the tool bar before it places
+    /// the window; here it comes later, grows the window downwards, and the
+    /// window has to be placed again.
+    #[cfg(target_os = "macos")]
+    pub(super) placement_before_tool_bar: Option<WindowPlacement>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1597,7 +1603,7 @@ pub(super) enum FrameLifecycle {
         chrome: WindowChrome,
         geometry_hints: Option<GuiFrameGeometryHints>,
         /// Outer position requested before the native window went active.
-        pending_position: Option<(i32, i32)>,
+        pending_position: Option<WindowPlacement>,
     },
     /// Window with a live winit native window and wgpu surface.
     Active {
@@ -3075,13 +3081,13 @@ impl GuiFrameWindowState {
         if let Some(hints) = preparation.geometry_hints {
             self.apply_geometry_hints(hints);
         }
-        if let Some((x, y)) = preparation.position {
-            self.set_outer_position(x, y);
+        if let Some(placement) = preparation.position {
+            self.set_outer_position(placement);
         }
     }
 
     /// Inspect any queued outer position on a `Pending` window without consuming it.
-    pub(super) fn pending_position(&self) -> Option<(i32, i32)> {
+    pub(super) fn pending_position(&self) -> Option<WindowPlacement> {
         match &self.lifecycle {
             FrameLifecycle::Pending {
                 pending_position, ..
@@ -3090,13 +3096,21 @@ impl GuiFrameWindowState {
         }
     }
 
-    /// Take any queued outer position from a `Pending` window once applied via
-    /// `WindowAttributes::with_position` after `create_window` succeeds.
+    /// Take a queued outer position from a `Pending` window once applied via
+    /// `WindowAttributes::with_position` after `create_window` succeeds.  An
+    /// offset from a far edge stays: it is applied when the window is active
+    /// and has its final size.
     pub(super) fn take_pending_position(&mut self) -> Option<(i32, i32)> {
         match &mut self.lifecycle {
             FrameLifecycle::Pending {
                 pending_position, ..
-            } => pending_position.take(),
+            } => {
+                let fixed = pending_position.and_then(WindowPlacement::fixed);
+                if fixed.is_some() {
+                    *pending_position = None;
+                }
+                fixed
+            }
             FrameLifecycle::Active { .. } => None,
         }
     }
@@ -3206,6 +3220,11 @@ impl GuiFrameWindowState {
             host.queue_pending_snapshot(snapshot);
             return;
         };
+        // A window that has left the requested place since stays where it is.
+        let placement = native.placement_before_tool_bar.take().filter(|placement| {
+            placement.fixed().is_none()
+                && super::window_position::is_at(native.window.as_ref(), *placement)
+        });
         let old_insets = native.content_insets;
         let old_surface = (native.width, native.height);
         let old_content = native.content_size();
@@ -3253,6 +3272,10 @@ impl GuiFrameWindowState {
         };
         if let Some((target_w, target_h)) = target_surface {
             self.reconcile_requested_surface_size(target_w, target_h);
+        }
+        if let Some(placement) = placement {
+            self.set_outer_position(placement);
+            self.sync_programmatic_outer_position(comms, self.render.emacs_frame_id);
         }
         // Re-synchronize chrome/surface state and compare the resulting content
         // size and scale against the pre-adoption baseline so Lisp always
@@ -3677,9 +3700,24 @@ impl GuiFrameWindowState {
         }
     }
 
-    pub(super) fn set_outer_position(&mut self, x: i32, y: i32) {
+    pub(super) fn set_outer_position(&mut self, placement: WindowPlacement) {
         match &mut self.lifecycle {
             FrameLifecycle::Active { native, .. } => {
+                // Lisp now holds the position it asked for, or its estimate
+                // of a far-edge offset.  Report where the window really is,
+                // also when that is where it already was.
+                native.last_reported_outer_position = None;
+                #[cfg(target_os = "macos")]
+                {
+                    native.placement_before_tool_bar =
+                        native.macos_tool_bar.is_none().then_some(placement);
+                }
+                let Some((x, y)) =
+                    super::window_position::resolve(native.window.as_ref(), placement)
+                else {
+                    tracing::warn!("no display to place the window on: {placement:?}");
+                    return;
+                };
                 native
                     .window
                     .set_outer_position(window_position_from_emacs_pixels(x, y));
@@ -3697,7 +3735,7 @@ impl GuiFrameWindowState {
             FrameLifecycle::Pending {
                 pending_position, ..
             } => {
-                *pending_position = Some((x, y));
+                *pending_position = Some(placement);
             }
         }
     }
@@ -4223,7 +4261,7 @@ pub(crate) struct PendingWindow {
     pub override_redirect: bool,
     pub visibility: WindowVisibility,
     /// Outer position requested before the native window exists.
-    pub position: Option<(i32, i32)>,
+    pub position: Option<WindowPlacement>,
     /// Activation requested before the native window exists.
     pub pending_focus: Option<DeferredWindowFocus>,
     /// Logical child-frame focus requested before the native window exists.
@@ -4476,8 +4514,8 @@ impl GuiFrameWindowManager {
             if mouse_hidden && let Some(window) = window_state.window() {
                 window.set_cursor_visible(false);
             }
-            if let Some((x, y)) = pending_position {
-                window_state.set_outer_position(x, y);
+            if let Some(placement) = pending_position {
+                window_state.set_outer_position(placement);
             }
             if let Some(focus) = pending_focus
                 && let Some(window) = window_state.window()
@@ -4945,9 +4983,13 @@ impl GuiFrameWindowManager {
 
     /// Move a frame's outer window, or keep the position for a window whose
     /// native creation is still pending.  False when the frame is unknown.
-    pub(super) fn set_outer_position(&mut self, emacs_frame_id: u64, x: i32, y: i32) -> bool {
+    pub(super) fn set_outer_position(
+        &mut self,
+        emacs_frame_id: u64,
+        placement: WindowPlacement,
+    ) -> bool {
         if let Some(window) = self.get_mut(emacs_frame_id) {
-            window.set_outer_position(x, y);
+            window.set_outer_position(placement);
             return true;
         }
         let mut found = false;
@@ -4956,7 +4998,7 @@ impl GuiFrameWindowManager {
             .iter_mut()
             .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
         {
-            pending.position = Some((x, y));
+            pending.position = Some(placement);
             found = true;
         }
         found
@@ -5026,7 +5068,7 @@ impl GuiFrameWindowManager {
                 .with_transparent(true)
                 .with_decorations(req.decorated);
             // Place the window where Lisp asked before it first appears.
-            let attrs = match req.position {
+            let attrs = match req.position.and_then(WindowPlacement::fixed) {
                 Some((x, y)) => attrs.with_position(window_position_from_emacs_pixels(x, y)),
                 None => attrs,
             };
@@ -5050,7 +5092,7 @@ impl GuiFrameWindowManager {
                     // its position is on another one. Moving it works, and has
                     // to come first: the scale and the size depend on the screen.
                     #[cfg(target_os = "macos")]
-                    if let Some((x, y)) = req.position {
+                    if let Some((x, y)) = req.position.and_then(WindowPlacement::fixed) {
                         window.set_outer_position(window_position_from_emacs_pixels(x, y));
                     }
                     window_icon.apply(
@@ -5208,6 +5250,8 @@ impl GuiFrameWindowManager {
                                     move_gate: ProgrammaticMoveGate::host_default(),
                                     #[cfg(target_os = "macos")]
                                     macos_tool_bar: None,
+                                    #[cfg(target_os = "macos")]
+                                    placement_before_tool_bar: req.position,
                                 },
                                 mouse_hidden_for_typing: false,
                                 ime: ImeSessionState::Disabled,
@@ -5248,6 +5292,12 @@ impl GuiFrameWindowManager {
                             native.chrome.appearance,
                             initial_background,
                             effective_backdrop_blur,
+                        );
+                        // The title bar and the tool bar are in place, so the
+                        // outer size is final.
+                        super::window_position::place_at_far_edge(
+                            native.window.as_ref(),
+                            req.position,
                         );
                         apply_initial_reveal(
                             native.window.as_ref(),

@@ -122,8 +122,8 @@ pub(crate) fn perform_frame_host(
         return FrameHostReply::StaleFrame(frame);
     }
     let result = match request {
-        FrameHostRequest::Position { frame, x, y } => {
-            host.set_gui_frame_position(FrameId(frame), x, y)
+        FrameHostRequest::Position { frame, placement } => {
+            host.set_gui_frame_position(FrameId(frame), placement)
         }
         FrameHostRequest::Undecorated { frame, undecorated } => {
             host.set_gui_frame_undecorated(FrameId(frame), undecorated)

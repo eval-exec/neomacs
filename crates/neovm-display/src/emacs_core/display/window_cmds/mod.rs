@@ -10946,29 +10946,18 @@ fn release_native_frame(
 /// GNU `delete_frame` (`src/frame.c:2811-2822`) does this before it closes the
 /// window, and only on macOS. If the key window closes first, AppKit chooses
 /// another window, brings it to the front and focuses it.
-///
-/// Real Cocoa sessions present the `neo` window-system symbol while carrying
-/// `GraphicalBackend::Cocoa` in `display_identity`, so recognize Cocoa by its
-/// native backend first and fall back to the `ns` symbol only for synthetic
-/// frames with no graphical display identity.
 fn make_replacement_frame_key(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     replacement: crate::window::FrameId,
 ) -> Result<(), Flow> {
-    use neomacs_display_protocol::GraphicalBackend;
     use neovm_eval::emacs_core::eval::frame_host::{
         FrameFocusActivation, FrameFocusTarget, FrameHostRequest,
     };
     let symbol_mode = eval.symbol_mode();
-    let is_cocoa = eval.frame_manager().get(replacement).is_some_and(|frame| {
-        match frame.display_identity.backend() {
-            Some(GraphicalBackend::Cocoa) => true,
-            Some(_) => false,
-            None => frame
-                .effective_window_system()
-                .is_some_and(|system| system.is_symbol_named("ns", symbol_mode)),
-        }
-    });
+    let is_cocoa = eval
+        .frame_manager()
+        .get(replacement)
+        .is_some_and(|frame| super::frame::frame_is_cocoa(frame, symbol_mode));
     if !is_cocoa {
         return Ok(());
     }

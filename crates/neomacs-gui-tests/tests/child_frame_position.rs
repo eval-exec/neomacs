@@ -105,7 +105,10 @@ fn child_frame_position_apis_preserve_coordinate_intent_in_rendered_placement() 
             ),
             "resized" => (remaining_x - 10.0, remaining_y),
             "negative" => (-12.0, -17.0),
-            // GNU set-frame-position: distance from right/bottom outer edges.
+            // GNU NS `ns_set_offset` takes negative offsets literally.
+            "posframe" if cfg!(target_os = "macos") => (-1.0, -36.0),
+            "mixed" if cfg!(target_os = "macos") => (0.0, -36.0),
+            // GNU X11, PGTK and W32: distance from right/bottom outer edges.
             "posframe" => (remaining_x - 1.0, remaining_y - 36.0),
             "mixed" => (0.0, remaining_y - 36.0),
             "pixelwise" => (-12.0, -17.0),

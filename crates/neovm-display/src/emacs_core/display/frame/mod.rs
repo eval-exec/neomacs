@@ -17,9 +17,7 @@ use crate::window::DisplayFrameManagerExt;
 use adjust_size::{DeviceSize, SizeUnit, TextSizeChange, adjust_frame_size};
 #[doc(hidden)]
 pub use cycling::{builtin_next_frame, builtin_previous_frame};
-use position::{
-    FrameCoordinateOrigin, FramePositionSpec, absolute_window_position, apply_frame_position,
-};
+use position::{FrameCoordinateOrigin, FramePositionSpec, apply_frame_position, window_placement};
 #[doc(hidden)]
 pub use selection::{builtin_handle_switch_frame, builtin_select_frame};
 
@@ -1191,6 +1189,7 @@ pub fn builtin_set_frame_position(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
+    let symbol_mode = eval.symbol_mode();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-frame-position", &args, 3)?;
     let fid = resolve_frame_id_in_state(
@@ -1202,8 +1201,11 @@ pub fn builtin_set_frame_position(
     let frame = frames
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    // GNU frame.c: GUI offsets use signed edges; TTY child offsets are literal.
-    let origin = if frame_uses_window_system_pixels(frame) {
+    let is_cocoa = frame_is_cocoa(frame, symbol_mode);
+    // `x_set_offset`, `w32_set_offset` and `pgtk_set_offset` read a negative
+    // offset from the far edge.  `ns_set_offset` and TTY child frames take it
+    // literally.
+    let origin = if frame_uses_window_system_pixels(frame) && !is_cocoa {
         FrameCoordinateOrigin::SignedEdges
     } else {
         FrameCoordinateOrigin::Absolute
@@ -1235,11 +1237,14 @@ pub(crate) fn move_gui_frame_window(
     if frame.effective_window_system().is_none() || frame.parent_frame.as_frame_id().is_some() {
         return Ok(());
     }
-    let Some((x, y)) = absolute_window_position(left, top) else {
+    let Some(placement) = window_placement(frame, left, top) else {
         return Ok(());
     };
     eval.frame_host(
-        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Position { frame: fid.0, x, y },
+        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Position {
+            frame: fid.0,
+            placement,
+        },
     )?;
     Ok(())
 }
@@ -2637,7 +2642,10 @@ fn reconcile_gui_frame_host_parent(
                     return Ok(());
                 };
                 if let (Ok(x), Ok(y)) = (i32::try_from(position.0), i32::try_from(position.1)) {
-                    eval.frame_host(FrameHostRequest::Position { frame: fid.0, x, y })?;
+                    eval.frame_host(FrameHostRequest::Position {
+                        frame: fid.0,
+                        placement: neomacs_display_protocol::WindowPlacement::at(x, y),
+                    })?;
                 }
                 sync_gui_frame_alpha(eval, fid)?;
                 sync_gui_frame_ns_chrome(eval, fid)?;
@@ -4075,6 +4083,25 @@ fn wait_for_live_gui_fullscreen_after_request(
 
 pub(crate) fn frame_text_cols(frame: &crate::window::Frame) -> i64 {
     frame_total_cols(frame)
+}
+
+/// Whether AppKit owns the frame's window.
+///
+/// Real Cocoa sessions present the `neo` window-system symbol while carrying
+/// `GraphicalBackend::Cocoa` in `display_identity`, so recognize Cocoa by its
+/// native backend first and fall back to the `ns` symbol only for synthetic
+/// frames with no graphical display identity.
+pub(crate) fn frame_is_cocoa(
+    frame: &crate::window::Frame,
+    symbol_mode: neovm_value::tagged::SymbolMode,
+) -> bool {
+    match frame.display_identity.backend() {
+        Some(neomacs_display_protocol::GraphicalBackend::Cocoa) => true,
+        Some(_) => false,
+        None => frame
+            .effective_window_system()
+            .is_some_and(|system| system.is_symbol_named("ns", symbol_mode)),
+    }
 }
 
 pub(crate) fn frame_uses_window_system_pixels(frame: &crate::window::Frame) -> bool {

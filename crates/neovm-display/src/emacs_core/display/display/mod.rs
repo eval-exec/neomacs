@@ -27,7 +27,7 @@ use neovm_value::intern::intern;
 use neovm_value::value::*;
 use strum::{EnumString, IntoStaticStr};
 
-mod desktop;
+pub(crate) mod desktop;
 #[doc(hidden)]
 pub use desktop::monitor_rect_in_display_pixels;
 mod monitors;

@@ -120,7 +120,7 @@ impl ImageCatalog for MiniImageCatalog {
 
 struct SuiteState {
     calls: RefCell<Vec<(&'static str, ThreadId)>>,
-    positions: RefCell<Vec<(FrameId, i32, i32)>>,
+    positions: RefCell<Vec<(FrameId, neomacs_display_protocol::WindowPlacement)>>,
     visibility: RefCell<Vec<(FrameId, FrameVisibility)>>,
     fullscreen: RefCell<Vec<(FrameId, FrameFullscreen)>>,
     focus: RefCell<Vec<(FrameId, bool)>>,
@@ -326,9 +326,13 @@ impl DisplayHost for ParallelHostSuite {
         self.0.note("resize_gui_frame");
         Ok(())
     }
-    fn set_gui_frame_position(&mut self, frame_id: FrameId, x: i32, y: i32) -> Result<(), String> {
+    fn set_gui_frame_position(
+        &mut self,
+        frame_id: FrameId,
+        placement: neomacs_display_protocol::WindowPlacement,
+    ) -> Result<(), String> {
         self.0.note("set_gui_frame_position");
-        self.0.positions.borrow_mut().push((frame_id, x, y));
+        self.0.positions.borrow_mut().push((frame_id, placement));
         Ok(())
     }
     fn set_gui_frame_visibility(
@@ -688,7 +692,10 @@ fn p1_row1_all_s3b1_classes_routed_from_parallel_owner_in_join_and_main_native()
         }
 
         // Verify every recorded DisplayHost call executed strictly on Main's OS thread.
-        assert_eq!(*state.positions.borrow(), vec![(root, 120, 80)]);
+        assert_eq!(
+            *state.positions.borrow(),
+            vec![(root, neomacs_display_protocol::WindowPlacement::at(120, 80))]
+        );
         assert_eq!(state.font_cache_clears.get(), 1);
         assert_eq!(*state.tooltips_shown.borrow(), 1);
         assert_eq!(*state.tooltips_hidden.borrow(), 1);

@@ -14499,8 +14499,7 @@ fn disconnected_render_channel_ignores_teardown_and_highlight_refreshes() {
     let err = neovm_core::emacs_core::DisplayHost::set_gui_frame_position(
         &mut host,
         FrameId(0x100000003),
-        10,
-        20,
+        neomacs_display_protocol::WindowPlacement::at(10, 20),
     )
     .expect_err("live window mutation must still fail on disconnected render channel");
     assert!(

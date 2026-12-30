@@ -2568,21 +2568,21 @@ fn a_position_for_a_pending_primary_window_is_kept_until_it_goes_active() {
 
     // `set-frame-position` in early-init reaches the primary frame before it
     // has a native window; both its id and the bootstrap id 0 route to it.
-    assert!(mgr.set_outer_position(42, 200, 300));
+    assert!(mgr.set_outer_position(42, neomacs_display_protocol::WindowPlacement::at(200, 300)));
     assert!(matches!(
         mgr.get(42).expect("primary").lifecycle,
         FrameLifecycle::Pending {
-            pending_position: Some((200, 300)),
+            pending_position: Some(position),
             ..
-        }
+        } if position == neomacs_display_protocol::WindowPlacement::at(200, 300)
     ));
-    assert!(mgr.set_outer_position(0, 10, 20));
+    assert!(mgr.set_outer_position(0, neomacs_display_protocol::WindowPlacement::at(10, 20)));
     assert!(matches!(
         mgr.get(42).expect("primary").lifecycle,
         FrameLifecycle::Pending {
-            pending_position: Some((10, 20)),
+            pending_position: Some(position),
             ..
-        }
+        } if position == neomacs_display_protocol::WindowPlacement::at(10, 20)
     ));
 }
 
@@ -2602,12 +2602,29 @@ fn a_position_for_a_window_still_being_created_is_kept_for_creation() {
 
     // `(set-frame-position (make-frame) 120 80)` arrives before the event
     // loop creates the native window.
-    assert!(mgr.set_outer_position(7, 120, 80));
-    assert_eq!(mgr.pending_creates[0].position, Some((120, 80)));
+    assert!(mgr.set_outer_position(7, neomacs_display_protocol::WindowPlacement::at(120, 80)));
+    assert_eq!(
+        mgr.pending_creates[0].position,
+        Some(neomacs_display_protocol::WindowPlacement::at(120, 80))
+    );
     assert!(
-        !mgr.set_outer_position(8, 1, 2),
+        !mgr.set_outer_position(8, neomacs_display_protocol::WindowPlacement::at(1, 2)),
         "an unknown frame reports the miss"
     );
+}
+
+#[test]
+fn a_far_edge_position_waits_for_the_active_window() {
+    let far = neomacs_display_protocol::WindowPlacement {
+        left: neomacs_display_protocol::WindowEdgeOffset::Far(-10),
+        top: neomacs_display_protocol::WindowEdgeOffset::Near(60),
+    };
+    let mut window = test_window_state_with_focus(7, false);
+    window.set_outer_position(far);
+    // The creation attributes hold only coordinates, so creating the window
+    // does not consume the offset.
+    assert_eq!(window.take_pending_position(), None);
+    assert_eq!(window.pending_position(), Some(far));
 }
 
 #[test]
@@ -4251,7 +4268,7 @@ fn apply_initial_preparation_seeds_pending_chrome_hints_position_and_background(
         override_redirect: false,
         window_identity: crate::window_identity::WindowIdentity::default(),
         title: Some("Startup Title".to_string()),
-        position: Some((120, 80)),
+        position: Some(neomacs_display_protocol::WindowPlacement::at(120, 80)),
         geometry_hints: Some(hints),
         appearance: neomacs_display_protocol::NativeWindowAppearance::Dark,
         transparent_titlebar: Some(false),
@@ -4273,7 +4290,10 @@ fn apply_initial_preparation_seeds_pending_chrome_hints_position_and_background(
     assert_eq!(window.chrome().transparent_titlebar, Some(false));
     assert_eq!(window.chrome().initial_background, Some(bg));
     assert_eq!(window.lifecycle.geometry_hints(), Some(hints));
-    assert_eq!(window.pending_position(), Some((120, 80)));
+    assert_eq!(
+        window.pending_position(),
+        Some(neomacs_display_protocol::WindowPlacement::at(120, 80))
+    );
     assert_eq!(window.take_pending_position(), Some((120, 80)));
     assert_eq!(window.take_pending_position(), None);
 }

@@ -1120,14 +1120,12 @@ fn render_command_set_window_visibility() {
 fn render_command_set_window_position() {
     let cmd = RenderCommand::Window(WindowCommand::SetWindowPosition {
         frame: FrameRef::Frame(7),
-        x: 100,
-        y: 200,
+        placement: neomacs_display_protocol::WindowPlacement::at(100, 200),
     });
     match cmd {
-        RenderCommand::Window(WindowCommand::SetWindowPosition { frame, x, y }) => {
+        RenderCommand::Window(WindowCommand::SetWindowPosition { frame, placement }) => {
             assert_eq!(frame, FrameRef::Frame(7));
-            assert_eq!(x, 100);
-            assert_eq!(y, 200);
+            assert_eq!(placement.fixed(), Some((100, 200)));
         }
         other => panic!("Expected SetWindowPosition, got {:?}", other),
     }

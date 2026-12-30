@@ -120,7 +120,7 @@ pub struct InitialWindowPreparation {
     pub override_redirect: bool,
     pub window_identity: crate::window_identity::WindowIdentity,
     pub title: Option<String>,
-    pub position: Option<(i32, i32)>,
+    pub position: Option<neomacs_display_protocol::WindowPlacement>,
     pub geometry_hints: Option<neovm_core::window::GuiFrameGeometryHints>,
     pub appearance: neomacs_display_protocol::NativeWindowAppearance,
     pub transparent_titlebar: Option<bool>,
