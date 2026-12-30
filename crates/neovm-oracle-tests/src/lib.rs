@@ -340,6 +340,7 @@ mod misc_core_strict_edge_semantics;
 mod misc_fill_strict_edge_semantics;
 mod missing_subrs_batch_semantics;
 mod modify_syntax_entry;
+mod mouse_area_keys;
 mod move_to_column_advanced;
 mod move_to_column_patterns;
 mod multibyte_string_comprehensive;

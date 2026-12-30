@@ -1176,6 +1176,31 @@ struct CurrentKeySequenceTranslation {
     application: KeySequenceTranslationApplication,
 }
 
+/// The key that goes before a mouse event to say where the mouse was.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MouseAreaKey {
+    /// A click in any area.
+    Click(Value),
+    /// Another event of the menu bar, tool bar or tab bar.
+    Bar(Value),
+}
+
+/// Whether reading a key sequence moved to the buffer clicked on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClickedBuffer {
+    Entered,
+    Unchanged,
+}
+
+/// Who put an event into the key sequence being read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyEventSource {
+    /// It was read as it is: GNU `mock_input <= t`.
+    Keyboard,
+    /// A translation map returned it, or it is read again.
+    Translation,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeySequenceTranslationApplication {
     NotApplied,
@@ -3875,6 +3900,27 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
+    /// Make the buffer clicked on current while a sequence that begins with a
+    /// click is read. `saved` is the buffer to go back to.
+    fn enter_clicked_buffer(
+        &mut self,
+        events: &[Value],
+        saved: &mut Option<neovm_edit::buffer::BufferId>,
+    ) -> Result<ClickedBuffer, neovm_value::error::Flow> {
+        if saved.is_some() {
+            return Ok(ClickedBuffer::Unchanged);
+        }
+        let current = self.edit.buffers.current_buffer_id();
+        match Self::key_sequence_target_buffer_id(events, &self.frames, self.symbol_mode()) {
+            Some(target) if current != Some(target) => {
+                *saved = current;
+                self.switch_current_buffer(target)?;
+                Ok(ClickedBuffer::Entered)
+            }
+            Some(_) | None => Ok(ClickedBuffer::Unchanged),
+        }
+    }
+
     #[doc(hidden)]
     pub fn restore_key_sequence_current_buffer(
         &mut self,
@@ -6052,6 +6098,28 @@ impl crate::emacs_core::eval::Context {
                 || !options.can_return_switch_frame)
     }
 
+    /// Record what a translation map made of the sequence, with the area of
+    /// each new mouse event as a key before it. `untranslated` is where the
+    /// last event comes from if the map changed nothing.
+    fn publish_key_sequence_translation(
+        &mut self,
+        translation: &mut CurrentKeySequenceTranslation,
+        untranslated: KeyEventSource,
+    ) {
+        let source = match translation.application {
+            KeySequenceTranslationApplication::Applied => KeyEventSource::Translation,
+            KeySequenceTranslationApplication::NotApplied => untranslated,
+        };
+        if let Some(expanded) = self.expand_mouse_areas(&translation.translated_events, source) {
+            translation.translated_events = expanded;
+            translation.application = KeySequenceTranslationApplication::Applied;
+        }
+        self.rewrite_key_sequence_translation(
+            translation.translated_events.clone(),
+            translation.application,
+        );
+    }
+
     /// Rewrite the translated accumulator after a translation-map change.
     ///
     /// GNU's replay resets `this_command_key_count` to this invocation's
@@ -6402,7 +6470,7 @@ impl crate::emacs_core::eval::Context {
                 .translated_events()
                 .to_vec();
 
-            let input_decode_translation = match self.apply_translation_map_to_events(
+            let mut input_decode_translation = match self.apply_translation_map_to_events(
                 self.command_loop.keyboard.input_decode_map(),
                 translated_events,
                 options.prompt,
@@ -6413,28 +6481,17 @@ impl crate::emacs_core::eval::Context {
                     return Err(err);
                 }
             };
-            translated_events = input_decode_translation.translated_events;
-            self.rewrite_key_sequence_translation(
-                translated_events.clone(),
-                input_decode_translation.application,
+            self.publish_key_sequence_translation(
+                &mut input_decode_translation,
+                KeyEventSource::Keyboard,
             );
-
-            if self
-                .command_loop
-                .keyboard
-                .kboard
-                .current_key_sequence
-                .raw_events()
-                .len()
-                == 1
-                && let Some(prefixed) =
-                    Self::maybe_prefix_mouse_area(self, &translated_events, self.symbol_mode())
+            translated_events = input_decode_translation.translated_events;
+            if let Err(err) =
+                self.enter_clicked_buffer(&translated_events, &mut saved_current_buffer)
             {
-                self.rewrite_key_sequence_translation(
-                    prefixed.clone(),
-                    KeySequenceTranslationApplication::Applied,
-                );
-                translated_events = prefixed;
+                self.restore_delayed_selection_event(&mut delayed_selection_event);
+                self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
+                return Err(err);
             }
 
             let lookup_position =
@@ -6474,7 +6531,7 @@ impl crate::emacs_core::eval::Context {
             let mut has_pending_translation_prefix =
                 input_decode_translation.has_pending_translation_prefix;
             if pre_function_key_undefined || pre_function_key_is_prefix {
-                let function_key_translation = match self.apply_translation_map_to_events(
+                let mut function_key_translation = match self.apply_translation_map_to_events(
                     self.command_loop.keyboard.local_function_key_map(),
                     translated_events,
                     options.prompt,
@@ -6485,18 +6542,18 @@ impl crate::emacs_core::eval::Context {
                         return Err(err);
                     }
                 };
+                self.publish_key_sequence_translation(
+                    &mut function_key_translation,
+                    KeyEventSource::Translation,
+                );
                 translated_events = function_key_translation.translated_events;
                 has_pending_translation_prefix |=
                     function_key_translation.has_pending_translation_prefix;
                 command_binding_resolution
                     .invalidate_if_applied(function_key_translation.application);
-                self.rewrite_key_sequence_translation(
-                    translated_events.clone(),
-                    function_key_translation.application,
-                );
             }
 
-            let key_translation = match self.apply_translation_map_to_events(
+            let mut key_translation = match self.apply_translation_map_to_events(
                 self.eval_symbol_by_id(KEY_TRANSLATION_MAP.id())
                     .unwrap_or(Value::NIL),
                 translated_events,
@@ -6508,13 +6565,13 @@ impl crate::emacs_core::eval::Context {
                     return Err(err);
                 }
             };
+            self.publish_key_sequence_translation(
+                &mut key_translation,
+                KeyEventSource::Translation,
+            );
             translated_events = key_translation.translated_events;
             has_pending_translation_prefix |= key_translation.has_pending_translation_prefix;
             command_binding_resolution.invalidate_if_applied(key_translation.application);
-            self.rewrite_key_sequence_translation(
-                translated_events.clone(),
-                key_translation.application,
-            );
 
             // GNU `keyboard.c:11668-11673`: after keyremap / function-key-map
             // translation, `last_nonmenu_event = key` holds the TRANSLATED key
@@ -6534,29 +6591,14 @@ impl crate::emacs_core::eval::Context {
             }
             menu_event_in_sequence = false;
 
-            if self
-                .command_loop
-                .keyboard
-                .kboard
-                .current_key_sequence
-                .raw_events()
-                .len()
-                == 1
-                && saved_current_buffer.is_none()
-                && let Some(target_buffer_id) = Self::key_sequence_target_buffer_id(
-                    &translated_events,
-                    &self.frames,
-                    self.symbol_mode(),
-                )
-                && self.edit.buffers.current_buffer_id() != Some(target_buffer_id)
-            {
-                saved_current_buffer = self.edit.buffers.current_buffer_id();
-                if let Err(err) = self.switch_current_buffer(target_buffer_id) {
+            match self.enter_clicked_buffer(&translated_events, &mut saved_current_buffer) {
+                Ok(ClickedBuffer::Entered) => command_binding_resolution.invalidate(),
+                Ok(ClickedBuffer::Unchanged) => {}
+                Err(err) => {
                     self.restore_delayed_selection_event(&mut delayed_selection_event);
                     self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                     return Err(err);
                 }
-                command_binding_resolution.invalidate();
             }
             let lookup_position =
                 Self::key_sequence_lookup_position(&translated_events, self.symbol_mode());
@@ -8177,10 +8219,8 @@ impl crate::emacs_core::eval::Context {
                 } else {
                     format!("mouse-{button}")
                 };
-                let event = Value::list(vec![
-                    Value::from_sym_id(intern((&symbol).as_ref())),
-                    Value::list(position_parts),
-                ]);
+                let head = self.mouse_click_head(&format!("mouse-{button}"), &symbol);
+                let event = Value::list(vec![head, Value::list(position_parts)]);
                 self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
@@ -10027,17 +10067,7 @@ impl crate::emacs_core::eval::Context {
         let mut sym = String::new();
         Self::append_modifier_prefix(modifiers, &mut sym);
         sym.push_str(&format!("{}-{}", prefix, button_num));
-        // GNU `modify_event_symbol` marks the base stem as `mouse-click` and
-        // `apply_modifiers` copies that kind to every derived head
-        // (`src/keyboard.c:7806-7823`, `7653-7670`).  The area-prefix gate
-        // reads it (`src/keyboard.c:11403-11406`).
-        Self::mark_event_head_kind(
-            eval,
-            &format!("mouse-{button_num}"),
-            EventHeadKind::MouseClick,
-        );
-        Self::mark_event_head_kind(eval, &sym, EventHeadKind::MouseClick);
-        let head = Value::from_sym_id(intern((&sym).as_ref()));
+        let head = eval.mouse_click_head(&format!("mouse-{button_num}"), &sym);
 
         match payload {
             MouseEventPayload::Position(position) => Value::list(vec![head, position]),
@@ -10046,6 +10076,17 @@ impl crate::emacs_core::eval::Context {
                 Value::list(vec![head, position, Value::fixnum(count as i64)])
             }
         }
+    }
+
+    /// The head of a mouse click event. GNU `modify_event_symbol` marks the
+    /// base stem as `mouse-click` and `apply_modifiers` copies that kind to
+    /// every derived head (`src/keyboard.c:7806-7823`, `7653-7670`). The key
+    /// for the area reads it (`src/keyboard.c:11403-11406`).
+    fn mouse_click_head(&mut self, stem: &str, head: &str) -> Value {
+        for name in [stem, head] {
+            Self::mark_event_head_kind(self, name, EventHeadKind::MouseClick);
+        }
+        Value::from_sym_id(intern(head))
     }
 
     /// GNU `Fput (symbol, Qevent_kind, kind)` for a synthesized event head.
@@ -10070,11 +10111,17 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
+    /// The position whose keymaps a sequence is read with: that of a click it
+    /// begins with. The key for the click's area may come first. GNU
+    /// `active_maps` (src/keyboard.c).
     #[doc(hidden)]
     pub fn key_sequence_lookup_position(events: &[Value], mode: SymbolMode) -> Option<Value> {
-        events
-            .iter()
-            .find_map(|event| Self::event_position(event, mode))
+        let (first, rest) = events.split_first()?;
+        Self::event_position(first, mode).or_else(|| {
+            let position = Self::event_position(rest.first()?, mode)?;
+            let area = Self::event_position_area(&position, mode)?;
+            (mode.unwrap(*first) == mode.unwrap(area)).then_some(position)
+        })
     }
 
     #[doc(hidden)]
@@ -10124,55 +10171,77 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
-    #[doc(hidden)]
-    pub fn maybe_prefix_mouse_area(
-        eval: &Self,
-        events: &[Value],
-        mode: SymbolMode,
-    ) -> Option<Vec<Value>> {
-        let first = events.first()?;
-        // GNU's first branch turns a posn area into a leading key element
-        // only when the event head's `event-kind` is `mouse-click` or
-        // `touchscreen` (`src/keyboard.c:11403-11406`).  Movement heads have
-        // kind `mouse-movement` and keep their area inside the posn.
-        if !first.is_cons() {
+    /// The key that GNU `read_key_sequence` puts before `event`
+    /// (src/keyboard.c:11389-11505), such as `mode-line`.
+    fn mouse_area_key(&self, event: &Value, source: KeyEventSource) -> Option<MouseAreaKey> {
+        if !event.is_cons() {
             return None;
         }
-        let kind_name = first
+        let mode = self.symbol_mode();
+        let area = Self::list_slot(&Self::list_slot(event, 1)?, 1)?;
+        let area_name = area.as_symbol_name(mode)?;
+        let kind = event
             .cons_car()
             .as_symbol_name(mode)
             .and_then(|name| {
-                eval.obarray()
+                self.obarray()
                     .get_property_id(intern(name), intern("event-kind"))
             })
             .and_then(|kind| kind.as_symbol_name(mode));
-        if let Some(kind_name) = kind_name
-            && (kind_name == "mouse-click" || kind_name == "touchscreen")
-        {
-            let position = Self::event_position(first, mode)?;
-            let area = Self::event_position_area(&position, mode)?;
-            return Some(Self::prepend_mouse_area(area, events));
+        if let Some("mouse-click" | "touchscreen") = kind {
+            return Some(MouseAreaKey::Click(area));
         }
-        // GNU's second branch is independent of `event-kind`: menu-bar,
-        // tool-bar and tab-bar events carry their area as the fake prefix
-        // whenever they come directly from the keyboard buffer
-        // (`src/keyboard.c:11445-11482`, and the `read_char` split at
-        // `:3171-3184`).
-        let position = Self::list_slot(first, 1)?;
-        let area = Self::list_slot(&position, 1)?;
-        let area_name = area.as_symbol_name(mode)?;
-        if area_name == "menu-bar" || area_name == "tool-bar" || area_name == "tab-bar" {
-            return Some(Self::prepend_mouse_area(area, events));
+        // A function in a translation map may return another event of a bar,
+        // such as a movement, without wanting the key.
+        match (source, area_name) {
+            (KeyEventSource::Keyboard, "menu-bar" | "tool-bar" | "tab-bar") => {
+                Some(MouseAreaKey::Bar(area))
+            }
+            (KeyEventSource::Keyboard | KeyEventSource::Translation, _) => None,
         }
-        None
     }
 
-    #[doc(hidden)]
-    pub fn prepend_mouse_area(area: Value, events: &[Value]) -> Vec<Value> {
-        let mut prefixed = Vec::with_capacity(events.len() + 1);
-        prefixed.push(area);
-        prefixed.extend_from_slice(events);
-        prefixed
+    /// `events` with a key for the area before each mouse event that has not
+    /// got one in this read. `None` if there is no such event. `source` is
+    /// where the last event comes from; the others have been here before or
+    /// come from a translation.
+    fn expand_mouse_areas(
+        &mut self,
+        events: &[Value],
+        source: KeyEventSource,
+    ) -> Option<Vec<Value>> {
+        let last = events.len().checked_sub(1)?;
+        let mut expanded = Vec::with_capacity(events.len() + 1);
+        for (index, event) in events.iter().enumerate() {
+            let source = if index == last {
+                source
+            } else {
+                KeyEventSource::Translation
+            };
+            let sequence = &self.command_loop.keyboard.kboard.current_key_sequence;
+            if !sequence.is_expanded(event)
+                && let Some(key) = self.mouse_area_key(event, source)
+            {
+                match key {
+                    MouseAreaKey::Click(area) => expanded.push(area),
+                    // Lisp sees that the event has been expanded: GNU makes
+                    // the area a list.
+                    MouseAreaKey::Bar(area) => {
+                        expanded.push(area);
+                        if let Some(position) = Self::list_slot(event, 1) {
+                            position.cons_cdr().set_car(Value::list(vec![area]));
+                        }
+                    }
+                }
+                self.command_loop
+                    .keyboard
+                    .kboard
+                    .current_key_sequence
+                    .mark_expanded(*event);
+            }
+            expanded.push(*event);
+        }
+        (expanded.len() != events.len()).then_some(expanded)
     }
 
     #[doc(hidden)]
@@ -10241,23 +10310,6 @@ impl crate::emacs_core::eval::Context {
     }
 
     #[doc(hidden)]
-    pub fn retained_key_sequence_len_after_mouse_drop(events: &[Value], mode: SymbolMode) -> usize {
-        let Some(last_event) = events.last() else {
-            return 0;
-        };
-
-        let mut retained_len = events.len().saturating_sub(1);
-        if retained_len > 0
-            && let Some(position) = Self::event_position(last_event, mode)
-            && let Some(area) = Self::event_position_area(&position, mode)
-            && mode.unwrap(events[retained_len - 1]) == mode.unwrap(area)
-        {
-            retained_len -= 1;
-        }
-        retained_len
-    }
-
-    #[doc(hidden)]
     fn resolve_undefined_mouse_sequence_fallback(
         &mut self,
         events: &[Value],
@@ -10269,6 +10321,9 @@ impl crate::emacs_core::eval::Context {
         let Some(last_index) = events.len().checked_sub(1) else {
             return Ok(None);
         };
+        let sequence = &self.command_loop.keyboard.kboard.current_key_sequence;
+        let last_event_start = sequence.last_event_start(events);
+        let has_area_key = sequence.is_expanded(&events[last_index]);
         let mut rewritten_events = events.to_vec();
 
         loop {
@@ -10298,6 +10353,13 @@ impl crate::emacs_core::eval::Context {
                         || self.symbol_mode().unwrap(resolved.binding)
                             == Value::symbol(&UNDEFINED_SYMBOL);
                     if !(lookup_is_undefined || binding_is_undefined) {
+                        if has_area_key {
+                            self.command_loop
+                                .keyboard
+                                .kboard
+                                .current_key_sequence
+                                .mark_expanded(rewritten_event);
+                        }
                         return Ok(Some(UndefinedMouseSequenceFallback::Rewrite {
                             events: rewritten_events,
                             resolved,
@@ -10305,11 +10367,7 @@ impl crate::emacs_core::eval::Context {
                     }
                 }
                 MouseEventFallbackStep::Drop => {
-                    let retained_len = Self::retained_key_sequence_len_after_mouse_drop(
-                        &rewritten_events,
-                        self.symbol_mode(),
-                    );
-                    rewritten_events.truncate(retained_len);
+                    rewritten_events.truncate(last_event_start);
                     return Ok(Some(UndefinedMouseSequenceFallback::Drop {
                         retained_events: rewritten_events,
                     }));
@@ -10420,7 +10478,7 @@ impl crate::emacs_core::eval::Context {
     #[allow(clippy::too_many_arguments)] // event geometry mirrors the Lisp mouse-event payload
     #[doc(hidden)]
     pub fn chrome_mouse_click_event(
-        &self,
+        &mut self,
         area: &'static str,
         index: i32,
         x: f32,
@@ -10455,7 +10513,8 @@ impl crate::emacs_core::eval::Context {
                 anchor_y: anchor.map(|(_, y)| y.round() as i64),
             },
         });
-        Some(Value::list(vec![Value::symbol("mouse-1"), position]))
+        let head = self.mouse_click_head("mouse-1", "mouse-1");
+        Some(Value::list(vec![head, position]))
     }
 
     #[doc(hidden)]

@@ -5970,7 +5970,9 @@ fn read_key_sequence_dispatches_gui_tool_bar_click_by_item_key() {
     assert_eq!(binding, Value::symbol("neomacs-tool-bar-click-command"));
     assert_eq!(keys[0], Value::symbol("tool-bar"));
     assert_eq!(event[0], Value::symbol("open-file"));
-    assert_eq!(position[1], Value::symbol("tool-bar"));
+    // GNU makes the area a list once the event has its key
+    // (src/keyboard.c:11483-11492).
+    assert_eq!(position[1], Value::list(vec![Value::symbol("tool-bar")]));
 }
 
 /// A tool-bar `:filter` that returns another command is the command the click
@@ -6125,7 +6127,9 @@ fn read_key_sequence_dispatches_gui_tool_bar_click_from_owning_frame() {
     // from when the owning-frame lookup failed in this harness; commit
     // 49bb9c04c made the lookup succeed, exposing the stale assertion.
     assert_eq!(position[0], Value::make_frame(secondary.0));
-    assert_eq!(position[1], Value::symbol("tool-bar"));
+    // GNU makes the area a list once the event has its key
+    // (src/keyboard.c:11483-11492).
+    assert_eq!(position[1], Value::list(vec![Value::symbol("tool-bar")]));
 }
 
 #[test]
