@@ -2127,14 +2127,66 @@ pub(crate) struct FontObj {
 /// Host identity metadata attached to an opaque `font-entity` pseudovector.
 /// Kept outside the 14 GNU Lisp slots so internal bookkeeping cannot leak into
 /// Lisp `font-get`, `print`, or `FONT_EXTRA_INDEX`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct FontEntityInternal {
-    /// Host catalog handle for `open-font`, `font-has-char-p`, and metrics probes.
-    pub handle: Option<crate::display_vocab::FontEntityHandle>,
+    /// Session-local host catalog handle (`0` = absent / cleared by pdump reload),
+    /// stored atomically so a reloaded entity can lazily re-resolve and cache its
+    /// fresh session handle without mutating any Lisp slot.
+    handle: std::sync::atomic::AtomicU32,
     /// Underlying font file path if known by the host.
     pub file: Option<crate::heap_types::LispString>,
     /// PostScript name if known by the host.
     pub postscript_name: Option<crate::heap_types::LispString>,
+}
+
+impl Clone for FontEntityInternal {
+    fn clone(&self) -> Self {
+        Self::new(
+            self.handle(),
+            self.file.clone(),
+            self.postscript_name.clone(),
+        )
+    }
+}
+
+impl PartialEq for FontEntityInternal {
+    fn eq(&self, other: &Self) -> bool {
+        self.handle() == other.handle()
+            && self.file == other.file
+            && self.postscript_name == other.postscript_name
+    }
+}
+
+impl Eq for FontEntityInternal {}
+
+impl FontEntityInternal {
+    /// Construct typed host metadata for a `font-entity`.
+    pub fn new(
+        handle: Option<crate::display_vocab::FontEntityHandle>,
+        file: Option<crate::heap_types::LispString>,
+        postscript_name: Option<crate::heap_types::LispString>,
+    ) -> Self {
+        Self {
+            handle: std::sync::atomic::AtomicU32::new(handle.map_or(0, |h| h.get())),
+            file,
+            postscript_name,
+        }
+    }
+
+    /// Return the session-local host handle if bound in this session.
+    #[inline]
+    pub fn handle(&self) -> Option<crate::display_vocab::FontEntityHandle> {
+        crate::display_vocab::FontEntityHandle::new(
+            self.handle.load(std::sync::atomic::Ordering::Acquire),
+        )
+    }
+
+    /// Cache a newly resolved session-local host handle on this entity.
+    #[inline]
+    pub fn set_handle(&self, handle: crate::display_vocab::FontEntityHandle) {
+        self.handle
+            .store(handle.get(), std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// Payload for an opaque `font-entity` pseudovector (`PVEC_FONT`,

@@ -3111,12 +3111,12 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
     };
 
     let entity = args[0];
-    let Some(entity_data) = entity.as_font_entity_data() else {
+    if !entity.is_font_entity() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("font-entity"), entity],
         ));
-    };
+    }
 
     // GNU `Fopen_font` (`src/font.c:5244-5266`) validates the size operand:
     // NIL forwards the entity's size, an integer is pixels, a float is
@@ -3155,7 +3155,6 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
         .font_entity_slot(FontEntitySlot::Size)
         .and_then(|value| value.as_fixnum())
         .unwrap_or(0);
-    let handle = entity_data.internal.handle;
 
     // The host opens (directly on main, over the font hop from a hosted
     // Green worker, S3b.1 class 1b-v); this thread builds the font object.
@@ -3211,6 +3210,10 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
         return Ok(opened);
     }
 
+    // Re-resolve the session-local host handle if cleared (e.g. after pdump reload).
+    let handle = eval
+        .resolve_font_entity_handle_where_hosted(frame_id, entity)?
+        .map_err(|error| signal("error", vec![Value::string(error)]))?;
     let opened = eval
         .open_font_entity_where_hosted(FontOpenEntityRequest {
             frame_id,

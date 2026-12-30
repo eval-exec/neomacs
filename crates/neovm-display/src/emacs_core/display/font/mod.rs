@@ -5048,11 +5048,11 @@ fn build_font_entity_for_spec_match(
     // as "0", not "*".
     slots[FontEntitySlot::Avgwidth.index()] = Value::fixnum(0);
 
-    let internal = FontEntityInternal {
-        handle: matched.coverage_handle,
-        file: matched.file.clone(),
-        postscript_name: matched.postscript_name.clone(),
-    };
+    let internal = FontEntityInternal::new(
+        matched.coverage_handle,
+        matched.file.clone(),
+        matched.postscript_name.clone(),
+    );
     Value::make_font_entity(FontEntityData::new(slots, internal))
 }
 
@@ -5203,7 +5203,7 @@ pub(crate) fn font_object_for_opened_entity(
 pub(crate) fn font_name_value(font_like: &Value) -> Option<Value> {
     match font_like.kind() {
         ValueKind::String => Some(*font_like),
-        ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::Vector | VecLikeType::Font)
+        ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::FontEntity | VecLikeType::Font)
             if is_font(font_like) =>
         {
             let elems = font_value_fields(font_like)?;
@@ -5392,7 +5392,7 @@ fn font_info_snapshot_for_entity(
     let internal_file = entity_data.internal.file.clone();
     let request = neovm_eval::emacs_core::eval::FontEntityMetricsRequest {
         frame_id,
-        handle: entity_data.internal.handle,
+        handle: entity_data.internal.handle(),
         family: text_field("family"),
         registry: text_field("registry"),
         file: internal_file.clone(),
@@ -7170,9 +7170,9 @@ pub(crate) fn font_has_char_p(
     let target = if let Some(opened) = args[0].as_font_data() {
         FontCoverageTarget::Opened(opened.identity.clone())
     } else {
-        let Some(handle) = args[0]
-            .as_font_entity_data()
-            .and_then(|entity| entity.internal.handle)
+        let Some(handle) = eval
+            .resolve_font_entity_handle_where_hosted(frame_id, args[0])?
+            .map_err(|error| signal("error", vec![Value::string(error)]))?
         else {
             return Ok(Value::NIL);
         };

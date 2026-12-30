@@ -2266,11 +2266,11 @@ impl<'a> LoadDecoder<'a> {
                 postscript_name,
                 ..
             } => {
-                let internal = neovm_value::tagged::header::FontEntityInternal {
-                    handle: None,
-                    file: file.as_ref().map(load_lisp_string),
-                    postscript_name: postscript_name.as_ref().map(load_lisp_string),
-                };
+                let internal = neovm_value::tagged::header::FontEntityInternal::new(
+                    None,
+                    file.as_ref().map(load_lisp_string),
+                    postscript_name.as_ref().map(load_lisp_string),
+                );
                 Value::make_font_entity(neovm_value::tagged::header::FontEntityData::new(
                     [Value::NIL; neovm_value::display_vocab::FontEntitySlot::COUNT],
                     internal,

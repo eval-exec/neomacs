@@ -1308,3 +1308,53 @@ fn host_font_entity_is_opaque_pseudovector_and_prints_without_extra_or_objlist()
         "(font-entity t t nil nil nil nil nil nil nil nil t t hit nil \"#<font-entity neo-driver neo Neo\\\\ Mono nil iso10646-1 bold normal normal nil nil 100 0>\" t t t)"
     );
 }
+
+#[test]
+fn reloaded_font_entity_without_handle_rehydrates_for_open_font_and_coverage() {
+    crate::test_utils::init_test_tracing();
+    use neovm_value::display_vocab::FontEntitySlot;
+    use neovm_value::tagged::header::{FontEntityData, FontEntityInternal};
+
+    let (mut ctx, _state) = hosted();
+    // Simulate a pdump-reloaded `font-entity`: populated Lisp slots, cleared handle (`None`).
+    let mut slots = [Value::NIL; FontEntitySlot::COUNT];
+    slots[FontEntitySlot::Type.index()] = Value::symbol("neo-driver");
+    slots[FontEntitySlot::Foundry.index()] = Value::symbol("neo");
+    slots[FontEntitySlot::Family.index()] = Value::symbol("Neo Mono");
+    slots[FontEntitySlot::Registry.index()] = Value::symbol("iso10646-1");
+    slots[FontEntitySlot::Weight.index()] = Value::symbol("bold");
+    slots[FontEntitySlot::Slant.index()] = Value::symbol("normal");
+    slots[FontEntitySlot::Width.index()] = Value::symbol("normal");
+    slots[FontEntitySlot::Spacing.index()] = Value::fixnum(100);
+    slots[FontEntitySlot::Avgwidth.index()] = Value::fixnum(0);
+    let reloaded =
+        Value::make_font_entity(FontEntityData::new(slots, FontEntityInternal::default()));
+    assert_eq!(
+        reloaded.as_font_entity_data().unwrap().internal.handle(),
+        None
+    );
+    ctx.obarray_mut()
+        .set_symbol_value("reloaded-entity", reloaded);
+
+    let out = eval(
+        &mut ctx,
+        "(let* ((cov (font-has-char-p reloaded-entity ?a)) \
+                (opened (open-font reloaded-entity 14)) \
+                (opened-again (open-font reloaded-entity 14))) \
+           (list cov (fontp opened 'font-object) (eq opened opened-again)))",
+    );
+    assert_eq!(out, "(t t t)");
+    assert!(
+        reloaded
+            .as_font_entity_data()
+            .unwrap()
+            .internal
+            .handle()
+            .is_some(),
+        "handle must be lazily re-resolved and cached on the reloaded entity"
+    );
+    assert!(
+        crate::emacs_core::font::font_name_value(&reloaded).is_some_and(|v| v.is_string()),
+        "font_name_value must project an opaque font-entity to its XLFD string"
+    );
+}

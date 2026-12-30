@@ -1462,11 +1462,11 @@ fn pdump_round_trips_font_entity_pseudovector() {
     );
     let entity = Value::make_font_entity(FontEntityData::new(
         slots,
-        FontEntityInternal {
-            handle: FontEntityHandle::new(42),
-            file: Some(LispString::from_utf8("/tmp/mono.ttf")),
-            postscript_name: Some(LispString::from_utf8("Mono-Regular")),
-        },
+        FontEntityInternal::new(
+            FontEntityHandle::new(42),
+            Some(LispString::from_utf8("/tmp/mono.ttf")),
+            Some(LispString::from_utf8("Mono-Regular")),
+        ),
     ));
     eval.obarray
         .set_symbol_value("pdump-font-entity-test", entity);
@@ -1489,11 +1489,20 @@ fn pdump_round_trips_font_entity_pseudovector() {
     let restored_val = restored
         .eval_str("pdump-font-entity-test")
         .expect("restored font-entity binding");
+    let restored_extra = restored_val
+        .font_entity_slot(FontEntitySlot::Extra)
+        .expect("restored font-entity extra slot");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&restored_extra),
+        "((:lang . en))",
+        "unprinted FONT_EXTRA_INDEX slot must survive pdump reload"
+    );
     let restored_data = restored_val
         .as_font_entity_data()
         .expect("restored font-entity payload");
     assert_eq!(
-        restored_data.internal.handle, None,
+        restored_data.internal.handle(),
+        None,
         "session-local host handle must clear on pdump load"
     );
     assert_eq!(
