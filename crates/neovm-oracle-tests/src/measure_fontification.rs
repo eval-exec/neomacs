@@ -384,3 +384,96 @@ fn oracle_window_text_pixel_size_counts_characters_when_the_hook_inserts() {
     let expect = expect_test::expect![[r##""OK ((15 . 2) (1))""##]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `Fline_pixel_height` (`src/xdisp.c:1545-1578`) runs the display iterator
+/// at point and across point's screen line on non-GUI frames too, invoking
+/// `fontification-functions` along that line without touching later lines.
+#[test]
+fn oracle_line_pixel_height_fontifies_selected_line_only() {
+    let form = r##"(progn
+  (defun lph-probe (text pt)
+    (let ((log nil))
+      (switch-to-buffer (generate-new-buffer "lph"))
+      (insert text)
+      (goto-char pt)
+      (setq-local fontification-functions
+                  (list (lambda (pos)
+                          (push pos log)
+                          (put-text-property pos (min (point-max) (+ pos 4)) 'fontified t))))
+      (list (line-pixel-height) (delete-dups (reverse log)))))
+  (list
+   (lph-probe "hello world\nab\ncd" 7)
+   (lph-probe "hello world\nab\ncd" 1)
+   (lph-probe "first\nhello world\nthird" 10)))"##;
+    let expect = expect_test::expect![[r##""OK ((1 (7 1 5 11)) (1 (1 5 9)) (1 (10 7 14 18)))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// On wrapped lines, `line-pixel-height` stops at the end of point's screen
+/// line and never fontifies later wrapped screen lines.
+#[test]
+fn oracle_line_pixel_height_fontifies_wrapped_screen_line_and_stops() {
+    let form = r##"(progn
+  (defun lph-wrap (pt)
+    (let ((log nil))
+      (switch-to-buffer (generate-new-buffer "lph-wrap"))
+      (insert (make-string 100 ?x))
+      (goto-char pt)
+      (setq-local fontification-functions
+                  (list (lambda (pos)
+                          (push pos log)
+                          (put-text-property pos (min (point-max) (+ pos 4)) 'fontified t))))
+      (list (line-pixel-height) (delete-dups (reverse log)))))
+  (list (lph-wrap 1) (lph-wrap 90)))"##;
+    let expect = expect_test::expect![[
+        r##""OK ((1 (1 5 9 13 17 21 25 29 33 37 41 45 49 53 57 61 65 69 73 77)) (1 (90 1 5 9 13 17 21 25 29 33 37 41 45 49 53 57 61 65 69 73 77 81 85 89 94 98)))""##
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// `line-pixel-height` walks the selected window's buffer even when another
+/// buffer is current, restores `current-buffer`, and evaluates `display` `when`
+/// specs along the line.
+#[test]
+fn oracle_line_pixel_height_uses_selected_window_buffer_and_evaluates_display_when() {
+    let form = r##"(progn
+  (defvar lph-when-seen nil)
+  (setq lph-when-seen nil)
+  (let ((log nil))
+    (switch-to-buffer (generate-new-buffer "lph-win"))
+    (insert "hello world\nab\ncd")
+    (put-text-property 1 3 'display (list 'when '(progn (setq lph-when-seen t) t) "XX"))
+    (goto-char 7)
+    (setq-local fontification-functions
+                (list (lambda (pos)
+                        (push pos log)
+                        (put-text-property pos (min (point-max) (+ pos 4)) 'fontified t))))
+    (let ((h (with-temp-buffer (line-pixel-height))))
+      (list h lph-when-seen (delete-dups (reverse log))))))"##;
+    let expect = expect_test::expect![[r##""OK (1 t (7 1 5 11))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// Edge positions for `line-pixel-height`: point on newline closes the current
+/// line, point at `point-max` rewinds to the final line start, and an empty
+/// buffer invokes no fontification.
+#[test]
+fn oracle_line_pixel_height_handles_newline_eob_and_empty_buffer() {
+    let form = r##"(progn
+  (defun lph-edge (text pt)
+    (let ((log nil))
+      (switch-to-buffer (generate-new-buffer "lph-edge"))
+      (insert text)
+      (goto-char pt)
+      (setq-local fontification-functions
+                  (list (lambda (pos)
+                          (push pos log)
+                          (put-text-property pos (min (point-max) (+ pos 4)) 'fontified t))))
+      (list (line-pixel-height) (delete-dups (reverse log)))))
+  (list
+   (lph-edge "abc\ndef\nghi" 4)
+   (lph-edge "hello world\nab\ncd" 18)
+   (lph-edge "" 1)))"##;
+    let expect = expect_test::expect![[r##""OK ((1 (4 1)) (1 (16)) (1 nil))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
