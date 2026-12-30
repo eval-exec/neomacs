@@ -527,6 +527,17 @@ fn borrowed_realization_comparison_matches_canonical_projection_for_every_field(
             |face| face.underline_placement = UnderlinePosition::DescentLine { pixels_above: 2 },
             false,
         ),
+        (
+            "terminal_attrs",
+            |face| {
+                face.terminal_attrs =
+                    Some(neomacs_display_protocol::terminal_attributes::CellAttrs {
+                        bold: true,
+                        ..Default::default()
+                    });
+            },
+            false,
+        ),
     ];
     for (field, change, expected_same) in changes {
         let mut changed = base.clone();

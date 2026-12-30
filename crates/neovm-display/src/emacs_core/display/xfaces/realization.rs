@@ -1360,52 +1360,22 @@ mod boundary_tests;
 /// What a terminal writes for a realized face: GNU `realize_tty_face`
 /// (src/xfaces.c) and the choice of colors in `turn_on_face` (src/term.c).
 fn terminal_attributes(face: &Face) -> CellAttrs {
-    /// `face->foreground` or `face->background`.
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Pixel {
-        DefaultForeground,
-        DefaultBackground,
-        Color(TerminalColor),
-    }
-    impl Pixel {
-        fn new(color: Option<Color>, specification: Option<&SpecifiedColor>, own: Self) -> Self {
+    use neomacs_display_protocol::terminal_attributes::{
+        GNU_TTY_NORMAL_SLANT, GNU_TTY_NORMAL_WEIGHT, TerminalFaceInput, TerminalPixel,
+    };
+    let pixel =
+        |color: Option<Color>, specification: Option<&SpecifiedColor>, own: TerminalPixel| {
             if let Some(terminal) = color.and_then(|color| color.terminal) {
-                return Self::Color(terminal);
+                return TerminalPixel::Color(terminal);
             }
             match specification {
-                Some(SpecifiedColor::FrameForeground) => Self::DefaultForeground,
-                Some(SpecifiedColor::FrameBackground) => Self::DefaultBackground,
+                Some(SpecifiedColor::FrameForeground) => TerminalPixel::DefaultForeground,
+                Some(SpecifiedColor::FrameBackground) => TerminalPixel::DefaultBackground,
                 _ => own,
             }
-        }
-        fn written(self) -> Option<TerminalColor> {
-            match self {
-                Self::Color(color) => Some(color),
-                Self::DefaultForeground | Self::DefaultBackground => None,
-            }
-        }
-    }
+        };
 
     let specifications = &face.color_specifications;
-    let mut foreground = Pixel::new(
-        face.foreground,
-        specifications.foreground.as_deref(),
-        Pixel::DefaultForeground,
-    );
-    let mut background = Pixel::new(
-        face.background,
-        specifications.background.as_deref(),
-        Pixel::DefaultBackground,
-    );
-    if face.inverse_video == Some(true) {
-        std::mem::swap(&mut foreground, &mut background);
-    }
-    // Only standout can show a default color on the other side, and in
-    // standout GNU writes each color to the side it came from.
-    let standout = foreground == Pixel::DefaultBackground || background == Pixel::DefaultForeground;
-    if standout {
-        std::mem::swap(&mut foreground, &mut background);
-    }
     let (underline, underline_color) = match &face.underline {
         FaceDecoration::Enabled(underline) => (
             underline.style.gnu_code(),
@@ -1413,17 +1383,29 @@ fn terminal_attributes(face: &Face) -> CellAttrs {
         ),
         FaceDecoration::Unspecified | FaceDecoration::Disabled => (0, None),
     };
-    CellAttrs {
-        fg: foreground.written(),
-        bg: background.written(),
-        // The numbers of GNU's `normal' slant and `medium' weight.
-        bold: face.weight.is_some_and(|weight| weight.gnu_numeric() > 100),
-        italic: face.slant.is_some_and(|slant| slant.gnu_numeric() != 100),
+    CellAttrs::from_terminal_face(TerminalFaceInput {
+        foreground: pixel(
+            face.foreground,
+            specifications.foreground.as_deref(),
+            TerminalPixel::DefaultForeground,
+        ),
+        background: pixel(
+            face.background,
+            specifications.background.as_deref(),
+            TerminalPixel::DefaultBackground,
+        ),
+        inverse_video: face.inverse_video == Some(true),
+        weight_gnu_numeric: face
+            .weight
+            .map_or(GNU_TTY_NORMAL_WEIGHT, |weight| weight.gnu_numeric()),
+        slant_gnu_numeric: face
+            .slant
+            .map_or(GNU_TTY_NORMAL_SLANT, |slant| slant.gnu_numeric()),
         underline,
         underline_color,
         strikethrough: face.strike_through == Some(true),
-        inverse: standout,
-    }
+        suppress_bold_inverse_default_colors: false,
+    })
 }
 
 /// The faces of a menu on a terminal frame, as GNU `tty_menu_activate`

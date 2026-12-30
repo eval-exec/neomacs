@@ -9,7 +9,6 @@
 
 use neomacs_display_protocol::FrameFaceMap;
 use neomacs_display_protocol::TerminalColor;
-use neomacs_display_protocol::face::FaceAttributes;
 use neomacs_display_protocol::face::UnderlineStyle;
 use neomacs_display_protocol::frame_chrome::FrameChromeContent;
 use neomacs_display_protocol::frame_glyphs::{CursorStyle, GlyphRowRole};
@@ -1054,18 +1053,17 @@ impl TtyRif {
 
     fn install_state_faces(&mut self, state: &FrameDisplayState) {
         self.install_face_map(state);
-        let default_face = self.faces.get(&FaceId::new(0));
+        let default_attrs = self
+            .faces
+            .get(&FaceId::new(0))
+            .map(neomacs_display_protocol::face::Face::resolved_terminal_attrs);
         // Both come from the DEFAULT FACE's realized terminal colours, not from
         // the frame's pixels: the number the writer emits has to be the one
         // `tty-color-desc` answered for that very colour. A face that specifies
         // none, or whose colour the palette could not resolve, leaves `None` --
         // GNU's `FACE_TTY_DEFAULT_*_COLOR`, emitted as no colour at all.
-        self.default_bg = default_face
-            .filter(|face| !face.use_default_background)
-            .and_then(|face| face.terminal_background);
-        self.default_fg = default_face
-            .filter(|face| !face.use_default_foreground)
-            .and_then(|face| face.terminal_foreground);
+        self.default_bg = default_attrs.and_then(|attrs| attrs.bg);
+        self.default_fg = default_attrs.and_then(|attrs| attrs.fg);
     }
 
     /// Rasterize a `FrameDisplayState` into the desired grid.
@@ -1405,18 +1403,7 @@ impl TtyRif {
         // Without a published terminal style there is no realized terminal
         // colour for the band, and the GUI pixels it does carry are not one --
         // GNU would emit no colour there either.
-        let attrs = menu
-            .terminal_style()
-            .map_or_else(CellAttrs::default, |style| CellAttrs {
-                fg: style.fg,
-                bg: style.bg,
-                bold: style.bold,
-                italic: false,
-                underline: 0,
-                underline_color: None,
-                strikethrough: false,
-                inverse: style.inverse,
-            });
+        let attrs = menu.terminal_style().unwrap_or_default();
         let visible_rows = visible_cell_range(origin_row, lines, self.desired.height);
         let visible_cols = visible_cell_range(origin_col, frame_cols, self.desired.width);
         if visible_rows.is_empty() || visible_cols.is_empty() {
@@ -1453,20 +1440,7 @@ impl TtyRif {
     /// Resolve face_id into terminal cell attributes.
     fn resolve_attrs(&self, face_id: FaceId) -> CellAttrs {
         if let Some(face) = self.faces.get(&face_id) {
-            CellAttrs {
-                fg: (!face.use_default_foreground)
-                    .then_some(face.terminal_foreground)
-                    .flatten(),
-                bg: (!face.use_default_background)
-                    .then_some(face.terminal_background)
-                    .flatten(),
-                bold: face.is_bold(),
-                italic: face.is_italic(),
-                underline: face.underline_style.gnu_code(),
-                underline_color: face.terminal_underline_color,
-                strikethrough: face.attributes.contains(FaceAttributes::STRIKE_THROUGH),
-                inverse: face.attributes.contains(FaceAttributes::INVERSE),
-            }
+            face.resolved_terminal_attrs()
         } else {
             CellAttrs {
                 fg: self.default_fg,

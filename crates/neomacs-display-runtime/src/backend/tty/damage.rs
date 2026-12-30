@@ -491,21 +491,14 @@ impl DamageState {
     }
 }
 
-/// Whether two faces rasterize alike on a terminal: every field
-/// `TtyRif::resolve_attrs` and the default colours read (whole `attributes`
-/// and `font_weight`, which is conservative).
+/// Whether two faces rasterize alike on a terminal: their resolved terminal
+/// [`CellAttrs`](neomacs_display_protocol::terminal_attributes::CellAttrs)
+/// are identical.
 pub(super) fn same_on_a_terminal(
     left: &neomacs_display_protocol::face::Face,
     right: &neomacs_display_protocol::face::Face,
 ) -> bool {
-    left.use_default_foreground == right.use_default_foreground
-        && left.terminal_foreground == right.terminal_foreground
-        && left.use_default_background == right.use_default_background
-        && left.terminal_background == right.terminal_background
-        && left.attributes == right.attributes
-        && left.font_weight == right.font_weight
-        && left.underline_style == right.underline_style
-        && left.terminal_underline_color == right.terminal_underline_color
+    left.resolved_terminal_attrs() == right.resolved_terminal_attrs()
 }
 
 /// Whether any glyph or face fill of STATE uses one of FACES.

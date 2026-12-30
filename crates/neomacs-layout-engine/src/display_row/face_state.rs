@@ -72,6 +72,7 @@ pub(crate) struct DisplayRowFace {
     pub(crate) box_border_speed: f32,
     pub(crate) box_color2: Option<Color>,
     pub(crate) terminal_inverse_video: bool,
+    pub(crate) terminal_attrs: neomacs_display_protocol::terminal_attributes::CellAttrs,
     pub(crate) metrics: DisplayRowFaceMetrics,
     pub(crate) underline_position: UnderlinePosition,
     pub(crate) underline_thickness: i32,
@@ -270,6 +271,7 @@ impl DisplayRowFace {
             box_border_speed: 1.0,
             box_color2: None,
             terminal_inverse_video: face.terminal_inverse_video,
+            terminal_attrs: face.terminal_attrs(),
             lisp_name: face.lisp_name.clone(),
             metrics: DisplayRowFaceMetrics::from_resolved(face),
             underline_position: match face.underline_position {
@@ -380,6 +382,7 @@ impl DisplayRowFace {
             preferred_charset: self
                 .preferred_charset
                 .map(|sym| std::sync::Arc::from(neovm_core::emacs_core::intern::resolve_sym(sym))),
+            terminal_attrs: Some(self.terminal_attrs),
         }
     }
 }

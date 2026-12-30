@@ -95,6 +95,7 @@ fn same_face_realization(left: &Face, right: &Face) -> bool {
         font_slant,
         font_width,
         preferred_charset,
+        terminal_attrs,
     } = left;
     let left_slant = font_slant
         .and_then(neovm_core::face::FontSlant::from_gnu_numeric)
@@ -159,6 +160,7 @@ fn same_face_realization(left: &Face, right: &Face) -> bool {
         && lisp_name == &right.lisp_name
         && stipple == &right.stipple
         && underline_placement == &right.underline_placement
+        && terminal_attrs == &right.terminal_attrs
 }
 
 /// Routing hash for the identity buckets. Equality is decided by
