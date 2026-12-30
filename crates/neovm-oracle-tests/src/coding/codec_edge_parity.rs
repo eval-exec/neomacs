@@ -81,6 +81,13 @@ fn oracle_char_charset_unencodable_and_terminal_coding_validation_parity() {
  (char-charset ?A 'raw-text)
  (char-charset ?中 'raw-text)
  (char-charset ?中 'undecided)
+ (char-charset ?中 'unix)
+ (char-charset ?a 'unix)
+ (progn
+   (define-coding-system 'neovm-test-captured-unicode
+     "test" :coding-type 'charset :mnemonic ?U :charset-list '(unicode))
+   (define-charset-alias 'unicode 'ascii)
+   (char-charset ?é 'neovm-test-captured-unicode))
  (condition-case err (char-charset ?中 'unicode) (error err))
  (condition-case err (char-charset ?A 42) (error err))
  (with-temp-buffer
@@ -96,7 +103,7 @@ fn oracle_char_charset_unencodable_and_terminal_coding_validation_parity() {
  (condition-case err (set-keyboard-coding-system-internal 'utf-8 "tty") (error err)))
 "#;
     let expect = expect_test::expect![[
-        r#""OK (unicode chinese-gb2312 nil unicode-bmp unicode-bmp nil (coding-system-error unicode) (wrong-type-argument symbolp 42) (args-out-of-range t (0 3)) nil (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p 0) (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\"))""#
+        r#""OK (unicode chinese-gb2312 nil unicode-bmp unicode-bmp nil nil ascii unicode (coding-system-error unicode) (wrong-type-argument symbolp 42) (args-out-of-range t (0 3)) nil (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p 0) (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\"))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

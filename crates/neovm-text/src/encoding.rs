@@ -4125,6 +4125,26 @@ fn utf7_direct(c: u8, imap: bool) -> bool {
         }
 }
 
+/// Encode a single Emacs character code into UTF-16BE units matching GNU
+/// `encode_coding_utf_16` (`src/coding.c:1728-1749`) as invoked by
+/// `utf-7-encode` (`lisp/international/utf-7.el:104`).
+///
+/// Any code above `MAX_UNICODE_CHAR` (`0x10_FFFF`, including raw byte8 chars)
+/// is replaced with `default_char` (space, `0x20`), while surrogates and BMP
+/// scalars emit their 16-bit unit verbatim.
+fn push_utf16be_emacs_char(out: &mut Vec<u8>, code: u32, default_char: u32) {
+    let c = if code > 0x10_FFFF { default_char } else { code };
+    if c < 0x1_0000 {
+        push_utf16_unit(out, Utf16Endian::Big, c as u16);
+    } else {
+        let scalar = c - 0x1_0000;
+        let high = ((scalar >> 10) + 0xD800) as u16;
+        let low = ((scalar & 0x3FF) + 0xDC00) as u16;
+        push_utf16_unit(out, Utf16Endian::Big, high);
+        push_utf16_unit(out, Utf16Endian::Big, low);
+    }
+}
+
 /// Encode `s` as UTF-7 (RFC 2152) / modified UTF-7 (IMAP, RFC 2060): direct
 /// characters pass through; runs of other characters are emitted as modified
 /// Base64 of their UTF-16BE units between the shift char (`+`/`&`) and `-`.
@@ -4150,7 +4170,7 @@ fn encode_via_utf7(s: &neovm_value::heap_types::LispString, imap: bool) -> Vec<u
                 if (cc < 0x80 && utf7_direct(cc as u8, imap)) || cc == u32::from(esc) {
                     break;
                 }
-                push_utf16_codepoint(&mut units, Utf16Endian::Big, cc);
+                push_utf16be_emacs_char(&mut units, cc, 0x20);
                 i += 1;
             }
             let mut b64 = neovm_value::strings_core::base64_standard_encode_unpadded(&units);
@@ -4182,15 +4202,15 @@ fn chinese_hz_charset<H: TextHost>(ctx: &H, coding: RuntimeCodingSystem) -> Opti
     info.charset_list.get(1).copied()
 }
 
-/// Encode `s` as HZ-GB-2312 (RFC 1843): ASCII by default, `~{` switches to
-/// GB2312 (7-bit GL bytes), `~}` back, `~` doubled to `~~`.
+/// Encode `s` as HZ-GB-2312 (RFC 1843), matching `pre-write-encode-hz`
+/// (`lisp/language/china-util.el:136-180`): ASCII passes through (`~` doubled
+/// to `~~`), GB2312 switches via `~{`...`~}`, and non-GB2312 non-ASCII chars
+/// are formatted as `\uXXXX` / `\UXXXXXXXX`.
 fn encode_via_hz(
     s: &neovm_value::heap_types::LispString,
     gb2312: SymId,
-    default_char: Option<u32>,
+    _default_char: Option<u32>,
 ) -> Vec<u8> {
-    let dc = default_char.unwrap_or(0x20);
-    let fallback_byte = if dc < 0x80 { dc as u8 } else { b' ' };
     let mut out = Vec::with_capacity(s.sbytes());
     let mut in_gb = false;
     for code in coding_source_codepoints(s) {
@@ -4218,7 +4238,12 @@ fn encode_via_hz(
                 out.extend_from_slice(b"~}");
                 in_gb = false;
             }
-            out.push(fallback_byte);
+            let escaped = if code < 0x1_0000 {
+                format!("\\u{code:04X}")
+            } else {
+                format!("\\U{code:08X}")
+            };
+            out.extend_from_slice(escaped.as_bytes());
         }
     }
     if in_gb {

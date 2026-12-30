@@ -3097,3 +3097,35 @@ fn coding_system_family_maps_aliases_to_typed_families() {
     assert_eq!(coding_system_family("unix"), CodingFamily::Undecided);
     assert_eq!(coding_system_family("user-defined"), CodingFamily::Other);
 }
+
+#[test]
+fn pure_filename_utf7_and_hz_encoders_match_lisp_hooks() {
+    crate::test_utils::init_test_tracing();
+    use neovm_value::heap_types::LispString;
+
+    // UTF-7 byte8 (4194176 = 0x3FFF80) maps to default space (0x0020 -> +ACA),
+    // and surrogate 0xD800 emits raw UTF-16 unit 0xD800 (+2AA), matching
+    // `utf-7-encode` (`lisp/international/utf-7.el`).
+    let mut byte8_buf = Vec::new();
+    let mut tmp = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
+    let len = neovm_value::emacs_char::char_string(4194176, &mut tmp);
+    byte8_buf.extend_from_slice(&tmp[..len]);
+    let byte8 = LispString::from_emacs_bytes(byte8_buf);
+    assert_eq!(encode_via_utf7(&byte8, false), b"+ACA");
+    assert_eq!(encode_via_utf7(&byte8, true), b"&ACA-");
+
+    let mut surr_buf = Vec::new();
+    let len = neovm_value::emacs_char::char_string(0xD800, &mut tmp);
+    surr_buf.extend_from_slice(&tmp[..len]);
+    let surr = LispString::from_emacs_bytes(surr_buf);
+    assert_eq!(encode_via_utf7(&surr, false), b"+2AA");
+    assert_eq!(encode_via_utf7(&surr, true), b"&2AA-");
+
+    // HZ non-GB2312 characters emit `\uXXXX` / `\UXXXXXXXX` escapes, matching
+    // `pre-write-encode-hz` (`lisp/language/china-util.el`).
+    let gb2312 = neovm_value::intern::intern("chinese-gb2312");
+    let emoji = LispString::from_utf8("a\u{1F600}b");
+    assert_eq!(encode_via_hz(&emoji, gb2312, None), b"a\\U0001F600b");
+    let bmp_non_gb = LispString::from_utf8("\u{0100}");
+    assert_eq!(encode_via_hz(&bmp_non_gb, gb2312, None), b"\\u0100");
+}

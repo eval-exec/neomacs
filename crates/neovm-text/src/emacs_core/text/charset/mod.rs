@@ -3499,7 +3499,7 @@ pub fn char_charset_name(ch: i64) -> &'static str {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_char_charset(args: &[Value]) -> EvalResult {
-    builtin_char_charset_with_symbols(&args, SymbolMode::Bare, None)
+    builtin_char_charset_with_symbols(args, SymbolMode::Bare, None)
 }
 
 #[doc(hidden)]
@@ -3538,8 +3538,16 @@ fn builtin_char_charset_with_symbols(
             crate::emacs_core::coding::CodingCharsetRestriction::Charsets(charsets) => {
                 for cs in charsets {
                     let canonical = charset_canonical_name(cs);
-                    let contains =
-                        CHARSET_REGISTRY.with(|slot| slot.borrow().encode_char(cs, ch).is_some());
+                    let contains = CHARSET_REGISTRY.with(|slot| {
+                        let reg = slot.borrow();
+                        reg.encode_member_char(cs, ch)
+                            .or_else(|| {
+                                (!reg.charsets.contains_key(&cs))
+                                    .then(|| reg.encode_char(cs, ch))
+                                    .flatten()
+                            })
+                            .is_some()
+                    });
                     if contains {
                         return Ok(Value::from_sym_id(canonical));
                     }

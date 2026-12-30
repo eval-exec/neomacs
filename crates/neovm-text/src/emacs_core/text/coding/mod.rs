@@ -1782,6 +1782,14 @@ impl CodingSystemManager {
                     {
                         attrs.ascii_compatible_p = true;
                     }
+                    if family == "undecided" && attrs.charset_list.is_empty() {
+                        attrs.charset_list = vec![
+                            literal_symbols
+                                .get("ascii")
+                                .copied()
+                                .unwrap_or_else(|| intern("ascii")),
+                        ];
+                    }
                     let id = stage.insert_attrs(attrs);
                     families.insert(family, id);
                     id
@@ -2966,7 +2974,7 @@ fn coding_charset_list_for_base(base: &str) -> Option<Vec<Value>> {
         "big5-hkscs" | "cn-big5-hkscs" | "chinese-big5-hkscs" => {
             Some(vec![Value::symbol("ascii"), Value::symbol("big5-hkscs")])
         }
-        "ascii" | "us-ascii" | "undecided" => Some(vec![Value::symbol("ascii")]),
+        "ascii" | "us-ascii" => Some(vec![Value::symbol("ascii")]),
         _ => None,
     }
 }
