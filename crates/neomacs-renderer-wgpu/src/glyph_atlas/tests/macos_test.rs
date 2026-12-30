@@ -712,3 +712,41 @@ fn macos_native_rasterizes_variable_font_weights_and_synthetic_styles() {
         desc_upright.left
     );
 }
+
+/// GNU turns antialiasing off for the drawing context when `ns-antialias-text`
+/// is nil (`src/macfont.m:2933` and `:3049`): every pixel is then either ink or
+/// background.
+#[test]
+fn text_without_antialiasing_has_no_partial_coverage() {
+    let (font, name) = monaco();
+    let mut native = NativeRasterizer::default();
+    let mut partial = |antialias| {
+        native.set_antialias(antialias);
+        ['m', 'g', 'O'].map(|ch| {
+            let key = key(&font, ch, 24.0);
+            let mask = native
+                .rasterize(&font, &name, key, &[], FontSynthesis::None)
+                .unwrap();
+            assert!(mask.data.contains(&255));
+            mask.data.iter().any(|&a| a > 0 && a < 255)
+        })
+    };
+    assert_eq!(partial(TextAntialias::On), [true; 3]);
+    assert_eq!(partial(TextAntialias::Off), [false; 3]);
+    assert_eq!(partial(TextAntialias::On), [true; 3]);
+}
+
+/// GNU draws synthetic bold only for antialiased text (`src/macfont.m:3023`).
+#[test]
+fn text_without_antialiasing_has_no_synthetic_bold() {
+    let (font, name) = monaco();
+    let mut native = NativeRasterizer::default();
+    native.set_antialias(TextAntialias::Off);
+    let mut mask = |synthesis| {
+        native
+            .rasterize(&font, &name, key(&font, 'm', 24.0), &[], synthesis)
+            .unwrap()
+            .data
+    };
+    assert!(mask(FontSynthesis::None) == mask(FontSynthesis::Bold));
+}

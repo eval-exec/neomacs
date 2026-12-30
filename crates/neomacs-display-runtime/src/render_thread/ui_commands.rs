@@ -179,16 +179,24 @@ impl RenderApp {
         }
     }
 
+    /// Draw text with OPTIONS from now on, in every window.
+    pub(super) fn set_font_raster_options(
+        &mut self,
+        options: crate::display_raster::DisplayRasterOptions,
+    ) {
+        if options != self.font_raster_options {
+            self.font_raster_options = options;
+            self.frame_windows.set_font_raster_options(options);
+            self.tooltips.set_font_raster_options(options);
+            self.frame_windows.mark_top_level_dirty();
+        }
+    }
+
     pub(super) fn handle_config(&mut self, cmd: ConfigCommand) {
         match cmd {
             ConfigCommand::SetFontRenderOptions(options) => {
                 let next = self.font_raster_options.with_desktop_options(options);
-                if next != self.font_raster_options {
-                    self.font_raster_options = next;
-                    self.frame_windows.set_font_raster_options(next);
-                    self.tooltips.set_font_raster_options(next);
-                    self.frame_windows.mark_top_level_dirty();
-                }
+                self.set_font_raster_options(next);
             }
             ConfigCommand::SetVisualConfig(config) => {
                 self.requested_visual_config = config;

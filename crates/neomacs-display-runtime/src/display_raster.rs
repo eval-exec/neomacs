@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "linux")]
 use neomacs_font_materializer::fontconfig::SurfaceFontOptions;
+#[cfg(target_os = "macos")]
+pub(crate) use neomacs_renderer_wgpu::TextAntialias;
 use neomacs_renderer_wgpu::WgpuGlyphAtlas;
 
 /// Owned backend-specific rendering preferences. Wayland consumes PGTK's
@@ -12,6 +14,9 @@ pub(crate) enum DisplayRasterOptions {
     X11(SurfaceFontOptions),
     #[cfg(target_os = "linux")]
     Wayland(SurfaceFontOptions),
+    /// `ns-antialias-text`.
+    #[cfg(target_os = "macos")]
+    AppKit(TextAntialias),
     #[default]
     Other,
 }
@@ -31,7 +36,12 @@ impl DisplayRasterOptions {
             Self::X11(options) | Self::Wayland(options) => options,
             Self::Other => SurfaceFontOptions::default(),
         });
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        atlas.set_text_antialias(match self {
+            Self::AppKit(antialias) => antialias,
+            Self::Other => TextAntialias::default(),
+        });
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let _ = atlas;
     }
 

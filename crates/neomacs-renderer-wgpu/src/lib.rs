@@ -56,6 +56,8 @@ pub use device_request::request_renderer_device;
 #[cfg(target_os = "linux")]
 pub use external_buffer::DmaBufBuffer;
 pub use external_buffer::{BufferFormat, ExternalBuffer, PlatformBuffer, SharedMemoryBuffer};
+#[cfg(target_os = "macos")]
+pub use glyph_atlas::TextAntialias;
 pub use glyph_atlas::{
     ComposedGlyphKey, GlyphAtlasHandle, GlyphKey, GlyphPixelKind, RasterizeResult, WgpuGlyphAtlas,
     allocator, pages, types,

@@ -590,6 +590,11 @@ impl RenderApp {
     /// Apply the NS window variables the evaluator published.
     #[cfg(target_os = "macos")]
     pub(super) fn adopt_ns_settings(&mut self, settings: neomacs_display_protocol::NsSettings) {
+        if self.ns_settings.antialias_text != settings.antialias_text {
+            self.set_font_raster_options(crate::display_raster::DisplayRasterOptions::AppKit(
+                crate::display_raster::TextAntialias::from_enabled(settings.antialias_text),
+            ));
+        }
         self.ns_settings = settings;
         self.update_menu_bar_visibility();
     }
