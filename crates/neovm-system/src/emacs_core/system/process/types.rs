@@ -1684,6 +1684,20 @@ pub(super) fn parse_make_network_tls_parameters(
     parse_gnutls_boot_parameters(eval, credential_type, Value::list(rest.to_vec())).map(Some)
 }
 
+fn ensure_process_output_descriptor(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    id: ProcessId,
+) -> Result<(), Flow> {
+    if eval
+        .processes()
+        .get_any(id)
+        .is_some_and(|proc| proc.encoding_state.coding().is_some())
+    {
+        return Ok(());
+    }
+    eval.setup_process_output_descriptor(id)
+}
+
 fn complete_pending_network_connect_with_tls(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     id: ProcessId,
@@ -8457,11 +8471,11 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                                 && proc.tls_handshake_owner() == TlsHandshakeOwner::NonBlockingAsync
                         });
                         if deferred_async_tls {
-                            self.setup_process_output_descriptor(pid)?;
+                            ensure_process_output_descriptor(self, pid)?;
                             outcome.record_serviced();
                         } else {
                             self.finish_connected_tls_before_sentinel(pid, sentinel)?;
-                            self.setup_process_output_descriptor(pid)?;
+                            ensure_process_output_descriptor(self, pid)?;
                             outcome.record_serviced();
                             self.run_process_sentinel_callback(pid, sentinel, "open\n")?;
                         }
@@ -8653,11 +8667,11 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                             && proc.tls_handshake_owner() == TlsHandshakeOwner::NonBlockingAsync
                     });
                     if deferred_async_tls {
-                        self.setup_process_output_descriptor(pid)?;
+                        ensure_process_output_descriptor(self, pid)?;
                         outcome.record_serviced();
                     } else {
                         self.finish_connected_tls_before_sentinel(pid, sentinel)?;
-                        self.setup_process_output_descriptor(pid)?;
+                        ensure_process_output_descriptor(self, pid)?;
                         // GNU services :nowait completion inside the wait and
                         // keeps waiting (only read bytes complete the wait).
                         outcome.record_serviced();
@@ -9249,11 +9263,11 @@ impl ProcessContextInternalExt for neovm_eval::emacs_core::eval::Context {
                                 && proc.tls_handshake_owner() == TlsHandshakeOwner::NonBlockingAsync
                         });
                         if deferred_async_tls {
-                            self.setup_process_output_descriptor(pid)?;
+                            ensure_process_output_descriptor(self, pid)?;
                             outcome.record_serviced();
                         } else {
                             self.finish_connected_tls_before_sentinel(pid, sentinel)?;
-                            self.setup_process_output_descriptor(pid)?;
+                            ensure_process_output_descriptor(self, pid)?;
                             outcome.record_serviced();
                             self.run_process_sentinel_callback(pid, sentinel, "open\n")?;
                         }
