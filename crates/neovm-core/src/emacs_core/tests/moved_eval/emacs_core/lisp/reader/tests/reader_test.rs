@@ -3125,6 +3125,10 @@ fn yes_or_no_p_uses_dialog_path_for_cons_last_input_event() {
     let frame_id = ev
         .frame_manager_mut()
         .create_frame("yes-or-no-dialog", 800, 600, scratch);
+    ev.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
     ev.frame_manager_mut().select_frame(frame_id);
     let tx = HostInputPublisher::install(&mut ev);
 
@@ -3151,10 +3155,11 @@ fn yes_or_no_p_uses_dialog_path_for_cons_last_input_event() {
     let shown = shown.lock().unwrap();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].frame_id, frame_id);
-    assert_eq!(shown[0].title.as_deref(), Some("Confirm? "));
-    assert_eq!(shown[0].entries.len(), 2);
-    assert_eq!(shown[0].entries[0].label, "Yes");
-    assert_eq!(shown[0].entries[1].label, "No");
+    let menu = shown[0].toolkit().expect("a window system's dialog");
+    assert_eq!(menu.title.as_deref(), Some("Confirm? "));
+    assert_eq!(menu.entries.len(), 2);
+    assert_eq!(menu.entries[0].label, "Yes");
+    assert_eq!(menu.entries[1].label, "No");
     assert_eq!(*hidden.lock().unwrap(), 1);
 }
 
@@ -3187,6 +3192,11 @@ fn yes_or_no_p_respects_use_dialog_box_nil() {
 fn yes_or_no_p_uses_dialog_before_short_answers() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut ev);
+    ev.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
     let tx = HostInputPublisher::install(&mut ev);
 
     let host = RecordingPopupHost::default();
@@ -3213,7 +3223,8 @@ fn yes_or_no_p_uses_dialog_before_short_answers() {
     assert_eq!(result, Value::NIL);
     let shown = shown.lock().unwrap();
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].title.as_deref(), Some("Confirm? "));
+    let menu = shown[0].toolkit().expect("a window system's dialog");
+    assert_eq!(menu.title.as_deref(), Some("Confirm? "));
 }
 
 #[test]

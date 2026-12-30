@@ -20,6 +20,7 @@ impl TtyRif {
     /// the screen model. No ANSI scroll/insert/erase assumptions cross this seam.
     pub fn paint(&mut self, painter: &mut impl TtyPainter) -> io::Result<()> {
         self.drop_verify_shadow();
+        self.note_frame_behind_menu();
         self.frame_stats = super::TtyFrameStats::default();
         let result = (|| {
             painter.begin(self.desired.width, self.desired.height)?;

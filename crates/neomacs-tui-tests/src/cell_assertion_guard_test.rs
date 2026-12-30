@@ -206,15 +206,16 @@ struct CellAssertionPin {
 /// After the `*Messages*` oracle of unhandled command errors
 /// (`command_error_log_oracle.rs`, `LispOracleOrProperty`): `text_only = 228`.
 ///
-/// The terminal menu tests (`tty_menu_look_oracle.rs`, `PartialFaceOrSgr`, and
+/// The terminal menu tests (`tty_menu_look_oracle.rs` and
+/// `tty_menu_panes_oracle.rs`, `PartialFaceOrSgr`, and
 /// `tty_menu_mouse_oracle.rs`), the key echo after a mouse event and the
-/// strings of the mode line: `text_and_face = 6`, `text_only = 238`.
+/// strings of the mode line: `text_and_face = 12`, `text_only = 238`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
         min_total: 1232,
         min_text_and_cells: 1004,
-        text_and_face: 6,
+        text_and_face: 12,
         text_only: 238,
         blocked_chrome_divergence: 0,
     },
@@ -1692,6 +1693,42 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "the_wheel_and_the_arrows_wrap_and_scroll",
         kind: NonCellAssertionKind::EventOrProcessRouting,
         reason: "which menu or command mouse and keys reach, against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_panes_oracle.rs",
+        test: "a_menu_of_panes_opens_the_pane_under_the_pointer",
+        kind: NonCellAssertionKind::PartialFaceOrSgr,
+        reason: "text, faces and cursor of the whole screen against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_panes_oracle.rs",
+        test: "a_single_pane_shows_its_name_and_not_the_title",
+        kind: NonCellAssertionKind::PartialFaceOrSgr,
+        reason: "text, faces and cursor of the whole screen against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_panes_oracle.rs",
+        test: "keymaps_are_panes",
+        kind: NonCellAssertionKind::PartialFaceOrSgr,
+        reason: "text, faces and cursor of the whole screen against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_panes_oracle.rs",
+        test: "panes_scroll_and_stay_on_the_screen",
+        kind: NonCellAssertionKind::PartialFaceOrSgr,
+        reason: "text, faces and cursor of the whole screen against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_panes_oracle.rs",
+        test: "submenus_named_with_an_at_sign_are_panes",
+        kind: NonCellAssertionKind::PartialFaceOrSgr,
+        reason: "text, faces and cursor of the whole screen against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_panes_oracle.rs",
+        test: "the_mouse_chooses_from_a_side_pane",
+        kind: NonCellAssertionKind::PartialFaceOrSgr,
+        reason: "text, faces and cursor of the whole screen against GNU",
     },
 ];
 

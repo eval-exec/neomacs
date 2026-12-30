@@ -228,6 +228,8 @@ mod tty_input;
 mod tty_menu_grid_oracle;
 mod tty_menu_look_oracle;
 mod tty_menu_mouse_oracle;
+#[path = "tty_menu_panes_oracle.rs"]
+mod tty_menu_panes_oracle;
 #[path = "tty_mode_strings.rs"]
 mod tty_mode_strings;
 

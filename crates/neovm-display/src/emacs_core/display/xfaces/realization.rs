@@ -1445,6 +1445,7 @@ pub(crate) fn terminal_menu_faces(
         enabled.merge(&selected),
         disabled,
         enabled,
+        default,
     ];
     // Looking up a color can run Lisp.
     let mut roots = Vec::new();
@@ -1452,7 +1453,13 @@ pub(crate) fn terminal_menu_faces(
         face.trace_roots(&mut roots);
     }
     let _roots = RealizationRoots::from_values(roots);
-    let [pointed_disabled, pointed_enabled, disabled, enabled] = faces.map(|mut face| {
+    let [
+        pointed_disabled,
+        pointed_enabled,
+        disabled,
+        enabled,
+        truncation,
+    ] = faces.map(|mut face| {
         face.inherit = None;
         face.doc = None;
         terminal_attributes(&eval.realize_display_face_for_frame(frame, &face))
@@ -1462,6 +1469,7 @@ pub(crate) fn terminal_menu_faces(
         enabled,
         pointed_disabled,
         pointed_enabled,
+        truncation,
     }
 }
 

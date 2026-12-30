@@ -64,7 +64,7 @@ fn assert_tty_popup_teardown_repaints(exit: PopupExit) {
     let buffer = eval.edit.buffers.current_buffer_id().unwrap();
     let frame = eval
         .frame_manager_mut()
-        .create_frame("tty-popup", 80, 24, buffer);
+        .create_frame("tty-popup", 800, 600, buffer);
     eval.frame_manager_mut().select_frame(frame);
     assert!(
         eval.frame_manager()
@@ -179,7 +179,7 @@ fn assert_tty_popup_teardown_repaints(exit: PopupExit) {
     assert_eq!(*hidden.lock().unwrap(), 1);
     let shown = shown.lock().unwrap();
     assert_eq!(shown.len(), 1);
-    assert!(shown[0].entries.iter().all(|entry| entry.help.is_none()));
+    assert!(!terminal_rows(&shown[0]).is_empty());
     assert!(
         eval.current_message().is_none(),
         "help must not mask the stale-screen bug"

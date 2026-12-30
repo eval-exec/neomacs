@@ -21,7 +21,6 @@ fn begin_actual_tty_rows_observation(
 ) -> Result<RowsObservationEpoch, RowsObservationRefusal> {
     use neovm_core::emacs_core::DisplayHost;
     use neovm_core::emacs_core::terminal::pure::{self, TerminalRuntimeConfig};
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     context.setup_thread_locals();
     pure::configure_terminal_runtime(TerminalRuntimeConfig::interactive(
@@ -35,15 +34,15 @@ fn begin_actual_tty_rows_observation(
         .frame_manager_mut()
         .create_frame("actual-tty-host", 120, 40, source);
     context.sync_runtime_faces_for_frame(frame);
-    let redraw = std::sync::Arc::new(AtomicBool::new(false));
-    let host = tty_frontend::TtyPopupDisplayHost::new(redraw.clone());
+    let screen = primary_tty::PrimaryTtyScreen::default();
+    let host = tty_frontend::TtyPopupDisplayHost::new(screen.clone());
     assert!(host.image_catalog().is_none());
     assert!(host.image_catalog_shared().is_none());
     context.set_display_host(Box::new(host));
     let authority = frame_layout::tty_rows_host_authority();
     let observation = context.begin_tty_rows_observation(frame, Some(&authority));
     if observation.is_ok() {
-        redraw.store(true, Ordering::Release);
+        screen.close_menu();
     }
     observation
 }
@@ -56,7 +55,7 @@ fn canonical_tty_rows_lease_case(context: &mut Context) -> (usize, usize, Vec<St
     use neovm_core::emacs_core::terminal::pure::{self, TerminalRuntimeConfig};
     use neovm_core::window::WindowLayoutQueryScope;
     use std::num::NonZeroUsize;
-    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+    use std::sync::{Arc, Mutex};
     use tracing::{Event, Metadata, Subscriber, field, span, subscriber::Interest};
 
     // Only the existing post-proof report is recorded. No private Layout API,
@@ -134,9 +133,9 @@ fn canonical_tty_rows_lease_case(context: &mut Context) -> (usize, usize, Vec<St
           (goto-char 1) (set-window-start nil 1 t)"#,
         )
         .unwrap();
-    context.set_display_host(Box::new(tty_frontend::TtyPopupDisplayHost::new(Arc::new(
-        AtomicBool::new(false),
-    ))));
+    context.set_display_host(Box::new(tty_frontend::TtyPopupDisplayHost::new(
+        Default::default(),
+    )));
     context.sync_runtime_faces_for_frame(frame);
     context.setup_thread_locals();
     // Obtain the real frontend's audited authority, not a new test host type.

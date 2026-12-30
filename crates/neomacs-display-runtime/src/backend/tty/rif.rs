@@ -28,6 +28,9 @@ pub mod painter;
 #[path = "damage.rs"]
 pub mod damage;
 
+#[path = "menu.rs"]
+pub mod menu;
+
 // ---------------------------------------------------------------------------
 // Cell attributes
 // ---------------------------------------------------------------------------
@@ -511,6 +514,8 @@ pub struct TtyRif {
     pending_physical_clear: PendingPhysicalClear,
     /// P3.5 stage-B knobs and what they remember between frames.
     damage: damage::DamageState,
+    /// What the terminal shows while a menu covers `current`.
+    menu: Option<menu::MenuGlass>,
 }
 
 /// Physical terminal obligation owned by one RIF and observed by its output
@@ -966,6 +971,7 @@ impl TtyRif {
             force_full_render: true,
             pending_physical_clear: PendingPhysicalClear::None,
             damage: damage::DamageState::from_knobs(),
+            menu: None,
         }
     }
 
@@ -1604,6 +1610,7 @@ impl TtyRif {
     fn diff_and_render_with_clear_screen(&mut self, emit_clear: impl FnOnce(&mut Vec<u8>)) {
         self.output.clear();
         self.frame_stats = TtyFrameStats::default();
+        self.note_frame_behind_menu();
 
         // Plan first (pure decision + screen-model replay), then encode (the
         // only place bytes are produced). The planner consults `self.caps`,
@@ -1733,6 +1740,8 @@ impl TtyRif {
         let seed = self.scroll_seed.take();
         if let Some(method) = self.caps.scroll_region
             && !self.force_full_render
+            // A region scroll would take an open menu with it.
+            && self.menu.is_none()
             && let Some(scroll) = {
                 let signatures = (self.damage.mode != damage::TtyDamageMode::Off)
                     .then_some(&mut self.damage.signatures);

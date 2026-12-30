@@ -6,7 +6,10 @@ mod item;
 mod terminal;
 mod text;
 pub use item::{MenuAvailability, MenuItemKind};
-pub use terminal::{MenuPaint, TerminalMenuFaces, TerminalMenuHighlight};
+pub use terminal::{
+    TerminalMenuCell, TerminalMenuFaces, TerminalMenuGlyph, TerminalMenuHighlight,
+    TerminalMenuPicture, TerminalMenuRow,
+};
 pub use text::{MeasuredMenu, MenuItemText, MenuPanelRole, MenuTextLayout, MenuTextRun};
 
 /// Correlates a native heading intent with the evaluator's menu response.
@@ -95,31 +98,6 @@ pub struct PopupMenuItem {
     pub shortcut: String,
     /// Nesting depth (0 = top-level, 1 = first submenu, etc.)
     pub depth: u32,
-}
-
-/// How many columns a terminal needs for the widest item name.
-#[must_use]
-pub fn tty_name_width(items: &[PopupMenuItem]) -> usize {
-    items
-        .iter()
-        .map(|item| item.label.chars().count())
-        .max()
-        .unwrap_or(0)
-}
-
-/// How many columns a terminal needs for the widest item.
-///
-/// GNU `tty_menu_show` pads an item that has a key description to the widest
-/// name in the pane, then appends the description, which starts with two
-/// blanks.
-#[must_use]
-pub fn tty_pane_width(items: &[PopupMenuItem]) -> usize {
-    let name_width = tty_name_width(items);
-    items
-        .iter()
-        .filter(|item| !item.shortcut.is_empty())
-        .map(|item| name_width + 2 + item.shortcut.chars().count())
-        .fold(name_width, usize::max)
 }
 
 #[derive(Clone, Debug)]

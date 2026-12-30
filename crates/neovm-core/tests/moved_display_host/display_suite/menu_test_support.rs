@@ -26,6 +26,6 @@ pub(super) fn publish(
     let shown = shown.lock().unwrap();
     Ok(shown
         .first()
-        .map(|request| request.entries.clone())
+        .map(|request| request.toolkit().expect("a toolkit menu").entries.clone())
         .unwrap_or_default())
 }

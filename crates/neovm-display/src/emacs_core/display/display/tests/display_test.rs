@@ -4148,9 +4148,9 @@ fn x_popup_menu_old_fashioned_list_decodes_panes_and_values() {
         &mut eval,
         menu,
         crate::emacs_core::menu::MenuSurface::Toolkit,
-        true,
     )
-    .unwrap();
+    .unwrap()
+    .into_toolkit_rows(crate::emacs_core::menu::KeymapNames::Shown);
     let rows: Vec<_> = resolved
         .entries()
         .iter()
@@ -4226,9 +4226,9 @@ fn x_popup_menu_keymap_list_decodes_one_pane_per_keymap() {
         &mut eval,
         menu,
         crate::emacs_core::menu::MenuSurface::Toolkit,
-        true,
     )
-    .unwrap();
+    .unwrap()
+    .into_toolkit_rows(crate::emacs_core::menu::KeymapNames::Shown);
     let labels: Vec<_> = resolved
         .entries()
         .iter()
@@ -4257,7 +4257,6 @@ fn x_popup_menu_keymap_list_decodes_one_pane_per_keymap() {
         &mut eval,
         bad,
         crate::emacs_core::menu::MenuSurface::Toolkit,
-        true,
     )
     .kinded();
     match error {
@@ -4296,13 +4295,11 @@ fn x_popup_menu_t_position_uses_the_recorded_mouse_position() {
     assert_eq!(origin, neomacs_display_protocol::Point::ZERO);
 }
 
-/// A keymap pane's synthesized name is a title row only for a true popup.
-/// GNU's TTY Help menu starts directly with its first item (the active
-/// heading is marked in the menu-bar row), and a toolkit menu-bar dropdown
-/// has no in-menu title either; the GUI `x-popup-menu` popup does render
-/// the pane name.
+/// A toolkit's popup shows a keymap's name as a row. A menu that drops down
+/// from the menu bar does not.
 #[test]
-fn x_popup_menu_keymap_pane_title_is_suppressed_for_tty_and_menu_bar() {
+fn a_keymaps_name_is_a_row_of_a_toolkit_popup_only() {
+    use crate::emacs_core::menu::{KeymapNames, MenuSurface, resolve_popup};
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let menu = eval
@@ -4312,30 +4309,79 @@ fn x_popup_menu_keymap_pane_title_is_suppressed_for_tty_and_menu_bar() {
                  map)"#,
         )
         .expect("keymap");
-    let with_title = crate::emacs_core::menu::resolve_popup(
-        &mut eval,
-        menu,
-        crate::emacs_core::menu::MenuSurface::Terminal,
-        true,
-    )
-    .unwrap();
-    assert_eq!(with_title.entries()[0].label, "Context");
-    assert_eq!(with_title.entries()[1].label, "Choose");
+    let mut labels = |names| {
+        let rows = resolve_popup(&mut eval, menu, MenuSurface::Toolkit)
+            .unwrap()
+            .into_toolkit_rows(names);
+        assert_eq!(rows.entries().len(), rows.events().len());
+        let labels = rows.entries().iter().map(|entry| entry.label.clone());
+        labels.collect::<Vec<_>>()
+    };
+    assert_eq!(labels(KeymapNames::Shown), ["Context", "Choose"]);
+    assert_eq!(labels(KeymapNames::Hidden), ["Choose"]);
+}
 
-    let without_title = crate::emacs_core::menu::resolve_popup(
-        &mut eval,
-        menu,
-        crate::emacs_core::menu::MenuSurface::Terminal,
-        false,
-    )
-    .unwrap();
-    assert_eq!(without_title.entries().len(), 1);
-    assert_eq!(without_title.entries()[0].label, "Choose");
+/// GNU `single_menu_item` and `single_keymap_panes` (src/menu.c): an enabled
+/// submenu whose name starts with `@` is a pane after its keymap's own, the
+/// last one first.
+#[test]
+fn submenus_named_with_an_at_sign_are_panes() {
+    use crate::emacs_core::menu::{KeymapNames, MenuSurface, resolve_popup};
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let menu = eval
+        .eval_str(
+            r#"'(keymap "Root"
+                 (a menu-item "Item a" (keymap (x menu-item "X" (keymap))))
+                 (p menu-item "@Pane p"
+                    (keymap (b menu-item "Item b" (keymap))
+                            (q menu-item "@Pane q" (keymap (c menu-item "Item c" (keymap))))))
+                 (n menu-item "@Never" (keymap (y menu-item "Y" (keymap))) :enable nil)
+                 (r menu-item "@Pane r" (keymap (d menu-item "Item d" (keymap)))))"#,
+        )
+        .expect("keymap");
+    let print = neovm_eval::emacs_core::print::print_value;
+    let resolved = resolve_popup(&mut eval, menu, MenuSurface::Terminal).unwrap();
+    let panes: Vec<_> = resolved
+        .panes()
+        .iter()
+        .map(|pane| {
+            assert_eq!(pane.entries().len(), 1);
+            let event = print(&pane.events()[0]);
+            (pane.name(), pane.entries()[0].label.as_str(), event)
+        })
+        .collect();
+    let row = |name, label, event: &str| (name, label, event.to_owned());
     assert_eq!(
-        without_title.events(),
-        &with_title.events()[1..],
-        "suppressing the title must not change the item events"
+        panes,
+        [
+            row("Root", "Item a >", "(a)"),
+            row("Pane r", "Item d >", "(r d)"),
+            row("Pane p", "Item b >", "(p b)"),
+            row("Pane q", "Item c >", "(q c)"),
+        ]
     );
+
+    let rows = resolve_popup(&mut eval, menu, MenuSurface::Toolkit)
+        .unwrap()
+        .into_toolkit_rows(KeymapNames::Shown);
+    let labels: Vec<_> = rows
+        .entries()
+        .iter()
+        .map(|e| (e.label.as_str(), e.depth))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("Root", 0),
+            ("Item a", 0),
+            ("X", 1),
+            ("Item d", 0),
+            ("Item b", 0),
+            ("Item c", 0),
+        ]
+    );
+    assert_eq!(print(&rows.events()[5]), "(q c)");
 }
 
 #[test]
@@ -7002,10 +7048,9 @@ fn old_style_menu_help_keeps_the_real_submenu_definition() {
         &mut eval,
         menu,
         crate::emacs_core::menu::MenuSurface::Terminal,
-        true,
     )
     .unwrap();
-    let entry = &resolved.entries()[0];
+    let entry = &resolved.panes()[0].entries()[0];
 
     assert_eq!(entry.help.as_deref(), Some("Open child choices"));
     assert!(

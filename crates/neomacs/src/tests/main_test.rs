@@ -58,8 +58,9 @@ use neovm_core::emacs_core::display_host::{
 };
 use neovm_core::emacs_core::error::EvalError;
 use neovm_core::emacs_core::eval::{
-    DisplayHost, PopupMenuEntry, PopupMenuRequest, ShaderSurfaceLanguage, ShaderSurfaceUniformInit,
-    VideoResolveRequest, VideoResolveSource, WebKitResolveRequest, WebKitResolveSource,
+    DisplayHost, MenuPresentation, PopupMenuEntry, PopupMenuRequest, ShaderSurfaceLanguage,
+    ShaderSurfaceUniformInit, ToolkitMenu, VideoResolveRequest, VideoResolveSource,
+    WebKitResolveRequest, WebKitResolveSource,
 };
 use neovm_core::emacs_core::image_catalog::{AxisSize, ImageRotation, ImageSizeSpec};
 use neovm_core::emacs_core::image_catalog::{
@@ -89,7 +90,6 @@ use neovm_core::window::{
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -4443,14 +4443,14 @@ fn primary_display_host_popup_menu_routes_primary_and_secondary_frames() {
                 request_id: None,
                 token: neomacs_display_protocol::menu::MenuToken::fresh(),
                 frame_id,
-                placement: neomacs_display_protocol::PopupPlacement::at(
-                    neomacs_display_protocol::Point::new(10.0, 20.0),
-                ),
-                paint: neomacs_display_protocol::menu::MenuPaint::Toolkit,
-                title: Some("File".to_string()),
-                entries: vec![entry.clone()],
-                first_item: 0,
-                selected: Some(0),
+                presentation: MenuPresentation::Toolkit(ToolkitMenu {
+                    placement: neomacs_display_protocol::PopupPlacement::at(
+                        neomacs_display_protocol::Point::new(10.0, 20.0),
+                    ),
+                    title: Some("File".to_string()),
+                    entries: vec![entry.clone()],
+                    selected: 0,
+                }),
             },
         )
         .expect("show popup menu");
@@ -5931,7 +5931,7 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
 
 #[test]
 fn tty_display_host_reports_clipboard_as_unsupported() {
-    let mut host = TtyPopupDisplayHost::new(Arc::new(AtomicBool::new(false)));
+    let mut host = TtyPopupDisplayHost::new(Default::default());
 
     assert_eq!(
         neovm_core::emacs_core::DisplayHost::set_clipboard_text(&mut host, Some("copied")),

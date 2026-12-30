@@ -147,6 +147,7 @@ use render_loop_host::RenderLoopHost;
 #[cfg(all(test, feature = "video"))]
 use video_host::ResolvedVideoRegistry;
 use video_host::VideoHostState;
+mod primary_tty;
 mod secondary_tty;
 mod startup_font;
 mod startup_frame;
@@ -252,7 +253,7 @@ use neovm_core::emacs_core::terminal::pure::{
 use neovm_core::emacs_core::value::list_length;
 use neovm_core::emacs_core::{
     Context, DisplayHost, FrameIconRequest, GraphicalFaceAttribute, GuiFrameHostRequest,
-    PopupMenuRequest,
+    MenuPresentation, PopupMenuRequest,
 };
 use neovm_core::face::{FaceHeight, FontWeight, LFaceAttr};
 use neovm_core::heap_types::LispString;
@@ -3129,16 +3130,18 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         } else {
             FrameRef::Frame(menu.frame_id.0)
         };
-        let items = menu.entries;
+        let MenuPresentation::Toolkit(toolkit) = menu.presentation else {
+            return Err("a window system cannot show a terminal's menu".to_owned());
+        };
         self.send_render_command(
             RenderCommand::Ui(UiCommand::ShowPopupMenu {
                 tooltips: menu.tooltips,
                 request_id: menu.request_id,
                 token: menu.token,
                 frame,
-                placement: menu.placement,
-                items,
-                title: menu.title,
+                placement: toolkit.placement,
+                items: toolkit.entries,
+                title: toolkit.title,
                 fg: None,
                 bg: None,
             }),
@@ -7881,7 +7884,8 @@ fn run_terminal_session(
     let (emacs_comms, render_comms) = comms.split();
     let primary_window_size: SharedPrimaryWindowSize =
         Arc::new(Mutex::new(PrimaryWindowSize { width, height }));
-    let tty_popup_force_full_redraw = Arc::new(AtomicBool::new(false));
+    let tty_force_full_redraw = Arc::new(AtomicBool::new(false));
+    let primary_tty_screen = primary_tty::PrimaryTtyScreen::default();
     let tty_input_pause = tty_frontend::TtyInputPause::new();
     let secondary_ttys = secondary_tty::SecondaryTtyRegistry::default();
     if tty_init::should_enable_live_tty_io(&startup) {
@@ -7889,11 +7893,11 @@ fn run_terminal_session(
             tty_frontend::TtyTerminalHost::with_emergency_escape(
                 emacs_comms.cmd_tx.clone(),
                 tty_input_pause.clone(),
-                tty_popup_force_full_redraw.clone(),
+                tty_force_full_redraw.clone(),
             ),
         ));
         evaluator.set_display_host(Box::new(tty_frontend::TtyPopupDisplayHost::new(
-            tty_popup_force_full_redraw.clone(),
+            primary_tty_screen.clone(),
         )));
     }
 
@@ -8074,10 +8078,11 @@ fn run_terminal_session(
 
     // 8. Set up redisplay callback (layout engine + TTY RIF render).
     let daemon_tty_cleanup = secondary_ttys.clone();
-    frame_layout::install_tty_redisplay_callback_with_popup_redraw(
+    frame_layout::install_tty_redisplay_callback_with_screen(
         &mut evaluator,
         &startup,
-        Some(tty_popup_force_full_redraw),
+        Some(tty_force_full_redraw),
+        primary_tty_screen,
         Some(Box::new(move |eval| secondary_ttys.render_selected(eval))),
     );
 
@@ -8477,10 +8482,11 @@ fn run_tty_batch_evaluator_inner(
 
     // 8. Set up redisplay callback (deferred headless TTY RIF render).
     let daemon_tty_cleanup = secondary_ttys.clone();
-    frame_layout::install_tty_redisplay_callback_with_popup_redraw(
+    frame_layout::install_tty_redisplay_callback_with_screen(
         &mut evaluator,
         startup,
         None,
+        primary_tty::PrimaryTtyScreen::default(),
         Some(Box::new(move |eval| secondary_ttys.render_selected(eval))),
     );
 

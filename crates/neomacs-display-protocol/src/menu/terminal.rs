@@ -10,7 +10,8 @@ pub enum TerminalMenuHighlight {
     Pointed,
 }
 
-/// The four faces GNU `tty_menu_activate` (src/term.c) derives for a menu.
+/// The faces of a menu: the four GNU `tty_menu_activate` (src/term.c) derives,
+/// and the one of the mark where the screen cuts a row off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TerminalMenuFaces {
     /// `tty-menu-disabled-face` over `default`.
@@ -21,6 +22,9 @@ pub struct TerminalMenuFaces {
     pub pointed_disabled: CellAttrs,
     /// `tty-menu-selected-face` over [`Self::enabled`].
     pub pointed_enabled: CellAttrs,
+    /// `default`, as for all marks of GNU `produce_special_glyphs`
+    /// (src/xdisp.c).
+    pub truncation: CellAttrs,
 }
 
 impl TerminalMenuFaces {
@@ -45,11 +49,34 @@ impl TerminalMenuFaces {
     }
 }
 
-/// Who paints a menu, and what it needs for that.
+/// A character on a menu, with the marks that combine with it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TerminalMenuGlyph {
+    pub base: char,
+    pub marks: String,
+    pub columns: usize,
+}
+
+/// A cell of the terminal, counted from its top left corner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum MenuPaint {
-    /// The window system's popup, in its own style.
-    Toolkit,
-    /// Cells of a terminal, in the faces the evaluator realized for it.
-    Terminal(TerminalMenuFaces),
+pub struct TerminalMenuCell {
+    pub row: usize,
+    pub column: usize,
+}
+
+/// Part of one screen row, in one face.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TerminalMenuRow {
+    pub start: TerminalMenuCell,
+    pub glyphs: Vec<TerminalMenuGlyph>,
+    pub attrs: CellAttrs,
+}
+
+/// Everything an open menu puts on a terminal. Later rows cover earlier ones,
+/// and the screen behind the menu shows wherever there is no row.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TerminalMenuPicture {
+    pub rows: Vec<TerminalMenuRow>,
+    /// Where the hidden cursor is, for screen readers.
+    pub cursor: TerminalMenuCell,
 }
