@@ -2081,12 +2081,17 @@ impl LiveProcessIo {
     }
 
     /// Take `tls_stream`, unregistering its underlying TCP socket from its
-    /// poller before returning the inner stream and resetting handshake
-    /// ownership/polling metadata.
+    /// poller before returning the inner stream. Resets handshake ownership
+    /// and polling metadata only when a stream was actually taken, preserving
+    /// any active pre-stream TLS preparation ownership (e.g. `BlockingOnStack`
+    /// while encoding `:trustfiles`).
     pub fn take_tls_stream(&mut self) -> Option<TlsStream> {
-        self.tls_handshake_owner = TlsHandshakeOwner::None;
-        self.tls_polling = TlsPolling::Enabled;
-        self.tls_stream.take().map(PollRegistration::into_inner)
+        let taken = self.tls_stream.take().map(PollRegistration::into_inner);
+        if taken.is_some() {
+            self.tls_handshake_owner = TlsHandshakeOwner::None;
+            self.tls_polling = TlsPolling::Enabled;
+        }
+        taken
     }
 
     /// Borrow `serial_port` mutably for `Read`/`Write` without exposing `&mut SerialPort`.
