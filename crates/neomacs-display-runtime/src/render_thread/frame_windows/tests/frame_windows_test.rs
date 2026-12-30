@@ -4367,7 +4367,7 @@ fn evaluator_ime_preedit_clear_survives_render_cursor_hide_and_stays_change_only
     assert!(
         !window
             .render
-            .update_ime_preedit_for_evaluator(String::new(), None)
+            .update_ime_preedit_for_evaluator(42, String::new(), None)
     );
     assert!(!window.render.clear_ime_preedit_for_evaluator());
 
@@ -4380,13 +4380,20 @@ fn evaluator_ime_preedit_clear_survives_render_cursor_hide_and_stays_change_only
     assert!(
         window
             .render
-            .update_ime_preedit_for_evaluator("ni".to_string(), Some((2, 2)))
+            .update_ime_preedit_for_evaluator(42, "ni".to_string(), Some((2, 2)))
     );
-    // Identical update is a no-op.
+    // Identical update for the same frame is a no-op.
     assert!(
         !window
             .render
-            .update_ime_preedit_for_evaluator("ni".to_string(), Some((2, 2)))
+            .update_ime_preedit_for_evaluator(42, "ni".to_string(), Some((2, 2)))
+    );
+    // Same text/cursor after an intra-window focus change to a child frame
+    // MUST still notify the evaluator for the new target frame.
+    assert!(
+        window
+            .render
+            .update_ime_preedit_for_evaluator(99, "ni".to_string(), Some((2, 2)))
     );
 
     // Simulate `sync_render_cursor` clearing render-side preedit when the
@@ -4399,12 +4406,12 @@ fn evaluator_ime_preedit_clear_survives_render_cursor_hide_and_stays_change_only
     assert!(
         window
             .render
-            .update_ime_preedit_for_evaluator(String::new(), None)
+            .update_ime_preedit_for_evaluator(99, String::new(), None)
     );
     assert!(
         !window
             .render
-            .update_ime_preedit_for_evaluator(String::new(), None)
+            .update_ime_preedit_for_evaluator(99, String::new(), None)
     );
     assert!(!window.render.clear_ime_preedit_for_evaluator());
 
@@ -4417,7 +4424,7 @@ fn evaluator_ime_preedit_clear_survives_render_cursor_hide_and_stays_change_only
     assert!(
         window
             .render
-            .update_ime_preedit_for_evaluator("hao".to_string(), Some((3, 3)))
+            .update_ime_preedit_for_evaluator(42, "hao".to_string(), Some((3, 3)))
     );
     assert!(window.render.clear_ime_preedit());
     assert!(window.render.clear_ime_preedit_for_evaluator());

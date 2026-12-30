@@ -1435,12 +1435,13 @@ pub(super) enum ImePreeditPresentation {
 #[derive(Default)]
 pub(super) struct InputMethodState {
     preedit: Option<ImePreedit>,
-    /// Last preedit state emitted to the evaluator (`InputEvent::ImePreedit`),
-    /// tracked independently of cursor visibility so `sync_render_cursor`
-    /// clearing render-side preedit on a hidden cursor cannot suppress the
-    /// eventual clear transition (`Preedit("", None)`, `Commit`, `Disabled`,
-    /// or focus loss) to Lisp.
-    evaluator_preedit: Option<ImePreedit>,
+    /// Last `(emacs_frame_id, preedit)` state emitted to the evaluator
+    /// (`InputEvent::ImePreedit`), tracked independently of cursor visibility
+    /// and keyed by destination frame so `sync_render_cursor` clearing
+    /// render-side preedit on a hidden cursor cannot suppress clear delivery
+    /// and an intra-window focus change to/from a child frame delivers even an
+    /// unchanged preedit string to the newly focused frame.
+    evaluator_preedit: Option<(u64, ImePreedit)>,
     presentation: ImePreeditPresentation,
 }
 
@@ -1460,10 +1461,12 @@ impl InputMethodState {
 
     pub(super) fn replace_evaluator_preedit(
         &mut self,
+        emacs_frame_id: u64,
         text: String,
         cursor_range: Option<(usize, usize)>,
     ) -> bool {
-        let next = (!text.is_empty()).then_some(ImePreedit { text, cursor_range });
+        let next =
+            (!text.is_empty()).then_some((emacs_frame_id, ImePreedit { text, cursor_range }));
         if self.evaluator_preedit == next {
             return false;
         }
@@ -2458,11 +2461,12 @@ impl GuiFrameRenderState {
 
     pub(super) fn update_ime_preedit_for_evaluator(
         &mut self,
+        emacs_frame_id: u64,
         text: String,
         cursor_range: Option<(usize, usize)>,
     ) -> bool {
         self.input_method
-            .replace_evaluator_preedit(text, cursor_range)
+            .replace_evaluator_preedit(emacs_frame_id, text, cursor_range)
     }
 
     pub(super) fn clear_ime_preedit_for_evaluator(&mut self) -> bool {

@@ -3417,6 +3417,102 @@ fn ime_preedit_routes_to_source_frame_before_running_handler() {
 }
 
 #[test]
+fn ime_preedit_during_pending_prefix_runs_in_source_frame_and_restores_selection() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let buf1 = ev.edit.buffers.create_buffer("*ime-prefix-f1*");
+    let buf2 = ev.edit.buffers.create_buffer("*ime-prefix-f2*");
+    ev.edit.buffers.set_current(buf1);
+    let f1 = ev.frame_manager_mut().create_frame("F1", 80, 24, buf1);
+    let f2 = ev.frame_manager_mut().create_frame("F2", 80, 24, buf2);
+    assert!(ev.frame_manager_mut().select_frame(f1));
+
+    ev.eval_str_each(
+        r#"(progn
+             (setq test-prefix-preedit-buf nil)
+             (setq test-prefix-preedit-win-buf nil)
+             (defalias 'command-execute
+               (lambda (cmd &optional _record keys _special)
+                 (funcall cmd (aref keys 0))))
+             (defalias 'test-prefix-preedit-handler
+               (lambda (_event)
+                 (interactive "e")
+                 (setq test-prefix-preedit-buf (buffer-name (current-buffer)))
+                 (setq test-prefix-preedit-win-buf
+                       (buffer-name (window-buffer (selected-window))))))
+             (setq special-event-map (make-sparse-keymap))
+             (define-key special-event-map [preedit-text] #'test-prefix-preedit-handler)
+             (let ((gm (make-sparse-keymap))
+                   (pm (make-sparse-keymap)))
+               (define-key pm "a" 'ignore)
+               (define-key gm "\C-x" pm)
+               (use-global-map gm)))"#,
+    );
+
+    // Send prefix `C-x` on F1, then IME preedit from F2 mid-prefix, then `a` on F2.
+    let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
+    tx.send(
+        crate::emacs_core::eval::keyboard::InputEvent::key_press_in_frame(
+            crate::emacs_core::eval::keyboard::KeyEvent::char_with_mods(
+                'x',
+                crate::emacs_core::eval::keyboard::Modifiers::ctrl(),
+            ),
+            f1.0,
+        ),
+    )
+    .expect("queue C-x on F1");
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::ImePreedit {
+        text: Some("ben".to_string()),
+        cursor_range: Some((3, 3)),
+        emacs_frame_id: f2.0,
+    })
+    .expect("queue F2 preedit mid-prefix");
+    tx.send(
+        crate::emacs_core::eval::keyboard::InputEvent::key_press_in_frame(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+            f2.0,
+        ),
+    )
+    .expect("queue completion key");
+    drop(tx);
+
+    let seq = ev
+        .eval_str("(read-key-sequence nil)")
+        .expect("read-key-sequence");
+    assert_eq!(seq.as_utf8_str(), Some("\u{18}a"));
+    // Preedit handler must have run against F2's buffer & window...
+    assert_eq!(
+        ev.eval_str("test-prefix-preedit-buf")
+            .expect("preedit current buffer")
+            .as_utf8_str(),
+        Some("*ime-prefix-f2*")
+    );
+    assert_eq!(
+        ev.eval_str("test-prefix-preedit-win-buf")
+            .expect("preedit window buffer")
+            .as_utf8_str(),
+        Some("*ime-prefix-f2*")
+    );
+    // ...while restoring F1 as the selected frame/buffer until the deferred
+    // `switch-frame` is read at the end of the key sequence!
+    assert_eq!(
+        ev.frame_manager().selected_frame().map(|f| f.id),
+        Some(f1),
+        "prior selected frame F1 must be restored after deferred preedit"
+    );
+    assert_eq!(
+        ev.eval_str("(buffer-name (current-buffer))")
+            .expect("current buffer")
+            .as_utf8_str(),
+        Some("*ime-prefix-f1*")
+    );
+    let deferred_switch = ev
+        .eval_str("(car (read-event))")
+        .expect("deferred switch-frame");
+    assert_eq!(deferred_switch, Value::symbol("switch-frame"));
+}
+
+#[test]
 fn nested_recursive_edit_propagates_top_level_and_runs_unwind_cleanup() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();

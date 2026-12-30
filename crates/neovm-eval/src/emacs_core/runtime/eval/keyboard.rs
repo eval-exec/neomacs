@@ -7473,7 +7473,45 @@ impl crate::emacs_core::eval::Context {
                     _ => Value::NIL,
                 };
                 let event = Value::list(vec![Value::symbol("preedit-text"), arg]);
-                if self.execute_special_event_if_bound(event)? {
+                // When `read-key-sequence` deferred a synthesized `switch-frame`
+                // mid-prefix (`frame_already_routed == true`), the selected
+                // frame is still the previous frame. Temporarily select the
+                // event's source frame and its selected window's buffer so
+                // `x-preedit-text` creates its overlay at the focused window's
+                // point, then restore the prior selection while preserving the
+                // deferred `switch-frame`.
+                let prev_selection = if frame_already_routed && emacs_frame_id != 0 {
+                    let target_fid = neovm_value::display_vocab::FrameId(emacs_frame_id);
+                    let current_fid = self.frames.selected_frame().map(|f| f.id);
+                    if current_fid != Some(target_fid)
+                        && let Some(target_buf) = self
+                            .frames
+                            .get(target_fid)
+                            .and_then(|f| f.selected_window()?.buffer_id())
+                    {
+                        let prev_buf = self.edit.buffers.current_buffer_id();
+                        if self.frames.select_frame(target_fid) {
+                            self.edit.buffers.set_current(target_buf);
+                            Some((current_fid, prev_buf))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let dispatch_res = self.execute_special_event_if_bound(event);
+                if let Some((prev_fid, prev_buf)) = prev_selection {
+                    if let Some(prev_fid) = prev_fid {
+                        let _ = self.frames.select_frame(prev_fid);
+                    }
+                    if let Some(prev_buf) = prev_buf {
+                        self.edit.buffers.set_current(prev_buf);
+                    }
+                }
+                if dispatch_res? {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
                 Ok(ReadCharInputOutcome::Event(event))

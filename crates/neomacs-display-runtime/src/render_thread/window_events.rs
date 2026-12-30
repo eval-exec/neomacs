@@ -1022,9 +1022,11 @@ impl RenderApp {
                         let _ = window_state
                             .render
                             .set_ime_preedit(text.clone(), cursor_range);
-                        let notify = window_state
-                            .render
-                            .update_ime_preedit_for_evaluator(text.clone(), cursor_range);
+                        let notify = window_state.render.update_ime_preedit_for_evaluator(
+                            emacs_frame_id,
+                            text.clone(),
+                            cursor_range,
+                        );
                         if let Some(target) = window_state.render.cursor.target_cloned() {
                             Self::update_frame_window_ime_cursor_area_if_needed(
                                 window_state,
