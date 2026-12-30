@@ -208,17 +208,19 @@ impl LibraryProbe {
 }
 
 fn posix_versioned_candidates(base: &str, suffix: &str) -> Vec<String> {
-    // GNU wraps the whole versioned fan-out in `#ifndef WINDOWSNT`
-    // (src/treesit.c:710-733): every Posix build, macOS included, probes the
-    // `.0`, `.0.0` and `<abi>.0` names.
+    // GNU `treesit_load_language_push_for_each_suffix` (`src/treesit.c:706-744`)
+    // prepends with `Fcons` (LIFO): `.0.0`, `.0`, `MIN..=MAX` `.N.0`, then the
+    // unversioned `{base}{suffix}` last. The resulting probe order is therefore
+    // unversioned first, then `LANGUAGE_VERSION` down to `MIN_COMPATIBLE_LANGUAGE_VERSION`,
+    // then `.0`, then `.0.0`.
     #[cfg(unix)]
     {
         let mut out = vec![format!("{base}{suffix}")];
-        out.push(format!("{base}{suffix}.0"));
-        out.push(format!("{base}{suffix}.0.0"));
-        for version in MIN_COMPATIBLE_LANGUAGE_VERSION..=LANGUAGE_VERSION {
+        for version in (MIN_COMPATIBLE_LANGUAGE_VERSION..=LANGUAGE_VERSION).rev() {
             out.push(format!("{base}{suffix}.{version}.0"));
         }
+        out.push(format!("{base}{suffix}.0"));
+        out.push(format!("{base}{suffix}.0.0"));
         out
     }
     #[cfg(not(unix))]
@@ -515,12 +517,16 @@ pub(crate) fn treesit_candidate_paths(eval: &super::eval::Context, language: Sym
     let mut candidates = Vec::new();
     let suffixes = dynamic_library_suffixes_for_eval(eval);
 
-    // GNU 31.1 searches explicit paths, then the user directory, then the system loader.
+    // GNU 31.1 (`src/treesit.c:706-811`) builds `path_candidates` via `Fcons`:
+    // explicit paths (forward), then user directory, then the bare system
+    // loader name; within each group `dynamic-library-suffixes` is pushed
+    // forward with `Fcons`, so it is probed in reverse order (`""` before `.so`
+    // on Linux).
     for dir in list_value_to_strings(super::misc_eval::dynamic_or_global_symbol_value(
         eval,
         "treesit-extra-load-path",
     )) {
-        for suffix in &suffixes {
+        for suffix in suffixes.iter().rev() {
             candidates.extend(
                 LibraryProbe::under_directory(&dir, &lib_base_name)
                     .versioned_variants(suffix)
@@ -531,7 +537,7 @@ pub(crate) fn treesit_candidate_paths(eval: &super::eval::Context, language: Sym
 
     if let Some(user_emacs_dir) = treesit_user_emacs_dir(eval) {
         let joined = format!("tree-sitter/{lib_base_name}");
-        for suffix in &suffixes {
+        for suffix in suffixes.iter().rev() {
             candidates.extend(
                 LibraryProbe::under_directory(&user_emacs_dir, &joined)
                     .versioned_variants(suffix)
@@ -540,7 +546,7 @@ pub(crate) fn treesit_candidate_paths(eval: &super::eval::Context, language: Sym
         }
     }
 
-    for suffix in &suffixes {
+    for suffix in suffixes.iter().rev() {
         candidates.extend(
             LibraryProbe::system_loader_name(&lib_base_name)
                 .versioned_variants(suffix)
@@ -703,7 +709,7 @@ fn parser_record_slot(parser: Value, index: usize) -> Result<Value, Flow> {
 
 fn query_record_slot(query: Value, index: usize) -> Result<Value, Flow> {
     query
-        .as_record_data()
+        .as_treesit_compiled_query_data()
         .and_then(|items| items.get(index))
         .ok_or_else(|| compiled_query_type_error("treesit-query-slot", query))
 }
@@ -1020,17 +1026,18 @@ fn ensure_parser_parsed(eval: &mut super::eval::Context, parser_id: u64) -> Resu
 fn ensure_query_compiled(eval: &mut super::eval::Context, query: Value) -> Result<(), Flow> {
     let id = runtime::query_id(query)
         .ok_or_else(|| compiled_query_type_error("treesit-query-compile", query))?;
-    if eval
-        .treesit
-        .query(id)
-        .and_then(|entry| entry.compiled())
-        .is_some()
+    if id != 0
+        && eval
+            .treesit
+            .query(id)
+            .and_then(|entry| entry.compiled())
+            .is_some()
     {
         return Ok(());
     }
 
     let language = query_record_slot(query, QUERY_SLOT_LANGUAGE)?;
-    let _language_sym = parse_symbol_arg("treesit-query-compile", &language, eval.symbol_mode())?;
+    let language_sym = parse_symbol_arg("treesit-query-compile", &language, eval.symbol_mode())?;
     let remapped_sym = resolve_query_language_symbol(eval, language)?;
     let source = query_record_slot(query, QUERY_SLOT_SOURCE)?;
     let source_string = expand_query_value("treesit-query-compile", source, eval.symbol_mode())?;
@@ -1039,9 +1046,21 @@ fn ensure_query_compiled(eval: &mut super::eval::Context, query: Value) -> Resul
         .map_err(|detail| signal_with_data("treesit-load-language-error", detail))?;
     let compiled =
         runtime::EmacsQuery::new(&lang, &source_string).map_err(treesit_query_error_from_query)?;
+    // A query restored from a portable dump or evaluator clone starts with
+    // `id == 0` (matching GNU `dump_treesit_compiled_query` clearing its C
+    // pointers) and acquires a fresh `QueryEntry` here on first compilation.
+    let target_id = if id != 0 && eval.treesit.query(id).is_some() {
+        id
+    } else {
+        let new_id = eval.treesit.insert_query(language_sym);
+        if !runtime::set_query_id(query, new_id) {
+            return Err(compiled_query_type_error("treesit-query-compile", query));
+        }
+        new_id
+    };
     let query_entry = eval
         .treesit
-        .query_mut(id)
+        .query_mut(target_id)
         .ok_or_else(|| compiled_query_type_error("treesit-query-compile", query))?;
     query_entry.set_compiled(Some(compiled));
     Ok(())
@@ -1104,12 +1123,13 @@ fn expand_pattern_value(pattern: Value, mode: SymbolMode) -> Result<String, Flow
     // expands to `nil` (the anonymous node marker). Treating nil as an
     // empty list produced `()`, a node pattern with no type name that
     // matches nothing (issue #416).
-    if let Some(items) = neovm_value::value::list_to_vec(&pattern)
-        && !pattern.is_nil()
-    {
-        let mut pieces = Vec::with_capacity(items.len());
-        for item in items {
-            pieces.push(expand_pattern_value(item, mode)?);
+    if pattern.is_cons() {
+        let len = neovm_value::list_scan::proper_list_length_or_signal(pattern)?;
+        let mut pieces = Vec::with_capacity(len);
+        let mut cursor = pattern;
+        while cursor.is_cons() {
+            pieces.push(expand_pattern_value(cursor.cons_car(), mode)?);
+            cursor = cursor.cons_cdr();
         }
         return Ok(format!("({})", pieces.join(" ")));
     }
@@ -1135,38 +1155,87 @@ fn expand_query_value(
     Err(query_type_error(caller, query))
 }
 
-/// Line and column (1-based; the column counts bytes) of `byte_offset`
-/// within the accessible region, advanced from `hint` when it lies at or
-/// before the target -- GNU `treesit_linecol_of_pos`.  Only the bytes
-/// between the hint and the target are read from the buffer.
-fn byte_offset_to_linecol(
+/// GNU `treesit_linecol_of_pos` (`src/treesit.c:1080-1176`): compute the line
+/// and 0-based byte column of 1-based buffer byte position `target_bytepos`
+/// (`BEG_BYTE = 1`) by scanning newlines forward or backward from `cache`
+/// across the widened buffer.
+fn treesit_linecol_of_pos(
     buffer: &Buffer,
-    byte_offset: usize,
-    hint: runtime::LineColCache,
+    target_bytepos: i64,
+    cache: runtime::LineColCache,
 ) -> runtime::LineColCache {
-    let accessible = buffer.accessible_emacs_byte_range();
-    let target = byte_offset.min(accessible.len().get());
-    let (mut line, mut col, from) = if hint.bytepos() <= target && hint.line() > 0 && hint.col() > 0
-    {
-        (hint.line(), hint.col(), hint.bytepos())
-    } else {
-        (1, 1, 0)
-    };
-    let base = accessible.start().get();
-    let span = buffer.buffer_substring_bytes_range(EmacsByteRange::new(
-        EmacsBytePos::new(base + from),
-        EmacsBytePos::new(base + target),
-    ));
-    for byte in span {
-        if byte == b'\n' {
-            line += 1;
-            col = 1;
+    if target_bytepos == cache.bytepos() {
+        return cache;
+    }
+
+    let z_byte = buffer.total_emacs_byte_len().get() as i64 + 1;
+
+    if cache.bytepos() < target_bytepos {
+        let scan_start = cache.bytepos().max(1);
+        let scan_end = target_bytepos.clamp(1, z_byte);
+        let mut line_delta: i64 = 0;
+        let mut byte_pos_1: i64 = 0;
+        if scan_start < scan_end {
+            let span = buffer.buffer_substring_bytes_range(EmacsByteRange::new(
+                EmacsBytePos::new((scan_start - 1) as usize),
+                EmacsBytePos::new((scan_end - 1) as usize),
+            ));
+            for (offset, byte) in span.into_iter().enumerate() {
+                if byte == b'\n' {
+                    line_delta += 1;
+                    // Position immediately after the newline (1-based).
+                    byte_pos_1 = scan_start + offset as i64 + 1;
+                }
+            }
+        }
+        let line = cache.line() + line_delta;
+        let col = if line_delta > 0 {
+            target_bytepos - byte_pos_1
         } else {
-            col += 1;
+            target_bytepos - cache.bytepos() + cache.col()
+        };
+        return runtime::LineColCache::from_parts(line, col, target_bytepos);
+    }
+
+    // Backward search (`cache.bytepos() > target_bytepos`).
+    let scan_start = target_bytepos.clamp(1, z_byte);
+    let scan_end = cache.bytepos().clamp(1, z_byte);
+    let mut newlines_between: i64 = 0;
+    if scan_start < scan_end {
+        let span = buffer.buffer_substring_bytes_range(EmacsByteRange::new(
+            EmacsBytePos::new((scan_start - 1) as usize),
+            EmacsBytePos::new((scan_end - 1) as usize),
+        ));
+        for byte in span {
+            if byte == b'\n' {
+                newlines_between += 1;
+            }
         }
     }
 
-    runtime::LineColCache::from_parts(line, col, target)
+    let line = cache.line() - newlines_between;
+    let col = if newlines_between == 0 {
+        cache.col() - (cache.bytepos() - target_bytepos)
+    } else {
+        // GNU `treesit_linecol_of_pos` (`src/treesit.c:1165-1167`):
+        // find the previous newline back to `BEG_BYTE` (1).
+        let (byte_pos_2, counted) = if scan_start > 1 {
+            let prefix = buffer.buffer_substring_bytes_range(EmacsByteRange::new(
+                EmacsBytePos::new(0),
+                EmacsBytePos::new((scan_start - 1) as usize),
+            ));
+            match prefix.iter().rposition(|&b| b == b'\n') {
+                Some(idx) => (idx as i64 + 1, 1i64),
+                None => (1i64, 0i64),
+            }
+        } else {
+            (1i64, 0i64)
+        };
+        // Mirrors GNU's exact expression `target_bytepos - (byte_pos_2 + counted == 1 ? 1 : 0)`.
+        target_bytepos - if byte_pos_2 + counted == 1 { 1 } else { 0 }
+    };
+
+    runtime::LineColCache::from_parts(line, col, target_bytepos)
 }
 
 fn query_range_bytes(
@@ -3102,7 +3171,7 @@ pub fn builtin_treesit_parser_create(
         .set_language(&loaded_language)
         .map_err(|err| signal("error", vec![Value::string(format!("ABI mismatch: {err}"))]))?;
 
-    let tracking_linecol = eval.treesit.linecol_cache(orig_buffer_id).is_some()
+    let tracking_linecol = eval.treesit.is_tracking_linecol(orig_buffer_id)
         || language_requires_linecol_tracking(eval, remapped_language);
     if tracking_linecol {
         eval.treesit.enable_linecol_tracking(orig_buffer_id);
@@ -4000,31 +4069,22 @@ pub fn builtin_treesit_query_eagerly_compiled_p(
     Ok(if compiled { Value::T } else { Value::NIL })
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_treesit_query_expand(args: &[Value]) -> EvalResult {
-    builtin_treesit_query_expand_with_symbols(&args, SymbolMode::Bare)
-}
-
 #[doc(hidden)]
 pub fn builtin_treesit_query_expand_in_state(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    builtin_treesit_query_expand_with_symbols(args, eval.symbol_mode())
-}
-
-fn builtin_treesit_query_expand_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
-    expect_args("treesit-query-expand", &args, 1)?;
-    let source = match args[0] {
-        value if runtime::is_compiled_query(value) => query_record_slot(value, QUERY_SLOT_SOURCE)?,
-        value => value,
-    };
-    Ok(Value::string(expand_query_value(
-        "treesit-query-expand",
-        source,
-        mode,
-    )?))
+    expect_args("treesit-query-expand", args, 1)?;
+    // GNU `Ftreesit_query_expand` (`src/treesit.c:3544-3571`) is literally
+    // `Fmapconcat (Qtreesit_pattern_expand, query, Vtreesit_str_space)`.
+    super::higher_order::builtin_mapconcat(
+        eval,
+        &[
+            Value::symbol("treesit-pattern-expand"),
+            args[0],
+            Value::string(" "),
+        ],
+    )
 }
 
 #[doc(hidden)]
@@ -4224,7 +4284,7 @@ pub fn builtin_treesit_tracking_line_column_p(
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?,
         value => expect_buffer_id(&value)?,
     };
-    Ok(if eval.treesit.linecol_cache(buffer_id).is_some() {
+    Ok(if eval.treesit.is_tracking_linecol(buffer_id) {
         Value::T
     } else {
         Value::NIL
@@ -4364,7 +4424,7 @@ pub fn builtin_treesit_parser_changed_regions(
 #[doc(hidden)]
 pub fn builtin_treesit_linecol_at(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("treesit--linecol-at", &args, 1)?;
-    let pos = expect_number(&args[0])? as i64;
+    let pos = super::expect_integer_or_marker_eval(eval, &args[0])?;
     let buffer_id = eval
         .edit
         .buffers
@@ -4375,12 +4435,16 @@ pub fn builtin_treesit_linecol_at(eval: &mut super::eval::Context, args: &[Value
         .buffers
         .get(buffer_id)
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let byte_offset = lisp_pos_to_relative_byte(buffer, pos);
-    let hint = eval
-        .treesit
-        .linecol_cache(buffer_id)
-        .unwrap_or(runtime::LineColCache::from_parts(1, 1, 0));
-    let linecol = byte_offset_to_linecol(buffer, byte_offset, hint);
+    let accessible_chars = buffer.accessible_char_region();
+    if pos < accessible_chars.start_lisp().as_i64() || pos > accessible_chars.end_lisp().as_i64() {
+        return Err(signal(LispCondition::ArgsOutOfRange, vec![args[0]]));
+    }
+    let target_bytepos = buffer
+        .lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(pos))
+        .get() as i64
+        + 1;
+    let cache = eval.treesit.linecol_cache(buffer_id);
+    let linecol = treesit_linecol_of_pos(buffer, target_bytepos, cache);
     Ok(Value::cons(
         Value::fixnum(linecol.line()),
         Value::fixnum(linecol.col()),
@@ -4403,7 +4467,7 @@ pub fn builtin_treesit_linecol_cache_set(
     let bytepos = expect_fixnum(&args[2])?;
     eval.treesit.set_linecol_cache(
         buffer_id,
-        runtime::LineColCache::from_parts(line, col, bytepos.max(0) as usize),
+        runtime::LineColCache::from_parts(line, col, bytepos),
     );
     Ok(Value::NIL)
 }
@@ -4419,28 +4483,16 @@ pub fn builtin_treesit_linecol_cache(
         .buffers
         .current_buffer_id()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let Some(cache) = eval.treesit.linecol_cache(buffer_id) else {
-        return Ok(Value::NIL);
-    };
-    let buffer = eval
-        .edit
-        .buffers
-        .get(buffer_id)
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let pos = byte_offset_to_lisp_pos(
-        buffer,
-        buffer.accessible_emacs_byte_range().start(),
-        cache.bytepos(),
-    );
+    let cache = eval.treesit.linecol_cache(buffer_id);
+    // GNU `Ftreesit__linecol_cache` (`src/treesit.c:5227-5243`) returns
+    // `(:line LINE :col COL :bytepos BYTEPOS)` with no `:pos` key.
     Ok(Value::list(vec![
         Value::keyword(":line"),
         Value::fixnum(cache.line()),
         Value::keyword(":col"),
         Value::fixnum(cache.col()),
-        Value::keyword(":pos"),
-        pos,
         Value::keyword(":bytepos"),
-        Value::fixnum(cache.bytepos() as i64),
+        Value::fixnum(cache.bytepos()),
     ]))
 }
 

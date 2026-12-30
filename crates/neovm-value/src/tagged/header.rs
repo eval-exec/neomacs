@@ -651,6 +651,9 @@ pub enum VecLikeType {
     /// A native tree-sitter node (GNU `PVEC_TS_NODE`). Its private slots use
     /// `RecordObj` storage, with a distinct, Lisp-unforgeable type tag.
     TsNode = 28,
+    /// A compiled tree-sitter query (GNU `PVEC_TS_COMPILED_QUERY`). Its private
+    /// slots use `RecordObj` storage, with a distinct, Lisp-unforgeable type tag.
+    TsCompiledQuery = 29,
     /// SQLite database or statement object (like GNU's PVEC_SQLITE).
     Sqlite = 30,
     /// Lisp closures are GNU `PVEC_CLOSURE`.

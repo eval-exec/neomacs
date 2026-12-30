@@ -112,6 +112,9 @@ pub enum DumpValue {
     /// many characters).
     BoolVector(DumpHeapRef),
     Record(DumpHeapRef),
+    /// A compiled tree-sitter query (`PVEC_TS_COMPILED_QUERY`, GNU
+    /// `dump_treesit_compiled_query`).
+    TsCompiledQuery(DumpHeapRef),
     HashTable(DumpHeapRef),
     Obarray(DumpHeapRef),
     Lambda(DumpHeapRef),
@@ -183,6 +186,14 @@ pub enum DumpHeapObject {
     Macro(Vec<DumpValue>),
     ByteCode(DumpByteCodeFunction),
     Record(Vec<DumpValue>),
+    /// A compiled tree-sitter query (`PVEC_TS_COMPILED_QUERY`, GNU
+    /// `dump_treesit_compiled_query`, `src/pdumper.c:2244-2254`): only
+    /// `language` and `source` are serialized; the native compiled query
+    /// handle is cleared and recompiled lazily on first use after load.
+    TsCompiledQuery {
+        language: DumpValue,
+        source: DumpValue,
+    },
     Marker(DumpMarker),
     Overlay(DumpOverlay),
     Buffer(DumpBufferId),

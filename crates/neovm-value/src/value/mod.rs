@@ -3652,6 +3652,16 @@ impl TaggedValue {
         unsafe { with_tagged_heap(|h| h.alloc_treesit_node(values)) }
     }
 
+    /// Allocate a compiled tree-sitter query with private, GC-traced slots.
+    /// Ordinary Lisp records cannot acquire this pseudovector type.
+    #[doc(hidden)]
+    pub fn make_treesit_compiled_query(values: Vec<Value>) -> Self {
+        // SAFETY: pure arena allocation (`alloc_treesit_compiled_query`); never
+        // collects, sweeps, re-enters `with_tagged_heap`, mints capability
+        // tokens, or mutates existing payloads.
+        unsafe { with_tagged_heap(|h| h.alloc_treesit_compiled_query(values)) }
+    }
+
     /// Allocate an opaque opened-font pseudovector (`PVEC_FONT`).
     #[doc(hidden)]
     pub fn make_font(data: FontObjectData) -> Self {
@@ -4050,6 +4060,7 @@ impl TaggedValue {
                 | VecLikeType::Terminal
                 | VecLikeType::WindowConfiguration
                 | VecLikeType::TsNode
+                | VecLikeType::TsCompiledQuery
                 | VecLikeType::Subr
                 | VecLikeType::Xwidget
                 | VecLikeType::XwidgetView
@@ -4124,6 +4135,7 @@ impl TaggedValue {
                 | VecLikeType::Terminal
                 | VecLikeType::WindowConfiguration
                 | VecLikeType::TsNode
+                | VecLikeType::TsCompiledQuery
                 | VecLikeType::Subr
                 | VecLikeType::Xwidget
                 | VecLikeType::XwidgetView
@@ -4846,6 +4858,23 @@ impl TaggedValue {
         }
     }
 
+    /// Borrow the private GC-traced slots of a compiled tree-sitter query.
+    ///
+    /// Tied to this `Value` place. A later collection does not conflict with
+    /// this borrow.
+    #[doc(hidden)]
+    pub fn as_treesit_compiled_query_data(&self) -> Option<&LispValueSlice> {
+        let header = self.as_veclike_ptr()?;
+        if unsafe { (*header).type_tag } == VecLikeType::TsCompiledQuery {
+            // SAFETY: TsCompiledQuery allocations share the RecordObj storage
+            // layout, selected here only after checking their intrinsic header tag.
+            let ptr = header as *const RecordObj;
+            Some(unsafe { (*ptr).data.as_value_slice() })
+        } else {
+            None
+        }
+    }
+
     /// Borrow the typed native payload of an opened-font pseudovector.
     ///
     /// Tied to this `Value` place. A later collection does not conflict with
@@ -4895,6 +4924,14 @@ impl TaggedValue {
     /// Update a single record slot through the centralized write path.
     pub fn set_record_slot(self, index: usize, value: Value) -> bool {
         mutate::set_record_slot(self, index, value)
+    }
+
+    /// Update a private slot of a compiled tree-sitter query
+    /// (`VecLikeType::TsCompiledQuery`), used during pdump load and lazy
+    /// post-load query registration.
+    #[doc(hidden)]
+    pub fn set_treesit_compiled_query_slot(self, index: usize, value: Value) -> bool {
+        mutate::set_treesit_compiled_query_slot(self, index, value)
     }
 
     /// Get hash table reference.

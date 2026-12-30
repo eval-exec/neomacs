@@ -499,6 +499,7 @@ fn validate_alias_list(aliases: &DumpAliasList) -> Result<(), DumpError> {
             | DumpValue::SubCharTable(_)
             | DumpValue::BoolVector(_)
             | DumpValue::Record(_)
+            | DumpValue::TsCompiledQuery(_)
             | DumpValue::HashTable(_)
             | DumpValue::Obarray(_)
             | DumpValue::Lambda(_)

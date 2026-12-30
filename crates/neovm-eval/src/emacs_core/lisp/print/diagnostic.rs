@@ -575,6 +575,8 @@ enum OpaqueValueTag {
     Mutex,
     CondVar,
     TreesitNode,
+    #[strum(serialize = "treesit-compiled-query")]
+    TreesitCompiledQuery,
     Sqlite,
     Font,
     Process,
@@ -729,6 +731,9 @@ fn write_diagnostic_veclike<W: fmt::Write + ?Sized>(
         VecLikeType::Mutex => write_opaque_tag(OpaqueValueTag::Mutex, writer),
         VecLikeType::CondVar => write_opaque_tag(OpaqueValueTag::CondVar, writer),
         VecLikeType::TsNode => write_opaque_tag(OpaqueValueTag::TreesitNode, writer),
+        VecLikeType::TsCompiledQuery => {
+            write_opaque_tag(OpaqueValueTag::TreesitCompiledQuery, writer)
+        }
         VecLikeType::Sqlite => write_opaque_tag(OpaqueValueTag::Sqlite, writer),
         VecLikeType::Font => write_opaque_tag(OpaqueValueTag::Font, writer),
         VecLikeType::Process => write_opaque_tag(OpaqueValueTag::Process, writer),

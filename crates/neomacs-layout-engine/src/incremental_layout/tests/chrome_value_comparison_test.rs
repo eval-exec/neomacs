@@ -275,6 +275,7 @@ impl CoreEqualityEncoder {
                 | VecLikeType::Terminal
                 | VecLikeType::WindowConfiguration
                 | VecLikeType::TsNode
+                | VecLikeType::TsCompiledQuery
                 | VecLikeType::Subr
                 | VecLikeType::Xwidget
                 | VecLikeType::XwidgetView

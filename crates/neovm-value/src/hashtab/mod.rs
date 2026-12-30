@@ -324,6 +324,7 @@ fn emacs_sxhash_obj(value: &Value, depth: usize, symbol_mode: SymbolMode) -> Opt
             | VecLikeType::Obarray
             | VecLikeType::Terminal
             | VecLikeType::WindowConfiguration
+            | VecLikeType::TsCompiledQuery
             | VecLikeType::Subr
             | VecLikeType::Xwidget
             | VecLikeType::XwidgetView

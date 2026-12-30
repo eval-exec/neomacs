@@ -30,7 +30,8 @@ const OBJECT_EXTRA_MAGIC: [u8; 16] = *b"NEOOBJEXTRA\0\0\0\0\0";
 /// v9: packed bool-vectors (`EXTRA_BOOL_VECTOR`).
 /// v10: hash-table entries serialized as `(DumpValue, DumpValue)` pairs.
 /// v11: bytecode descriptors also carry `doc_string_object`.
-const OBJECT_EXTRA_FORMAT_VERSION: u32 = 11;
+/// v12: compiled tree-sitter queries (`EXTRA_TS_COMPILED_QUERY`).
+const OBJECT_EXTRA_FORMAT_VERSION: u32 = 12;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -61,6 +62,7 @@ const EXTRA_CHAR_TABLE: u8 = 112;
 const EXTRA_SUB_CHAR_TABLE: u8 = 113;
 const EXTRA_OBARRAY: u8 = 114;
 const EXTRA_BOOL_VECTOR: u8 = 115;
+const EXTRA_TS_COMPILED_QUERY: u8 = 116;
 
 /// Per-object extra data needed during load.
 ///
@@ -84,6 +86,11 @@ pub(crate) enum ObjectExtra {
     Obarray { buckets: Vec<DumpValue>, count: u32 },
     /// Category C: packed bool-vector (no HeapImage bytes).
     BoolVector { nbits: u64, words: Vec<u64> },
+    /// Category C: compiled tree-sitter query (no HeapImage bytes).
+    TsCompiledQuery {
+        language: DumpValue,
+        source: DumpValue,
+    },
     /// Category C: bytecode function (no HeapImage bytes).
     ByteCode(DumpByteCodeFunction),
     /// Category C: char-table (no HeapImage bytes).
@@ -349,6 +356,10 @@ fn write_object_extra(
             object_value_codec::write_u8(out, EXTRA_BOOL_VECTOR);
             object_value_codec::write_heap_object(out, obj)?;
         }
+        DumpHeapObject::TsCompiledQuery { .. } => {
+            object_value_codec::write_u8(out, EXTRA_TS_COMPILED_QUERY);
+            object_value_codec::write_heap_object(out, obj)?;
+        }
         DumpHeapObject::ByteCode(function) => {
             object_value_codec::write_u8(out, EXTRA_BYTE_CODE);
             let mut function = function.clone();
@@ -579,6 +590,9 @@ fn object_extra_into_heap_object(extra: ObjectExtra) -> DumpHeapObject {
         ObjectExtra::HashTable(table) => DumpHeapObject::HashTable(table),
         ObjectExtra::Obarray { buckets, count } => DumpHeapObject::Obarray { buckets, count },
         ObjectExtra::BoolVector { nbits, words } => DumpHeapObject::BoolVector { nbits, words },
+        ObjectExtra::TsCompiledQuery { language, source } => {
+            DumpHeapObject::TsCompiledQuery { language, source }
+        }
         ObjectExtra::ByteCode(function) => DumpHeapObject::ByteCode(function),
         ObjectExtra::CharTable {
             defalt,
@@ -670,6 +684,7 @@ fn mapped_object_is_self_contained(
                 | VecLikeType::CondVar
                 | VecLikeType::ModuleFunction
                 | VecLikeType::TsNode
+                | VecLikeType::TsCompiledQuery
                 | VecLikeType::Sqlite
                 | VecLikeType::Font
                 | VecLikeType::Timer
@@ -756,6 +771,16 @@ fn read_object_extra(cursor: &mut object_value_codec::Cursor) -> Result<ObjectEx
                 )));
             };
             Ok(ObjectExtra::BoolVector { nbits, words })
+        }
+        EXTRA_TS_COMPILED_QUERY => {
+            let obj = cursor.read_heap_object()?;
+            let DumpHeapObject::TsCompiledQuery { language, source } = obj else {
+                return Err(DumpError::ImageFormatError(format!(
+                    "expected TsCompiledQuery in ObjectExtra, got {:?}",
+                    obj.variant_name()
+                )));
+            };
+            Ok(ObjectExtra::TsCompiledQuery { language, source })
         }
         EXTRA_BYTE_CODE => {
             let obj = cursor.read_heap_object()?;
@@ -956,6 +981,7 @@ impl DumpHeapObject {
             DumpHeapObject::HashTable(_) => "HashTable",
             DumpHeapObject::Obarray { .. } => "Obarray",
             DumpHeapObject::BoolVector { .. } => "BoolVector",
+            DumpHeapObject::TsCompiledQuery { .. } => "TsCompiledQuery",
             DumpHeapObject::Str { .. } => "Str",
             DumpHeapObject::Float(_) => "Float",
             DumpHeapObject::Lambda(_) => "Lambda",

@@ -901,9 +901,19 @@ impl TaggedHeap {
         self.alloc_record_like(VecLikeType::TsNode, items)
     }
 
+    /// Allocate an opaque compiled tree-sitter query (`PVEC_TS_COMPILED_QUERY`).
+    ///
+    /// The same record-arena storage retains its private Lisp slots, while
+    /// the immutable native header distinguishes it from Lisp-made records.
+    pub(crate) fn alloc_treesit_compiled_query(&mut self, items: Vec<TaggedValue>) -> TaggedValue {
+        self.add_memory_use_count(MemoryUseCountSlot::VectorCells, items.len() as u64);
+        self.alloc_record_like(VecLikeType::TsCompiledQuery, items)
+    }
+
     /// Shared `RecordObj` page allocator for records, window configurations,
-    /// and tree-sitter nodes. `add_memory_use_count` is the caller's job
-    /// (all currently count `VectorCells`).
+    /// tree-sitter nodes, and compiled tree-sitter queries.
+    /// `add_memory_use_count` is the caller's job (all currently count
+    /// `VectorCells`).
     pub(super) fn alloc_record_like(
         &mut self,
         tag: VecLikeType,
@@ -911,7 +921,10 @@ impl TaggedHeap {
     ) -> TaggedValue {
         debug_assert!(matches!(
             tag,
-            VecLikeType::Record | VecLikeType::WindowConfiguration | VecLikeType::TsNode
+            VecLikeType::Record
+                | VecLikeType::WindowConfiguration
+                | VecLikeType::TsNode
+                | VecLikeType::TsCompiledQuery
         ));
         // SAFETY: the `ptr::write` immediately below initializes the slot header and payload.
         let ptr = unsafe { self.record_arena.alloc_slot() };
@@ -1290,7 +1303,10 @@ impl TaggedHeap {
                 VecLikeType::ByteCode => {
                     Self::bytecode_payload_layout(&*(header as *const ByteCodeObj))
                 }
-                VecLikeType::Record | VecLikeType::WindowConfiguration | VecLikeType::TsNode => {
+                VecLikeType::Record
+                | VecLikeType::WindowConfiguration
+                | VecLikeType::TsNode
+                | VecLikeType::TsCompiledQuery => {
                     Self::value_vec_payload_layout(&(*(header as *const RecordObj)).data)
                 }
                 VecLikeType::Font => {
