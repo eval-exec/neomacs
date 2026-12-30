@@ -10351,13 +10351,18 @@ impl Frame {
     /// Whether this frame currently owns a live top-level native OS window.
     ///
     /// Child frames (`parent_frame` non-nil) and frames whose native window is
-    /// being torn down or detached do not own a native OS window.
+    /// being torn down or detached do not own a native OS window. Once a
+    /// replacement top-level window is realized (`NeedsTopLevelSync`,
+    /// `NeedsFocusRedirectSync`, or `Synced`), host inset updates belong to
+    /// that live window.
     pub fn owns_live_native_window(&self) -> bool {
         self.effective_window_system().is_some()
             && self.parent_frame.as_frame_id().is_none()
             && matches!(
                 self.host_parent_state,
-                GuiFrameHostParentState::Synced | GuiFrameHostParentState::NeedsTopLevelSync { .. }
+                GuiFrameHostParentState::Synced
+                    | GuiFrameHostParentState::NeedsTopLevelSync { .. }
+                    | GuiFrameHostParentState::NeedsFocusRedirectSync { .. }
             )
     }
 

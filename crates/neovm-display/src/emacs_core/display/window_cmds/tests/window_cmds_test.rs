@@ -5005,9 +5005,27 @@ fn superseded_teardown_and_late_host_insets_respect_window_ownership() {
         );
         frame.clear_native_window_insets();
 
-        // Restoring top-level ownership allows fresh host insets again.
+        // Child frame in NeedsFocusRedirectSync still owns no native window.
+        frame.host_parent_state = GuiFrameHostParentState::NeedsFocusRedirectSync {
+            previous_parent: None,
+        };
+        assert!(!frame.owns_live_native_window());
+        assert!(!frame.apply_host_native_frame_insets(old_insets));
+        assert_eq!(frame.native_frame_insets, NativeFrameInsets::ZERO);
+
+        // Restoring top-level ownership allows fresh host insets again across
+        // both NeedsTopLevelSync and NeedsFocusRedirectSync (e.g. if focus
+        // redirect sync fails transiently after the replacement window is live).
         frame.parent_frame = Value::NIL;
         frame.host_parent_state = GuiFrameHostParentState::NeedsTopLevelSync {
+            previous_parent: Some(root),
+        };
+        assert!(frame.owns_live_native_window());
+        assert!(frame.apply_host_native_frame_insets(fresh_insets));
+        assert_eq!(frame.effective_native_frame_insets(), fresh_insets);
+
+        frame.clear_native_window_insets();
+        frame.host_parent_state = GuiFrameHostParentState::NeedsFocusRedirectSync {
             previous_parent: Some(root),
         };
         assert!(frame.owns_live_native_window());
