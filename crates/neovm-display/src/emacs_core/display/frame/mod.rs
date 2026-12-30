@@ -2530,28 +2530,15 @@ fn reconcile_gui_frame_host_parent(
                 } else {
                     eval.remove_native_tool_bar_frame(fid.0);
                     eval.frame_host(FrameHostRequest::Destroy { frame: fid.0 })?;
-                    // They described the window that is gone. A new window
-                    // reports its insets only when it has some.
-                    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                        frame.native_frame_insets =
-                            neovm_value::display_vocab::NativeFrameInsets::ZERO;
-                    }
                 }
-                let still_owns_transition = match eval.frame_manager_mut().get_mut(fid) {
-                    Some(frame)
-                        if frame.effective_window_system().is_some()
-                            && frame.host_parent_epoch == epoch =>
-                    {
-                        frame.host_parent_state =
-                            GuiFrameHostParentState::Detached { previous_parent };
-                        true
-                    }
-                    _ => false,
-                };
+                let still_owns_transition = eval
+                    .frame_manager_mut()
+                    .get_mut(fid)
+                    .is_some_and(|frame| frame.finish_host_parent_teardown(epoch, previous_parent));
                 if !still_owns_transition {
                     // Another thread already took ownership of a newer
                     // `parent-frame` transition while we were parked; do not
-                    // overwrite its state.
+                    // overwrite its state or fresh native-window insets.
                     return Ok(());
                 }
             }
