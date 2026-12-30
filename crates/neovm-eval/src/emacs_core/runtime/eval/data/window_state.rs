@@ -3,6 +3,7 @@
 use super::frame_alpha;
 use super::frame_backdrop_blur;
 use super::layout_input::WindowDisplaySnapshotFreshness;
+use super::shown_rows::ShownRows;
 use neomacs_display_protocol::PresentedWindowChromeArea;
 use neomacs_display_protocol::TransitionDirection;
 use neomacs_display_protocol::frame_glyphs::PresentedWindowRegions;
@@ -2519,13 +2520,8 @@ pub enum WindowCoordinate {
 /// window whose `mode-line-format` was set to nil without a redisplay still
 /// reports a mode line here.
 ///
-/// Scroll bars and window dividers are not among the fields. GNU reads their
-/// widths off the window (`WINDOW_SCROLL_BAR_AREA_WIDTH`,
-/// `WINDOW_RIGHT_DIVIDER_WIDTH`), and on a terminal frame -- the frames this
-/// classifier serves -- they are all zero. A window-system frame answers a
-/// coordinate from its published presentation regions instead, which carry the
-/// scroll bar and divider rectangles directly; [`WindowPart`] still names them
-/// so both routes share one table of AREA symbols.
+/// Scroll bars, window dividers and fringes exist on window-system frames only;
+/// [`WindowTrim`] keeps their extents together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowPartGeometry {
     /// `WINDOW_LEFT_EDGE_X` / `WINDOW_RIGHT_EDGE_X`.
@@ -2549,9 +2545,92 @@ pub struct WindowPartGeometry {
     /// `FRAME_COLUMN_WIDTH`, the width of the draggable strip GNU calls
     /// `grabbable_width`.
     pub column_width: i64,
-    /// `WINDOW_RIGHTMOST_P`: a window that is not rightmost owns a vertical
-    /// border in its last column on a terminal frame.
+    /// Which sides of the window touch the edge of the frame's windows.
+    pub sides: WindowSides,
+    /// What the frame's kind lets a window put around its text.
+    pub trim: WindowTrim,
+}
+
+/// `WINDOW_LEFTMOST_P` and `WINDOW_RIGHTMOST_P`: a side that touches the edge
+/// has no neighbour to share a border or a divider with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowSides {
+    pub leftmost: bool,
     pub rightmost: bool,
+}
+
+/// The parts of a window that depend on the kind of its frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WindowTrim {
+    /// A terminal draws no scroll bar, divider or fringe.
+    #[default]
+    Terminal,
+    Graphical(GraphicalWindowTrim),
+}
+
+/// Extents of a graphical window's scroll bars, dividers and fringes, in
+/// pixels; zero for one it does not have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GraphicalWindowTrim {
+    pub left_scroll_bar: i64,
+    pub right_scroll_bar: i64,
+    pub horizontal_scroll_bar: i64,
+    pub right_divider: i64,
+    pub bottom_divider: i64,
+    pub fringes: FringePlacement,
+}
+
+/// Which side of the display margins the fringes are on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FringePlacement {
+    /// Between the margins and the text.
+    #[default]
+    InsideMargins,
+    /// `WINDOW_HAS_FRINGES_OUTSIDE_MARGINS`, with the widths of the fringes.
+    OutsideMargins { left: i64, right: i64 },
+}
+
+impl GraphicalWindowTrim {
+    pub fn of_regions(regions: &PresentedWindowRegions) -> Self {
+        let width = |rect: Option<TransportRect>| rect.map_or(0, |rect| rect.width.round() as i64);
+        let height =
+            |rect: Option<TransportRect>| rect.map_or(0, |rect| rect.height.round() as i64);
+        Self {
+            left_scroll_bar: width(regions.left_scroll_bar),
+            right_scroll_bar: width(regions.right_scroll_bar),
+            horizontal_scroll_bar: height(regions.horizontal_scroll_bar),
+            right_divider: width(regions.right_divider),
+            bottom_divider: height(regions.bottom_divider),
+            fringes: FringePlacement::of_regions(regions),
+        }
+    }
+
+    const fn has_vertical_scroll_bar(self) -> bool {
+        self.left_scroll_bar > 0 || self.right_scroll_bar > 0
+    }
+}
+
+impl FringePlacement {
+    pub fn of_regions(regions: &PresentedWindowRegions) -> Self {
+        let left_outside = regions
+            .left_fringe
+            .zip(regions.left_margin)
+            .is_some_and(|(fringe, margin)| fringe.x < margin.x);
+        let right_outside = regions
+            .right_fringe
+            .zip(regions.right_margin)
+            .is_some_and(|(fringe, margin)| fringe.x > margin.x);
+        if left_outside || right_outside {
+            let width =
+                |rect: Option<TransportRect>| rect.map_or(0, |rect| rect.width.round() as i64);
+            Self::OutsideMargins {
+                left: width(regions.left_fringe),
+                right: width(regions.right_fringe),
+            }
+        } else {
+            Self::InsideMargins
+        }
+    }
 }
 
 /// Immutable process policy, safely published by OnceLock. Independent
@@ -4158,6 +4237,9 @@ pub struct WindowDisplaySnapshot {
     /// publication authority. Immutable Arc data is safe for concurrent readers.
     pub posn_matrix:
         Option<std::sync::Arc<neomacs_display_protocol::posn_object_extent::PosnMatrixSnapshot>>,
+    /// The glyph rows of a window-system window, which say what a coordinate
+    /// means. `None` on a terminal, and for a measurement that drew nothing.
+    pub shown_rows: Option<ShownRows>,
     /// Test-only numeric policy captured by the snapshot's exclusive producer.
     /// Published snapshots retain immutable copies; independent mutators share
     /// no selector, Lisp value, or TLS state. Absent from shipping layouts.
@@ -6205,6 +6287,7 @@ impl WindowDisplaySnapshot {
             invisible_entry_starts: Vec::new(),
             full_points_from_row: None,
             posn_matrix: None,
+            shown_rows: None,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode: None,
             window_end_record: None,
@@ -6253,6 +6336,7 @@ impl WindowDisplaySnapshot {
             invisible_entry_starts,
             full_points_from_row: _,
             posn_matrix: _,
+            shown_rows,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode,
             window_end_record,
@@ -6423,6 +6507,9 @@ impl WindowDisplaySnapshot {
             invisible_entry_starts: translated_invisible,
             full_points_from_row: None,
             posn_matrix: None,
+            shown_rows: shown_rows
+                .as_ref()
+                .and_then(|shown| shown.translated(plan.row_delta)),
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode: *test_posn_object_extent_mode,
             window_end_record: next_window_end_record,
@@ -7193,6 +7280,8 @@ impl PartialEq for WindowDisplaySnapshot {
             && self.window_end_record == other.window_end_record
             && self.content_kind == other.content_kind
             && self.posn_matrix == other.posn_matrix
+            // `shown_rows` shares the rows of the presentation; the points and
+            // row records above are what two layouts have in common.
             && self.iter_points().eq(other.iter_points())
     }
 }
@@ -7230,6 +7319,7 @@ impl Default for WindowDisplaySnapshot {
             invisible_entry_starts: Vec::new(),
             full_points_from_row: None,
             posn_matrix: None,
+            shown_rows: None,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode: None,
             window_end_record: None,
@@ -8266,6 +8356,38 @@ impl WindowPart {
         }
     }
 
+    /// Where the buffer walk looks for a click on this part: GNU's `x2` and
+    /// `y2` (src/keyboard.c:5985-5992).
+    ///
+    /// `x2` is relative to the text area for the text and for what lies to the
+    /// right of it, and zero for the rest, which carries no column of its own.
+    /// `y2` is `wy` in every case.
+    pub const fn walk_coordinate(
+        self,
+        window_x: i64,
+        window_y: i64,
+        text_area_left_offset: i64,
+        top_chrome_height: i64,
+    ) -> TextAreaCoordinate {
+        let from_text = window_x - text_area_left_offset;
+        let text_area_x = match self {
+            Self::Text | Self::RightFringe | Self::RightMargin => from_text,
+            // A scroll bar on the left counts as the left.
+            Self::VerticalScrollBar if from_text > 0 => from_text,
+            Self::VerticalScrollBar
+            | Self::ModeLine
+            | Self::VerticalBorder
+            | Self::HeaderLine
+            | Self::TabLine
+            | Self::LeftFringe
+            | Self::LeftMargin
+            | Self::HorizontalScrollBar
+            | Self::RightDivider
+            | Self::BottomDivider => 0,
+        };
+        TextAreaCoordinate::new(text_area_x, window_y, top_chrome_height)
+    }
+
     /// The text-area coordinate of a window-relative click on this part, for a
     /// caller whose region was resolved by something other than
     /// [`WindowPartGeometry::classify`].
@@ -8388,7 +8510,7 @@ impl WindowPartGeometry {
         left_margin_width: i64,
         right_margin_width: i64,
         column_width: i64,
-        rightmost: bool,
+        sides: WindowSides,
     ) -> Self {
         let left_x = bounds.x.round() as i64;
         let top_y = bounds.y.round() as i64;
@@ -8405,8 +8527,14 @@ impl WindowPartGeometry {
             left_margin_width: left_margin_width.max(0),
             right_margin_width: right_margin_width.max(0),
             column_width: column_width.max(1),
-            rightmost,
+            sides,
+            trim: WindowTrim::Terminal,
         }
+    }
+
+    #[must_use]
+    pub const fn with_trim(self, trim: WindowTrim) -> Self {
+        Self { trim, ..self }
     }
 
     /// Height of the tab and header lines together -- the offset between a
@@ -8442,21 +8570,61 @@ impl WindowPartGeometry {
         if y < self.top_y || y >= self.bottom_y || x < self.left_x || x >= self.right_x {
             return None;
         }
+        // On a terminal every extent below is zero.
+        let trim = match self.trim {
+            WindowTrim::Terminal => GraphicalWindowTrim::default(),
+            WindowTrim::Graphical(trim) => trim,
+        };
+
+        // The dividers and the horizontal scroll bar, src/window.c:1364-1388.
+        let mode_line_bottom = self.bottom_y - trim.bottom_divider;
+        let mode_line_top = mode_line_bottom - self.mode_line_height;
+        if y >= mode_line_bottom {
+            return Some(WindowPart::BottomDivider);
+        }
+        if !self.sides.rightmost && trim.right_divider > 0 && x >= self.right_x - trim.right_divider
+        {
+            return Some(WindowPart::RightDivider);
+        }
+        // GNU includes the first pixel row below the bar.
+        if trim.horizontal_scroll_bar > 0
+            && y >= mode_line_top - trim.horizontal_scroll_bar
+            && y <= mode_line_top
+        {
+            return Some(WindowPart::HorizontalScrollBar);
+        }
 
         // The mode/tab/header line test, src/window.c:1389-1421. GNU's own
         // `||` chain: whichever matches first wins, and the mode line is first.
-        if self.mode_line_height > 0 && y >= self.bottom_y - self.mode_line_height {
-            return Some(WindowPart::ModeLine);
-        }
-        if self.tab_line_height > 0 && y < self.top_y + self.tab_line_height {
-            return Some(WindowPart::TabLine);
-        }
-        if self.header_line_height > 0 && y < self.top_y + self.top_chrome_height() {
-            return Some(WindowPart::HeaderLine);
+        let chrome_line = if self.mode_line_height > 0 && y >= mode_line_top {
+            Some(WindowPart::ModeLine)
+        } else if self.tab_line_height > 0 && y < self.top_y + self.tab_line_height {
+            Some(WindowPart::TabLine)
+        } else if self.header_line_height > 0 && y < self.top_y + self.top_chrome_height() {
+            Some(WindowPart::HeaderLine)
+        } else {
+            None
+        };
+        if let Some(line) = chrome_line {
+            // "If it's under/over the scroll bar portion of the mode/header
+            // line, say it's on the vertical line."  No terminal X is within
+            // less than one column of `right_x`.
+            let on_border = trim.right_divider == 0
+                && if trim.left_scroll_bar > 0 {
+                    !self.sides.leftmost && x - self.left_x < self.column_width
+                } else {
+                    !self.sides.rightmost && self.right_x - x < self.column_width
+                };
+            return Some(if on_border {
+                WindowPart::VerticalBorder
+            } else {
+                line
+            });
         }
 
-        let box_left = self.left_x;
-        let box_right = self.right_x - 1;
+        // `WINDOW_BOX_LEFT_EDGE_X` and `WINDOW_BOX_RIGHT_EDGE_X`.
+        let box_left = self.left_x + trim.left_scroll_bar;
+        let box_right = self.right_x - trim.right_divider - trim.right_scroll_bar - 1;
         if x < box_left || x > box_right {
             return Some(WindowPart::VerticalScrollBar);
         }
@@ -8464,23 +8632,37 @@ impl WindowPartGeometry {
         // "Need to say x > right_x rather than >=, since on character
         // terminals, the vertical line's x coordinate is right_x."
         // (src/window.c:1455-1462)
-        if !self.rightmost && x > box_right - self.column_width {
+        if !self.sides.rightmost
+            && trim.right_divider == 0
+            && !trim.has_vertical_scroll_bar()
+            && x > box_right - self.column_width
+        {
             return Some(WindowPart::VerticalBorder);
         }
 
         let text_left = self.left_x + self.text_area_left_offset;
         let text_right = text_left + self.text_area_width;
         if x < text_left {
-            if self.left_margin_width > 0 && x < box_left + self.left_margin_width {
-                return Some(WindowPart::LeftMargin);
-            }
-            return Some(WindowPart::LeftFringe);
+            let in_margin = match trim.fringes {
+                FringePlacement::InsideMargins => x < box_left + self.left_margin_width,
+                FringePlacement::OutsideMargins { left, .. } => x >= box_left + left,
+            };
+            return Some(if self.left_margin_width > 0 && in_margin {
+                WindowPart::LeftMargin
+            } else {
+                WindowPart::LeftFringe
+            });
         }
         if x >= text_right {
-            if self.right_margin_width > 0 && x >= box_right - self.right_margin_width {
-                return Some(WindowPart::RightMargin);
-            }
-            return Some(WindowPart::RightFringe);
+            let in_margin = match trim.fringes {
+                FringePlacement::InsideMargins => x >= box_right - self.right_margin_width,
+                FringePlacement::OutsideMargins { right, .. } => x < box_right - right,
+            };
+            return Some(if self.right_margin_width > 0 && in_margin {
+                WindowPart::RightMargin
+            } else {
+                WindowPart::RightFringe
+            });
         }
 
         // "Everything special ruled out - must be on text area"
@@ -8500,22 +8682,16 @@ impl WindowPartGeometry {
                 window_y,
             });
         }
-        // GNU's `x2`: the text-area-relative X for the text area and for the
-        // parts that lie to the RIGHT of it, and zero for everything on the
-        // left, where a click carries no column of its own
-        // (src/keyboard.c:5985-5991). `y2` is `wy` in every case.
-        let text_area_x = match part {
-            WindowPart::Text
-            | WindowPart::RightFringe
-            | WindowPart::RightMargin
-            | WindowPart::VerticalScrollBar => window_x - self.text_area_left_offset,
-            _ => 0,
-        };
         Some(WindowCoordinate::Buffer {
             part,
             window_x,
             window_y,
-            at: TextAreaCoordinate::new(text_area_x, window_y, self.top_chrome_height()),
+            at: part.walk_coordinate(
+                window_x,
+                window_y,
+                self.text_area_left_offset,
+                self.top_chrome_height(),
+            ),
         })
     }
 }
@@ -9287,6 +9463,18 @@ impl Frame {
     /// The root of this frame's window tree.
     pub fn root_window(&self) -> &Window {
         self.tree.root()
+    }
+
+    /// Which sides of a window with these bounds have no neighbour.
+    ///
+    /// GNU compares with the root window. The frame is wider by its internal
+    /// borders.
+    pub fn sides_of(&self, bounds: &Rect) -> WindowSides {
+        let root = self.root_window().bounds();
+        WindowSides {
+            leftmost: bounds.x < root.x + 1.0,
+            rightmost: bounds.right() > root.right() - 1.0,
+        }
     }
 
     /// This frame's window tree.
@@ -10984,18 +11172,32 @@ impl Frame {
             snapshot.map_or(0, |snapshot| snapshot.regions.right_margin_columns),
             snapshot.and_then(|snapshot| snapshot.regions.right_margin),
         );
-        Some(WindowPartGeometry::new(
-            bounds,
-            tab_line_height,
-            header_line_height,
-            mode_line_height,
-            text_area_left_offset,
-            text_area_width,
-            left_margin,
-            right_margin,
-            self.char_width.max(1.0).round() as i64,
-            bounds.right().round() as i64 >= self.width as i64,
-        ))
+        let trim = if terminal {
+            WindowTrim::Terminal
+        } else {
+            WindowTrim::Graphical(
+                snapshot
+                    .filter(|snapshot| snapshot.has_materialized_regions())
+                    .map_or_else(GraphicalWindowTrim::default, |snapshot| {
+                        GraphicalWindowTrim::of_regions(&snapshot.regions)
+                    }),
+            )
+        };
+        Some(
+            WindowPartGeometry::new(
+                bounds,
+                tab_line_height,
+                header_line_height,
+                mode_line_height,
+                text_area_left_offset,
+                text_area_width,
+                left_margin,
+                right_margin,
+                self.char_width.max(1.0).round() as i64,
+                self.sides_of(window.bounds()),
+            )
+            .with_trim(trim),
+        )
     }
 }
 

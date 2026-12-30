@@ -28,6 +28,7 @@ pub mod process_state;
 pub mod process_tls;
 pub mod redisplay;
 pub mod register;
+pub mod shown_rows;
 pub mod terminal_state;
 pub mod textprop_entries;
 #[cfg(not(feature = "test-support"))]

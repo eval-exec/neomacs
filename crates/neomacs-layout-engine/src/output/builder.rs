@@ -860,6 +860,13 @@ impl DisplayOutputBuilder {
             .mini_measurement_height_px(window_id, fallback_row_height)
     }
 
+    pub(crate) fn window_rows(
+        &self,
+        window_id: i64,
+    ) -> Option<&[neomacs_display_protocol::glyph_matrix::MatrixRow]> {
+        self.window_state.window_rows(window_id)
+    }
+
     #[cfg(test)]
     pub(crate) fn completed_window_count(&self) -> usize {
         self.window_state.completed_window_count()

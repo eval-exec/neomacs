@@ -5805,6 +5805,7 @@ fn read_char_mouse_press_uses_clicked_window_geometry() {
         vec![neovm_display::window::WindowDisplaySnapshot {
             logical_cursor_dimensions: None,
             posn_matrix: None,
+            shown_rows: None,
             point_rows: None,
             content_kind: Default::default(),
             window_id: w2,
@@ -5956,6 +5957,7 @@ fn read_key_sequence_uses_clicked_window_local_map_for_mouse_event() {
         ev.frame_manager_mut().get_mut(fid).expect("mutable frame"),
         vec![neovm_display::window::WindowDisplaySnapshot {
             posn_matrix: None,
+            shown_rows: None,
             point_rows: None,
             content_kind: Default::default(),
             window_id: w2,
@@ -6109,6 +6111,7 @@ fn read_key_sequence_drops_unbound_down_mouse_before_bound_click() {
         ev.frame_manager_mut().get_mut(fid).expect("mutable frame"),
         vec![neovm_display::window::WindowDisplaySnapshot {
             posn_matrix: None,
+            shown_rows: None,
             point_rows: None,
             content_kind: Default::default(),
             window_id: w2,
@@ -6833,6 +6836,7 @@ fn read_key_sequence_uses_clicked_window_buffer_local_minor_mode_maps() {
         vec![neovm_display::window::WindowDisplaySnapshot {
             logical_cursor_dimensions: None,
             posn_matrix: None,
+            shown_rows: None,
             point_rows: None,
             content_kind: Default::default(),
             window_id: w2,
@@ -6981,6 +6985,7 @@ fn read_key_sequence_prefixes_mode_line_mouse_click_for_lookup() {
         ev.frame_manager_mut().get_mut(fid).expect("mutable frame"),
         vec![neovm_display::window::WindowDisplaySnapshot {
             posn_matrix: None,
+            shown_rows: None,
             point_rows: None,
             content_kind: Default::default(),
             window_id: w2,

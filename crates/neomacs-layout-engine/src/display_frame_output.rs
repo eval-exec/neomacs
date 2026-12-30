@@ -37,6 +37,43 @@ pub(crate) struct WindowFrameMetadata {
     pub(crate) modified: bool,
 }
 
+/// Where the windows of a frame's main window tree end.
+///
+/// Which window has no neighbour is a question about this area
+/// (`WINDOW_RIGHTMOST_P`, `WINDOW_BOTTOMMOST_P` in GNU's src/window.h), not
+/// about the frame: an internal border lies between the two.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MainAreaEdges {
+    pub(crate) right: f32,
+    pub(crate) bottom: f32,
+}
+
+impl MainAreaEdges {
+    pub(crate) fn of(bounds: &neovm_core::window::Rect) -> Self {
+        Self {
+            right: bounds.x + bounds.width,
+            bottom: bounds.y + bounds.height,
+        }
+    }
+
+    /// The edges of the area that `windows` tile.
+    pub(crate) fn covering<'a>(windows: impl IntoIterator<Item = &'a WindowParams>) -> Self {
+        windows
+            .into_iter()
+            .filter(|window| !window.is_minibuffer())
+            .fold(
+                Self {
+                    right: 0.0,
+                    bottom: 0.0,
+                },
+                |edges, window| Self {
+                    right: edges.right.max(window.bounds.x + window.bounds.width),
+                    bottom: edges.bottom.max(window.bounds.y + window.bounds.height),
+                },
+            )
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WindowFrameGeometry {
     pub(crate) right_edge: f32,
@@ -61,7 +98,7 @@ impl WindowFrameGeometry {
 pub(crate) struct WindowFrameGeometryRequest<'a> {
     params: &'a WindowParams,
     frame_params: &'a FrameParams,
-    main_area_bottom: f32,
+    main_area: MainAreaEdges,
     divider_corner: DividerCornerPolicy,
 }
 
@@ -234,6 +271,14 @@ impl FrameOutputOwner {
     ) -> Option<f32> {
         self.builder
             .mini_measurement_height_px(window_id, fallback_row_height)
+    }
+
+    /// The rows built so far for one window, by output row.
+    pub(crate) fn window_rows(
+        &self,
+        window_id: i64,
+    ) -> Option<&[neomacs_display_protocol::glyph_matrix::MatrixRow]> {
+        self.builder.window_rows(window_id)
     }
 
     pub(crate) fn latest_window_info(&self, window_id: i64) -> Option<WindowInfo> {
@@ -515,13 +560,13 @@ impl<'a> WindowFrameGeometryRequest<'a> {
     pub(crate) fn new(
         params: &'a WindowParams,
         frame_params: &'a FrameParams,
-        main_area_bottom: f32,
+        main_area: MainAreaEdges,
         divider_corner: DividerCornerPolicy,
     ) -> Self {
         Self {
             params,
             frame_params,
-            main_area_bottom,
+            main_area,
             divider_corner,
         }
     }
@@ -529,9 +574,9 @@ impl<'a> WindowFrameGeometryRequest<'a> {
     pub(crate) fn resolve(self) -> WindowFrameGeometry {
         let right_edge = self.params.bounds.x + self.params.bounds.width;
         let bottom_edge = self.params.bounds.y + self.params.bounds.height;
-        let is_rightmost = right_edge >= self.frame_params.width - 1.0;
+        let is_rightmost = right_edge >= self.main_area.right - 1.0;
         let is_bottommost =
-            self.params.is_minibuffer() || bottom_edge >= self.main_area_bottom - 1.0;
+            self.params.is_minibuffer() || bottom_edge >= self.main_area.bottom - 1.0;
         let reserve_terminal_right_border_col = !self.frame_params.window_system
             && self.frame_params.right_divider_width == 0
             && !is_rightmost

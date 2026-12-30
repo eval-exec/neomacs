@@ -23,6 +23,7 @@ mod chrome;
 pub use chrome::WindowChromePresence;
 pub mod display;
 pub(crate) use display::frame_line_height;
+pub use neovm_eval::emacs_core::eval::data::shown_rows::{GlyphChoice, GraphicalPosn, ShownRows};
 pub use neovm_eval::emacs_core::eval::data::window_state::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX;
 #[cfg(test)]
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
@@ -77,8 +78,8 @@ pub use word_wrap::word_wrap_policy_for_buffer;
 pub mod window_markers;
 
 pub use part::{
-    PosnArea, TextAreaCoordinate, WindowChromeLine, WindowCoordinate, WindowPart,
-    WindowPartGeometry,
+    FringePlacement, GraphicalWindowTrim, PosnArea, TextAreaCoordinate, WindowChromeLine,
+    WindowCoordinate, WindowPart, WindowPartGeometry, WindowSides, WindowTrim,
 };
 use sibling_layout::{AxisStepPx, ChildExtent, sibling_bounds_with_step};
 pub(crate) use split::{CombinationLimit, DeleteOutcome, DeleteResize, SplitAttachment};

@@ -1200,6 +1200,19 @@ impl TextRowExtentState {
     }
 }
 
+/// The end of a line that horizontal scrolling moved out of the text area.
+///
+/// GNU's display iterator still walks such a line and stops left of the first
+/// visible column; the row keeps no glyph that could tell where. Zero for a
+/// line that shows any of its text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HiddenLineEnd {
+    /// Distance from the line's end to the first visible column.
+    pub gap_px: f32,
+    /// Advance of the line's last glyph.
+    pub last_advance_px: f32,
+}
+
 /// One screen row. Equivalent to GNU's `struct glyph_row`.
 ///
 /// Contains three glyph areas (left margin, text, right margin) matching
@@ -1257,6 +1270,9 @@ pub struct GlyphRow {
     /// `row->ends_in_ellipsis_p` (`src/dispextern.h:1109`, `src/xdisp.c:26806`).
     #[serde(default)]
     pub ends_in_ellipsis: bool,
+    /// Where the line ends when horizontal scrolling hides all of its text.
+    #[serde(default)]
+    pub hidden_line_end: HiddenLineEnd,
     /// This is a mode-line, header-line, or tab-line row.
     pub mode_line: bool,
     /// Row start relative to the containing row area's left edge.
@@ -1491,6 +1507,7 @@ impl GlyphRow {
             ends_at_zv: false,
             ends_in_newline_from_string: false,
             ends_in_ellipsis: false,
+            hidden_line_end: HiddenLineEnd::default(),
             mode_line: false,
             pixel_x: 0.0,
             start_col: 0,
@@ -1933,6 +1950,7 @@ impl GlyphRow {
         self.ends_at_zv = false;
         self.ends_in_newline_from_string = false;
         self.ends_in_ellipsis = false;
+        self.hidden_line_end = HiddenLineEnd::default();
         self.pixel_y = 0.0;
         self.height_px = 0.0;
         self.line_spacing_px = 0.0;
@@ -1981,6 +1999,11 @@ impl MatrixRow {
     /// construction), copy-on-write when shared (reused rows).
     pub fn make_mut(this: &mut Self) -> &mut GlyphRow {
         std::sync::Arc::make_mut(&mut this.0)
+    }
+
+    /// Whether both handles name one shared row, not merely equal ones.
+    pub fn is_same_row(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 }
 

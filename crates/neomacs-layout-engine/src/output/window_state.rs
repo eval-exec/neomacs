@@ -391,6 +391,16 @@ impl OutputWindowBuildState {
             .map(OutputWindowGridEntry::window_id)
     }
 
+    pub(crate) fn window_rows(
+        &self,
+        window_id: i64,
+    ) -> Option<&[neomacs_display_protocol::glyph_matrix::MatrixRow]> {
+        self.windows
+            .iter()
+            .find(|window| window.window_id == window_id as u64)
+            .map(|window| window.grid.matrix.rows.as_slice())
+    }
+
     pub(crate) fn into_window_matrix_entries(self) -> Vec<WindowMatrixEntry> {
         self.windows
             .into_iter()

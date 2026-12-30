@@ -238,6 +238,10 @@ pub(in crate::engine) fn measure_retained_rows(
     // An owned copy: the query takes the snapshot by value.
     let mut snapshot = neovm_core::window::WindowDisplaySnapshot::clone(original);
     snapshot.rows = selected.to_vec();
+    snapshot.shown_rows = original
+        .shown_rows
+        .as_ref()
+        .and_then(|shown| shown.translated(dr));
     for row in &mut snapshot.rows {
         row.row += dr;
         row.y += dy;

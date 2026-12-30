@@ -1266,7 +1266,7 @@ fn resolve_window_id_in_state(
 fn window_is_rightmost(frame: &crate::window::Frame, window_id: WindowId) -> bool {
     frame
         .find_window(window_id)
-        .is_none_or(|window| window.bounds().x + window.bounds().width >= frame.width as f32 - 1.0)
+        .is_none_or(|window| frame.sides_of(window.bounds()).rightmost)
 }
 
 fn window_is_bottommost(frame: &crate::window::Frame, window_id: WindowId) -> bool {

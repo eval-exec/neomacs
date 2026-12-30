@@ -420,7 +420,10 @@ fn window_frame_geometry_reserves_terminal_border_column() {
     let geometry = WindowFrameGeometryRequest::new(
         &params,
         &frame,
-        200.0,
+        MainAreaEdges {
+            right: frame.width,
+            bottom: 200.0,
+        },
         crate::neovm_bridge::DividerCornerPolicy::Overlap,
     )
     .resolve();
@@ -823,6 +826,23 @@ fn missing_vertical_track_does_not_suppress_horizontal_scroll_bar() {
 }
 
 #[test]
+fn an_internal_border_does_not_give_the_rightmost_window_a_neighbour() {
+    let params = window_params();
+    let mut frame = frame_params();
+    let root = MainAreaEdges::covering([&params]);
+    // The frame is wider than its windows by the border.
+    frame.width = root.right + 2.0;
+    let geometry = WindowFrameGeometryRequest::new(
+        &params,
+        &frame,
+        root,
+        crate::neovm_bridge::DividerCornerPolicy::Overlap,
+    )
+    .resolve();
+    assert!(geometry.is_rightmost);
+}
+
+#[test]
 fn bottom_divider_eligibility_uses_owned_topology_not_a_pixel_gap() {
     use crate::window_layout::{WindowChromeMetrics, WindowDividerLayout, WindowLayoutBox};
 
@@ -832,7 +852,10 @@ fn bottom_divider_eligibility_uses_owned_topology_not_a_pixel_gap() {
     let geometry = WindowFrameGeometryRequest::new(
         &params,
         &frame,
-        bottom,
+        MainAreaEdges {
+            right: frame.width,
+            bottom,
+        },
         crate::neovm_bridge::DividerCornerPolicy::Overlap,
     )
     .resolve();
@@ -857,7 +880,10 @@ fn bottom_divider_eligibility_uses_owned_topology_not_a_pixel_gap() {
     let geometry = WindowFrameGeometryRequest::new(
         &params,
         &frame,
-        bottom,
+        MainAreaEdges {
+            right: frame.width,
+            bottom,
+        },
         crate::neovm_bridge::DividerCornerPolicy::Overlap,
     )
     .resolve();
@@ -875,7 +901,10 @@ fn bottom_divider_eligibility_preserves_internal_and_minibuffer_exclusions() {
     let geometry = WindowFrameGeometryRequest::new(
         &params,
         &frame,
-        bottom + 20.0,
+        MainAreaEdges {
+            right: frame.width,
+            bottom: bottom + 20.0,
+        },
         crate::neovm_bridge::DividerCornerPolicy::Overlap,
     )
     .resolve();
@@ -888,7 +917,10 @@ fn bottom_divider_eligibility_preserves_internal_and_minibuffer_exclusions() {
     let geometry = WindowFrameGeometryRequest::new(
         &params,
         &frame,
-        bottom,
+        MainAreaEdges {
+            right: frame.width,
+            bottom,
+        },
         crate::neovm_bridge::DividerCornerPolicy::Overlap,
     )
     .resolve();
@@ -899,7 +931,10 @@ fn bottom_divider_eligibility_preserves_internal_and_minibuffer_exclusions() {
     let geometry = WindowFrameGeometryRequest::new(
         &params,
         &frame,
-        bottom,
+        MainAreaEdges {
+            right: frame.width,
+            bottom,
+        },
         crate::neovm_bridge::DividerCornerPolicy::Overlap,
     )
     .resolve();
@@ -918,7 +953,16 @@ fn divider_corner_rectangles_separate_canonical_hit_and_visual_ownership() {
         DividerCornerPolicy::RightCovers,
         DividerCornerPolicy::Overlap,
     ] {
-        let geometry = WindowFrameGeometryRequest::new(&params, &frame, 200.0, policy).resolve();
+        let geometry = WindowFrameGeometryRequest::new(
+            &params,
+            &frame,
+            MainAreaEdges {
+                right: frame.width,
+                bottom: 200.0,
+            },
+            policy,
+        )
+        .resolve();
         let layout = WindowLayoutBox::resolve(
             &params,
             WindowChromeMetrics::from_params(&params),
@@ -969,9 +1013,16 @@ fn render_window_decorations_installs_cursor_window_face_when_use_default_backgr
     params.window_system = true;
     params.selected = true;
     let frame = frame_params();
-    let geometry =
-        WindowFrameGeometryRequest::new(&params, &frame, 200.0, DividerCornerPolicy::Overlap)
-            .resolve();
+    let geometry = WindowFrameGeometryRequest::new(
+        &params,
+        &frame,
+        MainAreaEdges {
+            right: frame.width,
+            bottom: 200.0,
+        },
+        DividerCornerPolicy::Overlap,
+    )
+    .resolve();
     let divider_paint = WindowLayoutBox::resolve(
         &params,
         WindowChromeMetrics::from_params(&params),
