@@ -76,6 +76,7 @@ fn platform_policy_variable_changes_invalidate_redisplay_signature() {
             "(setq ns-antialias-text nil)",
             "(setq ns-use-mwheel-momentum nil)",
             "(setq ns-use-mwheel-acceleration nil)",
+            "(setq ns-scroll-event-delta-factor 2.000000000001818)",
             "(setq ns-scroll-event-delta-factor 2.5)",
         ] {
             let before = context.redisplay_signature();

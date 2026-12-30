@@ -14,13 +14,14 @@ impl RenderApp {
     /// Whether to drop EVENT as the press or release of the click that
     /// activated its window. AppKit sends GNU's view neither one when
     /// `acceptsFirstMouse:` answers nil `ns-click-through`
-    /// (`src/nsterm.m:7183`). The release follows its press, even if the
-    /// variable changed in between or if winit marks only the press as
-    /// activating.
+    /// (`src/nsterm.m:7183`). Tracks `(window_id, button)` so a chorded press
+    /// of another button while the activating button is held cannot leak the
+    /// activating button's release.
     #[cfg(target_os = "macos")]
-    fn ignores_activation_click_event(&mut self, event: &WindowEvent) -> bool {
+    fn ignores_activation_click_event(&mut self, window_id: WindowId, event: &WindowEvent) -> bool {
         let WindowEvent::PointerButton {
             state,
+            button,
             is_macos_activation_click,
             ..
         } = event
@@ -29,15 +30,23 @@ impl RenderApp {
         };
         match state {
             ElementState::Pressed => {
-                if *is_macos_activation_click {
-                    self.activation_click_ignored = !self.ns_settings.click_through;
-                    self.activation_click_ignored
+                if *is_macos_activation_click && !self.ns_settings.click_through {
+                    self.ignored_activation_click = Some((window_id, button.clone()));
+                    true
                 } else {
-                    self.activation_click_ignored = false;
                     false
                 }
             }
-            ElementState::Released => std::mem::take(&mut self.activation_click_ignored),
+            ElementState::Released => {
+                if self.ignored_activation_click.as_ref().is_some_and(
+                    |(ignored_win, ignored_btn)| *ignored_win == window_id && ignored_btn == button,
+                ) {
+                    self.ignored_activation_click = None;
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 
@@ -336,7 +345,7 @@ impl RenderApp {
         let live_owner = self.frame_windows.get_by_winit(window_id).is_some();
         #[cfg(target_os = "macos")]
         if (live_owner || self.frame_windows.is_primary_winit(window_id))
-            && self.ignores_activation_click_event(event)
+            && self.ignores_activation_click_event(window_id, event)
         {
             return true;
         }

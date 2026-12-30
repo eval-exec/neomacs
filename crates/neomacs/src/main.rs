@@ -2551,6 +2551,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         // Publish only the surviving logical frame's final native intent.
         // An abandoned raw constructor has not queued commands for a window
         // that a later constructor might otherwise inherit.
+        let fullscreen_style = startup
+            .pending_request
+            .as_ref()
+            .map_or(request.fullscreen_style, |pending| pending.fullscreen_style);
         for command in [
             WindowCommand::SetFrameWindowTitle {
                 frame: FrameRef::Primary,
@@ -2568,7 +2572,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 mode: render_fullscreen_mode(
                     request.fullscreen.unwrap_or(FrameFullscreen::Windowed),
                 ),
-                style: request.fullscreen_style,
+                style: fullscreen_style,
             },
         ] {
             self.send_render_command(

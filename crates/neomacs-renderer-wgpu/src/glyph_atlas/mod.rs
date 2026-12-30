@@ -1936,12 +1936,13 @@ impl WgpuGlyphAtlas {
             let allow_synthetic_bold = synthesis.bold() && !disable_antialias;
 
             // A synthetic bold strokes the real instance (GNU macfont), so the
-            // requested weight must not also move a variable `wght` axis.
+            // requested weight must not also move a variable `wght` axis (even
+            // when `ns-antialias-text` suppresses the synthetic stroke itself).
             let variable_width = font
                 .as_swash()
                 .variations()
                 .find_by_tag(swash::Tag::from_be_bytes(*b"wght"))
-                .filter(|_| !allow_synthetic_bold);
+                .filter(|_| !synthesis.bold());
 
             let mut scaler = self
                 .scale_context

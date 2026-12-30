@@ -1630,16 +1630,17 @@ impl Context {
         }
     }
 
-    /// Pack the active platform display/scroll policy into the 5-byte padding slot
-    /// of [`RedisplaySignature`] (`platform_policy_flags: u8` +
-    /// `scroll_delta_factor_digest: u32`) so settings-only changes (such as a timer
-    /// toggling `ns-click-through`, `ns-antialias-text`, `ns-auto-hide-menu-bar`,
-    /// `ns-use-mwheel-acceleration`, `ns-use-mwheel-momentum`, or a scroll delta
-    /// factor) are never skipped by idle redisplay.
+    /// Pack the active platform display/scroll policy into
+    /// [`RedisplaySignature`] (`platform_policy_flags: u8` + exact 64-bit
+    /// `scroll_delta_factor_bits: u64`) so settings-only changes (such as a
+    /// timer toggling `ns-click-through`, `ns-antialias-text`,
+    /// `ns-auto-hide-menu-bar`, `ns-use-mwheel-acceleration`,
+    /// `ns-use-mwheel-momentum`, or any scroll delta factor) are never skipped
+    /// by idle redisplay.
     fn platform_policy_redisplay_stamp(
         ns: neomacs_display_protocol::NsSettings,
         scroll: neomacs_display_protocol::ScrollInputPolicy,
-    ) -> (u8, u32) {
+    ) -> (u8, u64) {
         let mut flags = 0u8;
         if ns.native_fullscreen {
             flags |= 1 << 0;
@@ -1674,8 +1675,7 @@ impl Context {
                 delta_factor.to_bits()
             }
         };
-        let digest = (delta_bits as u32) ^ ((delta_bits >> 32) as u32).rotate_left(13);
-        (flags, digest)
+        (flags, delta_bits)
     }
 
     #[doc(hidden)]
@@ -1706,7 +1706,7 @@ impl Context {
                 }
             }
         }
-        let (platform_policy_flags, scroll_delta_factor_digest) =
+        let (platform_policy_flags, scroll_delta_factor_bits) =
             Self::platform_policy_redisplay_stamp(self.ns_settings(), self.scroll_input_policy());
         RedisplaySignature {
             fontset_generation: super::display_query_hooks::fontset_generation(),
@@ -1724,16 +1724,17 @@ impl Context {
                     neovm_edit::emacs_core::display_metrics::WindowId(window),
                 )
             }),
+            has_active_minibuffer_window: self.active_minibuffer_window.is_some(),
+            has_minibuffer_selected_window: self.minibuffer_selected_window.is_some(),
             platform_policy_flags,
-            scroll_delta_factor_digest,
+            scroll_delta_factor_bits,
             input_checkpoint: self.input_progress.checkpoint(),
             selected_frame,
             selected_window,
             current_buffer: self.edit.buffers.current_buffer_id().map(|id| id.0),
             current_message: self.current_message.clone(),
-            has_active_minibuffer_window: self.active_minibuffer_window.is_some(),
             active_minibuffer_window: self.active_minibuffer_window.map_or(0, |id| id.0),
-            minibuffer_selected_window: self.minibuffer_selected_window.map(|id| id.0),
+            minibuffer_selected_window: self.minibuffer_selected_window.map_or(0, |id| id.0),
             face_change_count: self.face_change_count,
             redisplay_generation: self.redisplay_generation,
             frame,

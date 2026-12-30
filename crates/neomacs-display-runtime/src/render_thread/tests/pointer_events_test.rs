@@ -584,6 +584,65 @@ fn an_activating_click_reaches_the_frame_only_with_ns_click_through() {
         }
         assert_eq!(presses, expected, "ns-click-through {click_through}");
     }
+
+    // Chorded click regression: holding an ignored activating left click,
+    // pressing and releasing the right button, then releasing the left button
+    // must deliver only the right click and still swallow the left release.
+    let comms = ThreadComms::new();
+    let (emacs, render) = comms.split();
+    let mut app = RenderApp::new(
+        render,
+        800,
+        600,
+        "test".to_string(),
+        Arc::new(crate::render_thread::ImageRenderState::default()),
+        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
+        true,
+        #[cfg(feature = "neo-term")]
+        crate::terminal::new_shared_terminals(),
+    );
+    let window_id = WindowId::from_raw(12);
+    app.frame_windows.primary_winit_id = Some(window_id);
+    app.ns_settings.click_through = false;
+
+    for (button, state, activating) in [
+        (MouseButton::Left, ElementState::Pressed, true),
+        (MouseButton::Right, ElementState::Pressed, false),
+        (MouseButton::Right, ElementState::Released, false),
+        (MouseButton::Left, ElementState::Released, false),
+    ] {
+        let event = WindowEvent::PointerButton {
+            device_id: None,
+            state,
+            position: PhysicalPosition::new(202.0, 240.0),
+            primary: true,
+            button: button.into(),
+            is_macos_activation_click: activating,
+            timestamp: None,
+        };
+        if !app.handle_pre_lifecycle_window_event(window_id, &event) {
+            app.dispatch_pointer_window_event(window_id, event)
+                .expect("PointerButton is handled");
+        }
+    }
+
+    let mut observed = Vec::new();
+    while let Ok(event) = emacs.input_rx.try_recv() {
+        let inner = match event {
+            InputEvent::Tracked { event, .. } => *event,
+            other => other,
+        };
+        let inner = match inner {
+            InputEvent::Observed { event, .. } => *event,
+            other => other,
+        };
+        if let InputEvent::PositionedPointer(pointer) = inner
+            && let PointerAction::Button { button, pressed } = pointer.action
+        {
+            observed.push((button, pressed));
+        }
+    }
+    assert_eq!(observed, vec![(3, true), (3, false)]);
 }
 
 #[cfg(target_os = "macos")]

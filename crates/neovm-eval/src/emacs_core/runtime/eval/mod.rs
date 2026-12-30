@@ -627,13 +627,15 @@ pub(crate) struct RedisplaySignature {
     /// keeps `Option<RedisplaySignature>` at its exact 288-byte footprint and
     /// shifts zero `Context` offsets).
     has_active_minibuffer_window: bool,
+    /// Presence tag for `minibuffer_selected_window` (packed alongside the
+    /// other bool flags so `scroll_delta_factor_bits: u64` stores all 64
+    /// IEEE-754 bits while keeping `Option<RedisplaySignature>` at 288 bytes).
+    has_minibuffer_selected_window: bool,
     /// Exact bitpack of `NsSettings` (4 bits) + `ScrollInputPolicy` platform
-    /// tag & booleans (4 bits), occupying the remaining padding byte before
-    /// `scroll_delta_factor_digest`.
+    /// tag & booleans (4 bits).
     platform_policy_flags: u8,
-    /// Folded IEEE-754 bits of the active backend's scroll delta factor,
-    /// occupying the 4-byte alignment gap before `input_checkpoint`.
-    scroll_delta_factor_digest: u32,
+    /// Exact IEEE-754 bits of the active backend's scroll delta factor.
+    scroll_delta_factor_bits: u64,
     input_checkpoint: Vec<neomacs_display_protocol::input_progress::InputCheckpoint>,
     selected_frame: Option<u64>,
     selected_window: Option<u64>,
@@ -641,7 +643,8 @@ pub(crate) struct RedisplaySignature {
     current_message: Option<neovm_value::heap_types::LispString>,
     /// `0` when `has_active_minibuffer_window == false`.
     active_minibuffer_window: u64,
-    minibuffer_selected_window: Option<u64>,
+    /// `0` when `has_minibuffer_selected_window == false`.
+    minibuffer_selected_window: u64,
     face_change_count: u64,
     redisplay_generation: u64,
     frame: Option<RedisplayFrameSignature>,
@@ -707,11 +710,8 @@ impl RedisplaySignature {
         }
         field!(compositor_scrolling_enabled);
         field!(compositor_pixel_scroll);
-        if (self.platform_policy_flags, self.scroll_delta_factor_digest)
-            != (
-                other.platform_policy_flags,
-                other.scroll_delta_factor_digest,
-            )
+        if (self.platform_policy_flags, self.scroll_delta_factor_bits)
+            != (other.platform_policy_flags, other.scroll_delta_factor_bits)
         {
             moved.push("platform_policy".to_string());
         }
@@ -729,7 +729,15 @@ impl RedisplaySignature {
         ) {
             moved.push("active_minibuffer_window".to_string());
         }
-        field!(minibuffer_selected_window);
+        if (
+            self.has_minibuffer_selected_window,
+            self.minibuffer_selected_window,
+        ) != (
+            other.has_minibuffer_selected_window,
+            other.minibuffer_selected_window,
+        ) {
+            moved.push("minibuffer_selected_window".to_string());
+        }
         field!(face_change_count);
         field!(redisplay_generation);
         match (&self.frame, &other.frame) {
