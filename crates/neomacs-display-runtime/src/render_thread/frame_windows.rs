@@ -618,6 +618,44 @@ pub(super) enum SurfaceConfigSync {
 }
 
 /// Native window/surface state for a top-level GUI frame.
+/// FIFO queue of in-flight programmatic outer-position targets `(x, y)` in
+/// Emacs pixels.
+///
+/// When an earlier move's native report arrives while a later programmatic move
+/// is still in flight, retiring only up to the matching target preserves the
+/// latest target for subsequent `Keep` single-axis moves; an unrelated report
+/// (such as a user drag) clears all pending targets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct PendingOuterPositionTargets {
+    targets: std::collections::VecDeque<(i32, i32)>,
+}
+
+impl PendingOuterPositionTargets {
+    const MAX_PENDING: usize = 16;
+
+    pub(super) fn push(&mut self, target: (i32, i32)) {
+        if self.targets.back() == Some(&target) {
+            return;
+        }
+        if self.targets.len() >= Self::MAX_PENDING {
+            self.targets.pop_front();
+        }
+        self.targets.push_back(target);
+    }
+
+    pub(super) fn latest(&self) -> Option<(i32, i32)> {
+        self.targets.back().copied()
+    }
+
+    pub(super) fn observe_reported(&mut self, reported: (i32, i32)) {
+        if let Some(idx) = self.targets.iter().position(|&target| target == reported) {
+            self.targets.drain(..=idx);
+        } else {
+            self.targets.clear();
+        }
+    }
+}
+
 pub(crate) struct GuiFrameNativeWindowState {
     pub(super) window_chrome: crate::window_chrome::WindowChromeController,
     pub(super) content_insets: neomacs_display_protocol::ContentInsets,
@@ -641,11 +679,10 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub(super) chrome: WindowChrome,
     /// Last outer top-left position reported to the evaluator (Emacs pixels).
     pub(super) last_reported_outer_position: Option<(i32, i32)>,
-    /// Most recent programmatic outer-position target `(x, y)` in Emacs pixels
-    /// while a move is still in flight (`last_reported_outer_position` is `None`),
-    /// so back-to-back single-axis (`Keep`) moves preserve the in-flight axis on
-    /// asynchronous backends like X11.
-    pub(super) last_requested_outer_position: Option<(i32, i32)>,
+    /// FIFO queue of in-flight programmatic outer-position targets `(x, y)` in
+    /// Emacs pixels so back-to-back single-axis (`Keep`) moves preserve the
+    /// latest target even if an earlier move's report publishes first.
+    pub(super) pending_outer_position_targets: PendingOuterPositionTargets,
     /// Last native fullscreen/maximized state observed from the OS window.
     pub(super) last_reported_fullscreen: Option<WindowFullscreenMode>,
     /// Last native decoration insets (left, top, right, bottom, tool_bar_height)
@@ -750,7 +787,7 @@ impl GuiFrameNativeWindowState {
             return;
         }
         self.last_reported_outer_position = Some((x, y));
-        self.last_requested_outer_position = None;
+        self.pending_outer_position_targets.observe_reported((x, y));
         comms.send_input(crate::thread_comm::InputEvent::WindowMoved {
             x,
             y,
@@ -3271,11 +3308,13 @@ impl GuiFrameWindowState {
             host.queue_pending_snapshot(snapshot);
             return;
         };
-        // A window that has left the requested place since stays where it is.
+        // A window that has left the requested place since stays where it is;
+        // refresh the saved geometry to the accepted pre-toolbar position and
+        // outer size so any intervening resize or move-to-resolved is preserved.
         let before_tool_bar = native
             .placement_before_tool_bar
             .take()
-            .filter(|saved| saved.matches_window(native.window.as_ref()));
+            .and_then(|saved| saved.match_and_refresh(native.window.as_ref()));
         let old_insets = native.content_insets;
         let old_surface = (native.width, native.height);
         let old_content = native.content_size();
@@ -3757,13 +3796,18 @@ impl GuiFrameWindowState {
     pub(super) fn set_outer_position(&mut self, placement: WindowPlacement) {
         match &mut self.lifecycle {
             FrameLifecycle::Active { native, .. } => {
+                // Validate any saved pre-toolbar placement against the live
+                // window BEFORE moving so a prior user drag is not overwritten
+                // by merging a stale far-edge axis into a single-axis `Keep`.
+                #[cfg(target_os = "macos")]
+                let retained_before_tool_bar = native
+                    .placement_before_tool_bar
+                    .take()
+                    .filter(|_| native.macos_tool_bar.is_none())
+                    .and_then(|prev| prev.match_and_refresh(native.window.as_ref()));
                 // While a previous programmatic move is still in flight on an
-                // async backend, preserve its target on any `Keep` axis.
-                let in_flight_current = if native.last_reported_outer_position.is_none() {
-                    native.last_requested_outer_position
-                } else {
-                    None
-                };
+                // async backend, preserve its latest target on any `Keep` axis.
+                let in_flight_current = native.pending_outer_position_targets.latest();
                 // Lisp now holds the position it asked for, or its estimate
                 // of a far-edge offset.  Report where the window really is,
                 // also when that is where it already was.
@@ -3776,14 +3820,14 @@ impl GuiFrameWindowState {
                     tracing::warn!("no display to place the window on: {placement:?}");
                     return;
                 };
-                native.last_requested_outer_position = Some((x, y));
+                native.pending_outer_position_targets.push((x, y));
                 native
                     .window
                     .set_outer_position(window_position_from_emacs_pixels(x, y));
                 #[cfg(target_os = "macos")]
                 {
                     if native.macos_tool_bar.is_none() {
-                        let effective = match native.placement_before_tool_bar {
+                        let effective = match retained_before_tool_bar {
                             Some(prev) => prev.placement.merge(placement),
                             None => placement,
                         };
@@ -5358,7 +5402,8 @@ impl GuiFrameWindowManager {
                                     scale_factor,
                                     chrome: chrome.clone(),
                                     last_reported_outer_position: None,
-                                    last_requested_outer_position: None,
+                                    pending_outer_position_targets:
+                                        PendingOuterPositionTargets::default(),
                                     last_reported_fullscreen: None,
                                     last_reported_frame_insets: None,
                                     last_swapchain_background: None,

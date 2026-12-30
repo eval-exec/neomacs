@@ -2671,6 +2671,28 @@ fn a_far_edge_position_waits_for_the_active_window() {
 }
 
 #[test]
+fn pending_outer_position_targets_retire_earlier_reports_without_dropping_newer_keep_targets() {
+    let mut pending = PendingOuterPositionTargets::default();
+    pending.push((100, 200));
+    pending.push((300, 400));
+    assert_eq!(pending.latest(), Some((300, 400)));
+
+    // Reporting the earlier target A retires A while keeping B as the active
+    // `Keep` target until B itself settles.
+    pending.observe_reported((100, 200));
+    assert_eq!(pending.latest(), Some((300, 400)));
+
+    // Reporting B retires B.
+    pending.observe_reported((300, 400));
+    assert_eq!(pending.latest(), None);
+
+    // An unrelated external/user move clears any stale in-flight target.
+    pending.push((500, 600));
+    pending.observe_reported((700, 800));
+    assert_eq!(pending.latest(), None);
+}
+
+#[test]
 fn set_title_updates_pending_create_before_realization() {
     let mut mgr = GuiFrameWindowManager::new();
     mgr.request_create(

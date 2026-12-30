@@ -193,18 +193,35 @@ impl PlacementBeforeToolBar {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    pub(super) fn matches_window(&self, window: &dyn Window) -> bool {
+    /// If `current` matches either the observed startup/move baseline or the
+    /// live resolved far-edge coordinate, return a refreshed record capturing
+    /// `(current, current_outer_size)` as the exact pre-toolbar baseline.
+    pub(super) fn refresh_if_matched(
+        &self,
+        current: (i32, i32),
+        current_outer_size: (u32, u32),
+        resolved: Option<(i32, i32)>,
+    ) -> Option<Self> {
         if !self.placement.has_far_edge() {
-            return false;
+            return None;
         }
-        let Some(current) = outer_position_in_emacs_pixels(window) else {
-            return false;
-        };
-        if self.settled_emacs_position == Some(current) {
-            return true;
+        if self.settled_emacs_position == Some(current) || resolved == Some(current) {
+            Some(Self {
+                placement: self.placement,
+                settled_emacs_position: Some(current),
+                outer_size: current_outer_size,
+            })
+        } else {
+            None
         }
-        resolve_with_current(window, self.placement, None) == Some(current)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn match_and_refresh(&self, window: &dyn Window) -> Option<Self> {
+        let current = outer_position_in_emacs_pixels(window)?;
+        let current_outer_size = outer_size_in_emacs_pixels(window);
+        let resolved = resolve_with_current(window, self.placement, None);
+        self.refresh_if_matched(current, current_outer_size, resolved)
     }
 
     /// Compute the adjusted outer position after the toolbar changes the
@@ -412,6 +429,23 @@ mod tests {
         assert_eq!(
             mixed.adjust_for_outer_size((317, 196), Some((1593, 60))),
             Some((1593, 60))
+        );
+
+        // If a Dock-clamped window moved to its resolved coordinate (or resized)
+        // before toolbar attachment, `refresh_if_matched` refreshes the baseline
+        // so toolbar attachment shifts from the accepted geometry instead of
+        // snapping back to the old Dock-clamped coordinate.
+        let refreshed = clamped
+            .refresh_if_matched((1593, 884), (317, 176), Some((1593, 884)))
+            .expect("resolved position matches");
+        assert_eq!(
+            refreshed.adjust_for_outer_size((317, 196), Some((1593, 864))),
+            Some((1593, 864))
+        );
+        // An unrelated user drag does not match.
+        assert_eq!(
+            clamped.refresh_if_matched((300, 200), (317, 176), Some((1593, 884))),
+            None
         );
     }
 }
