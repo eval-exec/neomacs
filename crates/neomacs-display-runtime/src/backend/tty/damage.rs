@@ -1016,6 +1016,12 @@ impl TtyRif {
     /// carry exact: rows under a child are never untouched.)
     #[inline]
     pub(super) fn carry_permitted(&self, grid_row: usize) -> bool {
+        // Transient overlays composite into `self.current`, so carrying a
+        // reused base row from `self.current` while an overlay is open would
+        // bake overlay cells into the refreshed base snapshot.
+        if self.overlays.has_transient_overlays() {
+            return false;
+        }
         if self.damage.legacy_carry {
             !(self.damage.children_in_frame || self.damage.children_on_screen)
         } else {

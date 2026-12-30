@@ -172,21 +172,31 @@ fn native_legacy_console_restores_the_original_screen_and_mode() {
         )
         .unwrap();
     painter
-        .finish(Some((0, 1, TerminalCursorShape::Block)))
+        .finish(TerminalCursorState::Visible {
+            row: 0,
+            col: 1,
+            shape: TerminalCursorShape::Block,
+        })
         .unwrap();
     for (shape, expected) in [
         (TerminalCursorShape::Block, 99),
         (TerminalCursorShape::Underline, 25),
         (TerminalCursorShape::Bar, 99),
     ] {
-        painter.finish(Some((0, 1, shape))).unwrap();
+        painter
+            .finish(TerminalCursorState::Visible {
+                row: 0,
+                col: 1,
+                shape,
+            })
+            .unwrap();
         assert_eq!(
             cursor_info::get(session.screen()).unwrap(),
             (expected, true)
         );
     }
     painter.begin(80, 24).unwrap();
-    painter.finish(None).unwrap();
+    painter.finish(TerminalCursorState::Hidden).unwrap();
     assert!(!cursor_info::get(session.screen()).unwrap().1);
     let window = session
         .alternate

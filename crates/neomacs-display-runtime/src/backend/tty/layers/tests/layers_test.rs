@@ -297,3 +297,22 @@ fn paint_writer_delivers_hidden_parked_cursor_for_menu_overlay() {
     );
     assert_eq!(row_text(&rif, 0), "Xbc");
 }
+
+#[test]
+fn carry_is_disabled_while_transient_overlay_is_active() {
+    let mut rif = screen("abcdefgh", 2);
+    assert!(rif.carry_permitted(0));
+
+    rif.set_menu_overlay(&picture(&[(0, 1, "XX")], (0, 1)));
+    rif.diff_and_render();
+    let _ = rif.take_output();
+    assert!(!rif.carry_permitted(0));
+
+    // Once the menu closes and the restored base frame renders, carry is
+    // permitted again.
+    rif.close_menu();
+    rif.diff_and_render();
+    let _ = rif.take_output();
+    assert_eq!(row_text(&rif, 0), "abcdefgh");
+    assert!(rif.carry_permitted(0));
+}
