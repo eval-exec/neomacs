@@ -7,6 +7,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{ExitStatus, Output};
 
+use neovm_eval::emacs_core::eval::ReclaimSuspendedToken;
 use neovm_eval::emacs_core::eval::data::process_spawn::{ChildWaitBackend, SpawnedChild};
 
 use super::super::SpawnedChildIo;
@@ -17,7 +18,7 @@ use super::super::SpawnedChildIo;
 /// (`libc::poll` / `waitpid`) (G6 / N1).
 pub(crate) enum InterruptibleWaitStep<'a> {
     Attention,
-    OsBlock(&'a mut dyn FnMut()),
+    OsBlock(&'a mut dyn FnMut(&ReclaimSuspendedToken)),
 }
 
 impl SpawnedChildIo for SpawnedChild {
@@ -128,7 +129,7 @@ impl SpawnedChildIo for SpawnedChild {
             })
         })();
         if result.is_err() && self.kill().is_ok() {
-            let _ = step(InterruptibleWaitStep::OsBlock(&mut || {
+            let _ = step(InterruptibleWaitStep::OsBlock(&mut |_token| {
                 let _ = self.wait();
             }));
         }
@@ -137,9 +138,9 @@ impl SpawnedChildIo for SpawnedChild {
 
     /// Close stdin, drain stdout and stderr to completion, then wait.
     #[cfg(test)]
-    fn wait_with_output(mut self) -> io::Result<Output> {
+    fn wait_with_output(mut self, token: &ReclaimSuspendedToken) -> io::Result<Output> {
         drop(self.stdin.take());
-        let (stdout, stderr) = drain_pipes(self.stdout.take(), self.stderr.take())?;
+        let (stdout, stderr) = drain_pipes(token, self.stdout.take(), self.stderr.take())?;
         let status = self.wait()?;
         Ok(Output {
             status,
@@ -189,10 +190,14 @@ std::cfg_select! {
 /// Read both output pipes to EOF without letting either fill and block the
 /// child.
 #[cfg(test)]
-fn drain_pipes(stdout: Option<File>, stderr: Option<File>) -> io::Result<(Vec<u8>, Vec<u8>)> {
+fn drain_pipes(
+    token: &ReclaimSuspendedToken,
+    stdout: Option<File>,
+    stderr: Option<File>,
+) -> io::Result<(Vec<u8>, Vec<u8>)> {
     drain_pipes_with_attention(stdout, stderr, None, -1, &mut |step| {
         if let InterruptibleWaitStep::OsBlock(block) = step {
-            block();
+            block(token);
         }
         Ok(())
     })
@@ -233,7 +238,7 @@ fn drain_pipes_with_attention(
         }
         let mut poll_rc = 0;
         let mut poll_err = None;
-        step(InterruptibleWaitStep::OsBlock(&mut || {
+        step(InterruptibleWaitStep::OsBlock(&mut |_token| {
             // SAFETY: initialized pollfd array with its exact length.
             poll_rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
             if poll_rc < 0 {
@@ -288,7 +293,7 @@ fn wait_for_exit_or_wake(
         .collect();
     let mut poll_rc = 0;
     let mut poll_err = None;
-    step(InterruptibleWaitStep::OsBlock(&mut || {
+    step(InterruptibleWaitStep::OsBlock(&mut |_token| {
         // SAFETY: initialized pollfd array with its exact length.
         poll_rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
         if poll_rc < 0 {

@@ -6,11 +6,11 @@ fn windows_forward_slash_cmd_exe_runs_without_argv0_switch_mangling() {
     cmd.args(["/c", "echo hi"])
         .stdout(ChildStdio::Piped)
         .stderr(ChildStdio::Piped);
-    let output = cmd
-        .spawn()
-        .expect("spawn cmd.exe with forward-slash path")
-        .wait_with_output()
-        .expect("collect cmd.exe output");
+    let child = cmd.spawn().expect("spawn cmd.exe with forward-slash path");
+    let output = neovm_eval::emacs_core::eval::ReclaimSuspendedToken::with_for_test(|token| {
+        child.wait_with_output(token)
+    })
+    .expect("collect cmd.exe output");
     assert!(
         output.status.success(),
         "cmd.exe failed: status={:?} stdout={:?} stderr={:?}",

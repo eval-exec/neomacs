@@ -3123,8 +3123,8 @@ impl Drop for Context {
         }
         #[cfg(feature = "jit")]
         if let Some(cache) = self.cached_nmjit_era.take() {
-            self.with_reclaim_suspended_for_os_wait("Context::drop::shutdown_bg_worker", |_| {
-                cache.registry.shutdown_bg_worker();
+            self.with_reclaim_suspended_for_os_wait("Context::drop::shutdown_bg_worker", |token| {
+                cache.registry.shutdown_bg_worker_suspended(token);
             });
         }
         super::data::dynamic_module_registry::retire_dynamic_module_registry(

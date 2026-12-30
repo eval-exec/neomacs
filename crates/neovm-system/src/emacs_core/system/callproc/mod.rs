@@ -1095,7 +1095,9 @@ fn wait_for_process_output(
                 std::io::Error::from(std::io::ErrorKind::Interrupted)
             }),
             spawn::InterruptibleWaitStep::OsBlock(block) => {
-                eval.with_reclaim_suspended_for_os_wait("wait_for_process_output", |_| block());
+                eval.with_reclaim_suspended_for_os_wait("wait_for_process_output", |token| {
+                    block(token)
+                });
                 Ok(())
             }
         });
@@ -1105,8 +1107,8 @@ fn wait_for_process_output(
         result
     };
     #[cfg(not(unix))]
-    let result = eval.with_reclaim_suspended_for_os_wait("wait_for_process_output", |_| {
-        child.wait_with_output()
+    let result = eval.with_reclaim_suspended_for_os_wait("wait_for_process_output", |token| {
+        child.wait_with_output(token)
     });
     result.map_err(|e| super::process::signal_process_io(error_context, None, e))
 }

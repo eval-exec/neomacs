@@ -166,7 +166,9 @@ fn interruptible_output_reaps_the_exact_child_even_without_open_output_pipes() {
                         }
                     }
                     super::InterruptibleWaitStep::OsBlock(block) => {
-                        block();
+                        neovm_eval::emacs_core::eval::ReclaimSuspendedToken::with_for_test(
+                            |token| block(token),
+                        );
                         Ok(())
                     }
                 })
@@ -231,7 +233,9 @@ fn interruptible_output_collects_a_child_that_outlives_its_pipes() {
     let output = child
         .wait_with_output_interruptible(|step| {
             if let super::InterruptibleWaitStep::OsBlock(block) = step {
-                block();
+                neovm_eval::emacs_core::eval::ReclaimSuspendedToken::with_for_test(|token| {
+                    block(token)
+                });
             }
             Ok(())
         })
@@ -261,7 +265,10 @@ fn piped_stdin_reaches_the_child() {
         .write_all(b"hello through the pipe")
         .expect("write stdin");
     drop(stdin);
-    let output = child.wait_with_output().expect("collect output");
+    let output = neovm_eval::emacs_core::eval::ReclaimSuspendedToken::with_for_test(|token| {
+        child.wait_with_output(token)
+    })
+    .expect("collect output");
     assert_eq!(output.stdout, b"hello through the pipe");
     assert!(output.status.success());
 }
@@ -512,7 +519,10 @@ fn all_pipe_drivers_wire_piped_stdin_and_stdout() {
             .write_all(b"hello through the typed driver")
             .expect("write stdin");
         drop(stdin);
-        let output = child.wait_with_output().expect("collect output");
+        let output = neovm_eval::emacs_core::eval::ReclaimSuspendedToken::with_for_test(|token| {
+            child.wait_with_output(token)
+        })
+        .expect("collect output");
         assert!(output.status.success(), "driver {driver:?}");
         assert_eq!(
             output.stdout, b"hello through the typed driver",

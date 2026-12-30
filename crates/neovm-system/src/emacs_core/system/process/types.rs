@@ -3323,6 +3323,14 @@ pub(super) fn bind_tcp_listener_socket(
     Ok(socket.into())
 }
 
+fn connect_socket_suspended(
+    _token: &neovm_eval::emacs_core::eval::ReclaimSuspendedToken,
+    socket: &Socket,
+    addr: &SockAddr,
+) -> std::io::Result<()> {
+    socket.connect(addr)
+}
+
 pub(super) fn connect_tcp_stream_socket(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     addr: SocketAddr,
@@ -3333,8 +3341,8 @@ pub(super) fn connect_tcp_stream_socket(
         .map_err(|err| network_socket_io_error("Cannot create client socket", err))?;
     apply_network_socket_options(&socket, options)?;
     let sock_addr = SockAddr::from(addr);
-    eval.with_reclaim_suspended_for_os_wait("connect_tcp_stream_socket", |_| {
-        socket.connect(&sock_addr)
+    eval.with_reclaim_suspended_for_os_wait("connect_tcp_stream_socket", |token| {
+        connect_socket_suspended(token, &socket, &sock_addr)
     })
     .map_err(|err| network_socket_io_error_with_name("make client process failed", contact, err))?;
     socket
@@ -3497,6 +3505,16 @@ pub(super) fn resolve_network_socket_addrs_raw(
     }
 }
 
+fn resolve_network_socket_addrs_suspended(
+    _token: &neovm_eval::emacs_core::eval::ReclaimSuspendedToken,
+    host: &str,
+    service: &str,
+    family: NetworkProcessFamily,
+    socket_type: NetworkSocketType,
+) -> Result<Vec<SocketAddr>, String> {
+    resolve_network_socket_addrs_raw(host, service, family, socket_type)
+}
+
 pub(super) fn resolve_network_socket_addrs(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     host: &str,
@@ -3506,8 +3524,8 @@ pub(super) fn resolve_network_socket_addrs(
 ) -> Result<Vec<SocketAddr>, Flow> {
     let normalized_host = host.split('\0').next().unwrap_or_default();
     let normalized_service = service.split('\0').next().unwrap_or_default();
-    eval.with_reclaim_suspended_for_os_wait("resolve_network_socket_addrs", |_| {
-        resolve_network_socket_addrs_raw(host, service, family, socket_type)
+    eval.with_reclaim_suspended_for_os_wait("resolve_network_socket_addrs", |token| {
+        resolve_network_socket_addrs_suspended(token, host, service, family, socket_type)
     })
     .map_err(|detail| {
         signal(
@@ -3704,8 +3722,8 @@ pub(super) fn connect_unix_stream_socket(
     apply_network_socket_options(&socket, options)?;
     let sock_addr = SockAddr::unix(path)
         .map_err(|err| network_socket_io_error("make client process failed", err))?;
-    eval.with_reclaim_suspended_for_os_wait("connect_unix_stream_socket", |_| {
-        socket.connect(&sock_addr)
+    eval.with_reclaim_suspended_for_os_wait("connect_unix_stream_socket", |token| {
+        connect_socket_suspended(token, &socket, &sock_addr)
     })
     .map_err(|err| network_socket_io_error("make client process failed", err))?;
     socket
@@ -3735,8 +3753,8 @@ pub(super) fn connect_unix_seqpacket_socket(
     apply_network_socket_options(&socket, options)?;
     let sock_addr = SockAddr::unix(path)
         .map_err(|err| network_socket_io_error("make client process failed", err))?;
-    eval.with_reclaim_suspended_for_os_wait("connect_unix_seqpacket_socket", |_| {
-        socket.connect(&sock_addr)
+    eval.with_reclaim_suspended_for_os_wait("connect_unix_seqpacket_socket", |token| {
+        connect_socket_suspended(token, &socket, &sock_addr)
     })
     .map_err(|err| network_socket_io_error("make client process failed", err))?;
     socket

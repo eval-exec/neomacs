@@ -2049,8 +2049,8 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                         let fallback_sleep = wait_time.min(Duration::from_millis(10));
                         idle_guard.ctx.with_reclaim_suspended_for_os_wait(
                             "block_for_wait_request::process_output_sleep_fallback",
-                            |_| {
-                                std::thread::sleep(fallback_sleep);
+                            |token| {
+                                token.sleep(fallback_sleep);
                             },
                         );
                         ProcessWaitEvents::ready_processes(
@@ -2063,8 +2063,8 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             WaitBlock::Sleep => {
                 idle_guard.ctx.with_reclaim_suspended_for_os_wait(
                     "block_for_wait_request::sleep",
-                    |_| {
-                        std::thread::sleep(wait_time);
+                    |token| {
+                        token.sleep(wait_time);
                     },
                 );
                 Ok(WaitBlockActivity::ready_processes(Vec::new()))

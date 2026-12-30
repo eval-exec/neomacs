@@ -202,9 +202,12 @@ impl SpawnedChildIo for SpawnedChild {
         std_child.kill()
     }
 
-    fn wait_with_output(mut self) -> io::Result<Output> {
+    fn wait_with_output(
+        mut self,
+        token: &neovm_eval::emacs_core::eval::ReclaimSuspendedToken,
+    ) -> io::Result<Output> {
         drop(self.stdin.take());
-        let (stdout, stderr) = drain_pipes(self.stdout.take(), self.stderr.take())?;
+        let (stdout, stderr) = drain_pipes(token, self.stdout.take(), self.stderr.take())?;
         let status = self.wait()?;
         Ok(Output {
             status,
@@ -216,7 +219,11 @@ impl SpawnedChildIo for SpawnedChild {
 
 /// Drain stdout and stderr concurrently using a helper thread for stderr so
 /// neither pipe buffer fills and deadlocks the child.
-fn drain_pipes(stdout: Option<File>, stderr: Option<File>) -> io::Result<(Vec<u8>, Vec<u8>)> {
+fn drain_pipes(
+    token: &neovm_eval::emacs_core::eval::ReclaimSuspendedToken,
+    stdout: Option<File>,
+    stderr: Option<File>,
+) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let stderr_reader = stderr.map(|mut stderr| {
         std::thread::spawn(move || {
             let mut err = Vec::new();
@@ -225,11 +232,11 @@ fn drain_pipes(stdout: Option<File>, stderr: Option<File>) -> io::Result<(Vec<u8
     });
     let mut out = Vec::new();
     if let Some(mut stdout) = stdout {
-        stdout.read_to_end(&mut out)?;
+        token.read_to_end(&mut stdout, &mut out)?;
     }
     let err = match stderr_reader {
-        Some(reader) => reader
-            .join()
+        Some(reader) => token
+            .join_thread(reader)
             .map_err(|_| io::Error::other("stderr reader thread panicked"))??,
         None => Vec::new(),
     };

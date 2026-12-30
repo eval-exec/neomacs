@@ -5217,15 +5217,99 @@ impl Context {
     }
 }
 
-/// Zero-sized `!Send`/`!Sync` token passed to pure OS blocking waits running
-/// inside [`Context::with_reclaim_suspended_for_os_wait`] (G6 / N1).
+/// Zero-sized `!Send`/`!Sync` capability token minted exclusively inside
+/// [`Context::with_reclaim_suspended_for_os_wait`] (G6 / N1).
 ///
 /// Passing this token instead of `&mut Context` narrows the unpinned closure
-/// signature so it receives no direct `Context` borrow (best-effort API
-/// narrowing; closures must still avoid capturing heap-accessing TLS or hooks).
-/// Deliberately non-`Copy` / non-`Clone`.
+/// signature so it receives no direct `Context` borrow and exposes typed
+/// blocking OS primitives (`sleep`, `join_thread`, `recv_mpsc`,
+/// `recv_crossbeam`, `recv_crossbeam_timeout`, `read_to_end`, `read_line`)
+/// that can only be invoked while QSBR reclamation is suspended. Helper
+/// functions that perform blocking waits from the evaluator accept
+/// `&ReclaimSuspendedToken` so calling them with a pinned `Context` is a
+/// compile-time error.
+///
+/// Deliberately non-`Copy` / non-`Clone` / `!Send` / `!Sync` with a private
+/// field so external code cannot forge a token.
 #[doc(hidden)]
 pub struct ReclaimSuspendedToken(std::marker::PhantomData<*const ()>);
+
+impl ReclaimSuspendedToken {
+    /// Block the current thread for `duration` while QSBR reclamation is
+    /// suspended.
+    #[inline]
+    pub fn sleep(&self, duration: std::time::Duration) {
+        std::thread::sleep(duration);
+    }
+
+    /// Join an OS thread handle while QSBR reclamation is suspended.
+    #[inline]
+    pub fn join_thread<T>(&self, handle: std::thread::JoinHandle<T>) -> std::thread::Result<T> {
+        handle.join()
+    }
+
+    /// Receive from a `std::sync::mpsc::Receiver` while QSBR reclamation is
+    /// suspended.
+    #[inline]
+    pub fn recv_mpsc<T>(
+        &self,
+        rx: &std::sync::mpsc::Receiver<T>,
+    ) -> Result<T, std::sync::mpsc::RecvError> {
+        rx.recv()
+    }
+
+    /// Receive from a `crossbeam_channel::Receiver` while QSBR reclamation is
+    /// suspended.
+    #[inline]
+    pub fn recv_crossbeam<T>(
+        &self,
+        rx: &crossbeam_channel::Receiver<T>,
+    ) -> Result<T, crossbeam_channel::RecvError> {
+        rx.recv()
+    }
+
+    /// Receive with timeout from a `crossbeam_channel::Receiver` while QSBR
+    /// reclamation is suspended.
+    #[inline]
+    pub fn recv_crossbeam_timeout<T>(
+        &self,
+        rx: &crossbeam_channel::Receiver<T>,
+        timeout: std::time::Duration,
+    ) -> Result<T, crossbeam_channel::RecvTimeoutError> {
+        rx.recv_timeout(timeout)
+    }
+
+    /// Read all bytes from `reader` into `buf` while QSBR reclamation is
+    /// suspended.
+    #[inline]
+    pub fn read_to_end<R: std::io::Read>(
+        &self,
+        reader: &mut R,
+        buf: &mut Vec<u8>,
+    ) -> std::io::Result<usize> {
+        reader.read_to_end(buf)
+    }
+
+    /// Read a line from `reader` into `buf` while QSBR reclamation is
+    /// suspended.
+    #[inline]
+    pub fn read_line<R: std::io::BufRead>(
+        &self,
+        reader: &mut R,
+        buf: &mut String,
+    ) -> std::io::Result<usize> {
+        reader.read_line(buf)
+    }
+
+    /// Mint a scoped test-only token without creating a full [`Context`] when
+    /// testing pure OS helpers that require `&ReclaimSuspendedToken`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn with_for_test<R>(f: impl FnOnce(&Self) -> R) -> R {
+        let token = Self(std::marker::PhantomData);
+        f(&token)
+    }
+}
 
 /// Shared RAII guard that restores a `Context`'s QSBR `ReclaimParticipant`
 /// pin depth on normal return or panic unwind after suspending it across a

@@ -273,8 +273,8 @@ fn owner_poll_epoch_advance_refreshes_pinned_epoch_without_stopping() {
     // Main is pinned outside `thread-join`; suspend Main's pin while joining
     // the test-only `writer` thread so a broken owner-refresh path fails fast
     // on the positive witnesses below rather than stalling Main for 5s.
-    ctx.with_reclaim_suspended_for_os_wait("qsbr_test_writer_join", |_| {
-        writer.join().unwrap();
+    ctx.with_reclaim_suspended_for_os_wait("qsbr_test_writer_join", |token| {
+        token.join_thread(writer).unwrap();
     });
     assert!(
         owner_started.load(Ordering::Acquire),

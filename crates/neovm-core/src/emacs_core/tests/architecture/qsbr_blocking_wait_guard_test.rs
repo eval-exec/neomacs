@@ -294,7 +294,10 @@ fn classify_free_call_path(path: &syn::Path) -> Option<&'static str> {
         [a, b] if a == "libc" && b == "poll" => Some("libc::poll"),
         [a, b] if a == "libc" && b == "waitpid" => Some("libc::waitpid"),
         [a, b] if a == "libc" && b == "read" => Some("libc::read"),
-        [.., last] if last == "getaddrinfo" => Some("net.getaddrinfo"),
+        [.., last] if last == "getaddrinfo" || last == "dns_lookup_addresses_suspended" => {
+            Some("net.getaddrinfo")
+        }
+        [.., last] if last == "connect_socket_suspended" => Some("net.connect"),
         [.., ty, method]
             if matches!(
                 ty.as_str(),
@@ -650,7 +653,10 @@ fn token_stream_blocking_tokens(stream: proc_macro2::TokenStream) -> Vec<String>
                     s.as_str(),
                     "sleep"
                         | "recv"
+                        | "recv_mpsc"
+                        | "recv_crossbeam"
                         | "recv_timeout"
+                        | "recv_crossbeam_timeout"
                         | "wait"
                         | "wait_timeout"
                         | "wait_while"
@@ -659,14 +665,17 @@ fn token_stream_blocking_tokens(stream: proc_macro2::TokenStream) -> Vec<String>
                         | "park_timeout"
                         | "waitpid"
                         | "join"
+                        | "join_thread"
                         | "poll"
                         | "read"
                         | "read_line"
                         | "read_to_end"
                         | "read_to_string"
                         | "getaddrinfo"
+                        | "dns_lookup_addresses_suspended"
                         | "connect"
                         | "connect_timeout"
+                        | "connect_socket_suspended"
                         | "to_socket_addrs"
                 ) {
                     found.push(s);
@@ -1515,9 +1524,17 @@ impl<'ast> Visit<'ast> for BlockingWaitScan {
             "wait_timeout" => self.record("condvar.wait_timeout", false),
             "wait_while" => self.record("condvar.wait_while", false),
             "wait_timeout_while" => self.record("condvar.wait_timeout_while", false),
+            "sleep" if call.args.len() == 1 => self.record("sleep", false),
             "recv" if call.args.is_empty() => self.record("channel.recv", false),
+            "recv_mpsc" | "recv_crossbeam" if call.args.len() == 1 => {
+                self.record("channel.recv", false);
+            }
             "recv_timeout" => self.record("channel.recv_timeout", false),
+            "recv_crossbeam_timeout" if call.args.len() == 2 => {
+                self.record("channel.recv_timeout", false);
+            }
             "join" if call.args.is_empty() => self.record("thread.join", false),
+            "join_thread" if call.args.len() == 1 => self.record("thread.join", false),
             "wait_for_backend_events" => {
                 self.record("wait_for_backend_events", non_blocking_backend);
             }
@@ -2518,6 +2535,478 @@ fn f3_value_eval_macro_arg_parse_failure_fails_closed() {
             "F3 negative control must fail closed when macro arg parsing fails: {src} (macros={:?}, sites={:?})",
             scan.blocking_macros,
             scan.sites
+        );
+    }
+}
+
+#[test]
+fn reclaim_suspended_token_is_sealed_capability_witness() {
+    use neovm_eval::emacs_core::eval::ReclaimSuspendedToken;
+
+    // 1. Zero-sized, non-Copy/non-Clone, !Send/!Sync capability witness.
+    static_assertions::assert_not_impl_any!(ReclaimSuspendedToken: Send, Sync, Copy, Clone);
+    assert_eq!(std::mem::size_of::<ReclaimSuspendedToken>(), 0);
+
+    // 2. AST proof: `ReclaimSuspendedToken` has only private fields and is
+    //    constructed exclusively inside `with_reclaim_suspended_for_os_wait`
+    //    (production) and `#[cfg(any(test, feature = "test-support"))] with_for_test`
+    //    across the defining module and all of its child modules.
+    struct TokenCtorScan {
+        rel_path: String,
+        in_token_impl: bool,
+        /// Lexical stack mapping each identifier bound in that scope to
+        /// `true` if it aliases `ReclaimSuspendedToken` and `false` if it
+        /// shadows an outer alias with an unrelated item.
+        alias_scopes: Vec<BTreeMap<String, bool>>,
+        fn_stack: Vec<(String, bool)>,
+        constructions: Vec<(String, String, bool)>,
+    }
+    impl TokenCtorScan {
+        fn resolves_to_token(&self, ident: &str) -> bool {
+            if ident == "ReclaimSuspendedToken" {
+                return true;
+            }
+            for scope in self.alias_scopes.iter().rev() {
+                if let Some(&is_token) = scope.get(ident) {
+                    return is_token;
+                }
+            }
+            false
+        }
+
+        fn is_token_ident(&self, ident: &str) -> bool {
+            self.resolves_to_token(ident) || (self.in_token_impl && ident == "Self")
+        }
+
+        fn record_here(&mut self) {
+            let (fn_name, is_test_only) = self
+                .fn_stack
+                .last()
+                .cloned()
+                .unwrap_or_else(|| ("<module>".to_owned(), false));
+            self.constructions
+                .push((self.rel_path.clone(), fn_name, is_test_only));
+        }
+
+        fn collect_use_tree(&self, tree: &syn::UseTree, bindings: &mut Vec<(String, bool)>) {
+            match tree {
+                syn::UseTree::Path(p) => self.collect_use_tree(&p.tree, bindings),
+                syn::UseTree::Group(g) => {
+                    for item in &g.items {
+                        self.collect_use_tree(item, bindings);
+                    }
+                }
+                syn::UseTree::Rename(r) => {
+                    let target = r.ident.to_string();
+                    bindings.push((r.rename.to_string(), self.resolves_to_token(&target)));
+                }
+                syn::UseTree::Name(n) => {
+                    let name = n.ident.to_string();
+                    if name != "ReclaimSuspendedToken" {
+                        bindings.push((name, false));
+                    }
+                }
+                syn::UseTree::Glob(_) => {}
+            }
+        }
+
+        fn precollect_items_into_top_scope(&mut self, items: &[syn::Item]) {
+            loop {
+                let mut changed = false;
+                let mut bindings: Vec<(String, bool)> = Vec::new();
+                for item in items {
+                    match item {
+                        syn::Item::Use(u) => self.collect_use_tree(&u.tree, &mut bindings),
+                        syn::Item::Type(t) => {
+                            let is_token = impl_self_type_name(&t.ty)
+                                .is_some_and(|name| self.resolves_to_token(&name));
+                            bindings.push((t.ident.to_string(), is_token));
+                        }
+                        syn::Item::Struct(s) if s.ident != "ReclaimSuspendedToken" => {
+                            bindings.push((s.ident.to_string(), false));
+                        }
+                        syn::Item::Enum(e) => bindings.push((e.ident.to_string(), false)),
+                        syn::Item::Fn(f) => bindings.push((f.sig.ident.to_string(), false)),
+                        _ => {}
+                    }
+                }
+                let scope = self.alias_scopes.last_mut().expect("active scope");
+                for (name, is_token) in bindings {
+                    if scope.get(&name).copied() != Some(is_token) {
+                        scope.insert(name, is_token);
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+        }
+
+        fn scan_macro_tokens(&mut self, stream: proc_macro2::TokenStream) {
+            let tokens: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
+            for (idx, tt) in tokens.iter().enumerate() {
+                match tt {
+                    proc_macro2::TokenTree::Ident(id) => {
+                        let name = id.to_string();
+                        if self.is_token_ident(&name)
+                            && matches!(
+                                tokens.get(idx + 1),
+                                Some(proc_macro2::TokenTree::Group(g))
+                                    if matches!(
+                                        g.delimiter(),
+                                        proc_macro2::Delimiter::Parenthesis
+                                            | proc_macro2::Delimiter::Brace
+                                    )
+                            )
+                        {
+                            self.record_here();
+                        }
+                    }
+                    proc_macro2::TokenTree::Group(g) => self.scan_macro_tokens(g.stream()),
+                    _ => {}
+                }
+            }
+        }
+    }
+    impl<'ast> Visit<'ast> for TokenCtorScan {
+        fn visit_file(&mut self, file: &'ast syn::File) {
+            self.alias_scopes.push(BTreeMap::new());
+            self.precollect_items_into_top_scope(&file.items);
+            visit::visit_file(self, file);
+            self.alias_scopes.pop();
+        }
+        fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            self.alias_scopes.push(BTreeMap::new());
+            if let Some((_, items)) = &item.content {
+                self.precollect_items_into_top_scope(items);
+            }
+            visit::visit_item_mod(self, item);
+            self.alias_scopes.pop();
+        }
+        fn visit_block(&mut self, block: &'ast syn::Block) {
+            self.alias_scopes.push(BTreeMap::new());
+            let items: Vec<syn::Item> = block
+                .stmts
+                .iter()
+                .filter_map(|stmt| match stmt {
+                    syn::Stmt::Item(item) => Some(item.clone()),
+                    _ => None,
+                })
+                .collect();
+            self.precollect_items_into_top_scope(&items);
+            visit::visit_block(self, block);
+            self.alias_scopes.pop();
+        }
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            let prev = self.in_token_impl;
+            self.in_token_impl = impl_self_type_name(&item.self_ty)
+                .is_some_and(|name| self.resolves_to_token(&name));
+            visit::visit_item_impl(self, item);
+            self.in_token_impl = prev;
+        }
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            self.fn_stack
+                .push((item.sig.ident.to_string(), has_test_only_attr(&item.attrs)));
+            visit::visit_item_fn(self, item);
+            self.fn_stack.pop();
+        }
+        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+            self.fn_stack
+                .push((item.sig.ident.to_string(), has_test_only_attr(&item.attrs)));
+            visit::visit_impl_item_fn(self, item);
+            self.fn_stack.pop();
+        }
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(path) = &*call.func
+                && let Some(last) = path.path.segments.last()
+                && self.is_token_ident(&last.ident.to_string())
+            {
+                self.record_here();
+            }
+            visit::visit_expr_call(self, call);
+        }
+        fn visit_expr_struct(&mut self, expr: &'ast syn::ExprStruct) {
+            if let Some(last) = expr.path.segments.last()
+                && self.is_token_ident(&last.ident.to_string())
+            {
+                self.record_here();
+            }
+            visit::visit_expr_struct(self, expr);
+        }
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            let name = mac
+                .path
+                .segments
+                .last()
+                .map(|s| s.ident.to_string())
+                .unwrap_or_default();
+            if is_compile_time_macro(&name) {
+                // Compile-time macro does not construct runtime values.
+            } else if name == "matches" {
+                // `matches!(expr, pat [if guard])`: visit only `expr` and `guard`
+                // so a pattern like `ReclaimSuspendedToken(_)` is not counted as
+                // a constructor, falling back conservatively on parse failure.
+                let mut any_parse_failed = false;
+                let (expr_ts, rest_opt) = split_macro_first_top_level_comma(mac.tokens.clone());
+                match syn::parse2::<syn::Expr>(expr_ts) {
+                    Ok(expr) => self.visit_expr(&expr),
+                    Err(_) => any_parse_failed = true,
+                }
+                if !any_parse_failed && let Some(rest) = rest_opt {
+                    let toks: Vec<proc_macro2::TokenTree> = rest.into_iter().collect();
+                    if let Some(pos) = toks
+                        .iter()
+                        .position(|t| matches!(t, proc_macro2::TokenTree::Ident(id) if id == "if"))
+                    {
+                        let guard_ts: proc_macro2::TokenStream =
+                            toks[pos + 1..].iter().cloned().collect();
+                        match syn::parse2::<syn::Expr>(guard_ts) {
+                            Ok(guard_expr) => self.visit_expr(&guard_expr),
+                            Err(_) => any_parse_failed = true,
+                        }
+                    }
+                }
+                if any_parse_failed {
+                    self.scan_macro_tokens(mac.tokens.clone());
+                }
+            } else {
+                self.scan_macro_tokens(mac.tokens.clone());
+            }
+            visit::visit_macro(self, mac);
+        }
+    }
+
+    fn scan_token_constructions(rel_path: &str, ast: &syn::File) -> Vec<(String, String, bool)> {
+        let mut scan = TokenCtorScan {
+            rel_path: rel_path.to_owned(),
+            in_token_impl: false,
+            alias_scopes: Vec::new(),
+            fn_stack: Vec::new(),
+            constructions: Vec::new(),
+        };
+        scan.visit_file(ast);
+        scan.constructions
+    }
+
+    let mut found_struct = false;
+    let mut all_constructions = Vec::new();
+    for src in production_source_files()
+        .into_iter()
+        .filter(|s| {
+            s.crate_dir == "neovm-eval" && s.relative.starts_with("emacs_core/runtime/eval/")
+        })
+        .filter(|s| {
+            !(s.relative.split('/').any(|part| part == "tests") || s.relative.ends_with("_test.rs"))
+        })
+    {
+        let ast = syn::parse_file(
+            &std::fs::read_to_string(&src.path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", src.path.display())),
+        )
+        .unwrap_or_else(|e| panic!("parse {}: {e}", src.path.display()));
+        if src.relative == "emacs_core/runtime/eval/mod.rs" {
+            for item in &ast.items {
+                if let syn::Item::Struct(s) = item
+                    && s.ident == "ReclaimSuspendedToken"
+                {
+                    found_struct = true;
+                    for field in &s.fields {
+                        assert!(
+                            matches!(field.vis, syn::Visibility::Inherited),
+                            "ReclaimSuspendedToken fields must remain private so callers cannot forge a token"
+                        );
+                    }
+                }
+            }
+        }
+        all_constructions.extend(scan_token_constructions(&src.relative, &ast));
+    }
+    assert!(
+        found_struct,
+        "ReclaimSuspendedToken struct must be defined in eval/mod.rs"
+    );
+    let expected_constructions = vec![
+        (
+            "emacs_core/runtime/eval/mod.rs".to_owned(),
+            "with_reclaim_suspended_for_os_wait".to_owned(),
+            false,
+        ),
+        (
+            "emacs_core/runtime/eval/mod.rs".to_owned(),
+            "with_for_test".to_owned(),
+            true,
+        ),
+    ];
+    assert_eq!(
+        all_constructions, expected_constructions,
+        "ReclaimSuspendedToken may only be constructed in Context::with_reclaim_suspended_for_os_wait and test-only ReclaimSuspendedToken::with_for_test"
+    );
+
+    // Negative control: extra direct, aliased, and macro-wrapped constructors
+    // in `eval/mod.rs` or a child module must all be caught.
+    for (fixture_path, fixture_src, expected_fn) in [
+        (
+            "emacs_core/runtime/eval/mod.rs",
+            "impl ReclaimSuspendedToken { pub fn forge() -> Self { Self(PhantomData) } }",
+            "forge",
+        ),
+        (
+            "emacs_core/runtime/eval/child.rs",
+            "fn sneak() -> ReclaimSuspendedToken { ReclaimSuspendedToken(PhantomData) }",
+            "sneak",
+        ),
+        (
+            "emacs_core/runtime/eval/child.rs",
+            "use self::ReclaimSuspendedToken as Token; fn forge_alias() -> ReclaimSuspendedToken { Token(std::marker::PhantomData) }",
+            "forge_alias",
+        ),
+        (
+            "emacs_core/runtime/eval/child.rs",
+            "type Tok = ReclaimSuspendedToken; fn forge_type_alias() -> Tok { Tok(std::marker::PhantomData) }",
+            "forge_type_alias",
+        ),
+        (
+            "emacs_core/runtime/eval/mod.rs",
+            "fn forge_macro() -> ReclaimSuspendedToken { vec![ReclaimSuspendedToken(std::marker::PhantomData)].pop().unwrap() }",
+            "forge_macro",
+        ),
+        (
+            "emacs_core/runtime/eval/child.rs",
+            "fn forge_before_alias() -> ReclaimSuspendedToken { LateTok(std::marker::PhantomData) } use self::ReclaimSuspendedToken as LateTok;",
+            "forge_before_alias",
+        ),
+    ] {
+        let ast = syn::parse_file(fixture_src).expect("valid negative fixture");
+        let hits = scan_token_constructions(fixture_path, &ast);
+        assert!(
+            hits.iter()
+                .any(|(p, f, _)| p == fixture_path && f == expected_fn),
+            "negative control must catch extra ReclaimSuspendedToken constructor in {fixture_path}::{expected_fn} (hits={hits:?})"
+        );
+    }
+
+    // Positive non-construction controls: `matches!` patterns and shadowed/out-of-scope
+    // aliases must NOT be miscounted as token constructions.
+    for (fixture_path, fixture_src) in [
+        (
+            "emacs_core/runtime/eval/mod.rs",
+            "fn inspect(tok: &ReclaimSuspendedToken) -> bool { matches!(tok, ReclaimSuspendedToken(_)) }",
+        ),
+        (
+            "emacs_core/runtime/eval/child.rs",
+            "fn scoped() { use self::ReclaimSuspendedToken as Token; let _ = std::any::type_name::<Token>(); } fn sibling() { struct Token(u8); let _ = Token(1); }",
+        ),
+    ] {
+        let ast = syn::parse_file(fixture_src).expect("valid positive non-construction fixture");
+        let hits = scan_token_constructions(fixture_path, &ast);
+        assert!(
+            hits.is_empty(),
+            "non-construction fixture in {fixture_path} must report zero constructions (hits={hits:?})"
+        );
+    }
+
+    // 3. AST proof: `path_detect_macos_main_thread_framework` requires
+    //    `&ReclaimSuspendedToken`, preventing callers from scanning a module
+    //    file while holding a pinned QSBR participant.
+    let main_thread_src = production_source_files()
+        .into_iter()
+        .find(|s| {
+            s.crate_dir == "neovm-system"
+                && s.relative == "emacs_core/system/dynamic_module/main_thread.rs"
+        })
+        .expect("dynamic_module/main_thread.rs must exist");
+    let main_thread_ast = syn::parse_file(
+        &std::fs::read_to_string(&main_thread_src.path).expect("read main_thread.rs"),
+    )
+    .expect("parse main_thread.rs");
+    let mut found_macho_scanner = false;
+    for item in &main_thread_ast.items {
+        if let syn::Item::Fn(func) = item
+            && func.sig.ident == "path_detect_macos_main_thread_framework"
+        {
+            found_macho_scanner = true;
+            let takes_token = func.sig.inputs.iter().any(|arg| {
+                matches!(
+                    arg,
+                    syn::FnArg::Typed(pat_ty)
+                        if matches!(&*pat_ty.ty, syn::Type::Reference(_))
+                            && impl_self_type_name(&pat_ty.ty).as_deref()
+                                == Some("ReclaimSuspendedToken")
+                )
+            });
+            assert!(
+                takes_token,
+                "path_detect_macos_main_thread_framework must require &ReclaimSuspendedToken"
+            );
+        }
+    }
+    assert!(
+        found_macho_scanner,
+        "path_detect_macos_main_thread_framework must exist in dynamic_module/main_thread.rs"
+    );
+
+    // 4. Scanner coverage for `ReclaimSuspendedToken` methods and token-gated helpers.
+    for (src, expected_prim) in [
+        ("fn f(t: &ReclaimSuspendedToken) { t.sleep(d); }", "sleep"),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { t.join_thread(h); }",
+            "thread.join",
+        ),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { t.recv_crossbeam(&rx); }",
+            "channel.recv",
+        ),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { t.recv_mpsc(&rx); }",
+            "channel.recv",
+        ),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { t.recv_crossbeam_timeout(&rx, d); }",
+            "channel.recv_timeout",
+        ),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { connect_socket_suspended(t, &s, &a); }",
+            "net.connect",
+        ),
+        (
+            "fn f(t: &ReclaimSuspendedToken) { dns_lookup_addresses_suspended(t, n, h); }",
+            "net.getaddrinfo",
+        ),
+    ] {
+        let ast = syn::parse_file(src).expect("valid snippet");
+        let mut scan = BlockingWaitScan {
+            crate_dir: "neovm-eval".to_owned(),
+            rel_path: "probe.rs".to_owned(),
+            ..Default::default()
+        };
+        scan.visit_file(&ast);
+        assert!(
+            scan.sites.iter().any(|s| s.primitive == expected_prim),
+            "token capability method must be classified as `{expected_prim}` in `{src}` (sites={:?})",
+            scan.sites
+        );
+    }
+
+    // Opaque-macro fallback coverage for token capability methods and helpers.
+    for src in [
+        "fn f(t: &ReclaimSuspendedToken) { m!(t.join_thread(h)); }",
+        "fn f(t: &ReclaimSuspendedToken) { m!(t.recv_crossbeam(&rx)); }",
+        "fn f(t: &ReclaimSuspendedToken) { m!(t.recv_mpsc(&rx)); }",
+        "fn f(t: &ReclaimSuspendedToken) { m!(t.recv_crossbeam_timeout(&rx, d)); }",
+        "fn f(t: &ReclaimSuspendedToken) { m!(connect_socket_suspended(t, &s, &a)); }",
+        "fn f(t: &ReclaimSuspendedToken) { m!(dns_lookup_addresses_suspended(t, n, h)); }",
+    ] {
+        let ast = syn::parse_file(src).expect("valid opaque-macro fixture");
+        let mut scan = BlockingWaitScan {
+            crate_dir: "neovm-eval".to_owned(),
+            rel_path: "probe.rs".to_owned(),
+            ..Default::default()
+        };
+        scan.visit_file(&ast);
+        assert!(
+            !scan.blocking_macros.is_empty(),
+            "opaque-macro fallback must fail closed on token-gated blocking call in `{src}`"
         );
     }
 }
