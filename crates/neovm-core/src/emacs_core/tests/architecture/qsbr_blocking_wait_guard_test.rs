@@ -2542,34 +2542,159 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
     assert_eq!(std::mem::size_of::<ReclaimSuspendedToken>(), 0);
 
     // 2. AST proof: `ReclaimSuspendedToken` has only private fields and is
-    //    minted exclusively inside `with_reclaim_suspended_for_os_wait` (and
-    //    the test-only `with_for_test` helper).
-    let eval_mod = production_source_files()
-        .into_iter()
-        .find(|s| s.crate_dir == "neovm-eval" && s.relative == "emacs_core/runtime/eval/mod.rs")
-        .expect("eval/mod.rs must exist");
-    let eval_ast =
-        syn::parse_file(&std::fs::read_to_string(&eval_mod.path).expect("read eval/mod.rs"))
-            .expect("parse eval/mod.rs");
+    //    constructed exclusively inside `with_reclaim_suspended_for_os_wait`
+    //    (production) and `#[cfg(any(test, feature = "test-support"))] with_for_test`
+    //    across the defining module and all of its child modules.
+    struct TokenCtorScan {
+        rel_path: String,
+        in_token_impl: bool,
+        fn_stack: Vec<(String, bool)>,
+        constructions: Vec<(String, String, bool)>,
+    }
+    impl<'ast> Visit<'ast> for TokenCtorScan {
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            let prev = self.in_token_impl;
+            self.in_token_impl =
+                impl_self_type_name(&item.self_ty).as_deref() == Some("ReclaimSuspendedToken");
+            visit::visit_item_impl(self, item);
+            self.in_token_impl = prev;
+        }
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            self.fn_stack
+                .push((item.sig.ident.to_string(), has_test_only_attr(&item.attrs)));
+            visit::visit_item_fn(self, item);
+            self.fn_stack.pop();
+        }
+        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+            self.fn_stack
+                .push((item.sig.ident.to_string(), has_test_only_attr(&item.attrs)));
+            visit::visit_impl_item_fn(self, item);
+            self.fn_stack.pop();
+        }
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(path) = &*call.func
+                && let Some(last) = path.path.segments.last()
+            {
+                let ident = last.ident.to_string();
+                let is_token_ctor =
+                    ident == "ReclaimSuspendedToken" || (self.in_token_impl && ident == "Self");
+                if is_token_ctor {
+                    let (fn_name, is_test_only) = self
+                        .fn_stack
+                        .last()
+                        .cloned()
+                        .unwrap_or_else(|| ("<module>".to_owned(), false));
+                    self.constructions
+                        .push((self.rel_path.clone(), fn_name, is_test_only));
+                }
+            }
+            visit::visit_expr_call(self, call);
+        }
+        fn visit_expr_struct(&mut self, expr: &'ast syn::ExprStruct) {
+            if let Some(last) = expr.path.segments.last() {
+                let ident = last.ident.to_string();
+                let is_token_ctor =
+                    ident == "ReclaimSuspendedToken" || (self.in_token_impl && ident == "Self");
+                if is_token_ctor {
+                    let (fn_name, is_test_only) = self
+                        .fn_stack
+                        .last()
+                        .cloned()
+                        .unwrap_or_else(|| ("<module>".to_owned(), false));
+                    self.constructions
+                        .push((self.rel_path.clone(), fn_name, is_test_only));
+                }
+            }
+            visit::visit_expr_struct(self, expr);
+        }
+    }
+
+    fn scan_token_constructions(rel_path: &str, ast: &syn::File) -> Vec<(String, String, bool)> {
+        let mut scan = TokenCtorScan {
+            rel_path: rel_path.to_owned(),
+            in_token_impl: false,
+            fn_stack: Vec::new(),
+            constructions: Vec::new(),
+        };
+        scan.visit_file(ast);
+        scan.constructions
+    }
 
     let mut found_struct = false;
-    for item in &eval_ast.items {
-        if let syn::Item::Struct(s) = item
-            && s.ident == "ReclaimSuspendedToken"
-        {
-            found_struct = true;
-            for field in &s.fields {
-                assert!(
-                    matches!(field.vis, syn::Visibility::Inherited),
-                    "ReclaimSuspendedToken fields must remain private so callers cannot forge a token"
-                );
+    let mut all_constructions = Vec::new();
+    for src in production_source_files()
+        .into_iter()
+        .filter(|s| {
+            s.crate_dir == "neovm-eval" && s.relative.starts_with("emacs_core/runtime/eval/")
+        })
+        .filter(|s| {
+            !(s.relative.split('/').any(|part| part == "tests") || s.relative.ends_with("_test.rs"))
+        })
+    {
+        let ast = syn::parse_file(
+            &std::fs::read_to_string(&src.path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", src.path.display())),
+        )
+        .unwrap_or_else(|e| panic!("parse {}: {e}", src.path.display()));
+        if src.relative == "emacs_core/runtime/eval/mod.rs" {
+            for item in &ast.items {
+                if let syn::Item::Struct(s) = item
+                    && s.ident == "ReclaimSuspendedToken"
+                {
+                    found_struct = true;
+                    for field in &s.fields {
+                        assert!(
+                            matches!(field.vis, syn::Visibility::Inherited),
+                            "ReclaimSuspendedToken fields must remain private so callers cannot forge a token"
+                        );
+                    }
+                }
             }
         }
+        all_constructions.extend(scan_token_constructions(&src.relative, &ast));
     }
     assert!(
         found_struct,
         "ReclaimSuspendedToken struct must be defined in eval/mod.rs"
     );
+    let expected_constructions = vec![
+        (
+            "emacs_core/runtime/eval/mod.rs".to_owned(),
+            "with_reclaim_suspended_for_os_wait".to_owned(),
+            false,
+        ),
+        (
+            "emacs_core/runtime/eval/mod.rs".to_owned(),
+            "with_for_test".to_owned(),
+            true,
+        ),
+    ];
+    assert_eq!(
+        all_constructions, expected_constructions,
+        "ReclaimSuspendedToken may only be constructed in Context::with_reclaim_suspended_for_os_wait and test-only ReclaimSuspendedToken::with_for_test"
+    );
+
+    // Negative control: an extra constructor in `eval/mod.rs` or a child module must be caught.
+    for (fixture_path, fixture_src, expected_fn) in [
+        (
+            "emacs_core/runtime/eval/mod.rs",
+            "impl ReclaimSuspendedToken { pub fn forge() -> Self { Self(PhantomData) } }",
+            "forge",
+        ),
+        (
+            "emacs_core/runtime/eval/child.rs",
+            "fn sneak() -> ReclaimSuspendedToken { ReclaimSuspendedToken(PhantomData) }",
+            "sneak",
+        ),
+    ] {
+        let ast = syn::parse_file(fixture_src).expect("valid negative fixture");
+        let hits = scan_token_constructions(fixture_path, &ast);
+        assert!(
+            hits.iter()
+                .any(|(p, f, _)| p == fixture_path && f == expected_fn),
+            "negative control must catch extra ReclaimSuspendedToken constructor in {fixture_path}::{expected_fn} (hits={hits:?})"
+        );
+    }
 
     // 3. AST proof: `path_detect_macos_main_thread_framework` requires
     //    `&ReclaimSuspendedToken`, preventing callers from scanning a module
