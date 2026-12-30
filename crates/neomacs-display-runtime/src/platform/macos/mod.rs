@@ -9,4 +9,6 @@ pub(crate) mod bell;
 #[cfg(target_os = "macos")]
 pub(crate) mod dock;
 pub(crate) mod frame_stacking;
+#[cfg(target_os = "macos")]
+pub(crate) mod menu_bar_hiding;
 pub(crate) mod pointer;

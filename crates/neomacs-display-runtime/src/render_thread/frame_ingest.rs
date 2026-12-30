@@ -591,6 +591,18 @@ impl RenderApp {
     #[cfg(target_os = "macos")]
     pub(super) fn adopt_ns_settings(&mut self, settings: neomacs_display_protocol::NsSettings) {
         self.ns_settings = settings;
+        self.update_menu_bar_visibility();
+    }
+
+    /// Hide or show the system menu bar as `ns-auto-hide-menu-bar` says. GNU
+    /// checks when it starts to draw a frame and when the application becomes
+    /// active (`src/nsterm.m:1085` and `applicationDidBecomeActive:`).
+    #[cfg(target_os = "macos")]
+    pub(super) fn update_menu_bar_visibility(&mut self) {
+        use crate::platform::macos::menu_bar_hiding::MenuBarVisibility;
+        let wanted = MenuBarVisibility::from_auto_hide(self.ns_settings.auto_hide_menu_bar);
+        self.macos_menu_bar_visibility
+            .update(wanted, &self.frame_windows);
     }
 
     /// Get latest frame from Emacs (non-blocking).

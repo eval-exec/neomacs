@@ -1611,6 +1611,9 @@ pub(super) struct RenderApp {
     #[cfg(target_os = "macos")]
     pub(super) ns_settings: neomacs_display_protocol::NsSettings,
     #[cfg(target_os = "macos")]
+    pub(super) macos_menu_bar_visibility:
+        crate::platform::macos::menu_bar_hiding::MenuBarVisibility,
+    #[cfg(target_os = "macos")]
     pub(super) macos_dock: crate::platform::macos::dock::MacosDock,
     pub(super) frame_stacking: crate::platform::frame_stacking::FrameStackingQueue,
     pub(super) bell: crate::platform::bell::WindowBell,
@@ -1853,6 +1856,8 @@ impl RenderApp {
             macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost::default(),
             #[cfg(target_os = "macos")]
             ns_settings: neomacs_display_protocol::NsSettings::default(),
+            #[cfg(target_os = "macos")]
+            macos_menu_bar_visibility: Default::default(),
             #[cfg(target_os = "macos")]
             macos_dock: crate::platform::macos::dock::MacosDock::default(),
             frame_stacking: crate::platform::frame_stacking::FrameStackingQueue::default(),
