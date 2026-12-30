@@ -14,13 +14,18 @@ fn string(text: &str) -> Value {
     Value::string(text)
 }
 
-fn font_spec(pairs: &[(&str, Value)]) -> Value {
-    let mut items = vec![Value::keyword(FONT_SPEC_TAG)];
+fn font_spec(pairs: &[(&'static str, Value)]) -> Value {
+    let mut slots = [Value::NIL; FontSpecSlot::COUNT];
+    let mut extra = Value::NIL;
     for (name, value) in pairs {
-        items.push(Value::from_sym_id(intern(name)));
-        items.push(*value);
+        if let Some(slot) = FontSpecSlot::from_keyword_name(name) {
+            slots[slot.index()] = *value;
+        } else {
+            extra = Value::cons(Value::cons(Value::keyword(name), *value), extra);
+        }
     }
-    Value::vector(items)
+    slots[FontSpecSlot::Extra.index()] = extra;
+    Value::make_font_spec(slots)
 }
 
 #[test]
@@ -98,4 +103,24 @@ fn capture_is_per_binding_not_a_process_global() {
     assert_eq!(inner.rules()[0].ratio, 1.25);
     assert!(!outer.is_empty());
     assert!(FontRescaleRules::default().is_empty());
+}
+
+#[test]
+fn plain_symbol_extra_does_not_mask_keyword_rescale_constraint() {
+    crate::test_utils::init_test_tracing();
+    let mut slots = [Value::NIL; FontSpecSlot::COUNT];
+    // Extra alist has plain symbol `(lang . nil)` before `(:lang . en)`.
+    slots[FontSpecSlot::Extra.index()] = cons(
+        cons(Value::symbol("lang"), nil()),
+        cons(cons(Value::keyword("lang"), Value::symbol("en")), nil()),
+    );
+    let spec = Value::make_font_spec(slots);
+    let rules = FontRescaleRules::capture(cons(cons(spec, Value::make_float(2.0)), nil()));
+    let FontRescaleMatcher::Spec(captured) = &rules.rules()[0].matcher else {
+        panic!("expected font-spec matcher");
+    };
+    assert!(
+        captured.lang,
+        "plain symbol `lang` must not hide `:lang` rescale constraint"
+    );
 }

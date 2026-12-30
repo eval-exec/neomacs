@@ -2002,7 +2002,8 @@ impl TaggedHeap {
                         VecLikeType::Record
                         | VecLikeType::WindowConfiguration
                         | VecLikeType::TsNode
-                        | VecLikeType::TsCompiledQuery => {
+                        | VecLikeType::TsCompiledQuery
+                        | VecLikeType::FontSpec => {
                             Self::record_object_bytes(&*(ptr as *const RecordObj))
                         }
                         VecLikeType::Font => Self::font_object_bytes(&*(ptr as *const FontObj)),
@@ -2213,6 +2214,7 @@ impl TaggedHeap {
                     VecLikeType::SubCharTable => "sub-char-table",
                     VecLikeType::Record => "record",
                     VecLikeType::Font => "font",
+                    VecLikeType::FontSpec => "font-spec",
                     VecLikeType::Macro => "macro",
                     VecLikeType::ByteCode => "bytecode",
                     VecLikeType::Timer => "timer",

@@ -27,12 +27,10 @@
 //!
 //! The first matching entry wins, in alist order.
 
-use neovm_value::display_vocab::{
-    FONT_SPEC_TAG, FontSlant, FontWeight, FontWidth, is_tagged_font_vector,
-};
+use neovm_value::display_vocab::{FontSlant, FontSpecSlot, FontWeight, FontWidth};
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::{SymId, resolve_sym};
-use neovm_value::value::{Value, ValueKind};
+use neovm_value::value::{Value, ValueKind, VecLikeType};
 
 use super::fontset_state::StoredFontSize;
 
@@ -75,31 +73,62 @@ pub struct FontRescaleSpec {
 }
 
 impl FontRescaleSpec {
-    fn from_font_vector(items: &[Value]) -> Self {
-        let name = |prop: &str| font_vector_prop(items, prop).and_then(intern_font_name_value);
-        let present =
-            |prop: &str| font_vector_prop(items, prop).is_some_and(|value| !value.is_nil());
-        Self {
-            foundry: name("foundry"),
-            family: name("family"),
-            adstyle: name("adstyle"),
-            registry: name("registry"),
-            weight: font_vector_prop(items, "weight")
-                .and_then(value_text)
+    fn from_font_spec(spec: Value) -> Option<Self> {
+        let slots = spec.as_font_spec_data()?;
+        let slot_val = |slot: FontSpecSlot| -> Option<Value> {
+            let v = slots.at(slot.index());
+            (!v.is_nil()).then_some(v)
+        };
+        let extra_alist = slots.at(FontSpecSlot::Extra.index());
+        let extra_present = |prop: &str| -> bool {
+            let mut cursor = extra_alist;
+            while cursor.is_cons() {
+                let pair = cursor.cons_car();
+                if pair.is_cons()
+                    && pair
+                        .cons_car()
+                        .as_bare_keyword_id()
+                        .is_some_and(|id| resolve_sym(id).strip_prefix(':') == Some(prop))
+                {
+                    return !pair.cons_cdr().is_nil();
+                }
+                cursor = cursor.cons_cdr();
+            }
+            false
+        };
+        let size = slot_val(FontSpecSlot::Size).and_then(|size| {
+            if let Some(pixels) = size.as_fixnum() {
+                Some(StoredFontSize::Pixels(pixels))
+            } else {
+                let points = size.as_float()?;
+                let dpi = slot_val(FontSpecSlot::Dpi).and_then(|v| v.as_fixnum());
+                Some(StoredFontSize::Points {
+                    bits: points.to_bits(),
+                    dpi,
+                })
+            }
+        });
+        Some(Self {
+            foundry: slot_val(FontSpecSlot::Foundry).and_then(|v| intern_font_name_value(&v)),
+            family: slot_val(FontSpecSlot::Family).and_then(|v| intern_font_name_value(&v)),
+            adstyle: slot_val(FontSpecSlot::Adstyle).and_then(|v| intern_font_name_value(&v)),
+            registry: slot_val(FontSpecSlot::Registry).and_then(|v| intern_font_name_value(&v)),
+            weight: slot_val(FontSpecSlot::Weight)
+                .and_then(|v| value_text(&v))
                 .and_then(|weight| FontWeight::from_symbol(&weight)),
-            slant: font_vector_prop(items, "slant")
-                .and_then(value_text)
+            slant: slot_val(FontSpecSlot::Slant)
+                .and_then(|v| value_text(&v))
                 .and_then(|slant| FontSlant::from_symbol(&slant)),
-            width: font_vector_prop(items, "width")
-                .and_then(value_text)
+            width: slot_val(FontSpecSlot::Width)
+                .and_then(|v| value_text(&v))
                 .and_then(|width| FontWidth::from_symbol(&width)),
-            size: parse_stored_font_size(items),
-            dpi: font_vector_prop(items, "dpi").and_then(|value| value.as_fixnum()),
-            avgwidth: font_vector_prop(items, "avgwidth").and_then(|value| value.as_fixnum()),
-            lang: present("lang"),
-            script: present("script"),
-            otf: present("otf"),
-        }
+            size,
+            dpi: slot_val(FontSpecSlot::Dpi).and_then(|v| v.as_fixnum()),
+            avgwidth: slot_val(FontSpecSlot::Avgwidth).and_then(|v| v.as_fixnum()),
+            lang: extra_present("lang"),
+            script: extra_present("script"),
+            otf: extra_present("otf"),
+        })
     }
 }
 
@@ -262,12 +291,8 @@ fn parse_rules(mut tail: Value) -> Vec<FontRescaleRule> {
                                 multibyte: text.is_multibyte(),
                             })
                     }
-                    ValueKind::Veclike(_) if is_tagged_font_vector(&key, FONT_SPEC_TAG) => {
-                        key.as_vector_data().map(|items| {
-                            FontRescaleMatcher::Spec(FontRescaleSpec::from_font_vector(
-                                &items.to_vec(),
-                            ))
-                        })
+                    ValueKind::Veclike(VecLikeType::FontSpec) => {
+                        FontRescaleSpec::from_font_spec(key).map(FontRescaleMatcher::Spec)
                     }
                     _ => None,
                 };
@@ -288,26 +313,6 @@ pub fn rescale_pattern_string(bytes: &[u8], multibyte: bool) -> LispString {
     } else {
         LispString::from_unibyte(bytes.to_vec())
     }
-}
-
-/// A tagged font vector's value for PROP, accepting `:family` and `family`.
-fn font_vector_prop<'a>(items: &'a [Value], prop: &str) -> Option<&'a Value> {
-    let prop = prop.trim_start_matches(':');
-    let mut index = 1usize;
-    while index + 1 < items.len() {
-        let key = match items[index].kind() {
-            ValueKind::Symbol(id) => resolve_sym(id).trim_start_matches(':'),
-            _ => {
-                index += 2;
-                continue;
-            }
-        };
-        if key == prop {
-            return Some(&items[index + 1]);
-        }
-        index += 2;
-    }
-    None
 }
 
 /// Intern a font name slot: string values keep their real Emacs bytes, symbol
@@ -332,24 +337,6 @@ fn value_text(value: &Value) -> Option<String> {
         ValueKind::Symbol(id) => Some(resolve_sym(id).to_string()),
         _ => None,
     }
-}
-
-/// GNU `font_pixel_size` (`src/font.c`): a fixnum is pixels, a float is points
-/// with the spec's optional integer `:dpi`.
-fn parse_stored_font_size(items: &[Value]) -> Option<StoredFontSize> {
-    let size = font_vector_prop(items, "size")?;
-    if size.is_nil() {
-        return None;
-    }
-    if let Some(pixels) = size.as_fixnum() {
-        return Some(StoredFontSize::Pixels(pixels));
-    }
-    let points = size.as_float()?;
-    let dpi = font_vector_prop(items, "dpi").and_then(|value| value.as_fixnum());
-    Some(StoredFontSize::Points {
-        bits: points.to_bits(),
-        dpi,
-    })
 }
 
 #[cfg(test)]

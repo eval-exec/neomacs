@@ -1661,7 +1661,8 @@ impl TaggedHeap {
                 VecLikeType::Record
                 | VecLikeType::WindowConfiguration
                 | VecLikeType::TsNode
-                | VecLikeType::TsCompiledQuery => {
+                | VecLikeType::TsCompiledQuery
+                | VecLikeType::FontSpec => {
                     sink.children((*(ptr as *const RecordObj)).data.iter().copied());
                 }
                 VecLikeType::Font => {

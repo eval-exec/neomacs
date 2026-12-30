@@ -161,6 +161,7 @@ mod following_char_operations;
 mod font_frame_driver_semantics;
 mod font_get_glyphs_semantics;
 mod font_otf_availability_semantics;
+mod font_spec_parity;
 #[cfg(test)]
 #[path = "fontset_repertory_test.rs"]
 mod fontset_repertory;

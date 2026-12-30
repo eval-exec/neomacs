@@ -515,7 +515,8 @@ unsafe fn object_struct_bytes(header: *const GcHeader) -> usize {
                 VecLikeType::Record
                 | VecLikeType::WindowConfiguration
                 | VecLikeType::TsNode
-                | VecLikeType::TsCompiledQuery => size_of::<RecordObj>(),
+                | VecLikeType::TsCompiledQuery
+                | VecLikeType::FontSpec => size_of::<RecordObj>(),
                 VecLikeType::Font => size_of::<FontObj>(),
                 VecLikeType::Overlay => size_of::<OverlayObj>(),
                 VecLikeType::Marker => size_of::<MarkerObj>(),

@@ -1407,6 +1407,40 @@ fn baked_stub_template_is_stack_state_independent() {
     );
 }
 
+#[test]
+fn pdump_round_trips_font_spec_pseudovector() {
+    crate::test_utils::init_test_tracing();
+    use neovm_value::display_vocab::FontSpecSlot;
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let mut slots = [Value::NIL; FontSpecSlot::COUNT];
+    slots[FontSpecSlot::Family.index()] = Value::symbol("Monospace");
+    slots[FontSpecSlot::Weight.index()] = Value::symbol("bold");
+    slots[FontSpecSlot::Size.index()] = Value::fixnum(14);
+    slots[FontSpecSlot::Extra.index()] = Value::cons(
+        Value::cons(Value::keyword("lang"), Value::symbol("en")),
+        Value::NIL,
+    );
+    let spec = Value::make_font_spec(slots);
+    eval.obarray.set_symbol_value("pdump-font-spec-test", spec);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("font-spec.pdmp");
+    dump_to_file(&eval, &path).expect("dump font-spec");
+    drop(eval);
+
+    let mut restored = load_from_dump_with_proof(&path, crate::test_utils::unit_runtime())
+        .expect("load font-spec dump");
+    assert_eq!(
+        format_eval_result(&restored.eval_str(
+            "(list (type-of pdump-font-spec-test) \
+                   (vectorp pdump-font-spec-test) \
+                   (prin1-to-string pdump-font-spec-test))"
+        )),
+        r##"OK (font-spec nil "#<font-spec nil nil Monospace nil nil bold nil nil 14 nil nil nil ((:lang . en))>")"##
+    );
+}
+
 #[cfg(test)]
 #[path = "decode_hardening_test.rs"]
 mod decode_hardening;

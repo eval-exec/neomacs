@@ -721,7 +721,9 @@ fn resolve_live_frame_font_with(
     if requested.is_string() {
         // font_spec_from_name retains the original user selector in GNU;
         // unlike public (font-spec :name ...), this is an opening request.
-        if let Some(slice) = spec.as_vector_data() {
+        if spec.is_font_spec() {
+            let _ = font_spec_put_slot(spec, Value::keyword("user-spec"), *requested);
+        } else if let Some(slice) = spec.as_vector_data() {
             let mut fields = slice.to_vec();
             font_parse_set(&mut fields, "user-spec", *requested);
             let _ = spec.replace_vector_data(fields);
@@ -866,14 +868,13 @@ fn named_font_family_retry(requested: &Value, spec: Value) -> Option<Value> {
     if parsed_size != size {
         return None;
     }
-    let mut fields = fields.to_vec();
-    font_parse_set(
-        &mut fields,
-        "family",
+    let updated = font_spec_from_pairs(fields.pairs());
+    updated.set_font_spec_slot(
+        neovm_value::display_vocab::FontSpecSlot::Family,
         Value::from_sym_id(intern(&name[..dash + 1 + end])),
     );
-    font_parse_set(&mut fields, "size", Value::NIL);
-    Some(Value::vector(fields))
+    updated.set_font_spec_slot(neovm_value::display_vocab::FontSpecSlot::Size, Value::NIL);
+    Some(updated)
 }
 
 use super::frame::implied_resize::{self, ImpliedResizeReason, ResizeAxis, ResizePolicy};
@@ -1928,10 +1929,9 @@ impl<'a> OpenedFont<'a> {
     }
 }
 
-/// Check whether a Value is a font-spec (a vector whose first element is
-/// the tag symbol/keyword `font-spec` / `:font-spec`.
+/// Check whether a Value is a `font-spec` opaque pseudovector (`VecLikeType::FontSpec`).
 pub(crate) fn is_font_spec(val: &Value) -> bool {
-    is_tagged_font_vector(val, FONT_SPEC_TAG)
+    val.is_font_spec()
 }
 
 /// Check whether a value is a complete opened-font pseudovector.
@@ -1950,6 +1950,7 @@ pub(crate) fn is_font(val: &Value) -> bool {
 
 #[derive(Clone, Copy)]
 pub(crate) enum FontValueFields<'a> {
+    Spec(&'a neovm_value::tagged::header::LispValueSlice),
     Vector(&'a neovm_value::tagged::header::LispValueSlice),
     Opened(&'a [Value]),
 }
@@ -1958,7 +1959,7 @@ impl<'a> FontValueFields<'a> {
     #[inline]
     pub(crate) fn len(self) -> usize {
         match self {
-            Self::Vector(slots) => slots.len(),
+            Self::Spec(slots) | Self::Vector(slots) => slots.len(),
             Self::Opened(slots) => slots.len(),
         }
     }
@@ -1966,16 +1967,45 @@ impl<'a> FontValueFields<'a> {
     #[inline]
     pub(crate) fn at(self, index: usize) -> Value {
         match self {
-            Self::Vector(slots) => slots.at(index),
+            Self::Spec(slots) | Self::Vector(slots) => slots.at(index),
             Self::Opened(slots) => slots[index],
         }
     }
 
-    #[inline]
-    pub(crate) fn to_vec(self) -> Vec<Value> {
+    /// Return all `(key, value)` property pairs stored in this font value.
+    ///
+    /// For `Spec`, emits each non-nil fixed slot followed by the `FONT_EXTRA_INDEX`
+    /// alist entries in oldest-first order (so re-inserting through
+    /// `font_spec_from_pairs` preserves the exact alist order).
+    pub(crate) fn pairs(self) -> Vec<(Value, Value)> {
         match self {
-            Self::Vector(slots) => slots.to_vec(),
-            Self::Opened(slots) => slots.to_vec(),
+            Self::Spec(slots) => {
+                let mut out = Vec::new();
+                for slot in neovm_value::display_vocab::FontSpecSlot::FIXED_SLOTS {
+                    let val = slots.at(slot.index());
+                    if !val.is_nil() {
+                        out.push((Value::keyword(slot.keyword_name()), val));
+                    }
+                }
+                let mut cursor = slots.at(neovm_value::display_vocab::FontSpecSlot::Extra.index());
+                while cursor.is_cons() {
+                    let pair = cursor.cons_car();
+                    if pair.is_cons() {
+                        out.push((pair.cons_car(), pair.cons_cdr()));
+                    }
+                    cursor = cursor.cons_cdr();
+                }
+                out
+            }
+            Self::Vector(_) | Self::Opened(_) => {
+                let mut out = Vec::new();
+                let mut i = 1;
+                while i + 1 < self.len() {
+                    out.push((self.at(i), self.at(i + 1)));
+                    i += 2;
+                }
+                out
+            }
         }
     }
 }
@@ -2010,6 +2040,9 @@ impl<'a> From<&'a neovm_value::tagged::header::LispValueSlice> for FontValueFiel
 
 pub(crate) fn font_value_fields(value: &Value) -> Option<FontValueFields<'_>> {
     match value.kind() {
+        ValueKind::Veclike(VecLikeType::FontSpec) => {
+            value.as_font_spec_data().map(FontValueFields::Spec)
+        }
         ValueKind::Veclike(VecLikeType::Vector) => {
             value.as_vector_data().map(FontValueFields::Vector)
         }
@@ -2020,17 +2053,166 @@ pub(crate) fn font_value_fields(value: &Value) -> Option<FontValueFields<'_>> {
     }
 }
 
-/// The `type-of`/`cl-type-of` symbol for a font value, mirroring GNU's
-/// `PVEC_FONT` size discrimination (`font-spec` < `font-entity` <
-/// `font-object`, src/font.h FONT_*_MAX). Specs and entities are tagged public
-/// vectors; opened fonts use the opaque `PVEC_FONT` runtime tag. `None` for
-/// non-font values.
-/// Extract a property from a tagged font vector.
+fn font_extra_key_bytes_and_multibyte(value: Value) -> Result<(&'static [u8], bool), Flow> {
+    match value.kind() {
+        ValueKind::Nil => Ok((b"nil", false)),
+        ValueKind::T => Ok((b"t", false)),
+        ValueKind::Symbol(id) => {
+            let s = neovm_value::intern::resolve_sym_lisp_string(id);
+            Ok((s.as_bytes(), s.is_multibyte()))
+        }
+        _ => Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("stringp"), value],
+        )),
+    }
+}
+
+/// Compare two `FONT_EXTRA_INDEX` keys using GNU `Fstring_lessp` semantics
+/// (`src/font.c:787`), accepting symbols (`nil`, `t`, keywords, symbols) and
+/// strings, and signaling `(wrong-type-argument stringp ...)` otherwise.
+fn font_extra_key_lessp(lhs: Value, rhs: Value) -> Result<bool, Flow> {
+    fn next_code(bytes: &[u8], multibyte: bool, pos: &mut usize) -> Option<u32> {
+        if *pos >= bytes.len() {
+            return None;
+        }
+        if multibyte {
+            let (ch, len) = neovm_value::heap_types::decode_declared_multibyte_char(&bytes[*pos..]);
+            *pos += len;
+            Some(ch.code())
+        } else {
+            let b = bytes[*pos];
+            *pos += 1;
+            Some(u32::from(b))
+        }
+    }
+
+    let lhs_str = lhs.as_lisp_string();
+    let rhs_str = rhs.as_lisp_string();
+    let (lhs_bytes, lhs_mb) = match lhs_str {
+        Some(s) => (s.as_bytes(), s.is_multibyte()),
+        None => font_extra_key_bytes_and_multibyte(lhs)?,
+    };
+    let (rhs_bytes, rhs_mb) = match rhs_str {
+        Some(s) => (s.as_bytes(), s.is_multibyte()),
+        None => font_extra_key_bytes_and_multibyte(rhs)?,
+    };
+
+    let (mut li, mut ri) = (0usize, 0usize);
+    loop {
+        match (
+            next_code(lhs_bytes, lhs_mb, &mut li),
+            next_code(rhs_bytes, rhs_mb, &mut ri),
+        ) {
+            (Some(a), Some(b)) if a == b => continue,
+            (Some(a), Some(b)) => return Ok(a < b),
+            (None, Some(_)) => return Ok(true),
+            (_, None) => return Ok(false),
+        }
+    }
+}
+
+/// Insert or update `(prop . val)` in a `FONT_EXTRA_INDEX` alist while keeping
+/// GNU `font_put_extra`'s ascending `Fstring_lessp` key order (`src/font.c:775-801`).
+/// Returns `Ok(Some(new_head))` when the alist head changed, or `Ok(None)` when
+/// mutated in place.
+fn alist_put_extra_sorted(extra: Value, prop: Value, val: Value) -> Result<Option<Value>, Flow> {
+    let mut cursor = extra;
+    while cursor.is_cons() {
+        let pair = cursor.cons_car();
+        if pair.is_cons() && eq_value(&pair.cons_car(), &prop) {
+            pair.set_cdr(val);
+            return Ok(None);
+        }
+        cursor = cursor.cons_cdr();
+    }
+
+    let mut prev = Value::NIL;
+    let mut tail = extra;
+    while tail.is_cons() {
+        let entry = tail.cons_car();
+        let entry_key = if entry.is_cons() {
+            entry.cons_car()
+        } else {
+            Value::NIL
+        };
+        if font_extra_key_lessp(prop, entry_key)? {
+            break;
+        }
+        prev = tail;
+        tail = tail.cons_cdr();
+    }
+
+    let cell = Value::cons(Value::cons(prop, val), tail);
+    if prev.is_nil() {
+        Ok(Some(cell))
+    } else {
+        prev.set_cdr(cell);
+        Ok(None)
+    }
+}
+
+/// Store `(prop . val)` in a `font-spec`'s `FONT_EXTRA_INDEX` alist (GNU
+/// `font_put_extra`, `src/font.c:775-801`), keeping GNU's lexical key order.
+pub(crate) fn font_spec_put_extra(spec: Value, prop: Value, val: Value) -> EvalResult {
+    let extra = spec
+        .font_spec_slot(neovm_value::display_vocab::FontSpecSlot::Extra)
+        .unwrap_or(Value::NIL);
+    if let Some(new_head) = alist_put_extra_sorted(extra, prop, val)? {
+        spec.set_font_spec_slot(neovm_value::display_vocab::FontSpecSlot::Extra, new_head);
+    }
+    Ok(val)
+}
+
+/// Store one already-normalized `(prop, val)` pair in a `font-spec` pseudovector,
+/// routing built-in fixed properties to their `FontSpecSlot` and everything else
+/// to `FontSpecSlot::Extra`.
+pub(crate) fn font_spec_put_slot(spec: Value, prop: Value, val: Value) -> EvalResult {
+    if let Some(id) = prop.as_bare_keyword_id()
+        && let Some(slot) =
+            neovm_value::display_vocab::FontSpecSlot::from_keyword_name(resolve_sym(id))
+    {
+        spec.set_font_spec_slot(slot, val);
+        return Ok(val);
+    }
+    font_spec_put_extra(spec, prop, val)
+}
+
+/// Construct a `font-spec` pseudovector from `(key, value)` pairs.
+pub(crate) fn font_spec_from_pairs(pairs: impl IntoIterator<Item = (Value, Value)>) -> Value {
+    let spec = Value::make_empty_font_spec();
+    for (key, val) in pairs {
+        let _ = font_spec_put_slot(spec, key, val);
+    }
+    spec
+}
+
+/// Copy parsed `(key, value)` pairs from an internal tagged parser buffer into a
+/// `font-spec` pseudovector.
+fn font_spec_apply_tagged_elems(spec: Value, elems: &[Value]) {
+    let mut i = 1;
+    while i + 1 < elems.len() {
+        let _ = font_spec_put_slot(spec, elems[i], elems[i + 1]);
+        i += 2;
+    }
+}
+
+/// Extract a property from a font value (`font-spec`, `font-entity`, or `font-object`).
 ///
 /// Property lookup is strict: keys only match if they are exactly equal to
 /// `prop` (keyword vs symbol distinction is preserved).
 fn font_vector_get<'a>(vec_elems: impl Into<FontValueFields<'a>>, prop: &Value) -> Value {
     let vec_elems = vec_elems.into();
+    if let FontValueFields::Spec(slots) = vec_elems {
+        if let Some(id) = prop.as_bare_keyword_id()
+            && let Some(slot) =
+                neovm_value::display_vocab::FontSpecSlot::from_keyword_name(resolve_sym(id))
+        {
+            return slots.at(slot.index());
+        }
+        let extra = slots.at(neovm_value::display_vocab::FontSpecSlot::Extra.index());
+        return font_object_get_extra(extra, *prop).unwrap_or(Value::NIL);
+    }
     // Skip the tag at index 0; scan remaining pairs.
     let mut i = 1;
     while i + 1 < vec_elems.len() {
@@ -2042,26 +2224,43 @@ fn font_vector_get<'a>(vec_elems: impl Into<FontValueFields<'a>>, prop: &Value) 
     Value::NIL
 }
 
-/// Get a property from a tagged font vector while accepting both `family` and `:family`
-/// style keys, and both keyword and symbol keys.
+/// Get a property from a font value while accepting both `family` and `:family`
+/// style names for built-in/keyword properties.
 pub(crate) fn font_vector_get_flexible<'a>(
     vec_elems: impl Into<FontValueFields<'a>>,
     prop: &str,
 ) -> Option<Value> {
     let vec_elems = vec_elems.into();
-    let prop_norm = prop.trim_start_matches(':');
+    let prop_norm = prop.strip_prefix(':').unwrap_or(prop);
+    if let FontValueFields::Spec(slots) = vec_elems {
+        if let Some(slot) = neovm_value::display_vocab::FontSpecSlot::from_keyword_name(prop_norm) {
+            let val = slots.at(slot.index());
+            return (!val.is_nil()).then_some(val);
+        }
+        let mut cursor = slots.at(neovm_value::display_vocab::FontSpecSlot::Extra.index());
+        while cursor.is_cons() {
+            let pair = cursor.cons_car();
+            if pair.is_cons()
+                && let Some(k) = pair.cons_car().as_bare_keyword_id()
+                && resolve_sym(k).strip_prefix(':') == Some(prop_norm)
+            {
+                return Some(pair.cons_cdr());
+            }
+            cursor = cursor.cons_cdr();
+        }
+        return None;
+    }
     let mut i = 1;
     while i + 1 < vec_elems.len() {
         let key = vec_elems.at(i);
-        // Only keyword keys (`:family`, `::family`, etc.) may match a built-in
-        // keyword lookup; plain symbols such as `'family` are separate extra
-        // properties and must never alias `:family`.
+        // Only single-colon keyword keys (`:family`) match a built-in keyword
+        // lookup; plain symbols (`'family`) and multi-colon keys (`::family`)
+        // are separate extra properties and must never alias `:family`.
         let Some(k) = key.as_bare_keyword_id() else {
             i += 2;
             continue;
         };
-        let key_norm = resolve_sym(k).trim_start_matches(':');
-        if key_norm == prop_norm {
+        if resolve_sym(k).strip_prefix(':') == Some(prop_norm) {
             return Some(vec_elems.at(i + 1));
         }
         i += 2;
@@ -2247,22 +2446,6 @@ fn xlfd_fields_from_font_vector<'a>(
     )
 }
 
-/// Set (or add) a property in a font-spec in place.
-fn font_spec_put(vec_elems: &mut Vec<Value>, prop: &Value, val: &Value) -> EvalResult {
-    let normalized = normalize_font_prop_value(prop, val)?;
-    let mut i = 1;
-    while i + 1 < vec_elems.len() {
-        if vec_elems[i] == *prop {
-            vec_elems[i + 1] = normalized;
-            return Ok(normalized);
-        }
-        i += 2;
-    }
-    vec_elems.push(*prop);
-    vec_elems.push(normalized);
-    Ok(normalized)
-}
-
 fn invalid_font_property(prop: &Value, val: &Value) -> Flow {
     signal(
         "error",
@@ -2380,10 +2563,14 @@ fn normalize_font_prop_value(prop: &Value, val: &Value) -> EvalResult {
     if val.is_nil() {
         return Ok(*val);
     }
-    let key = match prop.kind() {
-        ValueKind::Symbol(id) => resolve_sym(id).trim_start_matches(':'),
-        _ => return Ok(*val),
+    // Only single-colon keyword keys (`:family`, `:weight`, `:lang`, etc.) have
+    // built-in validators in GNU `font_prop_validate`; plain symbols (`'family`),
+    // multi-colon keys (`::family`), and `t` are arbitrary extra properties
+    // stored verbatim.
+    let Some(id) = prop.as_bare_keyword_id() else {
+        return Ok(*val);
     };
+    let key = resolve_sym(id).strip_prefix(':').unwrap_or("");
 
     match key {
         "family" | "foundry" | "lang" | "adstyle" | "type" | "script" => match val.kind() {
@@ -3079,9 +3266,12 @@ fn latin1_bytes(text: &str) -> Vec<u8> {
 /// font-name selector (so families containing digits like `"Mono 12"` keep
 /// their full name and leave `:size` unspecified).
 pub(crate) fn font_spec_for_family(family: &str) -> Value {
-    let mut elems = vec![Value::keyword(FONT_SPEC_TAG)];
-    font_parse_set(&mut elems, "family", Value::from_sym_id(intern(family)));
-    Value::vector(elems)
+    let spec = Value::make_empty_font_spec();
+    spec.set_font_spec_slot(
+        neovm_value::display_vocab::FontSpecSlot::Family,
+        Value::from_sym_id(intern(family)),
+    );
+    spec
 }
 
 /// Build a font-spec from a font NAME string (GNU `font_spec_from_name`):
@@ -3091,8 +3281,14 @@ pub(crate) fn font_spec_from_name(name: &str) -> Result<Option<Value>, Flow> {
     if !font_parse_name(&mut elems, name)? {
         return Ok(None);
     }
-    font_parse_set(&mut elems, "name", Value::string(name.to_string()));
-    Ok(Some(Value::vector(elems)))
+    let spec = Value::make_empty_font_spec();
+    font_spec_apply_tagged_elems(spec, &elems);
+    let _ = font_spec_put_extra(
+        spec,
+        Value::keyword("name"),
+        Value::string(name.to_string()),
+    );
+    Ok(Some(spec))
 }
 
 /// `(font-face-attributes FONT &optional FRAME)` -- return a plist of face
@@ -3110,18 +3306,18 @@ pub(crate) fn font_face_attributes(args: &[Value]) -> EvalResult {
         match font_spec_from_name(&name)? {
             Some(spec) => spec,
             None => {
-                return Err(signal(
-                    "error",
-                    vec![Value::string("Invalid font name"), args[0]],
+                return Err(neovm_value::error::signal_error_with_arg(
+                    "Invalid font name",
+                    args[0],
                 ));
             }
         }
     } else if is_font(&args[0]) {
         args[0]
     } else {
-        return Err(signal(
-            "error",
-            vec![Value::string("Invalid font object"), args[0]],
+        return Err(neovm_value::error::signal_error_with_arg(
+            "Invalid font object",
+            args[0],
         ));
     };
 
@@ -3220,25 +3416,26 @@ pub(crate) fn fontp(args: &[Value]) -> EvalResult {
     Ok(Value::bool_val(value))
 }
 
-/// `(font-spec &rest ARGS)` -- create a font spec from keyword args.
+/// `(font-spec &rest ARGS)` -- create a `font-spec` pseudovector from keyword args.
 ///
 /// Usage: `(font-spec :family "Monospace" :weight 'normal :size 12)`
 ///
-/// Returns a vector `[:font-spec :family "Monospace" :weight normal :size 12]`.
+/// Returns an opaque 13-slot `VecLikeType::FontSpec` pseudovector matching
+/// GNU Emacs `Ffont_spec` (`src/font.c`).
 pub(crate) fn font_spec(args: &[Value]) -> EvalResult {
-    let mut elems: Vec<Value> = Vec::with_capacity(1 + args.len());
-    elems.push(Value::keyword(FONT_SPEC_TAG));
+    let spec = Value::make_empty_font_spec();
 
     for pair_index in (0..args.len()).step_by(2) {
         let key = &args[pair_index];
         let value = args.get(pair_index + 1);
 
         let Some(value) = value else {
-            if key.is_bare_keyword() || key.is_bare_symbol() || key.is_nil() {
+            if key.is_bare_symbol() {
                 let key_name = match key.kind() {
                     ValueKind::Symbol(id) => resolve_sym(id).to_owned(),
+                    ValueKind::T => "t".to_string(),
                     ValueKind::Nil => "nil".to_string(),
-                    _ => "nil".to_string(),
+                    _ => unreachable!("is_bare_symbol guarantees symbol/t/nil"),
                 };
                 return Err(signal(
                     "error",
@@ -3252,16 +3449,18 @@ pub(crate) fn font_spec(args: &[Value]) -> EvalResult {
         };
 
         if key.is_nil() {
-            return Err(signal(
-                "error",
-                vec![
-                    Value::string("invalid font property"),
-                    Value::list(vec![Value::cons(Value::keyword("type"), *value)]),
-                ],
-            ));
+            // GNU `Ffont_put` (`src/font.c:4389`) routes `nil` into the extra
+            // branch where `font_prop_validate (0, Qnil, val)` validates `val`
+            // against `:type`, then `font_put_extra` stores the validated value
+            // under the original `nil` key in `FONT_EXTRA_INDEX` without
+            // overwriting `FONT_TYPE_INDEX`.
+            let type_key = Value::keyword("type");
+            let normalized = normalize_font_prop_value(&type_key, value)?;
+            font_spec_put_extra(spec, Value::NIL, normalized)?;
+            continue;
         }
 
-        if !(key.is_bare_keyword() || key.is_bare_symbol()) {
+        if !key.is_bare_symbol() {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("symbolp"), *key],
@@ -3270,12 +3469,12 @@ pub(crate) fn font_spec(args: &[Value]) -> EvalResult {
 
         // GNU `Ffont_spec`: a `:name` argument is a font name string that is
         // parsed via `font_parse_name` into the spec's basic slots; the name
-        // itself is also recorded under `:name`.
+        // itself is also recorded under `:name` in `FONT_EXTRA_INDEX`.
         if key
-            .as_bare_symbol_name()
-            .map(|name| name.trim_start_matches(':'))
-            == Some("name")
+            .as_bare_keyword_id()
+            .is_some_and(|id| resolve_sym(id) == ":name")
         {
+            let mut elems = vec![Value::keyword(FONT_SPEC_TAG)];
             if !font_parse_name_value(&mut elems, value)? {
                 return Err(signal(
                     "error",
@@ -3285,17 +3484,18 @@ pub(crate) fn font_spec(args: &[Value]) -> EvalResult {
                     ))],
                 ));
             }
-            font_parse_set(&mut elems, "name", *value);
+            font_spec_apply_tagged_elems(spec, &elems);
+            font_spec_put_extra(spec, *key, *value)?;
             continue;
         }
 
         let normalized = normalize_font_prop_value(key, value)?;
         // GNU `Ffont_spec` (`src/font.c`) applies arguments left-to-right via
         // `Ffont_put`, so a repeated key overwrites the earlier entry in place.
-        font_vector_put_raw(&mut elems, *key, normalized);
+        font_spec_put_slot(spec, *key, normalized)?;
     }
 
-    Ok(Value::vector(elems))
+    Ok(spec)
 }
 
 /// `(font-get FONT PROP)` -- get a property value from a font-spec.
@@ -3308,7 +3508,7 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
             vec![Value::symbol("font"), args[0]],
         ));
     }
-    if !(args[1].is_bare_keyword() || args[1].is_bare_symbol()) {
+    if !args[1].is_bare_symbol() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("symbolp"), args[1]],
@@ -3316,7 +3516,7 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
     }
 
     match args[0].kind() {
-        ValueKind::Veclike(VecLikeType::Vector | VecLikeType::Font) => {
+        ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::Vector | VecLikeType::Font) => {
             // GNU `Ffont_get` (`src/font.c:4253-4269`) consults
             // `FONT_EXTRA_INDEX` before falling back to object-only slots or
             // dynamic driver capability hooks. An explicit entry in the extra
@@ -3339,7 +3539,7 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
             let elems =
                 font_value_fields(&args[0]).expect("validated font value exposes properties");
             let exact = font_vector_get(elems, &args[1]);
-            if !exact.is_nil() {
+            if args[0].is_font_spec() || !exact.is_nil() {
                 return Ok(exact);
             }
 
@@ -3454,25 +3654,16 @@ fn font_object_get_extra(mut alist: Value, prop: Value) -> Option<Value> {
 }
 
 /// Store `(prop . val)` in an opened font-object's `FONT_EXTRA_INDEX` alist
-/// (GNU `font_put_extra`, `src/font.c:775-801`), updating an existing entry in
-/// place or prepending a new cons cell through the GC write barrier.
-fn font_object_put_extra(font: Value, prop: Value, val: Value) -> Value {
+/// (GNU `font_put_extra`, `src/font.c:775-801`), keeping GNU's lexical key order.
+fn font_object_put_extra(font: Value, prop: Value, val: Value) -> EvalResult {
     let extra = font
         .as_font_data()
         .expect("validated font-object exposes FontObjectData")
         .extra();
-    let mut cursor = extra;
-    while cursor.is_cons() {
-        let pair = cursor.cons_car();
-        if pair.is_cons() && eq_value(&pair.cons_car(), &prop) {
-            pair.set_cdr(val);
-            return val;
-        }
-        cursor = cursor.cons_cdr();
+    if let Some(new_head) = alist_put_extra_sorted(extra, prop, val)? {
+        font.set_font_extra(new_head);
     }
-    let next = Value::cons(Value::cons(prop, val), extra);
-    font.set_font_extra(next);
-    val
+    Ok(val)
 }
 
 fn font_vector_put_raw(vec_elems: &mut Vec<Value>, prop: Value, val: Value) -> Value {
@@ -3504,18 +3695,10 @@ pub(crate) fn font_put(args: &[Value]) -> EvalResult {
                     vec![Value::symbol("font-spec"), args[0]],
                 ));
             }
-            match args[0].kind() {
-                ValueKind::Veclike(VecLikeType::Vector) => {
-                    let mut elems = args[0]
-                        .as_vector_data()
-                        .map(|items| items.to_vec())
-                        .unwrap_or_default();
-                    let normalized = font_spec_put(&mut elems, &args[1], &args[2])?;
-                    let _ = args[0].replace_vector_data(elems);
-                    Ok(normalized)
-                }
-                _ => unreachable!("font-spec check above guarantees vector"),
-            }
+            let normalized = normalize_font_prop_value(&args[1], &args[2])?;
+            font_spec_put_slot(args[0], args[1], normalized)?;
+            // GNU `Ffont_put` (`src/font.c:4391`) always returns the original `val`.
+            Ok(args[2])
         }
         FontPutPropertyKind::Extra => {
             if !is_font(&args[0]) {
@@ -3524,20 +3707,33 @@ pub(crate) fn font_put(args: &[Value]) -> EvalResult {
                     vec![Value::symbol("font"), args[0]],
                 ));
             }
+            // GNU `Ffont_put` (`src/font.c:4389`) calls `font_prop_validate (0, prop, val)`
+            // where `prop == nil` validates against `font_property_table[0]` (`:type`)
+            // while storing under the original `nil` key in `FONT_EXTRA_INDEX`.
+            let stored_val = if args[1].is_nil() {
+                normalize_font_prop_value(&Value::keyword("type"), &args[2])?
+            } else {
+                args[2]
+            };
             match args[0].kind() {
+                ValueKind::Veclike(VecLikeType::FontSpec) => {
+                    font_spec_put_extra(args[0], args[1], stored_val)?;
+                    Ok(args[2])
+                }
                 ValueKind::Veclike(VecLikeType::Vector) => {
                     let mut elems = args[0]
                         .as_vector_data()
                         .map(|items| items.to_vec())
                         .unwrap_or_default();
-                    let stored = font_vector_put_raw(&mut elems, args[1], args[2]);
+                    let _ = font_vector_put_raw(&mut elems, args[1], stored_val);
                     let _ = args[0].replace_vector_data(elems);
-                    Ok(stored)
+                    Ok(args[2])
                 }
                 ValueKind::Veclike(VecLikeType::Font) => {
-                    Ok(font_object_put_extra(args[0], args[1], args[2]))
+                    font_object_put_extra(args[0], args[1], stored_val)?;
+                    Ok(args[2])
                 }
-                _ => unreachable!("font check above guarantees vector or font-object"),
+                _ => unreachable!("font check above guarantees font-spec, entity, or font-object"),
             }
         }
     }
@@ -3725,16 +3921,11 @@ fn font_extra_pairs_from_spec(spec: &Value) -> Vec<(Value, Value)> {
     let Some(fields) = font_value_fields(spec) else {
         return Vec::new();
     };
-    let mut extras = Vec::new();
-    let mut i = 1;
-    while i + 1 < fields.len() {
-        let key = fields.at(i);
-        if neovm_value::display_vocab::FontPropertySlot::classify(&key).is_extra() {
-            extras.push((key, fields.at(i + 1)));
-        }
-        i += 2;
-    }
-    extras
+    fields
+        .pairs()
+        .into_iter()
+        .filter(|(key, _)| neovm_value::display_vocab::FontPropertySlot::classify(key).is_extra())
+        .collect()
 }
 
 fn append_font_entity_extras(entity: Value, extras: &[(Value, Value)]) {
@@ -4064,32 +4255,32 @@ fn font_spec_resolve_request(
     font_spec: &Value,
     frame: Option<&Value>,
 ) -> Result<neovm_eval::emacs_core::eval::FontSpecResolveRequest, Flow> {
-    if !font_spec.is_vector() {
+    if !is_font_spec(font_spec) {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("font-spec"), *font_spec],
         ));
     };
 
-    let elems = font_spec.as_vector_data().unwrap().clone();
-    let driver = font_vector_get_flexible(&elems, "type")
+    let elems = font_value_fields(font_spec).expect("validated font-spec exposes fields");
+    let driver = font_vector_get_flexible(elems, "type")
         .filter(|value| !value.is_nil())
         .and_then(|value| value.as_bare_symbol_id());
-    let family = font_vector_get_flexible(&elems, "family")
+    let family = font_vector_get_flexible(elems, "family")
         .and_then(|value| font_value_text_lisp_string(&value));
-    let registry = font_vector_get_flexible(&elems, "registry")
+    let registry = font_vector_get_flexible(elems, "registry")
         .and_then(|value| font_value_text_lisp_string(&value));
-    let lang = font_vector_get_flexible(&elems, "lang")
+    let lang = font_vector_get_flexible(elems, "lang")
         .and_then(|value| font_value_text_lisp_string(&value));
-    let weight = font_vector_get_flexible(&elems, "weight").and_then(font_weight_from_value);
-    let slant = font_vector_get_flexible(&elems, "slant").and_then(font_slant_from_value);
-    let width = font_vector_get_flexible(&elems, "width").and_then(|value| match value.kind() {
+    let weight = font_vector_get_flexible(elems, "weight").and_then(font_weight_from_value);
+    let slant = font_vector_get_flexible(elems, "slant").and_then(font_slant_from_value);
+    let width = font_vector_get_flexible(elems, "width").and_then(|value| match value.kind() {
         ValueKind::Symbol(id) => FontWidth::from_symbol(resolve_sym(id)),
         _ => None,
     });
-    let otf = font_vector_get_flexible(&elems, "otf")
+    let otf = font_vector_get_flexible(elems, "otf")
         .and_then(|value| super::fontset::parse_stored_otf_spec(&value));
-    let script = font_vector_get_flexible(&elems, "script").and_then(|value| {
+    let script = font_vector_get_flexible(elems, "script").and_then(|value| {
         let table = eval.variables().value_in_buffer(
             eval.edit.buffers.current_buffer(),
             intern("script-representative-chars"),
@@ -4264,10 +4455,8 @@ pub(crate) fn font_family_list(
 pub(crate) fn fontset_xlfd_with_registry(font: &Value, registry_alias: &str) -> Option<String> {
     let fields = font_value_fields(font)?;
     let mut elems = vec![Value::keyword(FONT_ENTITY_TAG)];
-    let mut index = 1usize;
-    while index + 1 < fields.len() {
-        let key_name = fields
-            .at(index)
+    for (key, value) in fields.pairs() {
+        let key_name = key
             .as_bare_symbol_name()
             .unwrap_or("")
             .trim_start_matches(':');
@@ -4285,10 +4474,9 @@ pub(crate) fn fontset_xlfd_with_registry(font: &Value, registry_alias: &str) -> 
                 | "neomacs-entity-file"
                 | "neomacs-entity-postscript-name"
         ) {
-            elems.push(fields.at(index));
-            elems.push(fields.at(index + 1));
+            elems.push(key);
+            elems.push(value);
         }
-        index += 2;
     }
     elems.push(Value::keyword("registry"));
     elems.push(Value::from_sym_id(intern(registry_alias)));
@@ -5075,7 +5263,9 @@ pub(crate) fn font_object_for_opened_entity(
 pub(crate) fn font_name_value(font_like: &Value) -> Option<Value> {
     match font_like.kind() {
         ValueKind::String => Some(*font_like),
-        ValueKind::Veclike(VecLikeType::Vector | VecLikeType::Font) if is_font(font_like) => {
+        ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::Vector | VecLikeType::Font)
+            if is_font(font_like) =>
+        {
             let elems = font_value_fields(font_like)?;
             if let Some(value) = font_vector_get_flexible(elems, "name") {
                 return match value.kind() {

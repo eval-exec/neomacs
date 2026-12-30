@@ -740,6 +740,47 @@ fn set_treesit_compiled_query_slot_in_store(
     }
 }
 
+/// Mutate a slot of an opaque `font-spec` pseudovector (`VecLikeType::FontSpec`)
+/// with the GC write barrier.
+pub fn set_font_spec_slot(value: TaggedValue, index: usize, item: TaggedValue) -> bool {
+    with_store_state(
+        #[inline(always)]
+        move |store| set_font_spec_slot_in_store(store, value, index, item),
+    )
+}
+
+#[inline(always)]
+fn set_font_spec_slot_in_store(
+    store: &StoreState,
+    value: TaggedValue,
+    index: usize,
+    item: TaggedValue,
+) -> bool {
+    if !record_projected_write_in_store(store, value, WriteProjection::VecLike) {
+        return false;
+    }
+    let header = (value.bits() & !TAG_MASK) as *const VecLikeHeader;
+    if unsafe { (*header).type_tag } != VecLikeType::FontSpec {
+        return false;
+    }
+    let ptr = header as *mut RecordObj;
+    let data = unsafe { &(*ptr).data };
+    if index >= data.len() {
+        return false;
+    }
+    // SAFETY: the subtype and bounds guards proved this live owner/backing.
+    unsafe {
+        finish_slot_store_in_store(
+            store,
+            value,
+            HeapWriteKind::RecordSlot,
+            index,
+            item,
+            std::ptr::addr_of_mut!((*ptr).data),
+        )
+    }
+}
+
 /// Same store as `set_record_slot_in_store`. The production function stays `pub(crate)`.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]

@@ -735,7 +735,7 @@ fn write_diagnostic_veclike<W: fmt::Write + ?Sized>(
             write_opaque_tag(OpaqueValueTag::TreesitCompiledQuery, writer)
         }
         VecLikeType::Sqlite => write_opaque_tag(OpaqueValueTag::Sqlite, writer),
-        VecLikeType::Font => write_opaque_tag(OpaqueValueTag::Font, writer),
+        VecLikeType::Font | VecLikeType::FontSpec => write_opaque_tag(OpaqueValueTag::Font, writer),
         VecLikeType::Process => write_opaque_tag(OpaqueValueTag::Process, writer),
         VecLikeType::Terminal => write_opaque_tag(OpaqueValueTag::Terminal, writer),
     }

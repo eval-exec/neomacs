@@ -63,34 +63,28 @@ fn unknown_fontset_names_and_non_strings_signal() {
 fn font_spec_vector_keeps_pixel_and_point_sizes() {
     crate::test_utils::init_test_tracing();
     let pixels = parse_font_spec_entry(
-        &Value::vector(vec![
-            Value::keyword("font-spec"),
-            Value::keyword("family"),
-            Value::string("Sarasa Mono SC"),
-            Value::keyword("size"),
-            Value::fixnum(9),
+        &crate::emacs_core::font::font_spec_from_pairs([
+            (Value::keyword("family"), Value::string("Sarasa Mono SC")),
+            (Value::keyword("size"), Value::fixnum(9)),
         ]),
         None,
     )
     .expect("pixel font spec");
     let FontSpecEntry::Font(spec) = pixels else {
-        panic!("vector must produce a font spec");
+        panic!("font-spec must produce a font spec entry");
     };
     assert_eq!(spec.size, Some(StoredFontSize::Pixels(9)));
 
     let points = parse_font_spec_entry(
-        &Value::vector(vec![
-            Value::keyword("font-spec"),
-            Value::keyword("size"),
-            Value::make_float(9.0),
-            Value::keyword("dpi"),
-            Value::fixnum(96),
+        &crate::emacs_core::font::font_spec_from_pairs([
+            (Value::keyword("size"), Value::make_float(9.0)),
+            (Value::keyword("dpi"), Value::fixnum(96)),
         ]),
         None,
     )
     .expect("point font spec");
     let FontSpecEntry::Font(spec) = points else {
-        panic!("vector must produce a font spec");
+        panic!("font-spec must produce a font spec entry");
     };
     assert_eq!(
         spec.size,
@@ -101,16 +95,15 @@ fn font_spec_vector_keeps_pixel_and_point_sizes() {
     );
 
     let absent = parse_font_spec_entry(
-        &Value::vector(vec![
-            Value::keyword("font-spec"),
+        &crate::emacs_core::font::font_spec_from_pairs([(
             Value::keyword("family"),
             Value::string("DejaVu Sans Mono"),
-        ]),
+        )]),
         None,
     )
     .expect("unsized font spec");
     let FontSpecEntry::Font(spec) = absent else {
-        panic!("vector must produce a font spec");
+        panic!("font-spec must produce a font spec entry");
     };
     assert_eq!(spec.size, None);
 }
@@ -1562,11 +1555,10 @@ fn frame_fontset_installs_an_unsized_registry_on_latin_and_fallback() {
     set_fontset_font(
         &Value::string(&name),
         &Value::fixnum(0x03A9),
-        &Value::vector(vec![
-            Value::keyword("font-spec"),
+        &crate::emacs_core::font::font_spec_from_pairs([(
             Value::keyword("family"),
             Value::string("Probe Serif"),
-        ]),
+        )]),
         None,
         None,
         None,
@@ -1646,11 +1638,10 @@ fn parse_font_spec_entry_reads_string_names_with_the_font_name_parser() {
 #[test]
 fn parse_font_spec_entry_reads_a_font_spec_by_its_slots_not_its_name() {
     crate::test_utils::init_test_tracing();
-    let spec = Value::vector(vec![
-        Value::symbol("font-spec"),
+    let spec = crate::emacs_core::font::font_spec_from_pairs([(
         Value::keyword("name"),
         Value::string("Noto Sans CJK SC-9"),
-    ]);
+    )]);
     match parse_font_spec_entry(&spec, None).expect("named spec") {
         FontSpecEntry::Font(spec) => {
             assert_eq!(spec.family, None);
@@ -1949,5 +1940,41 @@ fn fontset_font_all_appends_default_fontset_entries_after_base_entries() {
                 Value::string("iso10646-1")
             ),
         ],
+    );
+}
+
+#[test]
+fn set_fontset_font_full_ascii_font_spec_updates_ascii_fontname() {
+    crate::test_utils::init_test_tracing();
+    reset_fontset_registry();
+    let name = "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-test-ascii".to_string();
+    {
+        let mut slot = registry().write().expect("fontset registry lock");
+        slot.register_fontset(FontNameSpelling::from_utf8(&name), None);
+    }
+    let spec =
+        crate::emacs_core::font::font_spec(&[Value::keyword("family"), Value::string("Monospace")])
+            .expect("font-spec");
+    set_fontset_font(
+        &Value::string(&name),
+        &Value::cons(Value::fixnum(0), Value::fixnum(127)),
+        &spec,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("full ASCII range on named fontset succeeds");
+    let ascii = registry()
+        .read()
+        .expect("fontset registry read lock")
+        .fontsets
+        .get(&fontset_name_spelling(&name))
+        .and_then(|data| data.ascii.as_ref())
+        .map(fontset_name_runtime)
+        .expect("ASCII fontname must be preserved for FontSpec");
+    assert!(
+        ascii.contains("Monospace"),
+        "expected Monospace XLFD ASCII fontname, got {ascii:?}"
     );
 }
