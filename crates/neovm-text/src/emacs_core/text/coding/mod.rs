@@ -4289,16 +4289,8 @@ pub(crate) fn coding_system_charsets_for_restriction(
     restriction: Value,
     mode: SymbolMode,
 ) -> Result<CodingCharsetRestriction, Flow> {
-    let Some(name) = restriction.as_symbol_name(mode) else {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("symbolp"), restriction],
-        ));
-    };
-    if !is_known_or_derived_coding_system(mgr, name) {
-        return Err(signal(LispCondition::CodingSystemError, vec![restriction]));
-    }
-    let Some(repertoire) = CodingRepertoire::for_coding_system(mgr, name, mode) else {
+    let sym = coding_symbol_id(restriction, mode)?;
+    let Some(repertoire) = CodingRepertoire::for_symbol(mgr, sym, mode) else {
         return Err(signal(LispCondition::CodingSystemError, vec![restriction]));
     };
     if repertoire.charsets.is_empty() {
@@ -4318,19 +4310,14 @@ struct CodingRepertoire {
 }
 
 impl CodingRepertoire {
-    fn for_coding_system(mgr: &CodingSystemManager, name: &str, mode: SymbolMode) -> Option<Self> {
-        let mut charsets = coding_system_charset_list_syms(mgr, name, mode)?;
+    fn from_charset_list(mut charsets: Vec<SymId>, iso2022_safe: Option<Vec<SymId>>) -> Self {
         // GNU `Fdefine_coding_system_internal` (`src/coding.c:11018-11031`)
         // expands the symbolic `:charset-list` markers `iso-2022` and
         // `emacs-mule` into `Viso_2022_charset_list` / `Vemacs_mule_charset_list`.
         if charsets.len() == 1 {
             match resolve_sym(charsets[0]) {
                 "iso-2022" => {
-                    charsets = resolve_runtime_name(mgr, name)
-                        .and_then(|resolved| runtime_bucket_name(mgr, &resolved))
-                        .and_then(|bucket| mgr.get(&bucket))
-                        .and_then(|info| stored_iso2022_safe_charsets(&info, mode))
-                        .unwrap_or_else(super::charset::charset_iso2022_members);
+                    charsets = iso2022_safe.unwrap_or_else(super::charset::charset_iso2022_members);
                 }
                 "emacs-mule" => {
                     charsets = super::charset::charset_emacs_mule_members();
@@ -4341,10 +4328,48 @@ impl CodingRepertoire {
         let ascii_compatible = charsets
             .iter()
             .any(|&charset| super::charset::charset_is_ascii_compatible(charset));
-        Some(Self {
+        Self {
             charsets,
             ascii_compatible,
-        })
+        }
+    }
+
+    fn from_metadata(info: &CodingSystemMetadata<'_>, mode: SymbolMode) -> Self {
+        let charsets = if !info.charset_list.is_empty() {
+            info.charset_list.clone()
+        } else {
+            let canonical_base = strip_eol_suffix(resolve_sym(info.name));
+            coding_charset_list_for_base(canonical_base)
+                .map(|list| list.iter().filter_map(|v| v.as_symbol_id(mode)).collect())
+                .unwrap_or_default()
+        };
+        let iso2022_safe = stored_iso2022_safe_charsets(info, mode);
+        Self::from_charset_list(charsets, iso2022_safe)
+    }
+
+    fn for_symbol(mgr: &CodingSystemManager, sym: SymId, mode: SymbolMode) -> Option<Self> {
+        if let Some(info) = mgr.metadata_symbol(sym) {
+            return Some(Self::from_metadata(&info, mode));
+        }
+        // Only interned symbols can match derived EOL-suffix coding names; an
+        // unregistered uninterned symbol like `(make-symbol "ascii")` must
+        // never resolve to the interned coding system of the same spelling.
+        let name = resolve_sym(sym);
+        if lookup_interned(name) == Some(sym) && is_known_or_derived_coding_system(mgr, name) {
+            return Self::for_coding_system(mgr, name, mode);
+        }
+        None
+    }
+
+    fn for_coding_system(mgr: &CodingSystemManager, name: &str, mode: SymbolMode) -> Option<Self> {
+        let resolved_name = resolve_runtime_name(mgr, name)?;
+        if let Some(bucket) = runtime_bucket_name(mgr, &resolved_name)
+            && let Some(info) = mgr.get(&bucket)
+        {
+            return Some(Self::from_metadata(&info, mode));
+        }
+        let charsets = coding_system_charset_list_syms(mgr, name, mode)?;
+        Some(Self::from_charset_list(charsets, None))
     }
 
     /// GNU `char_encodable_p`: whether `ch` belongs to any charset in this
