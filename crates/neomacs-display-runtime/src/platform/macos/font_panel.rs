@@ -180,22 +180,32 @@ fn buttons(target: &FontPanelTarget, mtm: MainThreadMarker) -> Retained<NSView> 
 }
 
 fn frame_font(manager: &NSFontManager, request: &NsFontRequest) -> Retained<NSFont> {
-    /// The regular weight on `NSFontManager`'s scale of 0 to 15.
-    const REGULAR: isize = 5;
     let mut traits = NSFontTraitMask::empty();
-    if request.bold {
+    if request.weight.is_bold() {
         traits |= NSFontTraitMask::BoldFontMask;
     }
-    if request.italic {
+    if request.slant.is_slanted() {
         traits |= NSFontTraitMask::ItalicFontMask;
     }
+    if request.width.is_condensed() {
+        traits |= NSFontTraitMask::CondensedFontMask;
+    } else if request.width.is_expanded() {
+        traits |= NSFontTraitMask::ExpandedFontMask;
+    }
+    let family = NSString::from_str(&request.family);
+    let weight = request.weight.appkit_manager_weight();
     manager
-        .fontWithFamily_traits_weight_size(
-            &NSString::from_str(&request.family),
-            traits,
-            REGULAR,
-            request.size,
-        )
+        .fontWithFamily_traits_weight_size(&family, traits, weight, request.size)
+        .or_else(|| {
+            // If a family lacks the requested width/slant combination, keep the
+            // requested weight before falling back to system fixed-pitch.
+            manager.fontWithFamily_traits_weight_size(
+                &family,
+                NSFontTraitMask::empty(),
+                weight,
+                request.size,
+            )
+        })
         .or_else(|| NSFont::userFixedPitchFontOfSize(request.size))
         .unwrap_or_else(|| NSFont::systemFontOfSize(request.size))
 }

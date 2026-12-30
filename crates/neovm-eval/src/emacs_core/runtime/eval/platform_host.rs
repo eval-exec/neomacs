@@ -102,8 +102,9 @@ pub(crate) fn perform_platform_host(
             match host.ns_select_font(neomacs_display_protocol::NsFontRequest {
                 family: font.family,
                 size: f64::from_bits(font.size_bits),
-                bold: font.bold,
-                italic: font.italic,
+                weight: font.weight,
+                slant: font.slant,
+                width: font.width,
             }) {
                 Ok(font) => PlatformHostReply::SelectedFont(font.map(ns_font_choice_repr)),
                 Err(message) => PlatformHostReply::HostError(message),
@@ -602,8 +603,9 @@ impl Context {
         let request = PlatformHostRequest::NsSelectFont(NsFontRequestRepr {
             family: font.family,
             size_bits: font.size.to_bits(),
-            bold: font.bold,
-            italic: font.italic,
+            weight: font.weight,
+            slant: font.slant,
+            width: font.width,
         });
         match self.platform_host(request)? {
             PlatformHostOutcome::Ran(PlatformHostReply::SelectedFont(font)) => {

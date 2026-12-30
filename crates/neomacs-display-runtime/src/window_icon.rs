@@ -599,6 +599,18 @@ fn install_represented_file(window: &dyn Window, file: &str) {
     ns_window.setRepresentedFilename(&objc2_foundation::NSString::from_str(file));
 }
 
+/// Interpret the result of `NSURL::getResourceValue_forKey_error` for
+/// `NSURLIsUbiquitousItemKey`, matching GNU's bug#38618 guard
+/// (`src/nsfns.m:499-504`), where `isUbiquitousItem` starts as `YES` so a
+/// failed query treats the file as ubiquitous and hides the proxy icon.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn is_ubiquitous_from_query(read_ok: bool, resource_bool: Option<bool>) -> bool {
+    if !read_ok {
+        return true;
+    }
+    resource_bool.unwrap_or(false)
+}
+
 /// FILE, or no file at all for one in iCloud: GNU leaves those out because
 /// macOS leaks Mach ports for them (bug#38618).
 #[cfg(target_os = "macos")]
@@ -612,11 +624,14 @@ fn represented_file(file: &str) -> &str {
     let mut value = None;
     // SAFETY: the key names a boolean resource, checked by the downcast below.
     let read = unsafe { url.getResourceValue_forKey_error(&mut value, NSURLIsUbiquitousItemKey) };
-    let ubiquitous = read.is_ok()
-        && value
-            .and_then(|value| value.downcast::<NSNumber>().ok())
-            .is_some_and(|value| value.as_bool());
-    if ubiquitous { "" } else { file }
+    let resource_bool = value
+        .and_then(|value| value.downcast::<NSNumber>().ok())
+        .map(|value| value.as_bool());
+    if is_ubiquitous_from_query(read.is_ok(), resource_bool) {
+        ""
+    } else {
+        file
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -786,6 +801,15 @@ static char * dot_xpm[] = {
             Some(IconOverride::Custom(icon))
                 if icon.width == existing.width && icon.premultiplied_rgba == existing.premultiplied_rgba
         ));
+    }
+
+    #[test]
+    fn failed_icloud_ubiquity_query_treats_file_as_ubiquitous() {
+        assert!(is_ubiquitous_from_query(false, None));
+        assert!(is_ubiquitous_from_query(false, Some(false)));
+        assert!(is_ubiquitous_from_query(true, Some(true)));
+        assert!(!is_ubiquitous_from_query(true, Some(false)));
+        assert!(!is_ubiquitous_from_query(true, None));
     }
 }
 

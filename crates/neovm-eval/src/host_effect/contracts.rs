@@ -1197,8 +1197,9 @@ pub enum NsPanelKindRepr {
 pub struct NsFontRequestRepr {
     pub family: String,
     pub size_bits: u64,
-    pub bold: bool,
-    pub italic: bool,
+    pub weight: neomacs_display_protocol::NsFontWeight,
+    pub slant: neomacs_display_protocol::NsFontSlant,
+    pub width: neomacs_display_protocol::NsFontWidth,
 }
 
 /// The font selected for `x-select-font`, mirrored as plain data.

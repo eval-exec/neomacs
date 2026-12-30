@@ -221,14 +221,112 @@ pub enum NsAppleScriptValue {
     Other,
 }
 
-/// The font that `x-select-font` shows first.
-#[derive(Clone, Debug, PartialEq)]
+/// Emacs face weight carried to the macOS font panel (`x-select-font`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NsFontWeight {
+    Thin,
+    UltraLight,
+    Light,
+    SemiLight,
+    #[default]
+    Normal,
+    Medium,
+    SemiBold,
+    Bold,
+    ExtraBold,
+    Black,
+    UltraHeavy,
+}
+
+impl NsFontWeight {
+    /// Weight on AppKit `NSFontManager`'s 0..=15 scale (`5` = regular, `9` = bold).
+    #[must_use]
+    pub const fn appkit_manager_weight(self) -> isize {
+        match self {
+            Self::Thin => 1,
+            Self::UltraLight => 2,
+            Self::Light => 3,
+            Self::SemiLight => 4,
+            Self::Normal => 5,
+            Self::Medium => 6,
+            Self::SemiBold => 8,
+            Self::Bold => 9,
+            Self::ExtraBold => 10,
+            Self::Black => 11,
+            Self::UltraHeavy => 12,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_bold(self) -> bool {
+        matches!(
+            self,
+            Self::SemiBold | Self::Bold | Self::ExtraBold | Self::Black | Self::UltraHeavy
+        )
+    }
+}
+
+/// Emacs face slant carried to the macOS font panel (`x-select-font`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NsFontSlant {
+    #[default]
+    Normal,
+    Italic,
+    Oblique,
+    ReverseItalic,
+    ReverseOblique,
+}
+
+impl NsFontSlant {
+    #[must_use]
+    pub const fn is_slanted(self) -> bool {
+        !matches!(self, Self::Normal)
+    }
+}
+
+/// Emacs face width carried to the macOS font panel (`x-select-font`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NsFontWidth {
+    UltraCondensed,
+    ExtraCondensed,
+    Condensed,
+    SemiCondensed,
+    #[default]
+    Normal,
+    SemiExpanded,
+    Expanded,
+    ExtraExpanded,
+    UltraExpanded,
+}
+
+impl NsFontWidth {
+    #[must_use]
+    pub const fn is_condensed(self) -> bool {
+        matches!(
+            self,
+            Self::UltraCondensed | Self::ExtraCondensed | Self::Condensed | Self::SemiCondensed
+        )
+    }
+
+    #[must_use]
+    pub const fn is_expanded(self) -> bool {
+        matches!(
+            self,
+            Self::SemiExpanded | Self::Expanded | Self::ExtraExpanded | Self::UltraExpanded
+        )
+    }
+}
+
+/// The font that `x-select-font` shows first, preserving full weight, slant,
+/// and width so confirming the panel without changes keeps the frame's style.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct NsFontRequest {
     pub family: String,
     /// Size in points.
     pub size: f64,
-    pub bold: bool,
-    pub italic: bool,
+    pub weight: NsFontWeight,
+    pub slant: NsFontSlant,
+    pub width: NsFontWidth,
 }
 
 /// A font selected in the macOS font panel, as AppKit describes it. The traits

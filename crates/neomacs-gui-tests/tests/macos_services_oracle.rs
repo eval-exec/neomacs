@@ -67,6 +67,10 @@ fn macos_services_matches_gnu() {
         "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let gnu = observe(&root, "macos-services-gnu", &oracle.executable_path());
+    assert!(
+        gnu.starts_with("(\"\u{ff21}"),
+        "unmet prerequisite: macOS service \"Convert Text to Full Width\" did not return converted text in GNU Emacs:\n{gnu}"
+    );
     let neo = observe(
         &root,
         "macos-services-neo",

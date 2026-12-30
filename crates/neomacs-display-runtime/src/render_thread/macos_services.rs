@@ -31,6 +31,13 @@ impl PrimaryText {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = text;
     }
 
+    pub(crate) fn has_text(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
     pub(crate) fn get(&self) -> Option<String> {
         self.0
             .lock()
@@ -57,7 +64,7 @@ define_class!(
             send: Option<&NSPasteboardType>,
             returned: Option<&NSPasteboardType>,
         ) -> Option<Retained<AnyObject>> {
-            if sends_only_text(send, returned) && self.ivars().get().is_some() {
+            if sends_only_text(send, returned) && self.ivars().has_text() {
                 // SAFETY: `self` is a live object.
                 unsafe { Retained::retain(std::ptr::from_ref(self).cast_mut().cast::<AnyObject>()) }
             } else {

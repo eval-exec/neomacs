@@ -760,3 +760,79 @@ fn local_value_from_entry_keeps_non_byte_values_when_decoded_text_is_present() {
         SelectionValue::Decoded("producer text".to_owned())
     );
 }
+
+#[test]
+fn worker_runs_periodic_poll_even_under_continuous_commands() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct PollingBackend {
+        polls: std::sync::Arc<AtomicUsize>,
+    }
+
+    impl ClipboardBackend for PollingBackend {
+        fn set(
+            &mut self,
+            _selection: &ClipboardSelection,
+            _offer: &SelectionOfferData,
+        ) -> Result<(), SelectionError> {
+            Ok(())
+        }
+
+        fn clear(&mut self, _selection: &ClipboardSelection) -> Result<(), SelectionError> {
+            Ok(())
+        }
+
+        fn get(
+            &mut self,
+            _selection: &ClipboardSelection,
+            _request: &SelectionRequest,
+        ) -> Result<SelectionReply, SelectionError> {
+            Ok(SelectionReply::Absent(SelectionAbsence::NoSelection))
+        }
+
+        fn existence(
+            &mut self,
+            _selection: &ClipboardSelection,
+        ) -> Result<SelectionExistence, SelectionError> {
+            Ok(SelectionExistence::Absent)
+        }
+
+        fn owner(
+            &mut self,
+            _selection: &ClipboardSelection,
+        ) -> Result<SelectionOwner, SelectionError> {
+            Ok(SelectionOwner::None)
+        }
+
+        fn poll_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(15))
+        }
+
+        fn poll(&mut self) {
+            self.polls.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let polls = std::sync::Arc::new(AtomicUsize::new(0));
+    let service = ClipboardService::with_backend(PollingBackend {
+        polls: polls.clone(),
+    });
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_millis(65) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        service.submit(ClipboardCommand::GetExistence {
+            selection: ClipboardSelection::clipboard(),
+            expires_at: std::time::Instant::now() + Duration::from_secs(1),
+            reply: tx,
+        });
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Ok(SelectionExistence::Absent)
+        );
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    assert!(
+        polls.load(Ordering::Relaxed) >= 2,
+        "periodic poll must keep running despite commands arriving faster than poll_interval"
+    );
+}

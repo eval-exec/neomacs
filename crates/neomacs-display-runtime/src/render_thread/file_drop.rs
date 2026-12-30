@@ -219,10 +219,37 @@ impl FileDropState {
     }
 }
 
+/// Normalize Windows CRLF text drops to LF only when every LF is part of a
+/// CRLF pair, leaving bare-LF or mixed-EOL text unchanged (matching GNU's
+/// DOS vs mixed-EOL selection decoding).
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn normalize_windows_drop_text(text: String) -> String {
+    let bytes = text.as_bytes();
+    let mut has_lf = false;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if byte == b'\n' {
+            has_lf = true;
+            if idx == 0 || bytes[idx - 1] != b'\r' {
+                return text;
+            }
+        }
+    }
+    if has_lf {
+        text.replace("\r\n", "\n")
+    } else {
+        text
+    }
+}
+
 /// Read the payload that was fetched for a drop from winit's `TypedData`.
 pub(super) fn extract_drop_payload(value: &dyn TypedData) -> DropPayload {
     match value.type_().hint() {
-        Some(TypeHint::Plaintext) => DropPayload::Text(value.try_as_string().unwrap_or_default()),
+        Some(TypeHint::Plaintext) => {
+            let text = value.try_as_string().unwrap_or_default();
+            #[cfg(target_os = "windows")]
+            let text = normalize_windows_drop_text(text);
+            DropPayload::Text(text)
+        }
         _ => DropPayload::Files(extract_dropped_paths(value)),
     }
 }
@@ -512,5 +539,25 @@ mod tests {
             }
             other => panic!("expected TextDrop, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn windows_drop_text_normalizes_pure_crlf_and_preserves_mixed_eol() {
+        assert_eq!(
+            normalize_windows_drop_text("line 1\r\nline 2\r\n".to_owned()),
+            "line 1\nline 2\n"
+        );
+        assert_eq!(
+            normalize_windows_drop_text("line 1\r\nline 2\nline 3".to_owned()),
+            "line 1\r\nline 2\nline 3"
+        );
+        assert_eq!(
+            normalize_windows_drop_text("unix\nonly".to_owned()),
+            "unix\nonly"
+        );
+        assert_eq!(
+            normalize_windows_drop_text("lone\rcarriage".to_owned()),
+            "lone\rcarriage"
+        );
     }
 }
