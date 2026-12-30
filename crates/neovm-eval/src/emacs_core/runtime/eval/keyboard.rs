@@ -4374,15 +4374,12 @@ impl crate::emacs_core::eval::Context {
             self.lookup_key_sequence_suffix_translation(map, &events, prompt)?
         {
             let replaced = &translated[suffix_translation.start..];
-            let replacement_origin = if !replaced.is_empty()
-                && replaced
-                    .iter()
-                    .all(|key| key.origin == KeyEventOrigin::Menu)
-            {
-                KeyEventOrigin::Menu
-            } else {
-                KeyEventOrigin::Translation
-            };
+            let replacement_origin =
+                if !replaced.is_empty() && replaced.iter().all(|key| key.origin.is_menu_origin()) {
+                    KeyEventOrigin::MenuSelection
+                } else {
+                    KeyEventOrigin::Translation
+                };
             translated.truncate(suffix_translation.start);
             translated.extend(
                 suffix_translation
@@ -6498,7 +6495,7 @@ impl crate::emacs_core::eval::Context {
                 // the symbol it becomes (keyboard.c:4501-4505). The same
                 // symbol from physical input remains an ordinary key.
                 let mut event_origin = match read_event.origin {
-                    ReadCharOrigin::NativeNonKey => KeyEventOrigin::Menu,
+                    ReadCharOrigin::NativeNonKey => KeyEventOrigin::NativeNonKey,
                     ReadCharOrigin::Ordinary => KeyEventOrigin::Keyboard,
                 };
                 // GNU read_char undoes the marker read_char_x_menu_prompt
@@ -6510,7 +6507,7 @@ impl crate::emacs_core::eval::Context {
                     self.unwrap_disabled_menu_event(emacs_event, self.symbol_mode())
                 {
                     emacs_event = event;
-                    event_origin = KeyEventOrigin::Menu;
+                    event_origin = KeyEventOrigin::MenuSelection;
                 }
                 self.clear_quit_flag_after_read_key_sequence_event(&emacs_event);
                 if self.key_sequence_defers_selection_event(&emacs_event, options) {
@@ -6974,7 +6971,7 @@ impl crate::emacs_core::eval::Context {
                     MouseMenuPrompt::Selected(selection) => {
                         self.enter_key_sequence_event(
                             selection,
-                            KeyEventOrigin::Menu,
+                            KeyEventOrigin::MenuSelection,
                             options.recording,
                         )?;
                         replay_current_sequence = true;
@@ -10734,8 +10731,8 @@ impl crate::emacs_core::eval::Context {
         let has_area_key = sequence.is_expanded(&events[last_index]);
         let mut rewritten_keys = keys.to_vec();
         let mut rewritten_events = events;
-        let rewritten_origin = if keys[last_index].origin == KeyEventOrigin::Menu {
-            KeyEventOrigin::Menu
+        let rewritten_origin = if keys[last_index].origin.is_menu_origin() {
+            KeyEventOrigin::MenuSelection
         } else {
             KeyEventOrigin::Translation
         };
@@ -12623,12 +12620,14 @@ mod key_reader_scope_tests {
     #[test]
     fn key_provenance_drives_bar_prefix_and_last_nonmenu_event_updates() {
         assert!(KeyEventOrigin::Keyboard.admits_bar_area_prefix());
-        assert!(!KeyEventOrigin::Menu.admits_bar_area_prefix());
+        assert!(KeyEventOrigin::NativeNonKey.admits_bar_area_prefix());
+        assert!(!KeyEventOrigin::MenuSelection.admits_bar_area_prefix());
         assert!(!KeyEventOrigin::Translation.admits_bar_area_prefix());
         assert!(!KeyEventOrigin::SyntheticArea.admits_bar_area_prefix());
 
         assert!(KeyEventOrigin::Keyboard.updates_last_nonmenu_event());
-        assert!(!KeyEventOrigin::Menu.updates_last_nonmenu_event());
+        assert!(!KeyEventOrigin::NativeNonKey.updates_last_nonmenu_event());
+        assert!(!KeyEventOrigin::MenuSelection.updates_last_nonmenu_event());
         assert!(KeyEventOrigin::Translation.updates_last_nonmenu_event());
         assert!(KeyEventOrigin::SyntheticArea.updates_last_nonmenu_event());
 
@@ -12659,13 +12658,40 @@ mod key_reader_scope_tests {
         // A menu event keeps `last-nonmenu-event` on the preceding non-menu key.
         ctx.enter_key_sequence_event(
             Value::symbol("choose"),
-            KeyEventOrigin::Menu,
+            KeyEventOrigin::MenuSelection,
             KeySequenceRecording::StartOver,
         )
         .unwrap();
         assert_eq!(
             ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id()).unwrap(),
             Value::fixnum(97)
+        );
+
+        // A direct native toolbar event (`NativeNonKey`) expands its `tool-bar`
+        // prefix while still leaving `last-nonmenu-event` untouched.
+        ctx.begin_key_sequence_read(KeySequenceRecording::StartOver);
+        let toolbar_event = Value::list(vec![
+            Value::symbol("save-buffer"),
+            Value::list(vec![Value::NIL, Value::symbol("tool-bar")]),
+        ]);
+        ctx.enter_key_sequence_event(
+            toolbar_event,
+            KeyEventOrigin::NativeNonKey,
+            KeySequenceRecording::StartOver,
+        )
+        .unwrap();
+        assert_eq!(
+            ctx.command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .translated_events(),
+            &[Value::symbol("tool-bar"), toolbar_event]
+        );
+        assert!(
+            ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id())
+                .unwrap()
+                .is_nil()
         );
 
         // A rewrite to empty clears `last-nonmenu-event` to nil.

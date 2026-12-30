@@ -115,11 +115,17 @@ impl neovm_value::gc_trace::GcTrace for PresentedInteractions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) enum KeyEventOrigin {
-    /// Freshly read from the keyboard or unread queue (GNU `mock_input <= t`).
+    /// Freshly read from the keyboard or unread queue (GNU `mock_input <= t`,
+    /// `!used_mouse_menu`).
     Keyboard,
-    /// Selected via a mouse popup menu, native non-key menu event, or
-    /// `(EVENT . disabled)` menu tail marker (GNU `used_mouse_menu`).
-    Menu,
+    /// Direct native non-key event from the platform input queue (e.g.
+    /// `NS_NONKEY_EVENT` / `NativeToolBarSelection`: GNU `mock_input <= t`,
+    /// `used_mouse_menu = true`). Admits bar-area prefix expansion like any
+    /// directly read event, while leaving `last-nonmenu-event` untouched.
+    NativeNonKey,
+    /// Selected via a mouse popup menu or `(EVENT . disabled)` menu tail
+    /// marker (GNU `used_mouse_menu = true`, not a direct bar event).
+    MenuSelection,
     /// Produced by a translation map (`input-decode-map`,
     /// `local-function-key-map`, `key-translation-map`), mouse modifier
     /// fallback, or shift translation.
@@ -135,7 +141,7 @@ impl KeyEventOrigin {
     /// `mock_input <= t`, `src/keyboard.c:11484-11492`).
     #[inline]
     pub(crate) const fn admits_bar_area_prefix(self) -> bool {
-        matches!(self, Self::Keyboard)
+        matches!(self, Self::Keyboard | Self::NativeNonKey)
     }
 
     /// Whether this event updates `last-nonmenu-event` (GNU
@@ -143,7 +149,14 @@ impl KeyEventOrigin {
     /// `src/keyboard.c:11672-11673`).
     #[inline]
     pub(crate) const fn updates_last_nonmenu_event(self) -> bool {
-        !matches!(self, Self::Menu)
+        !self.is_menu_origin()
+    }
+
+    /// Whether this event originated from a native non-key or popup menu
+    /// (GNU `used_mouse_menu`).
+    #[inline]
+    pub(crate) const fn is_menu_origin(self) -> bool {
+        matches!(self, Self::NativeNonKey | Self::MenuSelection)
     }
 }
 
