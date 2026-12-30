@@ -1150,7 +1150,41 @@ fn syntax_scanner_direct_entry_polls_quit_and_caches_long_parse() {
     assert_eq!(err.as_signal().expect("signal").symbol_name(), "quit");
 
     // With quit cleared, a long 70,000-char parse populates `parse_cache` and
-    // the second identical query returns an exact cache hit.
+    // the second identical query returns an exact cache hit. Pin the thread-local
+    // cache overrides with an unwind-safe guard so ambient env vars cannot disable
+    // the cache or raise the minimum span above 70,000.
+    struct ScopedParseCacheGuard {
+        prev_mode: Option<crate::emacs_core::syntax::parse_cache::ParseCacheMode>,
+        prev_canon: Option<crate::emacs_core::syntax::parse_cache::canon::CanonMode>,
+        prev_geometry: Option<(usize, usize)>,
+    }
+    impl Drop for ScopedParseCacheGuard {
+        fn drop(&mut self) {
+            crate::emacs_core::syntax::parse_cache::MODE_OVERRIDE
+                .with(|cell| cell.set(self.prev_mode));
+            crate::emacs_core::syntax::parse_cache::canon::CANON_MODE_OVERRIDE
+                .with(|cell| cell.set(self.prev_canon));
+            crate::emacs_core::syntax::parse_cache::GEOMETRY_OVERRIDE
+                .with(|cell| cell.set(self.prev_geometry));
+        }
+    }
+    let _cache_guard = ScopedParseCacheGuard {
+        prev_mode: crate::emacs_core::syntax::parse_cache::MODE_OVERRIDE.with(|cell| {
+            cell.replace(Some(
+                crate::emacs_core::syntax::parse_cache::ParseCacheMode::On,
+            ))
+        }),
+        prev_canon: crate::emacs_core::syntax::parse_cache::canon::CANON_MODE_OVERRIDE.with(
+            |cell| {
+                cell.replace(Some(
+                    crate::emacs_core::syntax::parse_cache::canon::CanonMode::Off,
+                ))
+            },
+        ),
+        prev_geometry: crate::emacs_core::syntax::parse_cache::GEOMETRY_OVERRIDE
+            .with(|cell| cell.replace(Some((1024, 256)))),
+    };
+
     ctx.set_variable("quit-flag", Value::NIL);
     let before = crate::emacs_core::syntax::parse_cache::parse_cache_stats();
     let first = crate::emacs_core::syntax::builtin_parse_partial_sexp_6(
