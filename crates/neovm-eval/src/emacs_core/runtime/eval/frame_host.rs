@@ -203,7 +203,11 @@ pub(crate) fn perform_frame_host(
             } else {
                 neovm_value::heap_types::LispString::from_unibyte(title)
             };
-            host.set_gui_frame_title(FrameId(frame), title)
+            host.set_gui_frame_title(
+                FrameId(frame),
+                title,
+                crate::emacs_core::eval::TitleBarFile::Unchanged,
+            )
         }
         FrameHostRequest::SetIcon { frame, icon } => host.set_gui_frame_icon(FrameId(frame), icon),
         FrameHostRequest::Realize(resize) => {

@@ -6012,6 +6012,42 @@ fn redisplay_title_sync_formats_frame_title_format_for_primary_window() {
         )),
         "expected redisplay title sync to publish the formatted primary title, got {commands:?}"
     );
+
+    // GNU `ns_implicitly_set_name` (`src/nsfns.m:536`): with
+    // `ns-use-proxy-icon' a new title brings the icon of the buffer's file.
+    // Setting an unbound variable here stands for the NS surface, which is the
+    // only one that binds it.
+    let mut files_after = |form: &str| -> Vec<String> {
+        eval.eval_str(form).expect("form evaluates");
+        sync_live_gui_frame_titles(&mut eval);
+        cmd_rx
+            .try_iter()
+            .filter_map(|command| match command {
+                RenderCommand::Window(WindowCommand::SetFrameRepresentedFile {
+                    frame: FrameRef::Primary,
+                    file,
+                }) => Some(file),
+                _ => None,
+            })
+            .collect()
+    };
+    let visit = r#"(progn (setq ns-use-proxy-icon t
+                                 buffer-file-name "/tmp/neo proxy.txt"
+                                 frame-title-format "with file"))"#;
+    assert_eq!(files_after(visit), ["/tmp/neo proxy.txt"]);
+    assert_eq!(
+        files_after("(setq buffer-file-name nil)"),
+        [""; 0],
+        "the icon follows the title, not the file name"
+    );
+    assert_eq!(files_after(r#"(setq frame-title-format "no file")"#), [""]);
+    assert_eq!(
+        files_after(r#"(setq ns-use-proxy-icon nil frame-title-format "off")"#),
+        [""; 0]
+    );
+    let named = r#"(progn (setq ns-use-proxy-icon t)
+                            (modify-frame-parameters nil '((name . "mine"))))"#;
+    assert_eq!(files_after(named), [""; 0]);
 }
 
 #[test]

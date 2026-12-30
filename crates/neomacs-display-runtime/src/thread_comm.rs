@@ -559,6 +559,9 @@ pub enum WindowCommand {
     /// Set the title for a specific GUI frame window.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
     SetFrameWindowTitle { frame: FrameRef, title: String },
+    /// Set the file whose icon the title bar shows; an empty name shows none.
+    /// `frame.raw_id() == 0` is the primary window. Only macOS has the icon.
+    SetFrameRepresentedFile { frame: FrameRef, file: String },
     /// Apply GNU `icon-type` to one top-level window.
     /// `frame.raw_id() == 0` is the primary window.
     SetFrameWindowIcon {

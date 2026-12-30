@@ -22,7 +22,7 @@ pub use self::protocol::{
     CharFontQuery, DisplayHost, FrameFontQuery, FrameFontRequest, FrameFontSelection,
     GraphicalConnectionEstablisher, GraphicalConnectionEstablisherSlot, GuiFrameFocusActivation,
     GuiFrameFocusTarget, OpenedGraphicalConnection, OpeningGuiFrameClaim, OpeningGuiFrameToken,
-    SymbolFontPolicyInputs,
+    SymbolFontPolicyInputs, TitleBarFile,
 };
 pub use self::protocol::{
     DriverPixelSize, FontOpeningSize, FrameFontSize, NonPositivePixelSize, TerminalCreateRequest,
