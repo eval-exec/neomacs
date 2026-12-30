@@ -83,6 +83,8 @@ pub mod host_input;
 pub mod keyboard;
 #[doc(hidden)]
 pub mod keyboard_input;
+mod live_tail;
+pub use self::live_tail::LiveTail;
 pub(crate) mod print_buffer;
 pub(crate) mod world;
 

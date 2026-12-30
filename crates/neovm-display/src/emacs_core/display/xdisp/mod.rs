@@ -13033,17 +13033,13 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
     window_bounds: Option<neovm_eval::emacs_core::eval::long_line::LongLineNarrowingBounds>,
     observer: &mut O,
 ) -> Result<(), Flow> {
-    let hook_sym = FONTIFICATION_FUNCTIONS.id();
-    let functions = hook_runtime::collect_hook_functions_in_state(ctx, hook_sym, hook_value, true);
-    if functions.is_empty() {
+    if hook_value.is_nil() {
         return Ok(());
     }
 
+    let hook_sym = FONTIFICATION_FUNCTIONS.id();
     let roots = ctx.save_specpdl_roots();
     ctx.push_specpdl_root(hook_value);
-    for function in functions.iter().copied() {
-        ctx.push_specpdl_root(function);
-    }
     let arg = Value::fixnum(pos);
     ctx.push_specpdl_root(arg);
 
@@ -13062,10 +13058,12 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
         "long-line-optimizations-in-fontification-functions",
     );
 
-    // GNU `handle_fontified_prop` (`src/xdisp.c:4723,4747,4751`) calls each
-    // function with `dsafe_call1`, which binds `inhibit-redisplay`, mutes
-    // ordinary signals so later hooks still run, and propagates non-local exits
-    // (including `throw` and `top-level` after a nested redisplay) immediately.
+    // GNU `handle_fontified_prop` (`src/xdisp.c:4722-4753`) walks the live
+    // cons list (expanding `t` lazily via `Fdefault_value` and skipping `t`
+    // inside the global list) and calls each function with `dsafe_call1`,
+    // which binds `inhibit-redisplay`, mutes ordinary signals so later hooks
+    // still run, and propagates non-local exits (including `throw` and
+    // `top-level` after a nested redisplay) immediately.
     //
     // Pause any enclosing `CollectionReadScope` while running arbitrary
     // `fontification-functions` Lisp (issue #1167): transient cons cells,
@@ -13077,10 +13075,47 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
     // enclosing captures and retained certificates.
     let call_result: EvalResult =
         neovm_value::tagged::collection_reads::with_paused_capture_observations(|| {
-            for function in functions {
+            if !hook_value.is_cons()
+                || neovm_eval::emacs_core::builtins::value_is_function(ctx, hook_value)
+            {
                 observer.callback();
-                if let Err(flow) = ctx.dsafe_call(false, function, vec![arg]) {
-                    return Err(flow);
+                ctx.dsafe_call(false, hook_value, vec![arg])?;
+                return Ok(Value::NIL);
+            }
+
+            let current_fn_slot = ctx.push_specpdl_root_slot(Value::NIL);
+            let mut outer = neovm_eval::emacs_core::eval::LiveTail::raw_cons(ctx, hook_value);
+            let mut inner: Option<neovm_eval::emacs_core::eval::LiveTail> = None;
+
+            while let Some(function) = outer.next(ctx)? {
+                if function.is_t() {
+                    let global_vals = neovm_eval::emacs_core::data::default_value_1(
+                        ctx,
+                        Value::from_sym_id(hook_sym),
+                    )?;
+                    let global_tail = match inner.as_mut() {
+                        Some(existing) => {
+                            existing.reset(ctx, global_vals);
+                            existing
+                        }
+                        None => inner.insert(neovm_eval::emacs_core::eval::LiveTail::raw_cons(
+                            ctx,
+                            global_vals,
+                        )),
+                    };
+                    while let Some(global_fn) = global_tail.next(ctx)? {
+                        if global_fn.is_t() {
+                            ctx.maybe_quit()?;
+                            continue;
+                        }
+                        ctx.set_specpdl_root_slot(&current_fn_slot, global_fn);
+                        observer.callback();
+                        ctx.dsafe_call(false, global_fn, vec![arg])?;
+                    }
+                } else {
+                    ctx.set_specpdl_root_slot(&current_fn_slot, function);
+                    observer.callback();
+                    ctx.dsafe_call(false, function, vec![arg])?;
                 }
             }
             Ok(Value::NIL)

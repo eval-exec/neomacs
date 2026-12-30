@@ -125,31 +125,22 @@ fn parse_trust_files(
     items: &[Value],
     mode: SymbolMode,
 ) -> Result<Vec<crate::emacs_core::fileio::EncodedOsPath>, Flow> {
-    let mut tail = plist_first(items, ":trustfiles", mode).unwrap_or(Value::NIL);
+    // GNU `Fgnutls_boot` (`src/gnutls.c:2140-2168`) walks `:trustfiles` live
+    // with `for (tail = trustfiles; CONSP (tail); tail = XCDR (tail))` and
+    // encodes each string through `ENCODE_FILE`. `LiveTail::raw_cons` roots the
+    // live tail slot in the caller's `FileCodingRoots` scope across any Lisp
+    // coding hook / GC.
+    let trustfiles = plist_first(items, ":trustfiles", mode).unwrap_or(Value::NIL);
+    let mut tail = neovm_eval::emacs_core::eval::LiveTail::raw_cons(roots.context(), trustfiles);
     let mut files = Vec::new();
-    while tail.is_cons() {
-        let trust_file = tail.cons_car();
+    while let Some(trust_file) = tail.next(roots.context())? {
         let Some(filename) = trust_file.as_lisp_string().cloned() else {
             return Err(signal("error", vec![Value::string("Invalid trustfile")]));
         };
-        // GNU `Fgnutls_boot` (`src/gnutls.c:2147`) encodes each trustfile
-        // through `ENCODE_FILE` before handing it to the TLS library.
-        // Root `tail` in a per-step scope across `ENCODE_FILE`: a Lisp coding
-        // hook can detach `:trustfiles` from `proplist` and run GC before we
-        // read `tail.cons_cdr()`.
-        let next = {
-            let mut step_roots =
-                neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(
-                    roots.context(),
-                );
-            step_roots.root_value(tail);
-            files.push(crate::emacs_core::fileio::EncodedOsPath::encode(
-                step_roots.context(),
-                &filename,
-            )?);
-            tail.cons_cdr()
-        };
-        tail = next;
+        files.push(crate::emacs_core::fileio::EncodedOsPath::encode(
+            roots.context(),
+            &filename,
+        )?);
     }
     Ok(files)
 }

@@ -56,7 +56,7 @@ use neovm_eval::emacs_core::eval::data::file_name_expand::{
 #[cfg(unix)]
 pub(crate) mod directory_stream;
 mod expanded_name;
-mod live_tail;
+use neovm_eval::emacs_core::eval::LiveTail;
 mod local_copy;
 mod overwrite;
 mod sys;
@@ -66,7 +66,6 @@ mod write_coding;
 use expanded_name::{ExpandedFileName, NameExpansion, call_file_handler, operate_on_file};
 #[doc(hidden)]
 pub use expanded_name::{ExpandedFileOperation, FileOperation, expand_file_operation};
-use live_tail::LiveTail;
 use local_copy::{CopyOwnership, CopyPermissions, CopyTimestamps, LocalCopy};
 use neovm_text::encoding::CarriageReturn;
 use overwrite::{ExistingTarget, OverwriteConsent, TargetExistence, confirm_overwrite};
@@ -4885,7 +4884,7 @@ fn run_after_insert_file_pipeline(
             let hook = eval.visible_variable_value_or_nil("after-insert-file-functions");
             // GNU calls each element; it does not run the variable as a hook.
             // `t' is an ordinary element here (fileio.c:5243-5285).
-            let mut functions = LiveTail::new(eval, hook);
+            let mut functions = LiveTail::for_each_tail(eval, hook);
             while let Some(function) = functions.next(eval)? {
                 inserted = call_file_conversion_callback(
                     eval,
@@ -5124,7 +5123,7 @@ fn prepare_write_region(
     let annotations = WriteAnnotations::new(eval);
 
     let collection_result = (|| -> Result<(), Flow> {
-        let mut functions = LiveTail::new(eval, hook);
+        let mut functions = LiveTail::for_each_tail(eval, hook);
         let mut global = GlobalHookValue::Pending;
         while let Some(function) = functions.next(eval)? {
             if function.is_t() && global == GlobalHookValue::Pending {
@@ -5138,7 +5137,7 @@ fn prepare_write_region(
                 let rest = functions.rest(eval);
                 let spliced =
                     neovm_eval::emacs_core::builtins::builtin_append_slice(eval, &[default, rest])?;
-                functions = LiveTail::new(eval, spliced);
+                functions.reset(eval, spliced);
                 continue;
             }
             annotations.publish(eval);
@@ -5168,7 +5167,7 @@ fn prepare_write_region(
         } else {
             eval.visible_variable_value_or_nil("buffer-file-format")
         };
-        let mut formats = LiveTail::new(eval, formats);
+        let mut formats = LiveTail::for_each_tail(eval, formats);
         let mut count = 0;
         while let Some(format) = formats.next(eval)? {
             annotations.publish(eval);
