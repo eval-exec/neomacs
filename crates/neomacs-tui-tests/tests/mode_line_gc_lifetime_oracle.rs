@@ -143,7 +143,6 @@ fn run_probe(name: &str, program: PathBuf, kind: &str, gnu: bool) -> Observation
         .env("NEOMACS_MODE_LINE_GC_ORACLE_READY", &ready)
         .env("NEOMACS_MODE_LINE_GC_ORACLE_RELEASE", &release)
         .env("NEOMACS_MODE_LINE_GC_ORACLE_CASE", kind)
-        .env("NEOMACS_MODE_LINE_NUMERIC_PADDING", "on")
         .env("NEOMACS_MODE_LINE_GATE", "gnu");
     let mut session = TuiSession::spawn_launch_on_terminal(
         launch,

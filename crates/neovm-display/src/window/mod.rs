@@ -782,7 +782,9 @@ impl WindowLayoutAttemptFreshness {
     }
 }
 
-pub use neovm_eval::emacs_core::eval::data::window_state::ChromeLineHit;
+pub use neovm_eval::emacs_core::eval::data::window_state::{
+    ChromeLineHit, ChromeLineUnits, ChromeStringGlyph,
+};
 
 pub use neovm_eval::emacs_core::eval::data::window_state::{
     FrameWindowHookRecord, WindowHookSnapshot,

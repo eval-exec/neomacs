@@ -10,6 +10,7 @@ use crate::display_row::geometry::{
     DisplayRowGeometryState, DisplayRowMaxX, DisplayRowTextAreaOrigin,
 };
 use crate::display_row::hscroll_clip::DisplayRowGlyphlessAdvance;
+use crate::display_source::PushedLispString;
 use crate::frame_face_arena::RealizedFrameFace;
 use crate::glyph_row_writer;
 #[cfg(test)]
@@ -69,6 +70,8 @@ pub(crate) struct RenderedDisplayRow {
     progress: DisplayRowOutputProgress,
     source_slots: Vec<DisplayRowGlyphSlot>,
     faces: Vec<RealizedFrameFace>,
+    /// Strings that the row shows for `display` properties of its source.
+    pushed_strings: Vec<PushedLispString>,
 }
 
 impl RenderedDisplayRow {
@@ -83,7 +86,16 @@ impl RenderedDisplayRow {
             progress,
             source_slots,
             faces,
+            pushed_strings: Vec::new(),
         }
+    }
+
+    pub(crate) fn set_pushed_strings(&mut self, pushed: Vec<PushedLispString>) {
+        self.pushed_strings = pushed;
+    }
+
+    pub(crate) fn take_pushed_strings(&mut self) -> Vec<PushedLispString> {
+        std::mem::take(&mut self.pushed_strings)
     }
 
     pub(crate) fn row(&self) -> &GlyphRow {
@@ -92,12 +104,15 @@ impl RenderedDisplayRow {
 
     /// Restore GNU's `(glyph->object, glyph->charpos)` identity after chrome
     /// formatting flattened several Lisp strings into one layout source.
-    pub(crate) fn remap_root_string_provenance(
+    ///
+    /// RESOLVE turns a string of this row and a character of it into the string
+    /// and character that GNU's glyph has. A glyph it does not resolve keeps
+    /// the row's own string.
+    pub(crate) fn remap_string_provenance(
         &mut self,
-        root_string: GlyphStringId,
-        mut resolve: impl FnMut(usize) -> Option<(GlyphStringId, usize)>,
+        mut resolve: impl FnMut(GlyphStringId, usize) -> Option<(GlyphStringId, usize)>,
     ) {
-        let mappings: [Vec<Option<(GlyphStringId, usize, GlyphStringSourceId)>>; GlyphArea::COUNT] =
+        let mappings: [Vec<Option<(GlyphStringId, usize)>>; GlyphArea::COUNT] =
             std::array::from_fn(|area| {
                 self.row.glyphs[area]
                     .iter()
@@ -105,42 +120,31 @@ impl RenderedDisplayRow {
                         let GlyphProvenance::Str { source, index } = glyph.provenance else {
                             return None;
                         };
-                        self.row
-                            .string_source(source)
-                            .filter(|entry| entry.string() == root_string)?;
-                        let (string, source_index) = resolve(index)?;
-                        Some((string, source_index, source))
+                        resolve(self.row.string_source(source)?.string(), index)
                     })
                     .collect()
             });
 
-        let mut remapped_tokens = std::collections::HashMap::new();
-        for (string, _, _) in mappings.iter().flatten().flatten().copied() {
-            if string == root_string || remapped_tokens.contains_key(&string) {
-                continue;
-            }
-            let Some(token) = self.row.push_string_source(GlyphStringSource::new(string)) else {
-                continue;
-            };
-            remapped_tokens.insert(string, token);
-        }
-
+        let mut tokens = rustc_hash::FxHashMap::<GlyphStringId, GlyphStringSourceId>::default();
         for area in GlyphArea::ALL {
-            for (glyph, mapping) in self.row.glyphs[area.index()]
-                .iter_mut()
-                .zip(&mappings[area.index()])
-            {
-                let Some((string, source_index, original_token)) = *mapping else {
+            for (index, mapping) in mappings[area.index()].iter().enumerate() {
+                let Some((string, char_index)) = *mapping else {
                     continue;
                 };
-                let token = if string == root_string {
-                    original_token
-                } else if let Some(token) = remapped_tokens.get(&string).copied() {
-                    token
-                } else {
-                    continue;
+                let token = match tokens.get(&string).copied() {
+                    Some(token) => token,
+                    None => {
+                        let Some(token) =
+                            self.row.push_string_source(GlyphStringSource::new(string))
+                        else {
+                            continue;
+                        };
+                        tokens.insert(string, token);
+                        token
+                    }
                 };
-                glyph.provenance = GlyphProvenance::string(token, source_index);
+                self.row.glyphs[area.index()][index].provenance =
+                    GlyphProvenance::string(token, char_index);
             }
         }
     }

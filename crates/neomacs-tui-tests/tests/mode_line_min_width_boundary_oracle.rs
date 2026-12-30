@@ -67,7 +67,6 @@ fn run_probe(name: &str, program: PathBuf, kind: &str, gnu: bool) -> String {
         .env("NEOMACS_MIN_WIDTH_BOUNDARY_READY", &ready)
         .env("NEOMACS_MIN_WIDTH_BOUNDARY_RELEASE", &release)
         .env("NEOMACS_MIN_WIDTH_BOUNDARY_CASE", kind)
-        .env("NEOMACS_MODE_LINE_NUMERIC_PADDING", "on")
         .env("NEOMACS_MODE_LINE_GATE", "gnu");
     let mut session = TuiSession::spawn_launch_on_terminal(
         launch,

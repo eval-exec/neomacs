@@ -2,9 +2,7 @@
 //! No symbol lookup, :eval, conditional selection, sequence loop or walker here.
 use super::super::mode_line_target::StoredTarget;
 use super::super::mode_line_walk::NumericFieldValue;
-use super::super::mode_line_walk::{
-    ChildEnvelope, Grammar, NumericTransfer, SymbolRiskTiming, Transfer, WalkPolicy,
-};
+use super::super::mode_line_walk::{ChildEnvelope, Grammar, NumericTransfer, Transfer, WalkPolicy};
 use super::super::mode_line_walk::{FrameAdmission, SequenceAction};
 use super::*;
 
@@ -65,7 +63,6 @@ impl<'scope> WalkPolicy for StoredTarget<'scope> {
     const GRAMMAR: Grammar = Grammar::Stored;
     const SYMBOL_TRANSFER: Transfer = Transfer::Tail;
     const CONDITIONAL_TRANSFER: Transfer = Transfer::Tail;
-    const SYMBOL_RISK_TIMING: SymbolRiskTiming = SymbolRiskTiming::BeforeValue;
 
     #[inline(always)]
     fn admit_frame(_depth: ElementDepth) -> FrameAdmission {
@@ -154,13 +151,9 @@ impl<'scope> WalkPolicy for StoredTarget<'scope> {
         live_cdr: Value,
         controls: StringEmissionControls,
     ) -> StoredEnvelope {
-        // Stored props are captured/rooted BEFORE the child; native envelope
-        // deliberately captures only live_cdr and reads props AFTER the child.
-        let properties = live_cdr.cons_cdr();
-        eval.push_specpdl_root(properties);
         StoredEnvelope {
             controls: StringEmissionControls {
-                properties: InheritedProperties(properties),
+                properties: InheritedProperties::of_propertize(eval, live_cdr),
                 ..controls
             },
         }
@@ -189,7 +182,6 @@ impl<'scope> WalkPolicy for StoredTarget<'scope> {
         if padding.get() != 0 {
             let start = CharPos0::new(result.char_len());
             result.pad_plain_spaces(padding.get());
-            result.numeric_padding.mark(start.get()..result.char_len());
             if matches!(self, StoredTarget::String(_)) {
                 result.apply_element_attribution(
                     CharRange::from_start_len(start, CharLen::new(padding.get())),

@@ -1,6 +1,6 @@
 //! One render-call's source aliases, shared by the plain fingerprint and the
-//! fresh transport bindings. Equality deliberately remains Lisp `equal`, as in
-//! both old consumers; changing source identity is a separate semantic change.
+//! fresh transport bindings. A source is a string object: GNU keeps the object
+//! itself in each glyph, so two strings with the same text stay apart.
 
 //! | Knob | Default | Values | Gate |
 //! | --- | --- | --- | --- |
@@ -11,12 +11,14 @@ use std::rc::Rc;
 
 use neomacs_display_protocol::glyph_matrix::GlyphStringId;
 use neovm_core::buffer::CharPos0;
-use neovm_core::emacs_core::xdisp::{ModeLineDisplayOutput, ModeLineDisplaySourceSpan};
+use neovm_core::emacs_core::value::eq_value;
+use neovm_core::emacs_core::xdisp::{
+    ModeLineDisplayOutput, ModeLineDisplaySourceSpan, ModeLineSourceMapping,
+};
 use neovm_core::emacs_core::{Context, Value};
 use neovm_core::window::{PresentedWindowChromeArea, PresentedWindowChromeString};
 
 use super::ChromeSpanShape;
-use super::value_comparison::{CapturedMemoKey, MemoKeyScope};
 
 /// Immutable process policy. Invalid values opt out; tests select it explicitly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +59,7 @@ pub(crate) struct ChromeSourceSpan {
     output_start: usize,
     output_end: usize,
     source_start: usize,
+    mapping: ModeLineSourceMapping,
     string_id: GlyphStringId,
 }
 
@@ -66,14 +69,20 @@ impl ChromeSourceSpan {
         output_start: usize,
         output_end: usize,
         source_start: usize,
+        mapping: ModeLineSourceMapping,
         string_id: GlyphStringId,
     ) -> Self {
         Self {
             output_start,
             output_end,
             source_start,
+            mapping,
             string_id,
         }
+    }
+
+    pub(crate) const fn string_id(self) -> GlyphStringId {
+        self.string_id
     }
 
     #[inline]
@@ -83,8 +92,8 @@ impl ChromeSourceSpan {
         }
         Some((
             self.string_id,
-            self.source_start
-                .saturating_add(output_position - self.output_start),
+            self.mapping
+                .source_position(self.source_start, output_position - self.output_start),
         ))
     }
 }
@@ -137,6 +146,7 @@ struct ProjectionSourceSpan {
     output_start: CharPos0,
     output_end: CharPos0,
     source_start: CharPos0,
+    mapping: ModeLineSourceMapping,
 }
 
 static_assertions::assert_not_impl_any!(ProjectionSourceSpan: Send, Sync);
@@ -148,6 +158,7 @@ impl From<&ModeLineDisplaySourceSpan> for ProjectionSourceSpan {
             output_start: CharPos0::new(span.output_start()),
             output_end: CharPos0::new(span.output_end()),
             source_start: CharPos0::new(span.source_start()),
+            mapping: span.mapping(),
         }
     }
 }
@@ -161,9 +172,7 @@ pub(super) struct ChromeSourceProjection {
 
 impl ChromeSourceProjection {
     pub(super) fn capture(formatted: &ModeLineDisplayOutput) -> Self {
-        let scope = MemoKeyScope::for_formatted(formatted);
         Self::classify(
-            &scope,
             formatted.value(),
             formatted
                 .source_spans()
@@ -172,16 +181,11 @@ impl ChromeSourceProjection {
         )
     }
 
-    fn classify<'owner>(
-        scope: &MemoKeyScope<'owner>,
-        root: Value,
-        spans: impl ExactSizeIterator<Item = ProjectionSourceSpan>,
-    ) -> Self {
+    fn classify(root: Value, spans: impl ExactSizeIterator<Item = ProjectionSourceSpan>) -> Self {
         // Reuse the two consumers' output vectors. The single temporary alias
         // vector replaces their independent source/source-id vectors; no extra
         // span clone or Arc is needed.
-        let root_key = scope.capture(root);
-        let mut sources: Vec<(CapturedMemoKey<'owner>, GlyphStringId)> = Vec::new();
+        let mut sources: Vec<(Value, GlyphStringId)> = Vec::new();
         let mut values = vec![root];
         let root_id = crate::display_row::root_lisp_string_id();
         let mut string_ids = vec![root_id];
@@ -194,28 +198,28 @@ impl ChromeSourceProjection {
             output_start,
             output_end,
             source_start,
+            mapping,
         } in spans
         {
-            let source_key = scope.capture(source);
             let (index, string_id) = match sources
                 .iter()
                 .enumerate()
-                .find(|(_, (seen, _))| seen.equivalent(&source_key))
+                .find(|(_, (seen, _))| eq_value(seen, &source))
             {
                 Some((index, (_, id))) => (index, *id),
                 None => {
                     let index = sources.len();
-                    let id = if source_key.equivalent(&root_key) {
+                    let id = if eq_value(&source, &root) {
                         root_index = Some(index);
                         root_id
                     } else {
                         let id = GlyphStringId::new(non_root_sources.saturating_add(2) as u64);
                         non_root_sources = non_root_sources.saturating_add(1);
-                        values.push(source_key.original());
+                        values.push(source);
                         string_ids.push(id);
                         id
                     };
-                    sources.push((source_key, id));
+                    sources.push((source, id));
                     (index, id)
                 }
             };
@@ -223,12 +227,14 @@ impl ChromeSourceProjection {
                 output_start: output_start.get(),
                 output_end: output_end.get(),
                 source_start: source_start.get(),
+                mapping,
                 source_index: u32::try_from(index).unwrap_or(u32::MAX),
             });
             transport_spans.push(ChromeSourceSpan::new(
                 output_start.get(),
                 output_end.get(),
                 source_start.get(),
+                mapping,
                 string_id,
             ));
         }

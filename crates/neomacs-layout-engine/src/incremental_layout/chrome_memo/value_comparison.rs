@@ -1,9 +1,9 @@
-//! Call-local keys for the two plain memo comparison domains.
+//! Call-local keys for the plain memo comparison domain.
 //!
 //! Keys borrow the current formatted occurrence or property-bearing string's
 //! lifetime. The caller keeps that owner and its sources scratch-rooted and
 //! performs no Lisp call or collection while using the keys, as at the existing
-//! fingerprint/source classification sites. A scope is a lifetime anchor, not
+//! fingerprint sites. A scope is a lifetime anchor, not
 //! a GC root.
 //! Nothing from this module belongs in the retained row fingerprint.
 //!
@@ -14,10 +14,6 @@
 //!   via `original`, and preserve the first entry. Capture `display` and the
 //!   three name-only symbols through this same scope at their old sites. The
 //!   encoder needs no lifetime parameter, scope field, or comparison policy.
-//! - Both source-projection paths create a `for_formatted` scope and capture
-//!   the root once and each encountered source once. Keep first-seen
-//!   `(key, source_id)` entries; alias/root checks use `equivalent`, and fresh
-//!   bindings publish `original()`, never a key.
 //! - Preserve operand order, comparison order, admission/encoding order, and
 //!   the existing source/root publication site. Do not retain a key or its
 //!   scope in `ChromeRowFingerprint`, a replay, or transport state.
@@ -34,7 +30,6 @@ use std::marker::PhantomData;
 use neovm_core::buffer::CharLen;
 use neovm_core::emacs_core::intern::SymId;
 use neovm_core::emacs_core::value::{Value, eq_value};
-use neovm_core::emacs_core::xdisp::ModeLineDisplayOutput;
 use neovm_core::heap_types::LispString;
 
 /// One existing owner bounds every key captured for its local memo walk.
@@ -48,10 +43,6 @@ static_assertions::assert_not_impl_any!(MemoKeyScope<'static>: Send, Sync);
 const _: () = assert!(std::mem::size_of::<MemoKeyScope<'static>>() == 0);
 
 impl<'owner> MemoKeyScope<'owner> {
-    pub(super) fn for_formatted(formatted: &'owner ModeLineDisplayOutput) -> Self {
-        Self::anchored_to(formatted)
-    }
-
     pub(super) fn for_string(string: &'owner LispString) -> Self {
         Self::anchored_to(string)
     }
@@ -166,7 +157,7 @@ impl CapturedMemoKey<'_> {
         }
     }
 
-    /// One semantic dispatch shared by property names and source aliases.
+    /// One semantic dispatch for property names.
     /// String views live only inside this call; the identity boundary and all
     /// fallback pairs preserve the core comparison's collection-read behavior.
     #[inline]

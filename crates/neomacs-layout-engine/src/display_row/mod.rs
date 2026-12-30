@@ -447,7 +447,8 @@ impl DisplayRowLispStringSourceSession {
         )?
         .with_tty_glyphless_char_display(request.tty_glyphless_char_display)
         .with_composition_source(request.composition_source)
-        .with_min_width_scope(request.min_width_scope);
+        .with_min_width_scope(request.min_width_scope)
+        .keeping_pushed_strings();
         Some(Self {
             source,
             state: DisplayRowSourceState::with_face_scope(request.face_scope),
@@ -460,12 +461,14 @@ impl DisplayRowLispStringSourceSession {
         plan: DisplayRowRenderPlan<'_>,
         context: &mut DisplayRowRenderContext<'_, '_>,
     ) -> Option<RenderedDisplayRow> {
-        renderer.render_display_item_source_row_step_with_context(
+        let mut rendered = renderer.render_display_item_source_row_step_with_context(
             plan,
             &mut self.source,
             &mut self.state,
             context,
-        )
+        )?;
+        rendered.set_pushed_strings(self.source.take_pushed_strings());
+        Some(rendered)
     }
 }
 

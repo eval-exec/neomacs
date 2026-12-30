@@ -18,12 +18,8 @@ fn visit_rendered_roots(rendered: &ModeLineRendered, mut visit: impl FnMut(Value
     for span in &rendered.source_spans {
         visit(span.source());
     }
-    for transition in &rendered.min_width_transitions {
-        visit(transition.run.width_spec);
-        for &(name, value) in &transition.run.padding_properties {
-            visit(name);
-            visit(value);
-        }
+    for call in &rendered.min_width_calls {
+        call.visit_roots(&mut visit);
     }
 }
 

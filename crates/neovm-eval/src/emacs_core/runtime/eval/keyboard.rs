@@ -3709,6 +3709,8 @@ struct MousePosnDescriptor {
     area: Option<&'static str>,
     x: i64,
     y: i64,
+    /// `(STRING . CHARPOS)` for a position on a displayed string.
+    string: Option<Value>,
     metrics: MousePosnMetrics,
 }
 
@@ -8234,6 +8236,7 @@ impl crate::emacs_core::eval::Context {
                     area: Some(area),
                     x: x.round() as i64,
                     y: y.round() as i64,
+                    string: None,
                     metrics: MousePosnMetrics {
                         point: None,
                         col: None,
@@ -10475,7 +10478,7 @@ impl crate::emacs_core::eval::Context {
             area_or_pos,
             Value::cons(Value::fixnum(desc.x), Value::fixnum(desc.y)),
             Value::fixnum(0),
-            Value::NIL,
+            desc.string.unwrap_or(Value::NIL),
             pos,
             col_row,
             Value::NIL,
@@ -10537,6 +10540,7 @@ impl crate::emacs_core::eval::Context {
             area: Some(area),
             x: x.round() as i64,
             y: y.round() as i64,
+            string: None,
             metrics: MousePosnMetrics {
                 point: None,
                 col: None,
@@ -10669,6 +10673,7 @@ impl crate::emacs_core::eval::Context {
                 area: None,
                 x: x.round() as i64,
                 y: y.round() as i64,
+                string: None,
                 metrics: MousePosnMetrics {
                     point: None,
                     col: None,
@@ -10721,6 +10726,7 @@ impl crate::emacs_core::eval::Context {
                 area: Some("menu-bar"),
                 x: menu_bar_x,
                 y: frame_y,
+                string: None,
                 metrics: MousePosnMetrics {
                     point: None,
                     col: None,
@@ -10738,6 +10744,7 @@ impl crate::emacs_core::eval::Context {
                 area: Some("tool-bar"),
                 x: frame_x,
                 y: frame_y - menu_bar_height,
+                string: None,
                 metrics: MousePosnMetrics {
                     point: None,
                     col: None,
@@ -10755,6 +10762,7 @@ impl crate::emacs_core::eval::Context {
                 area: Some("tab-bar"),
                 x: frame_x,
                 y: frame_y - menu_bar_height - tool_bar_height,
+                string: None,
                 metrics: MousePosnMetrics {
                     point: None,
                     col: None,
@@ -10821,14 +10829,14 @@ impl crate::emacs_core::eval::Context {
                     window_x,
                     window_y,
                     hit.geometry.bottom_y - hit.geometry.top_y,
-                    frame.char_height.max(1.0).round() as i64,
-                    column_width,
+                    crate::emacs_core::eval::data::window_state::ChromeLineUnits::of_frame(frame),
                 );
                 Self::mouse_posn_descriptor_value(MousePosnDescriptor {
                     window_or_frame: Value::make_window(window_id.0),
                     area: line.part().area_symbol(),
                     x: window_x,
                     y: window_y,
+                    string: chrome.string.and_then(|string| string.posn_object(eval)),
                     metrics: MousePosnMetrics {
                         point: None,
                         col: Some(chrome.col),
@@ -10876,6 +10884,7 @@ impl crate::emacs_core::eval::Context {
                         area: part.area_symbol(),
                         x: report_x,
                         y: report_y,
+                        string: None,
                         metrics: MousePosnMetrics {
                             point: Some(point.buffer_pos.as_i64()),
                             // GNU has ONE function here: `make_lispy_position`
@@ -10899,6 +10908,7 @@ impl crate::emacs_core::eval::Context {
                     area: part.area_symbol(),
                     x: report_x,
                     y: report_y,
+                    string: None,
                     metrics: fallback_metrics,
                 })
             }
@@ -11074,6 +11084,7 @@ impl crate::emacs_core::eval::Context {
                     area,
                     x: x.round() as i64,
                     y: y.round() as i64,
+                    string: None,
                     metrics: MousePosnMetrics {
                         point: None,
                         col: None,
@@ -11237,15 +11248,8 @@ impl crate::emacs_core::eval::Context {
                 anchor_y: None,
             },
         };
-        let position = Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-            window_or_frame: Value::make_window(window_id.0),
-            area,
-            x: posn_x,
-            y: posn_y,
-            metrics,
-        });
-        let posn_string = Self::presented_string_position_value(eval, frame, window_id, hit)
-            .or_else(|| {
+        let string =
+            Self::presented_string_position_value(eval, frame, window_id, hit).or_else(|| {
                 if area.is_some() {
                     return None;
                 }
@@ -11268,14 +11272,14 @@ impl crate::emacs_core::eval::Context {
                 let object = eval.materialize(root).ok()?.value();
                 Some(Value::cons(object, Value::fixnum(i64::from(charpos))))
             });
-        let Some(posn_string) = posn_string else {
-            return PresentedMousePosition::Resolved(position);
-        };
-        let Some(mut parts) = neovm_value::value::list_to_vec(&position) else {
-            return PresentedMousePosition::Resolved(position);
-        };
-        parts[4] = posn_string;
-        PresentedMousePosition::Resolved(Value::list(parts))
+        PresentedMousePosition::Resolved(Self::mouse_posn_descriptor_value(MousePosnDescriptor {
+            window_or_frame: Value::make_window(window_id.0),
+            area,
+            x: posn_x,
+            y: posn_y,
+            string,
+            metrics,
+        }))
     }
 
     #[doc(hidden)]

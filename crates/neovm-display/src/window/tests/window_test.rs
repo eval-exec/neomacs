@@ -1951,6 +1951,72 @@ fn prepared_and_active_chrome_strings_are_rooted_by_their_shared_roots() {
     assert!(!heap.owns_heap_value_for_test(displayed));
 }
 
+/// GNU `mode_line_string`: the glyph under X names the string, its character,
+/// the column and the size of the hit.
+#[test]
+fn a_chrome_line_hit_reads_the_glyph_under_the_mouse() {
+    let mut eval = neovm_eval::emacs_core::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("chrome-hit", 640, 384, BufferId(1));
+    let object = Value::string("ab");
+    // SAFETY: `object` was just allocated on this evaluator, which outlives
+    // the root, and nothing has collected since.
+    let root = unsafe { eval.share_value(object) };
+    let glyph = |col, x, width, charpos| ChromeStringGlyph {
+        col,
+        x,
+        width,
+        charpos,
+    };
+    let snapshot = WindowDisplaySnapshot {
+        point_rows: None,
+        mode_line_height: 16,
+        rows: vec![DisplayRowSnapshot {
+            truncated_end_buffer_pos: None,
+            row: 23,
+            y: 368,
+            height: 16,
+            extra_line_spacing: 0,
+            start_x: 0,
+            start_col: 0,
+            end_x: 80,
+            end_col: 9,
+            start_buffer_pos: None,
+            end_buffer_pos: None,
+            end_source: Default::default(),
+            leading_skip: Default::default(),
+            fringe: Default::default(),
+        }],
+        chrome_strings: vec![
+            PresentedWindowChromeString::new(
+                PresentedWindowChromeArea::ModeLine,
+                neomacs_display_protocol::GlyphStringId::new(1),
+                root,
+            )
+            .with_glyphs(vec![glyph(1, 8, 16, 0), glyph(2, 24, 8, 1)]),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let units = ChromeLineUnits::of_frame(eval.frame_manager().get(frame_id).expect("frame"));
+    let hit = |x| {
+        let hit = snapshot.chrome_line_hit(WindowChromeLine::ModeLine, x, 370, 384, units);
+        let charpos = hit.string.map(|string| {
+            let named = string.posn_object(&eval).expect("the string's object");
+            assert_eq!(named.cons_car().bits(), object.bits());
+            named.cons_cdr().as_fixnum().expect("a character position")
+        });
+        (hit.col, hit.dx, hit.width, charpos)
+    };
+    assert_eq!(hit(7), (0, 7, 8, None), "before the string");
+    assert_eq!(hit(8), (1, 0, 16, Some(0)));
+    assert_eq!(hit(23), (1, 15, 16, Some(0)));
+    assert_eq!(hit(24), (2, 0, 8, Some(1)));
+    assert_eq!(hit(32), (4, 0, 8, None), "after the string");
+    assert_eq!(hit(100), (11, 20, 0, None), "after the row");
+}
+
 #[test]
 fn frozen_chrome_clone_keeps_shared_root_alive_until_last_collection_drop() {
     let mut heap = neovm_value::tagged::gc::TaggedHeap::new();

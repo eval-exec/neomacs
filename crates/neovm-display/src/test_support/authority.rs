@@ -255,14 +255,6 @@ pub fn replace_mode_line_prop_borrow_for_test(enabled: Option<bool>) -> Option<b
     crate::emacs_core::xdisp::replace_mode_line_prop_borrow_for_test(enabled)
 }
 
-/// Record one display (min-width) transition on a rendered accumulator.
-pub fn mode_line_rendered_note_display_min_width_transition(
-    rendered: &mut crate::emacs_core::xdisp::ModeLineRendered,
-    props: neovm_value::value::Value,
-) {
-    rendered.note_display_min_width_transition(props)
-}
-
 /// Construct the recording terminal host for the moved idle-redisplay test.
 pub fn recording_terminal_host_for_test(
     log: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,

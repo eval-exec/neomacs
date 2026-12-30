@@ -205,13 +205,17 @@ struct CellAssertionPin {
 /// `min_total = 1232, min_text_and_cells = 1004, text_and_face = 2, text_only = 226, blocked_chrome_divergence = 0`.
 /// After the `*Messages*` oracle of unhandled command errors
 /// (`command_error_log_oracle.rs`, `LispOracleOrProperty`): `text_only = 228`.
+///
+/// The terminal menu tests (`tty_menu_look_oracle.rs`, `PartialFaceOrSgr`, and
+/// `tty_menu_mouse_oracle.rs`), the key echo after a mouse event and the
+/// strings of the mode line: `text_and_face = 6`, `text_only = 238`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
         min_total: 1232,
         min_text_and_cells: 1004,
-        text_and_face: 2,
-        text_only: 228,
+        text_and_face: 6,
+        text_only: 238,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -946,6 +950,18 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         reason: "Lisp mode-line evaluation/attribution/GC/width oracle against GNU",
     },
     NonCellAllowance {
+        file: "tests/mode_line_string_oracle.rs",
+        test: "every_character_belongs_to_the_string_that_gnu_names",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "posn-at-x-y objects compared with GNU; every_string_looks_as_in_gnu compares the cells",
+    },
+    NonCellAllowance {
+        file: "tests/mode_line_string_oracle.rs",
+        test: "a_click_runs_the_binding_of_the_string_under_the_mouse",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "the command that a mode-line click runs, against GNU",
+    },
+    NonCellAllowance {
         file: "tests/p640n1_probe_row_oracle.rs",
         test: "probe_row_follows_gnus_matrix_reuse_predicate",
         kind: NonCellAssertionKind::LispOracleOrProperty,
@@ -1604,6 +1620,78 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "recenter_with_its_target_row_inside_a_before_string_keeps_gnus_start",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp before-string recenter window-start oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/prefix_echo_oracle.rs",
+        test: "keys_are_echoed_at_once_after_a_mouse_event",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "when the echo area shows the keys, against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_look_oracle.rs",
+        test: "a_menu_has_gnus_faces_and_marks",
+        kind: NonCellAssertionKind::PartialFaceOrSgr,
+        reason: "text and faces of the menu's cells against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_look_oracle.rs",
+        test: "a_menu_on_a_terminal_without_colors",
+        kind: NonCellAssertionKind::PartialFaceOrSgr,
+        reason: "text and faces of the menu's cells against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_look_oracle.rs",
+        test: "a_menu_uses_the_users_faces",
+        kind: NonCellAssertionKind::PartialFaceOrSgr,
+        reason: "text and faces of the menu's cells against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_look_oracle.rs",
+        test: "a_menu_without_buttons_has_no_marks",
+        kind: NonCellAssertionKind::PartialFaceOrSgr,
+        reason: "text and faces of the menu's cells against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_mouse_oracle.rs",
+        test: "a_click_on_the_menu_bar_opens_the_menu_under_the_mouse",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "which menu or command mouse and keys reach, against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_mouse_oracle.rs",
+        test: "a_click_on_the_mode_line_is_not_a_click_in_the_text",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "which menu or command mouse and keys reach, against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_mouse_oracle.rs",
+        test: "a_label_and_a_separator_can_be_chosen",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "which menu or command mouse and keys reach, against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_mouse_oracle.rs",
+        test: "a_terminal_menu_stays_inside_the_frame",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "which menu or command mouse and keys reach, against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_mouse_oracle.rs",
+        test: "releasing_the_button_chooses_the_item_under_the_mouse",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "which menu or command mouse and keys reach, against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_mouse_oracle.rs",
+        test: "the_arrows_go_around_the_menu_bar",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "which menu or command mouse and keys reach, against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_mouse_oracle.rs",
+        test: "the_wheel_and_the_arrows_wrap_and_scroll",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "which menu or command mouse and keys reach, against GNU",
     },
 ];
 
