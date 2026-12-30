@@ -2801,6 +2801,15 @@ pub fn lower_frame(
     raise_or_lower_frame(eval, frame, false)
 }
 
+/// GNU `w32_raise_frame` (`src/w32term.c:7415`) suppresses activation when
+/// `w32-grab-focus-on-raise` is nil.
+pub(crate) fn top_level_raise_requests_focus(
+    accepts_focus: bool,
+    w32_grab_focus_on_raise: Option<Value>,
+) -> bool {
+    accepts_focus && w32_grab_focus_on_raise.is_none_or(|value| value.is_truthy())
+}
+
 /// GNU's `frame_raise_lower_hook`. A child frame moves among its siblings on
 /// every kind of terminal (`tty_raise_lower_frame`, `src/dispnew.c:3469`), and
 /// a top-level frame moves only if it has a window.
@@ -2851,7 +2860,21 @@ fn raise_or_lower_frame(
         return Ok(());
     }
     if raise {
-        eval.platform_raise_frame(id, accepts_focus)
+        let w32_grab_focus_on_raise = {
+            #[cfg(target_os = "windows")]
+            {
+                neovm_eval::emacs_core::builtins::misc_eval::dynamic_or_global_symbol_value(
+                    eval,
+                    "w32-grab-focus-on-raise",
+                )
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                None
+            }
+        };
+        let focus = top_level_raise_requests_focus(accepts_focus, w32_grab_focus_on_raise);
+        eval.platform_raise_frame(id, focus)
     } else {
         eval.platform_lower_frame(id)
     }

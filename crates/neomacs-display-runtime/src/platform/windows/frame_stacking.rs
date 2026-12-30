@@ -8,7 +8,9 @@ use crate::platform::{RestackPlacement, StackEnd};
 /// Win32 action for `raise-frame` / `lower-frame` (`src/w32term.c:7392-7462`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Win32StackEndPlan {
-    /// `BringWindowToTop(hwnd)` — raise and activate (`focus == true`).
+    /// `SetForegroundWindow(hwnd)` + `BringWindowToTop(hwnd)` (with temporary
+    /// foreground-thread input attachment per GNU `src/w32fns.c:5821-5845`) —
+    /// raise and activate (`focus == true`).
     BringToTop,
     /// `SetWindowPos(hwnd, HWND_TOP, ..., SWP_NOACTIVATE)` — raise without
     /// grabbing focus (`no-accept-focus`).
@@ -92,9 +94,11 @@ pub(crate) fn match_top_to_bottom_hwnds(
 mod native {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, GW_HWNDNEXT, GetTopWindow, GetWindow, HWND_BOTTOM, HWND_TOP,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        BringWindowToTop, GW_HWNDNEXT, GetForegroundWindow, GetTopWindow, GetWindow,
+        GetWindowThreadProcessId, HWND_BOTTOM, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos,
     };
 
     use super::{
@@ -201,6 +205,50 @@ mod native {
         RestackOutcome::Restacked
     }
 
+    /// RAII guard for temporarily attaching this thread's input state to the
+    /// current foreground window's thread (`src/w32fns.c:5827-5845`) so
+    /// `SetForegroundWindow` can claim activation from another application and
+    /// is guaranteed to detach on drop.
+    struct ForegroundThreadInputGuard {
+        current_thread: u32,
+        foreground_thread: u32,
+    }
+
+    impl ForegroundThreadInputGuard {
+        fn attach_to_foreground() -> Option<Self> {
+            // SAFETY: Win32 thread/foreground queries take no borrowed buffers
+            // and return 0 / null if there is no foreground window.
+            unsafe {
+                let foreground_window = GetForegroundWindow();
+                if foreground_window.is_null() {
+                    return None;
+                }
+                let current_thread = GetCurrentThreadId();
+                let foreground_thread =
+                    GetWindowThreadProcessId(foreground_window, std::ptr::null_mut());
+                if foreground_thread == 0 || foreground_thread == current_thread {
+                    return None;
+                }
+                if AttachThreadInput(current_thread, foreground_thread, 1) == 0 {
+                    return None;
+                }
+                Some(Self {
+                    current_thread,
+                    foreground_thread,
+                })
+            }
+        }
+    }
+
+    impl Drop for ForegroundThreadInputGuard {
+        fn drop(&mut self) {
+            // SAFETY: `attach_to_foreground` succeeded for this exact thread pair.
+            unsafe {
+                AttachThreadInput(self.current_thread, self.foreground_thread, 0);
+            }
+        }
+    }
+
     /// Raise or lower a top-level Win32 frame window (`src/w32term.c:7392-7462`).
     pub(crate) fn move_to_end(
         windows: &GuiFrameWindowManager,
@@ -221,18 +269,20 @@ mod native {
         // SAFETY: `hwnd` is a live HWND owned by an active top-level winit
         // window on the render thread; `SWP_NOSIZE | SWP_NOMOVE` leaves
         // geometry untouched and only updates Z-order/activation.
-        unsafe {
-            match compute_win32_stack_end_plan(end) {
-                Win32StackEndPlan::BringToTop => {
+        match compute_win32_stack_end_plan(end) {
+            Win32StackEndPlan::BringToTop => {
+                let _attach_guard = ForegroundThreadInputGuard::attach_to_foreground();
+                unsafe {
+                    SetForegroundWindow(hwnd);
                     BringWindowToTop(hwnd);
                 }
-                Win32StackEndPlan::RaiseNoActivate => {
-                    SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, flags);
-                }
-                Win32StackEndPlan::LowerToBottom => {
-                    SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
-                }
             }
+            Win32StackEndPlan::RaiseNoActivate => unsafe {
+                SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, flags);
+            },
+            Win32StackEndPlan::LowerToBottom => unsafe {
+                SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
+            },
         }
         RestackOutcome::Restacked
     }

@@ -1017,6 +1017,31 @@ fn raise_and_lower_frame_reach_the_window_or_reorder_children() {
         );
     }
 
+    // On Windows, `w32-grab-focus-on-raise` suppresses activation when nil.
+    assert!(crate::emacs_core::window_cmds::top_level_raise_requests_focus(true, None));
+    assert!(crate::emacs_core::window_cmds::top_level_raise_requests_focus(true, Some(Value::T)));
+    assert!(
+        !crate::emacs_core::window_cmds::top_level_raise_requests_focus(true, Some(Value::NIL))
+    );
+    assert!(!crate::emacs_core::window_cmds::top_level_raise_requests_focus(false, Some(Value::T)));
+    #[cfg(target_os = "windows")]
+    {
+        state.frame_moves.borrow_mut().clear();
+        ev.set_variable("w32-grab-focus-on-raise", Value::NIL);
+        assert_eq!(eval_printed(&mut ev, "(raise-frame)"), "nil");
+        assert_eq!(
+            *state.frame_moves.borrow(),
+            [format!("raise {} focus=false", root.0)]
+        );
+        state.frame_moves.borrow_mut().clear();
+        ev.set_variable("w32-grab-focus-on-raise", Value::T);
+        assert_eq!(eval_printed(&mut ev, "(raise-frame)"), "nil");
+        assert_eq!(
+            *state.frame_moves.borrow(),
+            [format!("raise {} focus=true", root.0)]
+        );
+    }
+
     let on_worker_result = eval_printed(&mut ev, &on_worker("(raise-frame quiet)"));
     assert_eq!(on_worker_result, "nil");
 }
