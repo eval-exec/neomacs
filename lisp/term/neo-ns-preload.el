@@ -58,6 +58,12 @@
   (interactive)
   (other-frame 1))
 
+;;;; New frames (GNU ns-win.el:602-605).
+
+;; macOS gives a new frame the keyboard, so select it.  Otherwise
+;; `delete-frame' does not know that it deletes the frame with the keyboard.
+(add-hook 'after-make-frame-functions 'select-frame)
+
 ;;;; Carbon port aliases (GNU ns-win.el:208-218, 560-568).
 
 ;; `term/neo-win' repeats the aliases at GUI startup, when it also ships the

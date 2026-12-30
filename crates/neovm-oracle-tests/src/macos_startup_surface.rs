@@ -38,6 +38,16 @@ fn oracle_macos_ns_key_bindings() {
     );
 }
 
+/// macOS gives a new frame the keyboard, so Lisp selects it at once
+/// (`lisp/term/ns-win.el:605`).
+#[test]
+fn oracle_macos_selects_a_new_frame() {
+    assert_oracle_parity_expect(
+        "after-make-frame-functions",
+        expect![[r#""OK (select-frame)""#]],
+    );
+}
+
 /// The Carbon-port aliases exist before the init file, so a value set through
 /// one reaches the `ns-*` variable at once (`lisp/term/ns-win.el:208-215,
 /// 560-568`).
