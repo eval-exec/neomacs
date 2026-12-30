@@ -1473,6 +1473,8 @@ pub(super) struct RenderApp {
     pub(super) menus: crate::menus::MenuPresentation,
     pub(super) tooltips: crate::tooltips::Tooltips,
 
+    #[cfg(target_os = "macos")]
+    pub(super) macos_services: crate::render_thread::macos_services::ServicesMenu,
     /// Display-lifetime owner for decoded application icon data and native
     /// Wayland toplevel-icon protocol state.
     pub(super) window_icon: crate::window_icon::WindowIconService,
@@ -1777,6 +1779,8 @@ impl RenderApp {
             comms,
             font_raster_options: Default::default(),
             startup_execution_speed: None,
+            #[cfg(target_os = "macos")]
+            macos_services: Default::default(),
             window_icon: crate::window_icon::WindowIconService::new(),
             presentation_observer: crate::presentation_feedback::PresentationObserver::new(),
             clipboard: Err("clipboard is unavailable before display initialization".to_owned()),

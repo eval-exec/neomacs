@@ -700,6 +700,16 @@ pub trait DisplayHost {
     #[cfg(target_os = "macos")]
     fn ns_dock(&mut self, _request: neomacs_display_protocol::NsDockRequest) {}
 
+    /// Perform a macOS service on TEXT and wait for its result.
+    #[cfg(target_os = "macos")]
+    fn ns_perform_service(
+        &mut self,
+        _service: &str,
+        _text: Option<&str>,
+    ) -> Result<neomacs_display_protocol::NsServiceResult, String> {
+        Ok(neomacs_display_protocol::NsServiceResult::Unavailable)
+    }
+
     /// Run an AppleScript and wait for its result.
     #[cfg(target_os = "macos")]
     fn ns_run_applescript(

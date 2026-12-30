@@ -900,6 +900,26 @@ const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[
         },
     },
     DeclaredHere {
+        name: "ns-list-services",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:2331",
+            gnu_defsubr: "src/nsfns.m:4299",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
+    DeclaredHere {
+        name: "ns-perform-service",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:2356",
+            gnu_defsubr: "src/nsfns.m:4300",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
+    DeclaredHere {
         name: "ns-frame-list-z-order",
         why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
             gnu_defun: "src/nsfns.m:1626",

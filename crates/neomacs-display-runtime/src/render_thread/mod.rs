@@ -39,6 +39,8 @@ mod macos_monitors;
 #[cfg(target_os = "macos")]
 mod macos_quit_redirect;
 #[cfg(target_os = "macos")]
+pub(crate) mod macos_services;
+#[cfg(target_os = "macos")]
 mod macos_tool_bar;
 mod media;
 #[cfg(test)]

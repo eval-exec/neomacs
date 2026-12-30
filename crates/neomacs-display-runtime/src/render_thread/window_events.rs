@@ -478,6 +478,15 @@ impl RenderApp {
                         super::surface_resize::ScaleReconciliationTrigger::WindowFocused,
                     );
                 }
+                #[cfg(target_os = "macos")]
+                if focused
+                    && let Some(window) = self
+                        .frame_windows
+                        .get_by_winit_mut(window_id)
+                        .and_then(|state| state.window())
+                {
+                    self.macos_services.attach(window.as_ref());
+                }
                 if focused {
                     self.retry_pending_platform_selections(event_loop);
                 }

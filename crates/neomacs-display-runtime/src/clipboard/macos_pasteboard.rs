@@ -13,6 +13,7 @@
 //! independent of selection queries.
 
 use super::{SelectionRefreshClient, transport_error};
+use crate::render_thread::macos_services::PrimaryText;
 use crate::thread_comm::ClipboardSelection;
 use neomacs_display_protocol::{
     KnownTarget, SelectionAbsence, SelectionBytes, SelectionCapability, SelectionData,
@@ -49,15 +50,29 @@ struct WrittenClipboardClaim {
 pub(crate) struct MacosPasteboardClipboard {
     refresh: SelectionRefreshClient,
     written: HashMap<SelectionName, WrittenClipboardClaim>,
+    primary_text: PrimaryText,
 }
 
 impl MacosPasteboardClipboard {
-    pub(crate) fn new(refresh: SelectionRefreshClient) -> Result<Self, String> {
+    pub(crate) fn new(
+        refresh: SelectionRefreshClient,
+        primary_text: PrimaryText,
+    ) -> Result<Self, String> {
         Ok(Self {
             refresh,
             written: HashMap::new(),
+            primary_text,
         })
     }
+
+    /// Give up the claim on SELECTION, if there is one.
+    fn forget_claim(&mut self, selection: &SelectionName) -> Option<WrittenClipboardClaim> {
+        if selection.is_primary() {
+            self.primary_text.set(None);
+        }
+        self.written.remove(selection)
+    }
+
     fn pasteboard_for(
         selection: &SelectionName,
         operation: SelectionOperation,
@@ -112,7 +127,7 @@ impl MacosPasteboardClipboard {
             .written
             .get(selection)
             .is_some_and(|claim| claim.change_count != pasteboard.changeCount())
-            && let Some(claim) = self.written.remove(selection)
+            && let Some(claim) = self.forget_claim(selection)
         {
             self.refresh.notify_lost(selection, claim.generation);
         }
@@ -193,7 +208,7 @@ impl MacosPasteboardClipboard {
         let type_refs: Vec<&NSString> = owned_types.iter().map(|name| name.as_ref()).collect();
         let type_array = NSArray::from_slice(&type_refs);
 
-        self.written.remove(selection);
+        self.forget_claim(selection);
         // AppKit caches promised pasteboard data per type and offers no
         // ownership-scoped way to invalidate it; re-declaring from a timer
         // could overwrite a newer peer copy. Request-time offers therefore
@@ -204,8 +219,8 @@ impl MacosPasteboardClipboard {
         // change count identifies this declaration and must not be re-read
         // later, when a racing peer copy could have advanced it.
         let declared_count = unsafe { pasteboard.declareTypes_owner(&type_array, None) };
-        if let Some(text) = text {
-            let value = NSString::from_str(&text);
+        if let Some(text) = &text {
+            let value = NSString::from_str(text);
             let uti = NSString::from_str(PUBLIC_UTF8_TEXT);
             if !pasteboard.setString_forType(&value, &uti) {
                 return Err(transport_error(
@@ -223,6 +238,9 @@ impl MacosPasteboardClipboard {
                     format!("NSPasteboard rejected {uti} data"),
                 ));
             }
+        }
+        if selection.is_primary() {
+            self.primary_text.set(text);
         }
         self.written.insert(
             selection.clone(),
@@ -360,7 +378,7 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
         // AppKit has no compare-and-clear primitive; relinquishing our local
         // claim without calling clearContents avoids erasing a peer copy that
         // raced the ownership check.
-        self.written.remove(selection);
+        self.forget_claim(selection);
         Ok(())
     }
 

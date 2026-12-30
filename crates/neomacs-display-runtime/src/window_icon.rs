@@ -533,11 +533,10 @@ fn apply_macos_miniwindow(window: &dyn Window, icon: Option<&RasterizedWindowIco
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn macos_ns_window(
+pub(crate) fn macos_ns_view(
     window: &dyn Window,
     _mtm: objc2::MainThreadMarker,
-) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
-    use objc2_app_kit::NSView;
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     let handle = window.window_handle().ok()?;
@@ -545,8 +544,15 @@ pub(crate) fn macos_ns_window(
         return None;
     };
     // SAFETY: the borrowed winit handle guarantees a live `NSView` on the main thread.
-    let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
-    view.window()
+    unsafe { objc2::rc::Retained::retain(handle.ns_view.as_ptr().cast()) }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_ns_window(
+    window: &dyn Window,
+    mtm: objc2::MainThreadMarker,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    macos_ns_view(window, mtm)?.window()
 }
 
 #[cfg(target_os = "macos")]

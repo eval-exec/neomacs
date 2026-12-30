@@ -2677,6 +2677,26 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     #[cfg(target_os = "macos")]
+    fn ns_perform_service(
+        &mut self,
+        service: &str,
+        text: Option<&str>,
+    ) -> Result<neomacs_display_protocol::NsServiceResult, String> {
+        let (reply, result) = crossbeam_channel::bounded(1);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsPerformService {
+                service: service.to_owned(),
+                text: text.map(str::to_owned),
+                reply,
+            }),
+            "failed to perform the service",
+        )?;
+        result
+            .recv()
+            .map_err(|err| format!("failed to receive the service's result: {err}"))
+    }
+
+    #[cfg(target_os = "macos")]
     fn ns_run_applescript(
         &mut self,
         source: &str,

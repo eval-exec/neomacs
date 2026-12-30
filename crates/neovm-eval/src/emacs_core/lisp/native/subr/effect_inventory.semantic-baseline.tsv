@@ -1040,6 +1040,8 @@ Primitive	ns-frame-restack	World	World	None	None
 Primitive	ns-get-resource	World	World	None	None
 Primitive	ns-hide-emacs	World	World	None	None
 Primitive	ns-hide-others	World	World	None	None
+Primitive	ns-list-services	World	World	None	None
+Primitive	ns-perform-service	World	World	None	None
 Primitive	ns-popup-color-panel	World	World	None	None
 Primitive	ns-progress-indicator	World	World	None	None
 Primitive	ns-read-file-name	World	World	None	None

@@ -445,6 +445,14 @@ fn dispatch_held_command(
         HeldCommandClass::NsRunAppleScript { source, reply } => {
             crate::platform::macos::applescript::serve(&source, &reply);
         }
+        #[cfg(target_os = "macos")]
+        HeldCommandClass::NsPerformService {
+            service,
+            text,
+            reply,
+        } => {
+            crate::render_thread::macos_services::serve(&service, text.as_deref(), &reply);
+        }
         HeldCommandClass::WakePump => {}
         HeldCommandClass::Deferred(command) => deferred.push_back(command),
     }
@@ -1222,6 +1230,16 @@ mod tests {
                 })
                 .classify_while_held(),
                 HeldCommandClass::NsRunAppleScript { .. }
+            ));
+            let (reply, _rx) = crossbeam_channel::bounded(1);
+            assert!(matches!(
+                RenderCommand::Window(WindowCommand::NsPerformService {
+                    service: "Make Sticky".to_owned(),
+                    text: None,
+                    reply,
+                })
+                .classify_while_held(),
+                HeldCommandClass::NsPerformService { .. }
             ));
         }
         assert!(matches!(
