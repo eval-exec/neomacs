@@ -2255,7 +2255,7 @@ pub(crate) fn gui_frame_edges_value(
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
 
     let regions = frame.surface_regions();
-    let insets = frame.native_frame_insets;
+    let insets = frame.effective_native_frame_insets();
     let native_x = origins.native_x;
     let native_y = origins.native_y;
     let outer_left = origins.outer_left;

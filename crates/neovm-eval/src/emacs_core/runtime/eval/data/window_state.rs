@@ -10348,6 +10348,74 @@ impl Frame {
         }
     }
 
+    /// Whether this frame currently owns a live top-level native OS window.
+    ///
+    /// Child frames (`parent_frame` non-nil) and frames whose native window is
+    /// being torn down or detached do not own a native OS window.
+    pub fn owns_live_native_window(&self) -> bool {
+        self.effective_window_system().is_some()
+            && self.parent_frame.as_frame_id().is_none()
+            && matches!(
+                self.host_parent_state,
+                GuiFrameHostParentState::Synced | GuiFrameHostParentState::NeedsTopLevelSync { .. }
+            )
+    }
+
+    /// Native OS window insets effective for geometry queries on this frame.
+    ///
+    /// Child frames are drawn inside their root frame's window and never own
+    /// native OS window decorations of their own.
+    pub fn effective_native_frame_insets(&self) -> neovm_value::display_vocab::NativeFrameInsets {
+        if self.parent_frame.as_frame_id().is_some() {
+            neovm_value::display_vocab::NativeFrameInsets::ZERO
+        } else {
+            self.native_frame_insets
+        }
+    }
+
+    /// Apply a host-published `WindowFrameInsetsChanged` update only while
+    /// this frame owns a live top-level native OS window. Late events queued
+    /// from a destroyed window after reparenting to a child frame are ignored.
+    pub fn apply_host_native_frame_insets(
+        &mut self,
+        insets: neovm_value::display_vocab::NativeFrameInsets,
+    ) -> bool {
+        if self.owns_live_native_window() {
+            self.native_frame_insets = insets;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Drop stored native window insets when this frame's native window is
+    /// destroyed.
+    pub fn clear_native_window_insets(&mut self) {
+        self.native_frame_insets = neovm_value::display_vocab::NativeFrameInsets::ZERO;
+    }
+
+    /// Complete a `NeedsTeardown` host hop if `epoch` still owns this frame's
+    /// `parent-frame` transition.
+    ///
+    /// Clears stored native-window insets only when `previous_parent.is_none()`
+    /// (a native window was destroyed) AND `self.host_parent_epoch == epoch`,
+    /// so a superseded parked `Destroy` cannot overwrite fresh insets reported
+    /// by a replacement top-level window.
+    pub fn finish_host_parent_teardown(
+        &mut self,
+        epoch: u64,
+        previous_parent: Option<FrameId>,
+    ) -> bool {
+        if self.effective_window_system().is_none() || self.host_parent_epoch != epoch {
+            return false;
+        }
+        if previous_parent.is_none() {
+            self.clear_native_window_insets();
+        }
+        self.host_parent_state = GuiFrameHostParentState::Detached { previous_parent };
+        true
+    }
+
     pub fn parameter_key(&self, key: FrameParamKey) -> Option<Value> {
         self.parameters.get(&key.symbol()).copied()
     }
@@ -10864,10 +10932,11 @@ impl FrameManager {
             surface_offset_y = surface_offset_y
                 .saturating_add(frame.top_pos)
                 .saturating_add(i64::from(parent_insets.top));
+            let parent_native_insets = parent.effective_native_frame_insets();
             ancestor_inset_left =
-                ancestor_inset_left.saturating_add(i64::from(parent.native_frame_insets.left));
+                ancestor_inset_left.saturating_add(i64::from(parent_native_insets.left));
             ancestor_inset_top =
-                ancestor_inset_top.saturating_add(i64::from(parent.native_frame_insets.top));
+                ancestor_inset_top.saturating_add(i64::from(parent_native_insets.top));
             current = parent_id;
         }
     }

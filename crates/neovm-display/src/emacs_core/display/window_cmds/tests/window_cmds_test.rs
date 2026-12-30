@@ -4925,6 +4925,97 @@ fn new_child_frame_drops_the_insets_of_its_old_window() {
     assert_eq!(insets(root), NativeFrameInsets::new(0, 32, 0, 0));
 }
 
+/// A superseded parked `Destroy` must not wipe fresh insets published by a
+/// replacement top-level window, and late host inset events must be ignored
+/// while a frame is a child or detached from its native window.
+#[test]
+fn superseded_teardown_and_late_host_insets_respect_window_ownership() {
+    use neovm_eval::emacs_core::eval::data::window_state::GuiFrameHostParentState;
+    use neovm_value::display_vocab::NativeFrameInsets;
+
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let root = ev
+        .frame_manager_mut()
+        .create_frame("root", 800, 500, scratch);
+    let moved = ev
+        .frame_manager_mut()
+        .create_frame("moved", 800, 500, scratch);
+    for id in [root, moved] {
+        let frame = ev.frame_manager_mut().get_mut(id).expect("gui frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+    }
+
+    let fresh_insets = NativeFrameInsets::new(0, 44, 0, 0);
+    let old_insets = NativeFrameInsets::new(0, 32, 0, 0);
+
+    // 1. Superseded parked Destroy: epoch moved on and a replacement top-level
+    // window already reported fresh insets; finishing the stale teardown must
+    // return false and preserve both Synced state and fresh_insets.
+    {
+        let frame = ev.frame_manager_mut().get_mut(moved).expect("moved");
+        frame.host_parent_epoch = 2;
+        frame.host_parent_state = GuiFrameHostParentState::Synced;
+        frame.parent_frame = Value::NIL;
+        assert!(frame.apply_host_native_frame_insets(fresh_insets));
+        assert!(!frame.finish_host_parent_teardown(1, None));
+        assert_eq!(frame.host_parent_state, GuiFrameHostParentState::Synced);
+        assert_eq!(frame.native_frame_insets, fresh_insets);
+    }
+
+    // 2. Owned child teardown (`previous_parent == Some(root)`) does not clear
+    // insets unconditionally; owned native-window teardown (`None`) clears them.
+    {
+        let frame = ev.frame_manager_mut().get_mut(moved).expect("moved");
+        frame.host_parent_epoch = 3;
+        frame.host_parent_state = GuiFrameHostParentState::NeedsTeardown {
+            previous_parent: None,
+        };
+        assert!(frame.finish_host_parent_teardown(3, None));
+        assert_eq!(
+            frame.host_parent_state,
+            GuiFrameHostParentState::Detached {
+                previous_parent: None,
+            }
+        );
+        assert_eq!(frame.native_frame_insets, NativeFrameInsets::ZERO);
+    }
+
+    // 3. Late queued WindowFrameInsetsChanged events are ignored while
+    // Detached, NeedsTeardown, or attached as a child frame, and accepted once
+    // back to a live top-level native window.
+    {
+        let frame = ev.frame_manager_mut().get_mut(moved).expect("moved");
+        assert!(!frame.owns_live_native_window());
+        assert!(!frame.apply_host_native_frame_insets(old_insets));
+        assert_eq!(frame.native_frame_insets, NativeFrameInsets::ZERO);
+
+        frame.parent_frame = Value::make_frame(root.0);
+        frame.host_parent_state = GuiFrameHostParentState::Synced;
+        assert!(!frame.owns_live_native_window());
+        assert!(!frame.apply_host_native_frame_insets(old_insets));
+        assert_eq!(frame.native_frame_insets, NativeFrameInsets::ZERO);
+        // Even if a transient teardown failure left raw insets non-zero,
+        // effective_native_frame_insets() never exposes them on a child frame.
+        frame.native_frame_insets = old_insets;
+        assert_eq!(
+            frame.effective_native_frame_insets(),
+            NativeFrameInsets::ZERO
+        );
+        frame.clear_native_window_insets();
+
+        // Restoring top-level ownership allows fresh host insets again.
+        frame.parent_frame = Value::NIL;
+        frame.host_parent_state = GuiFrameHostParentState::NeedsTopLevelSync {
+            previous_parent: Some(root),
+        };
+        assert!(frame.owns_live_native_window());
+        assert!(frame.apply_host_native_frame_insets(fresh_insets));
+        assert_eq!(frame.effective_native_frame_insets(), fresh_insets);
+    }
+}
+
 /// GNU `store_frame_param` (`src/frame.c:3939-3943`).
 #[test]
 fn parent_frame_has_to_be_a_live_frame() {

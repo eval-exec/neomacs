@@ -3268,7 +3268,7 @@ fn apply_window_frame_insets_input_event_in_keyboard_runtime(
     let Some(frame) = fid.and_then(|fid| frames.get_mut(fid)) else {
         return;
     };
-    frame.native_frame_insets = insets;
+    let _ = frame.apply_host_native_frame_insets(insets);
 }
 
 fn apply_window_fullscreen_input_event_in_keyboard_runtime(

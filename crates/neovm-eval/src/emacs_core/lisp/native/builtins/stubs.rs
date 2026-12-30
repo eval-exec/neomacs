@@ -217,8 +217,9 @@ fn neomacs_gui_frame_geometry(
     } else {
         true
     };
+    let native_insets = frame.effective_native_frame_insets();
     let tool_bar_height = if tool_bar_native_macos {
-        i64::from(frame.native_frame_insets.tool_bar_height())
+        i64::from(native_insets.tool_bar_height())
     } else {
         i64::from(frame.reserved_tool_bar_height())
     };
@@ -230,7 +231,7 @@ fn neomacs_gui_frame_geometry(
         height: i64::from(regions.surface_height),
         left,
         top,
-        native_insets: frame.native_frame_insets,
+        native_insets,
         menu_bar_global: frame.uses_global_macos_menu_bar(),
         menu_bar_height: i64::from(frame.menu_bar_height),
         tool_bar_native_macos,
