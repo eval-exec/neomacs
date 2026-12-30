@@ -128,11 +128,8 @@ fn combine_after_change_still_updates_treesit_linecol_cache() {
     signal_after_change(&mut eval, EmacsByteRange::from_usize(1, 2), CharLen::ZERO)
         .expect("after-change signal");
 
-    let cache = eval
-        .treesit()
-        .linecol_cache(current)
-        .expect("linecol cache should remain installed");
-    assert_eq!((cache.line(), cache.col(), cache.bytepos()), (1, 1, 0));
+    let cache = eval.treesit().linecol_cache(current);
+    assert_eq!((cache.line(), cache.col(), cache.bytepos()), (1, 0, 1));
     assert_eq!(eval.edit.combine_after_change_list().len(), 1);
 }
 

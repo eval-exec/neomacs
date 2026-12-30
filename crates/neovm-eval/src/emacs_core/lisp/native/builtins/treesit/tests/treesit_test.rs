@@ -1172,7 +1172,7 @@ fn treesit_node_position_apis_reject_markers_like_gnu() {
 }
 
 #[test]
-fn treesit_linecol_at_rejects_markers_like_gnu() {
+fn treesit_linecol_at_accepts_markers_like_gnu() {
     let (mut eval, _parser) = eval_with_json_parser("{}");
     let buffer_id = eval
         .edit
@@ -1186,11 +1186,11 @@ fn treesit_linecol_at_rejects_markers_like_gnu() {
         false,
     );
 
-    let sig = expect_signal(
-        builtin_treesit_linecol_at(&mut eval, &[marker]),
-        "wrong-type-argument",
-    );
-    assert_eq!(sig.data, vec![Value::symbol("numberp"), marker]);
+    // GNU `Ftreesit__linecol_at` calls `treesit_check_position` -> `fix_position`,
+    // accepting integers and pointed markers alike (`src/treesit.c:5199-5203`).
+    let linecol = builtin_treesit_linecol_at(&mut eval, &[marker])
+        .expect("treesit--linecol-at should accept a pointed marker");
+    assert_eq!(linecol, Value::cons(Value::fixnum(0), Value::fixnum(1)));
 }
 
 #[test]

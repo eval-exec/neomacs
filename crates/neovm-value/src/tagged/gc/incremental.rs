@@ -1027,7 +1027,10 @@ impl TaggedHeap {
                     self.mark_or_push_child(val, "sub-char-table-content");
                 }
             }
-            VecLikeType::Record | VecLikeType::WindowConfiguration | VecLikeType::TsNode => {
+            VecLikeType::Record
+            | VecLikeType::WindowConfiguration
+            | VecLikeType::TsNode
+            | VecLikeType::TsCompiledQuery => {
                 let obj = ptr as *const RecordObj;
                 for val in unsafe { (*obj).data.iter_atomic() } {
                     self.mark_or_push_child(val, "record-slot");
@@ -2011,7 +2014,10 @@ impl TaggedHeap {
                     },
                     VecLikeType::Record
                     | VecLikeType::WindowConfiguration
-                    | VecLikeType::TsNode => unsafe { drop(Box::from_raw(ptr as *mut RecordObj)) },
+                    | VecLikeType::TsNode
+                    | VecLikeType::TsCompiledQuery => unsafe {
+                        drop(Box::from_raw(ptr as *mut RecordObj))
+                    },
                     VecLikeType::Font => unsafe { drop(Box::from_raw(ptr as *mut FontObj)) },
                     VecLikeType::Overlay => unsafe { drop(Box::from_raw(ptr as *mut OverlayObj)) },
                     VecLikeType::Marker => unsafe { drop(Box::from_raw(ptr as *mut MarkerObj)) },
@@ -2746,7 +2752,10 @@ impl TaggedHeap {
             assert!(
                 matches!(
                     tag,
-                    VecLikeType::Record | VecLikeType::WindowConfiguration | VecLikeType::TsNode
+                    VecLikeType::Record
+                        | VecLikeType::WindowConfiguration
+                        | VecLikeType::TsNode
+                        | VecLikeType::TsCompiledQuery
                 ),
                 "record arena slot {slot:p} carries an unrelated tag ({tag:?})",
             );

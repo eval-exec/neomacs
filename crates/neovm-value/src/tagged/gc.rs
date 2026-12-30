@@ -2001,7 +2001,8 @@ impl TaggedHeap {
                         }
                         VecLikeType::Record
                         | VecLikeType::WindowConfiguration
-                        | VecLikeType::TsNode => {
+                        | VecLikeType::TsNode
+                        | VecLikeType::TsCompiledQuery => {
                             Self::record_object_bytes(&*(ptr as *const RecordObj))
                         }
                         VecLikeType::Font => Self::font_object_bytes(&*(ptr as *const FontObj)),
@@ -2198,6 +2199,7 @@ impl TaggedHeap {
                     VecLikeType::Terminal => "terminal",
                     VecLikeType::WindowConfiguration => "window-configuration",
                     VecLikeType::TsNode => "treesit-node",
+                    VecLikeType::TsCompiledQuery => "treesit-compiled-query",
                     VecLikeType::Subr => "subr",
                     VecLikeType::Xwidget => "xwidget",
                     VecLikeType::XwidgetView => "xwidget-view",

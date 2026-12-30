@@ -86,12 +86,12 @@ pub struct LoadedLanguage {
     pub(crate) _library: Option<RetainedLibrary>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[doc(hidden)]
 pub struct LineColCache {
     pub(crate) line: i64,
     pub(crate) col: i64,
-    pub(crate) bytepos: usize,
+    pub(crate) bytepos: i64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -836,6 +836,7 @@ pub struct TreeSitterManager {
     parsers: BTreeMap<u64, ParserEntry>,
     nodes: BTreeMap<u64, NodeEntry>,
     queries: BTreeMap<u64, QueryEntry>,
+    linecol_tracking_buffers: std::collections::HashSet<BufferId>,
     linecol_caches: HashMap<BufferId, LineColCache>,
     pending_edits: HashMap<BufferId, PendingBufferEdit>,
 }
@@ -851,6 +852,7 @@ impl TreeSitterManager {
             parsers: BTreeMap::new(),
             nodes: BTreeMap::new(),
             queries: BTreeMap::new(),
+            linecol_tracking_buffers: std::collections::HashSet::new(),
             linecol_caches: HashMap::new(),
             pending_edits: HashMap::new(),
         }
@@ -1136,29 +1138,34 @@ impl TreeSitterManager {
     }
 
     #[doc(hidden)]
-    pub fn linecol_cache(&self, buffer_id: BufferId) -> Option<LineColCache> {
-        self.linecol_caches.get(&buffer_id).copied()
+    pub fn is_tracking_linecol(&self, buffer_id: BufferId) -> bool {
+        self.linecol_tracking_buffers.contains(&buffer_id)
     }
 
+    #[doc(hidden)]
+    pub fn linecol_cache(&self, buffer_id: BufferId) -> LineColCache {
+        self.linecol_caches
+            .get(&buffer_id)
+            .copied()
+            .unwrap_or(LineColCache::EMPTY)
+    }
+
+    /// GNU `Ftreesit__linecol_cache_set` (`src/treesit.c:5206-5225`): sets only
+    /// `BUF_TS_LINECOL_POINT`, without enabling buffer-wide linecol tracking
+    /// (`BUF_TS_LINECOL_BEGV`).
     #[doc(hidden)]
     pub fn set_linecol_cache(&mut self, buffer_id: BufferId, cache: LineColCache) {
         self.linecol_caches.insert(buffer_id, cache);
-        for parser in self.parsers.values_mut() {
-            if parser.orig_buffer_id == buffer_id && !parser.deleted {
-                parser.tracking_linecol = true;
-            }
-        }
     }
 
+    /// GNU `treesit.c:2431-2438`: enables line-column tracking on `buffer_id`
+    /// (`BUF_TS_LINECOL_BEGV`/`POINT`/`ZV = TREESIT_BOB_LINECOL = {1, 1, 0}`
+    /// i.e. bytepos 1, line 1, col 0).
     #[doc(hidden)]
     pub fn enable_linecol_tracking(&mut self, buffer_id: BufferId) {
-        self.linecol_caches
-            .entry(buffer_id)
-            .or_insert(LineColCache {
-                line: 1,
-                col: 1,
-                bytepos: 0,
-            });
+        if self.linecol_tracking_buffers.insert(buffer_id) {
+            self.linecol_caches.insert(buffer_id, LineColCache::BOB);
+        }
         for parser in self.parsers.values_mut() {
             if parser.orig_buffer_id == buffer_id && !parser.deleted {
                 parser.tracking_linecol = true;
@@ -1168,15 +1175,14 @@ impl TreeSitterManager {
 
     #[doc(hidden)]
     pub fn note_buffer_change(&mut self, buffer_id: BufferId, start_byte: EmacsBytePos) {
-        let start_byte = start_byte.get();
+        if !self.linecol_tracking_buffers.contains(&buffer_id) {
+            return;
+        }
+        let start_byte_1based = start_byte.get() as i64 + 1;
         if let Some(cache) = self.linecol_caches.get_mut(&buffer_id)
-            && cache.bytepos > start_byte
+            && cache.bytepos > start_byte_1based
         {
-            *cache = LineColCache {
-                line: 1,
-                col: 1,
-                bytepos: 0,
-            };
+            *cache = LineColCache::BOB;
         }
     }
 
@@ -1238,7 +1244,7 @@ impl TreeSitterManager {
         if !self.has_editable_tree(buffer_id) {
             return;
         }
-        let point_tracking = if self.linecol_caches.contains_key(&buffer_id) {
+        let point_tracking = if self.linecol_tracking_buffers.contains(&buffer_id) {
             ParserPointTracking::LineAndColumn
         } else {
             // GNU passes its `(1, 0)` dummy TSPoint when this buffer did not opt
@@ -1665,7 +1671,7 @@ pub fn node_metadata(value: Value) -> Option<NodeMetadata> {
 
 #[doc(hidden)]
 pub fn make_query_value(id: u64, language_symbol: Value, source: Value) -> Value {
-    Value::make_record(vec![
+    Value::make_treesit_compiled_query(vec![
         Value::symbol(TREESIT_COMPILED_QUERY_TAG),
         Value::fixnum(id as i64),
         language_symbol,
@@ -1687,7 +1693,9 @@ pub fn node_id(value: Value) -> Option<u64> {
 
 #[doc(hidden)]
 pub fn query_id(value: Value) -> Option<u64> {
-    record_id_with_tag(value, TREESIT_COMPILED_QUERY_TAG, QUERY_SLOT_ID)
+    let items = value.as_treesit_compiled_query_data()?;
+    let id = items.get(QUERY_SLOT_ID)?.as_fixnum()?;
+    (id >= 0).then_some(id as u64)
 }
 
 #[doc(hidden)]
@@ -1702,7 +1710,7 @@ pub fn is_node(value: Value) -> bool {
 
 #[doc(hidden)]
 pub fn is_compiled_query(value: Value) -> bool {
-    record_tag_is(value, TREESIT_COMPILED_QUERY_TAG)
+    value.veclike_type() == Some(VecLikeType::TsCompiledQuery)
 }
 
 fn record_id_with_tag(value: Value, expected_tag: &str, id_slot: usize) -> Option<u64> {
@@ -1725,6 +1733,20 @@ fn record_tag_is(value: Value, expected_tag: &str) -> bool {
 
 #[doc(hidden)]
 impl LineColCache {
+    /// GNU `TREESIT_EMPTY_LINECOL` (`src/treesit.c:493`): `{ 0, 0, 0 }`.
+    pub const EMPTY: Self = Self {
+        line: 0,
+        col: 0,
+        bytepos: 0,
+    };
+
+    /// GNU `TREESIT_BOB_LINECOL` (`src/treesit.c:491`): `{ .bytepos = 1, .line = 1, .col = 0 }`.
+    pub const BOB: Self = Self {
+        line: 1,
+        col: 0,
+        bytepos: 1,
+    };
+
     #[doc(hidden)]
     pub fn line(&self) -> i64 {
         self.line
@@ -1736,7 +1758,7 @@ impl LineColCache {
     }
 
     #[doc(hidden)]
-    pub fn bytepos(&self) -> usize {
+    pub fn bytepos(&self) -> i64 {
         self.bytepos
     }
 }
@@ -1947,7 +1969,7 @@ impl LoadedLanguage {
 #[doc(hidden)]
 impl LineColCache {
     #[doc(hidden)]
-    pub fn from_parts(line: i64, col: i64, bytepos: usize) -> Self {
+    pub fn from_parts(line: i64, col: i64, bytepos: i64) -> Self {
         Self { line, col, bytepos }
     }
 }

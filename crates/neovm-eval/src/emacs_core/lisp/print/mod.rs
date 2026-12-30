@@ -1158,6 +1158,7 @@ fn unreadable_object(value: Value) -> bool {
             | VecLikeType::Terminal
             | VecLikeType::WindowConfiguration
             | VecLikeType::TsNode
+            | VecLikeType::TsCompiledQuery
             | VecLikeType::Subr
             | VecLikeType::Xwidget
             | VecLikeType::XwidgetView
@@ -2893,6 +2894,9 @@ fn write_value_stateful_inner(
         ValueKind::Veclike(VecLikeType::TsNode) => {
             out.push_str("#<treesit-node>");
         }
+        ValueKind::Veclike(VecLikeType::TsCompiledQuery) => {
+            out.push_str("#<treesit-compiled-query>");
+        }
         ValueKind::Veclike(VecLikeType::WindowConfiguration) => {
             out.push_str("#<window-configuration>");
         }
@@ -3287,6 +3291,7 @@ impl<'value> LiteralSlots<'value> {
                 | VecLikeType::Terminal
                 | VecLikeType::WindowConfiguration
                 | VecLikeType::TsNode
+                | VecLikeType::TsCompiledQuery
                 | VecLikeType::Subr
                 | VecLikeType::Xwidget
                 | VecLikeType::XwidgetView

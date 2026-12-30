@@ -670,6 +670,7 @@ fn mapped_object_is_self_contained(
                 | VecLikeType::CondVar
                 | VecLikeType::ModuleFunction
                 | VecLikeType::TsNode
+                | VecLikeType::TsCompiledQuery
                 | VecLikeType::Sqlite
                 | VecLikeType::Font
                 | VecLikeType::Timer

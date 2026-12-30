@@ -11887,9 +11887,10 @@ fn treesit_query_compile_and_capture_accept_sexp_queries() {
     )
     .unwrap();
 
-    assert_eq!(
-        crate::emacs_core::builtins::treesit::builtin_treesit_query_expand(&[compiled]).unwrap(),
-        Value::string("(object) @obj")
+    // GNU `treesit-query-expand` delegates to `mapconcat #'treesit-pattern-expand`,
+    // so passing an opaque compiled query signals `(wrong-type-argument sequencep ...)`.
+    assert!(
+        crate::emacs_core::builtins::treesit::builtin_treesit_query_expand(&[compiled]).is_err()
     );
 
     let parser = crate::emacs_core::builtins::builtin_treesit_parser_create(
@@ -11982,18 +11983,20 @@ fn treesit_parse_string_and_linecol_cache_are_runtime_backed() {
     builtin_insert(&mut eval, &[Value::string("a\nbc")]).unwrap();
     crate::emacs_core::builtins::builtin_treesit_linecol_cache_set(
         &mut eval,
-        &[Value::fixnum(1), Value::fixnum(1), Value::fixnum(0)],
+        &[Value::fixnum(1), Value::fixnum(0), Value::fixnum(1)],
     )
     .unwrap();
     let linecol =
         crate::emacs_core::builtins::builtin_treesit_linecol_at(&mut eval, &[Value::fixnum(3)])
             .unwrap();
     assert_eq!(linecol.cons_car(), Value::fixnum(2));
-    assert_eq!(linecol.cons_cdr(), Value::fixnum(1));
+    assert_eq!(linecol.cons_cdr(), Value::fixnum(0));
+    // GNU `Ftreesit__linecol_cache_set` sets only `BUF_TS_LINECOL_POINT`,
+    // leaving `treesit-tracking-line-column-p` (`BUF_TS_LINECOL_BEGV`) nil.
     assert_eq!(
         crate::emacs_core::builtins::builtin_treesit_tracking_line_column_p(&mut eval, &[],)
             .unwrap(),
-        Value::T
+        Value::NIL
     );
 }
 
@@ -12067,11 +12070,13 @@ fn treesit_linecol_cache_invalidates_when_edit_moves_before_cached_point() {
         .switch_current(buffer.as_buffer_id().unwrap());
     builtin_insert(&mut eval, &[Value::string("a\nbc")]).unwrap();
 
-    crate::emacs_core::builtins::builtin_treesit_linecol_cache_set(
+    neovm_eval::test_support::authority::set_linecol_cache_for_test(
         &mut eval,
-        &[Value::fixnum(2), Value::fixnum(2), Value::fixnum(3)],
-    )
-    .unwrap();
+        buffer.as_buffer_id().unwrap(),
+        2,
+        2,
+        3,
+    );
     builtin_goto_char_1(&mut eval, Value::fixnum(1)).unwrap();
     builtin_insert(&mut eval, &[Value::string("z")]).unwrap();
 
@@ -12079,7 +12084,7 @@ fn treesit_linecol_cache_invalidates_when_edit_moves_before_cached_point() {
     assert_eq!(
         crate::emacs_core::builtins::builtin_plist_get(&[cache, Value::keyword(":bytepos")],)
             .unwrap(),
-        Value::fixnum(0)
+        Value::fixnum(1)
     );
 }
 

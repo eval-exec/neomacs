@@ -1512,6 +1512,7 @@ impl TaggedValue {
                 VecLikeType::UserPtr => "user-ptr",
                 VecLikeType::ModuleFunction => "module-function",
                 VecLikeType::TsNode => "treesit-node",
+                VecLikeType::TsCompiledQuery => "treesit-compiled-query",
                 VecLikeType::CharTable => "char-table",
                 VecLikeType::SubCharTable => "sub-char-table",
                 VecLikeType::Obarray => "obarray",

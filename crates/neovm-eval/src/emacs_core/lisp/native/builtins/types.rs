@@ -377,6 +377,7 @@ pub fn builtin_cl_type_of(args: &[Value]) -> EvalResult {
         ValueKind::Veclike(VecLikeType::Font) => "font-object",
         ValueKind::Veclike(VecLikeType::WindowConfiguration) => "window-configuration",
         ValueKind::Veclike(VecLikeType::TsNode) => "treesit-node",
+        ValueKind::Veclike(VecLikeType::TsCompiledQuery) => "treesit-compiled-query",
         ValueKind::Veclike(VecLikeType::HashTable) => "hash-table",
         ValueKind::Veclike(VecLikeType::Obarray) => "obarray",
         // GNU `Fcl_type_of` (`src/data.c:243-246`): unevalled special forms

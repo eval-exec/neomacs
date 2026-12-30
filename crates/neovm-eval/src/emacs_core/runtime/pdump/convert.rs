@@ -335,6 +335,11 @@ impl DumpEncoder {
                 // a live parser and cannot be restored as ordinary records.
                 panic!("pdump: tree-sitter node objects are not portable")
             }
+            ValueKind::Veclike(VecLikeType::TsCompiledQuery) => {
+                // GNU pdumper.c rejects PVEC_TS_COMPILED_QUERY: compiled
+                // queries hold runtime grammar/query handles.
+                panic!("pdump: tree-sitter compiled query objects are not portable")
+            }
             ValueKind::Veclike(VecLikeType::Font) => {
                 panic!("pdump: opened font objects are runtime display resources")
             }
@@ -1352,6 +1357,7 @@ impl<'a> LoadDecoder<'a> {
             | VecLikeType::CondVar
             | VecLikeType::ModuleFunction
             | VecLikeType::TsNode
+            | VecLikeType::TsCompiledQuery
             | VecLikeType::Sqlite
             | VecLikeType::Font
             | VecLikeType::Timer
@@ -1760,6 +1766,7 @@ impl<'a> LoadDecoder<'a> {
                 | VecLikeType::CondVar
                 | VecLikeType::ModuleFunction
                 | VecLikeType::TsNode
+                | VecLikeType::TsCompiledQuery
                 | VecLikeType::Sqlite
                 | VecLikeType::CharTable
                 | VecLikeType::SubCharTable
@@ -3728,6 +3735,9 @@ fn dump_heap_object_from_value(encoder: &mut DumpEncoder, value: Value) -> DumpH
         ),
         ValueKind::Veclike(VecLikeType::TsNode) => {
             panic!("pdump: tree-sitter node objects are not portable")
+        }
+        ValueKind::Veclike(VecLikeType::TsCompiledQuery) => {
+            panic!("pdump: tree-sitter compiled query objects are not portable")
         }
         ValueKind::Veclike(VecLikeType::Overlay) => DumpHeapObject::Overlay(dump_overlay(
             encoder,

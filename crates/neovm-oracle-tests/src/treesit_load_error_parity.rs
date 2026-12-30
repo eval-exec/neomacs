@@ -25,3 +25,62 @@ fn oracle_treesit_missing_grammar_names_the_library() {
     let expect = expect_test::expect![[r#""OK (treesit-load-language-error not-found t)""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_treesit_missing_grammar_probe_order_matches_gnu() {
+    // GNU `treesit_load_language_push_for_each_suffix` (`src/treesit.c:706-744`)
+    // prepends with `Fcons`, so within each directory `dynamic-library-suffixes`
+    // is probed in reverse (`""` before `.so` on Linux) and POSIX ABI variants
+    // probe unversioned, `15.0..=13.0`, `.0`, then `.0.0`.
+    let form = r#"(let ((detail (treesit-language-available-p 'r4-probe-order-missing t)))
+  (list (nth 0 detail)
+        (nth 1 detail)
+        (file-name-nondirectory (car (split-string (nth 2 detail) ":")))
+        (file-name-nondirectory (car (split-string (nth 3 detail) ":")))
+        (file-name-nondirectory (car (split-string (nth 8 detail) ":")))
+        (file-name-nondirectory (car (split-string (nth 14 detail) ":")))
+        (file-name-nondirectory (car (split-string (car (last detail)) ":")))))"#;
+
+    let expect = expect_test::expect![[
+        r#""OK (nil not-found \"libtree-sitter-r4-probe-order-missing\" \"libtree-sitter-r4-probe-order-missing.15.0\" \"libtree-sitter-r4-probe-order-missing.so\" \"libtree-sitter-r4-probe-order-missing\" \"libtree-sitter-r4-probe-order-missing.so.0.0\")""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_treesit_compiled_query_and_query_expand_parity() {
+    // GNU `Ftreesit_query_expand` (`src/treesit.c:3544-3571`) delegates to
+    // `(mapconcat #'treesit-pattern-expand query " ")`, and compiled queries are
+    // opaque `PVEC_TS_COMPILED_QUERY` pseudovectors printed as
+    // `#<treesit-compiled-query>` (`src/print.c:2103-2108`).
+    let form = r#"(let ((q1 (treesit-query-compile 'json "x"))
+      (q2 (treesit-query-compile 'json "x")))
+  (list
+   (prin1-to-string q1)
+   (with-output-to-string (princ q1))
+   (type-of q1)
+   (cl-type-of q1)
+   (recordp q1)
+   (vectorp q1)
+   (sequencep q1)
+   (treesit-compiled-query-p q1)
+   (treesit-compiled-query-p (record 'treesit-compiled-query 1 'json "x"))
+   (equal q1 q1)
+   (equal q1 q2)
+   (condition-case err (treesit-query-expand q1) (error err))
+   (treesit-query-expand "()")
+   (treesit-query-expand [])
+   (treesit-query-expand [x])
+   (treesit-query-expand [:anchor :? :* :+ :equal :eq? :match :match? :pred :pred?])
+   (treesit-query-expand ["x"])
+   (condition-case err (treesit-query-expand ?x) (error err))
+   (condition-case err (treesit-query-expand 'x) (error err))
+   (condition-case err (treesit-query-expand 1) (error err))
+   (condition-case err (treesit-query-expand '(a . b)) (error err))
+   (condition-case err (treesit-pattern-expand '(a . b)) (error err))))"#;
+
+    let expect = expect_test::expect![[
+        r##""OK (\"#<treesit-compiled-query>\" \"#<treesit-compiled-query>\" treesit-compiled-query treesit-compiled-query nil nil nil t nil t nil (wrong-type-argument sequencep #<treesit-compiled-query>) \"40 41\" \"\" \"x\" \". ? * + #eq? #eq? #match? #match? #pred? #pred?\" \"\\\"x\\\"\" (wrong-type-argument sequencep 120) (wrong-type-argument sequencep x) (wrong-type-argument sequencep 1) (wrong-type-argument listp b) (wrong-type-argument listp b))""##
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}

@@ -950,6 +950,7 @@ impl StructuralHasher {
                 | VecLikeType::CondVar
                 | VecLikeType::ModuleFunction
                 | VecLikeType::TsNode
+                | VecLikeType::TsCompiledQuery
                 | VecLikeType::Sqlite
                 | VecLikeType::Lambda
                 | VecLikeType::Font
@@ -1105,6 +1106,7 @@ fn is_provably_immutable_value(value: Value) -> bool {
             | VecLikeType::CondVar
             | VecLikeType::ModuleFunction
             | VecLikeType::TsNode
+            | VecLikeType::TsCompiledQuery
             | VecLikeType::Sqlite
             | VecLikeType::Lambda
             | VecLikeType::Font
