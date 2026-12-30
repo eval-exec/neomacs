@@ -653,7 +653,10 @@ fn token_stream_blocking_tokens(stream: proc_macro2::TokenStream) -> Vec<String>
                     s.as_str(),
                     "sleep"
                         | "recv"
+                        | "recv_mpsc"
+                        | "recv_crossbeam"
                         | "recv_timeout"
+                        | "recv_crossbeam_timeout"
                         | "wait"
                         | "wait_timeout"
                         | "wait_while"
@@ -662,14 +665,17 @@ fn token_stream_blocking_tokens(stream: proc_macro2::TokenStream) -> Vec<String>
                         | "park_timeout"
                         | "waitpid"
                         | "join"
+                        | "join_thread"
                         | "poll"
                         | "read"
                         | "read_line"
                         | "read_to_end"
                         | "read_to_string"
                         | "getaddrinfo"
+                        | "dns_lookup_addresses_suspended"
                         | "connect"
                         | "connect_timeout"
+                        | "connect_socket_suspended"
                         | "to_socket_addrs"
                 ) {
                     found.push(s);
@@ -2548,14 +2554,90 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
     struct TokenCtorScan {
         rel_path: String,
         in_token_impl: bool,
+        aliases: BTreeSet<String>,
         fn_stack: Vec<(String, bool)>,
         constructions: Vec<(String, String, bool)>,
     }
+    impl TokenCtorScan {
+        fn is_token_ident(&self, ident: &str) -> bool {
+            ident == "ReclaimSuspendedToken"
+                || self.aliases.contains(ident)
+                || (self.in_token_impl && ident == "Self")
+        }
+
+        fn record_here(&mut self) {
+            let (fn_name, is_test_only) = self
+                .fn_stack
+                .last()
+                .cloned()
+                .unwrap_or_else(|| ("<module>".to_owned(), false));
+            self.constructions
+                .push((self.rel_path.clone(), fn_name, is_test_only));
+        }
+
+        fn collect_use_aliases(&mut self, tree: &syn::UseTree) {
+            match tree {
+                syn::UseTree::Path(p) => self.collect_use_aliases(&p.tree),
+                syn::UseTree::Group(g) => {
+                    for item in &g.items {
+                        self.collect_use_aliases(item);
+                    }
+                }
+                syn::UseTree::Rename(r) => {
+                    if r.ident == "ReclaimSuspendedToken"
+                        || self.aliases.contains(&r.ident.to_string())
+                    {
+                        self.aliases.insert(r.rename.to_string());
+                    }
+                }
+                syn::UseTree::Name(_) | syn::UseTree::Glob(_) => {}
+            }
+        }
+
+        fn scan_macro_tokens(&mut self, stream: proc_macro2::TokenStream) {
+            let tokens: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
+            for (idx, tt) in tokens.iter().enumerate() {
+                match tt {
+                    proc_macro2::TokenTree::Ident(id) => {
+                        let name = id.to_string();
+                        if self.is_token_ident(&name)
+                            && matches!(
+                                tokens.get(idx + 1),
+                                Some(proc_macro2::TokenTree::Group(g))
+                                    if matches!(
+                                        g.delimiter(),
+                                        proc_macro2::Delimiter::Parenthesis
+                                            | proc_macro2::Delimiter::Brace
+                                    )
+                            )
+                        {
+                            self.record_here();
+                        }
+                    }
+                    proc_macro2::TokenTree::Group(g) => self.scan_macro_tokens(g.stream()),
+                    _ => {}
+                }
+            }
+        }
+    }
     impl<'ast> Visit<'ast> for TokenCtorScan {
+        fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+            self.collect_use_aliases(&item.tree);
+            visit::visit_item_use(self, item);
+        }
+        fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
+            if impl_self_type_name(&item.ty)
+                .is_some_and(|name| name == "ReclaimSuspendedToken" || self.aliases.contains(&name))
+            {
+                self.aliases.insert(item.ident.to_string());
+            }
+            visit::visit_item_type(self, item);
+        }
         fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
             let prev = self.in_token_impl;
-            self.in_token_impl =
-                impl_self_type_name(&item.self_ty).as_deref() == Some("ReclaimSuspendedToken");
+            self.in_token_impl = impl_self_type_name(&item.self_ty).is_some_and(|name| {
+                name == "ReclaimSuspendedToken" || self.aliases.contains(&name)
+            });
             visit::visit_item_impl(self, item);
             self.in_token_impl = prev;
         }
@@ -2574,38 +2656,31 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
         fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
             if let syn::Expr::Path(path) = &*call.func
                 && let Some(last) = path.path.segments.last()
+                && self.is_token_ident(&last.ident.to_string())
             {
-                let ident = last.ident.to_string();
-                let is_token_ctor =
-                    ident == "ReclaimSuspendedToken" || (self.in_token_impl && ident == "Self");
-                if is_token_ctor {
-                    let (fn_name, is_test_only) = self
-                        .fn_stack
-                        .last()
-                        .cloned()
-                        .unwrap_or_else(|| ("<module>".to_owned(), false));
-                    self.constructions
-                        .push((self.rel_path.clone(), fn_name, is_test_only));
-                }
+                self.record_here();
             }
             visit::visit_expr_call(self, call);
         }
         fn visit_expr_struct(&mut self, expr: &'ast syn::ExprStruct) {
-            if let Some(last) = expr.path.segments.last() {
-                let ident = last.ident.to_string();
-                let is_token_ctor =
-                    ident == "ReclaimSuspendedToken" || (self.in_token_impl && ident == "Self");
-                if is_token_ctor {
-                    let (fn_name, is_test_only) = self
-                        .fn_stack
-                        .last()
-                        .cloned()
-                        .unwrap_or_else(|| ("<module>".to_owned(), false));
-                    self.constructions
-                        .push((self.rel_path.clone(), fn_name, is_test_only));
-                }
+            if let Some(last) = expr.path.segments.last()
+                && self.is_token_ident(&last.ident.to_string())
+            {
+                self.record_here();
             }
             visit::visit_expr_struct(self, expr);
+        }
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            let name = mac
+                .path
+                .segments
+                .last()
+                .map(|s| s.ident.to_string())
+                .unwrap_or_default();
+            if !is_compile_time_macro(&name) {
+                self.scan_macro_tokens(mac.tokens.clone());
+            }
+            visit::visit_macro(self, mac);
         }
     }
 
@@ -2613,6 +2688,7 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
         let mut scan = TokenCtorScan {
             rel_path: rel_path.to_owned(),
             in_token_impl: false,
+            aliases: BTreeSet::new(),
             fn_stack: Vec::new(),
             constructions: Vec::new(),
         };
@@ -2674,7 +2750,8 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
         "ReclaimSuspendedToken may only be constructed in Context::with_reclaim_suspended_for_os_wait and test-only ReclaimSuspendedToken::with_for_test"
     );
 
-    // Negative control: an extra constructor in `eval/mod.rs` or a child module must be caught.
+    // Negative control: extra direct, aliased, and macro-wrapped constructors
+    // in `eval/mod.rs` or a child module must all be caught.
     for (fixture_path, fixture_src, expected_fn) in [
         (
             "emacs_core/runtime/eval/mod.rs",
@@ -2685,6 +2762,21 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
             "emacs_core/runtime/eval/child.rs",
             "fn sneak() -> ReclaimSuspendedToken { ReclaimSuspendedToken(PhantomData) }",
             "sneak",
+        ),
+        (
+            "emacs_core/runtime/eval/child.rs",
+            "use self::ReclaimSuspendedToken as Token; fn forge_alias() -> ReclaimSuspendedToken { Token(std::marker::PhantomData) }",
+            "forge_alias",
+        ),
+        (
+            "emacs_core/runtime/eval/child.rs",
+            "type Tok = ReclaimSuspendedToken; fn forge_type_alias() -> Tok { Tok(std::marker::PhantomData) }",
+            "forge_type_alias",
+        ),
+        (
+            "emacs_core/runtime/eval/mod.rs",
+            "fn forge_macro() -> ReclaimSuspendedToken { vec![ReclaimSuspendedToken(std::marker::PhantomData)].pop().unwrap() }",
+            "forge_macro",
         ),
     ] {
         let ast = syn::parse_file(fixture_src).expect("valid negative fixture");
@@ -2775,6 +2867,28 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
             scan.sites.iter().any(|s| s.primitive == expected_prim),
             "token capability method must be classified as `{expected_prim}` in `{src}` (sites={:?})",
             scan.sites
+        );
+    }
+
+    // Opaque-macro fallback coverage for token capability methods and helpers.
+    for src in [
+        "fn f(t: &ReclaimSuspendedToken) { m!(t.join_thread(h)); }",
+        "fn f(t: &ReclaimSuspendedToken) { m!(t.recv_crossbeam(&rx)); }",
+        "fn f(t: &ReclaimSuspendedToken) { m!(t.recv_mpsc(&rx)); }",
+        "fn f(t: &ReclaimSuspendedToken) { m!(t.recv_crossbeam_timeout(&rx, d)); }",
+        "fn f(t: &ReclaimSuspendedToken) { m!(connect_socket_suspended(t, &s, &a)); }",
+        "fn f(t: &ReclaimSuspendedToken) { m!(dns_lookup_addresses_suspended(t, n, h)); }",
+    ] {
+        let ast = syn::parse_file(src).expect("valid opaque-macro fixture");
+        let mut scan = BlockingWaitScan {
+            crate_dir: "neovm-eval".to_owned(),
+            rel_path: "probe.rs".to_owned(),
+            ..Default::default()
+        };
+        scan.visit_file(&ast);
+        assert!(
+            !scan.blocking_macros.is_empty(),
+            "opaque-macro fallback must fail closed on token-gated blocking call in `{src}`"
         );
     }
 }
