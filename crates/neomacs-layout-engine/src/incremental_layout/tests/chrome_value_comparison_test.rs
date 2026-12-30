@@ -278,6 +278,7 @@ impl CoreEqualityEncoder {
                 | VecLikeType::TsParser
                 | VecLikeType::TsCompiledQuery
                 | VecLikeType::FontSpec
+                | VecLikeType::FontEntity
                 | VecLikeType::Subr
                 | VecLikeType::Xwidget
                 | VecLikeType::XwidgetView

@@ -149,3 +149,27 @@ fn oracle_font_spec_extra_sorting_multicolon_and_nil_key() {
     ]];
     assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_font_entity_rejects_forged_vectors() {
+    let form = r#"
+(let ((fake [:font-entity :family Mono :size 12])
+      (fake-bare [font-entity :family Mono]))
+  (list
+   (type-of fake)
+   (fontp fake)
+   (fontp fake 'font-entity)
+   (fontp fake-bare)
+   (fontp fake-bare 'font-entity)
+   (condition-case e (font-get fake :family) (error (car e)))
+   (condition-case e (font-put fake :custom 1) (error (car e)))
+   (condition-case e (font-xlfd-name fake) (error (car e)))
+   (condition-case e (font-face-attributes fake) (error (car e)))
+   (condition-case e (open-font fake 12) (error (list (car e) (cadr e))))))
+"#;
+
+    let expect = expect_test::expect![[
+        r#""OK (vector nil nil nil nil wrong-type-argument wrong-type-argument wrong-type-argument error (wrong-type-argument font-entity))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}

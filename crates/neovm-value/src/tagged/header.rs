@@ -686,6 +686,11 @@ pub enum VecLikeType {
     /// unforgeable type tag so `vectorp`, `recordp`, `arrayp`, and `sequencep`
     /// are all `nil` while `equal`/`sxhash-equal` compare all 13 slots.
     FontSpec = 41,
+    /// Opaque `font-entity` pseudovector (GNU `PVEC_FONT` of length
+    /// `FONT_ENTITY_MAX = 14`). Uses `FontEntityObj` with 14 fixed GNU slots
+    /// (`0..=11` spec properties, `12` extra alist, `13` opened-font cache)
+    /// plus typed host identity metadata kept out of Lisp property space.
+    FontEntity = 42,
 }
 
 impl VecLikeType {}
@@ -2117,6 +2122,59 @@ impl FontObjectData {
 pub(crate) struct FontObj {
     pub header: VecLikeHeader,
     pub data: FontObjectData,
+}
+
+/// Host identity metadata attached to an opaque `font-entity` pseudovector.
+/// Kept outside the 14 GNU Lisp slots so internal bookkeeping cannot leak into
+/// Lisp `font-get`, `print`, or `FONT_EXTRA_INDEX`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FontEntityInternal {
+    /// Host catalog handle for `open-font`, `font-has-char-p`, and metrics probes.
+    pub handle: Option<crate::display_vocab::FontEntityHandle>,
+    /// Underlying font file path if known by the host.
+    pub file: Option<crate::heap_types::LispString>,
+    /// PostScript name if known by the host.
+    pub postscript_name: Option<crate::heap_types::LispString>,
+}
+
+/// Payload for an opaque `font-entity` pseudovector (`PVEC_FONT`,
+/// `FONT_ENTITY_MAX = 14`).
+#[derive(Clone, Debug)]
+pub struct FontEntityData {
+    /// Fixed 14 GNU `FONT_ENTITY_MAX` Lisp slots (`0..=11` fixed spec slots,
+    /// `12` = `FONT_EXTRA_INDEX`, `13` = `FONT_OBJLIST_INDEX`).
+    pub slots: LispValueVec,
+    /// Typed host identity metadata (never exposed as Lisp font properties).
+    pub internal: FontEntityInternal,
+}
+
+impl FontEntityData {
+    /// Construct a `font-entity` payload from 14 fixed slots and typed host metadata.
+    pub fn new(
+        slots: [TaggedValue; crate::display_vocab::FontEntitySlot::COUNT],
+        internal: FontEntityInternal,
+    ) -> Self {
+        Self {
+            slots: LispValueVec::owned(slots.into()),
+            internal,
+        }
+    }
+
+    /// Construct an empty `font-entity` payload (14 `nil` slots, empty metadata).
+    pub fn empty() -> Self {
+        Self::new(
+            [TaggedValue::NIL; crate::display_vocab::FontEntitySlot::COUNT],
+            FontEntityInternal::default(),
+        )
+    }
+}
+
+/// Heap-allocated `font-entity` pseudovector (`PVEC_FONT`).
+#[repr(C)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) struct FontEntityObj {
+    pub header: VecLikeHeader,
+    pub data: FontEntityData,
 }
 
 /// Heap-allocated overlay.

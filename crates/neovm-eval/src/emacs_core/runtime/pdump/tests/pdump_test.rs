@@ -1441,6 +1441,79 @@ fn pdump_round_trips_font_spec_pseudovector() {
     );
 }
 
+#[test]
+fn pdump_round_trips_font_entity_pseudovector() {
+    crate::test_utils::init_test_tracing();
+    use neovm_value::display_vocab::{FontEntityHandle, FontEntitySlot};
+    use neovm_value::heap_types::LispString;
+    use neovm_value::tagged::header::{FontEntityData, FontEntityInternal};
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let mut slots = [Value::NIL; FontEntitySlot::COUNT];
+    slots[FontEntitySlot::Type.index()] = Value::symbol("ftcrhb");
+    slots[FontEntitySlot::Foundry.index()] = Value::symbol("GNU");
+    slots[FontEntitySlot::Family.index()] = Value::symbol("Monospace");
+    slots[FontEntitySlot::Registry.index()] = Value::symbol("iso10646-1");
+    slots[FontEntitySlot::Weight.index()] = Value::symbol("regular");
+    slots[FontEntitySlot::Avgwidth.index()] = Value::fixnum(0);
+    slots[FontEntitySlot::Extra.index()] = Value::cons(
+        Value::cons(Value::keyword("lang"), Value::symbol("en")),
+        Value::NIL,
+    );
+    let entity = Value::make_font_entity(FontEntityData::new(
+        slots,
+        FontEntityInternal {
+            handle: FontEntityHandle::new(42),
+            file: Some(LispString::from_utf8("/tmp/mono.ttf")),
+            postscript_name: Some(LispString::from_utf8("Mono-Regular")),
+        },
+    ));
+    eval.obarray
+        .set_symbol_value("pdump-font-entity-test", entity);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("font-entity.pdmp");
+    dump_to_file(&eval, &path).expect("dump font-entity");
+    drop(eval);
+
+    let mut restored = load_from_dump_with_proof(&path, crate::test_utils::unit_runtime())
+        .expect("load font-entity dump");
+    assert_eq!(
+        format_eval_result(&restored.eval_str(
+            "(list (type-of pdump-font-entity-test) \
+                   (vectorp pdump-font-entity-test) \
+                   (prin1-to-string pdump-font-entity-test))"
+        )),
+        r##"OK (font-entity nil "#<font-entity ftcrhb GNU Monospace nil iso10646-1 regular nil nil nil nil nil 0>")"##
+    );
+    let restored_val = restored
+        .eval_str("pdump-font-entity-test")
+        .expect("restored font-entity binding");
+    let restored_data = restored_val
+        .as_font_entity_data()
+        .expect("restored font-entity payload");
+    assert_eq!(
+        restored_data.internal.handle, None,
+        "session-local host handle must clear on pdump load"
+    );
+    assert_eq!(
+        restored_data
+            .internal
+            .file
+            .as_ref()
+            .and_then(|s| s.as_utf8_str()),
+        Some("/tmp/mono.ttf")
+    );
+    assert_eq!(
+        restored_data
+            .internal
+            .postscript_name
+            .as_ref()
+            .and_then(|s| s.as_utf8_str()),
+        Some("Mono-Regular")
+    );
+}
+
 #[cfg(test)]
 #[path = "decode_hardening_test.rs"]
 mod decode_hardening;

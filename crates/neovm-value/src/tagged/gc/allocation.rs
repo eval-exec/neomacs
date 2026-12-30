@@ -883,6 +883,22 @@ impl TaggedHeap {
         unsafe { TaggedValue::from_veclike_ptr(ptr as *const VecLikeHeader) }
     }
 
+    /// Allocate an opaque `font-entity` pseudovector (`PVEC_FONT`, 14 slots
+    /// plus typed host identity metadata).
+    pub(crate) fn alloc_font_entity(&mut self, data: FontEntityData) -> TaggedValue {
+        self.add_memory_use_count(MemoryUseCountSlot::VectorCells, data.slots.len() as u64);
+        let obj = Box::new(FontEntityObj {
+            header: VecLikeHeader::new(VecLikeType::FontEntity),
+            data,
+        });
+        let ptr = Box::into_raw(obj);
+        // SAFETY: newly boxed object has an initialized `VecLikeHeader` and has not been linked yet.
+        unsafe { self.link_veclike(ptr as *mut VecLikeHeader) };
+        self.current_mutator_gc_mut().allocated_count += 1;
+        self.note_allocation_bytes(unsafe { Self::font_entity_object_bytes(&*ptr) });
+        unsafe { TaggedValue::from_veclike_ptr(ptr as *const VecLikeHeader) }
+    }
+
     /// Allocate a window configuration. Structurally a record (`{header, data}`)
     /// but tagged `WindowConfiguration` so it is a distinct pseudovector type.
     /// Shares the record arena (same `RecordObj`).
@@ -1330,6 +1346,9 @@ impl TaggedHeap {
                 }
                 VecLikeType::Font => {
                     Self::value_vec_payload_layout(&(*(header as *const FontObj)).data.fields)
+                }
+                VecLikeType::FontEntity => {
+                    Self::value_vec_payload_layout(&(*(header as *const FontEntityObj)).data.slots)
                 }
                 VecLikeType::CharTable => {
                     Self::value_vec_payload_layout(&(*(header as *const CharTableObj)).extras)

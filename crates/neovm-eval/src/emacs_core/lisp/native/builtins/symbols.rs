@@ -3019,43 +3019,33 @@ pub fn builtin_native_comp_available_p(args: &[Value]) -> EvalResult {
     Ok(Value::NIL)
 }
 
-/// Look up one keyword property on a font entity/spec field vector. Matches
-/// exact `:NAME` keywords only so plain-symbol user extras such as
-/// `'neomacs-opened-fonts` or `'size` never collide with entity slots or
-/// internal bookkeeping fields.
-fn font_entity_field(fields: &[Value], name: &str, symbol_mode: SymbolMode) -> Option<Value> {
-    let mut index = 1;
-    while index + 1 < fields.len() {
-        if fields[index]
-            .as_symbol_name(symbol_mode)
-            .is_some_and(|key| key.strip_prefix(':') == Some(name))
-        {
-            return Some(fields[index + 1]);
-        }
-        index += 2;
+/// Copy an entity's `FONT_EXTRA_INDEX` alist onto a freshly opened
+/// `font-object` (GNU `font_make_object`, `src/font.c:233-235`, `Fcopy_alist`),
+/// rooting every intermediate allocation on the evaluator frame.
+fn copy_font_entity_extra_alist(eval: &mut super::eval::Context, alist: Value) -> Value {
+    if !alist.is_cons() {
+        return Value::NIL;
     }
-    None
-}
-
-fn font_entity_set_field(
-    fields: &mut Vec<Value>,
-    name: &'static str,
-    value: Value,
-    symbol_mode: SymbolMode,
-) {
-    let mut index = 1;
-    while index + 1 < fields.len() {
-        if fields[index]
-            .as_symbol_name(symbol_mode)
-            .is_some_and(|key| key.strip_prefix(':') == Some(name))
-        {
-            fields[index + 1] = value;
-            return;
-        }
-        index += 2;
+    let mut entries = Vec::new();
+    let mut cursor = alist;
+    while cursor.is_cons() {
+        let entry = cursor.cons_car();
+        entries.push(entry);
+        cursor = cursor.cons_cdr();
     }
-    fields.push(Value::keyword(name));
-    fields.push(value);
+    let mut out = Value::NIL;
+    for entry in entries.into_iter().rev() {
+        let copied = if entry.is_cons() {
+            let pair = Value::cons(entry.cons_car(), entry.cons_cdr());
+            eval.push_vm_frame_root(pair);
+            pair
+        } else {
+            entry
+        };
+        out = Value::cons(copied, out);
+        eval.push_vm_frame_root(out);
+    }
+    out
 }
 
 /// `eq`-style comparison for the requested-size cache key. Nil, fixnum, and
@@ -3086,10 +3076,9 @@ fn opened_font_cache_lookup(cache: Value, key: Value) -> Option<Value> {
 #[doc(hidden)]
 pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     use crate::emacs_core::eval::{FontOpenEntityRequest, FontOpeningSize, NonPositivePixelSize};
-    use neovm_value::display_vocab::FontEntityHandle;
+    use neovm_value::display_vocab::FontEntitySlot;
 
     expect_args_range("open-font", &args, 1, 3)?;
-    let symbol_mode = eval.symbol_mode();
     // GNU decodes FRAME before CHECK_FONT_ENTITY and the size operand.
     let frame_id = match args.get(2) {
         None => eval
@@ -3122,19 +3111,12 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
     };
 
     let entity = args[0];
-    let entity_fields: Vec<Value> = entity
-        .as_vector_data()
-        .map(|fields| fields.to_vec())
-        .unwrap_or_default();
-    let is_font_entity = entity_fields
-        .first()
-        .is_some_and(|tag| tag.as_symbol_name(symbol_mode) == Some(":font-entity"));
-    if !is_font_entity {
+    let Some(entity_data) = entity.as_font_entity_data() else {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("font-entity"), entity],
         ));
-    }
+    };
 
     // GNU `Fopen_font` (`src/font.c:5244-5266`) validates the size operand:
     // NIL forwards the entity's size, an integer is pixels, a float is
@@ -3169,9 +3151,11 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
             ));
         }
     };
-    let entity_size = font_entity_field(&entity_fields, "size", symbol_mode)
+    let entity_size = entity
+        .font_entity_slot(FontEntitySlot::Size)
         .and_then(|value| value.as_fixnum())
         .unwrap_or(0);
+    let handle = entity_data.internal.handle;
 
     // The host opens (directly on main, over the font hop from a hosted
     // Green worker, S3b.1 class 1b-v); this thread builds the font object.
@@ -3217,20 +3201,16 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
     let size_key = Value::fixnum(pixel_size);
     let reported_size = pixel_size;
 
-    // GNU reuses the opened font object cached on its entity for the same
-    // pixel size. Keep the same per-entity cache in a hidden entity property,
-    // which also roots the Value for the garbage collector exactly as long as
-    // the entity lives.
-    let cache = font_entity_field(&entity_fields, "neomacs-opened-fonts", symbol_mode)
+    // GNU reuses the opened font object cached in `FONT_OBJLIST_INDEX` on the
+    // entity for the same pixel size, which also roots the Value for the GC
+    // exactly as long as the entity lives.
+    let cache = entity
+        .font_entity_slot(FontEntitySlot::Objlist)
         .unwrap_or(Value::NIL);
     if let Some(opened) = opened_font_cache_lookup(cache, size_key) {
         return Ok(opened);
     }
 
-    let handle = font_entity_field(&entity_fields, "neomacs-entity-handle", symbol_mode)
-        .and_then(|value| value.as_int())
-        .and_then(|value| u32::try_from(value).ok())
-        .and_then(FontEntityHandle::new);
     let opened = eval
         .open_font_entity_where_hosted(FontOpenEntityRequest {
             frame_id,
@@ -3243,14 +3223,11 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
         return Ok(Value::NIL);
     };
     // On a worker the open hopped (S3b.1 hop-roots): another owner may have
-    // changed ENTITY meanwhile, so read its fields and cache again rather
-    // than writing back the copy taken before the hop. An entry another
-    // owner cached for this size wins, keeping GNU's `eq` per entity.
-    let mut entity_fields: Vec<Value> = entity
-        .as_vector_data()
-        .map(|fields| fields.to_vec())
-        .unwrap_or_default();
-    let cache = font_entity_field(&entity_fields, "neomacs-opened-fonts", symbol_mode)
+    // changed ENTITY meanwhile, so read `FONT_OBJLIST_INDEX` again rather
+    // than overwriting a concurrent entry. An entry another owner cached for
+    // this size wins, keeping GNU's `eq` per entity.
+    let cache = entity
+        .font_entity_slot(FontEntitySlot::Objlist)
         .unwrap_or(Value::NIL);
     if let Some(cached) = opened_font_cache_lookup(cache, size_key) {
         return Ok(cached);
@@ -3263,19 +3240,10 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
     // back onto the entity.
     let roots = eval.save_vm_roots();
     eval.push_vm_frame_root(opened);
-    let mut extra_alist = Value::NIL;
-    let mut idx = 1 + (entity_fields.len().saturating_sub(1) / 2) * 2;
-    while idx >= 3 {
-        let val = entity_fields[idx - 1];
-        let key = entity_fields[idx - 2];
-        idx -= 2;
-        if neovm_value::display_vocab::FontPropertySlot::classify(&key).is_extra() {
-            eval.push_vm_frame_root(extra_alist);
-            let pair = Value::cons(key, val);
-            eval.push_vm_frame_root(pair);
-            extra_alist = Value::cons(pair, extra_alist);
-        }
-    }
+    let entity_extra = entity
+        .font_entity_slot(FontEntitySlot::Extra)
+        .unwrap_or(Value::NIL);
+    let extra_alist = copy_font_entity_extra_alist(eval, entity_extra);
     if !extra_alist.is_nil() {
         opened.set_font_extra(extra_alist);
     }
@@ -3284,13 +3252,7 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
     eval.push_vm_frame_root(cache_entry);
     let cache = Value::cons(cache_entry, cache);
     eval.push_vm_frame_root(cache);
-    font_entity_set_field(
-        &mut entity_fields,
-        "neomacs-opened-fonts",
-        cache,
-        symbol_mode,
-    );
-    let _ = entity.replace_vector_data(entity_fields);
+    let _ = entity.set_font_entity_slot(FontEntitySlot::Objlist, cache);
     eval.restore_vm_roots(roots);
     Ok(opened)
 }

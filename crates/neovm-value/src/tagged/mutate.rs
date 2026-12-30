@@ -763,6 +763,47 @@ pub fn set_font_spec_slot(value: TaggedValue, index: usize, item: TaggedValue) -
     )
 }
 
+/// Mutate a slot of an opaque `font-entity` pseudovector
+/// (`VecLikeType::FontEntity`) with the GC write barrier.
+pub fn set_font_entity_slot(value: TaggedValue, index: usize, item: TaggedValue) -> bool {
+    with_store_state(
+        #[inline(always)]
+        move |store| set_font_entity_slot_in_store(store, value, index, item),
+    )
+}
+
+#[inline(always)]
+fn set_font_entity_slot_in_store(
+    store: &StoreState,
+    value: TaggedValue,
+    index: usize,
+    item: TaggedValue,
+) -> bool {
+    if !record_projected_write_in_store(store, value, WriteProjection::VecLike) {
+        return false;
+    }
+    let header = (value.bits() & !TAG_MASK) as *const VecLikeHeader;
+    if unsafe { (*header).type_tag } != VecLikeType::FontEntity {
+        return false;
+    }
+    let ptr = header as *mut super::header::FontEntityObj;
+    let slots = unsafe { &(*ptr).data.slots };
+    if index >= slots.len() {
+        return false;
+    }
+    // SAFETY: the subtype and bounds guards proved this live owner/backing.
+    unsafe {
+        finish_slot_store_in_store(
+            store,
+            value,
+            HeapWriteKind::RecordSlot,
+            index,
+            item,
+            std::ptr::addr_of_mut!((*ptr).data.slots),
+        )
+    }
+}
+
 #[inline(always)]
 fn set_font_spec_slot_in_store(
     store: &StoreState,

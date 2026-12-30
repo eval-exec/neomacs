@@ -1788,8 +1788,7 @@ pub fn seed_live_frame_default_face_from_font(
 // Font-spec helpers
 // ---------------------------------------------------------------------------
 
-use neovm_value::display_vocab::is_tagged_font_vector;
-/// The tag keyword used to identify font-spec vectors: `:font-spec`.
+/// Font-type tag names (`font-spec`, `font-entity`, `font-object`).
 pub use neovm_value::display_vocab::{FONT_ENTITY_TAG, FONT_OBJECT_TAG, FONT_SPEC_TAG};
 
 type OpenedFontMetrics = FontObjectMetrics;
@@ -1939,9 +1938,9 @@ pub(crate) fn is_font_object(val: &Value) -> bool {
     val.is_font_object()
 }
 
-/// Check whether a value is represented as a font-entity vector.
+/// Check whether a value is an opaque `font-entity` pseudovector (`VecLikeType::FontEntity`).
 pub(crate) fn is_font_entity(val: &Value) -> bool {
-    is_tagged_font_vector(val, FONT_ENTITY_TAG)
+    val.is_font_entity()
 }
 
 pub(crate) fn is_font(val: &Value) -> bool {
@@ -1951,7 +1950,7 @@ pub(crate) fn is_font(val: &Value) -> bool {
 #[derive(Clone, Copy)]
 pub(crate) enum FontValueFields<'a> {
     Spec(&'a neovm_value::tagged::header::LispValueSlice),
-    Vector(&'a neovm_value::tagged::header::LispValueSlice),
+    Entity(&'a neovm_value::tagged::header::LispValueSlice),
     Opened(&'a [Value]),
 }
 
@@ -1959,7 +1958,7 @@ impl<'a> FontValueFields<'a> {
     #[inline]
     pub(crate) fn len(self) -> usize {
         match self {
-            Self::Spec(slots) | Self::Vector(slots) => slots.len(),
+            Self::Spec(slots) | Self::Entity(slots) => slots.len(),
             Self::Opened(slots) => slots.len(),
         }
     }
@@ -1967,19 +1966,19 @@ impl<'a> FontValueFields<'a> {
     #[inline]
     pub(crate) fn at(self, index: usize) -> Value {
         match self {
-            Self::Spec(slots) | Self::Vector(slots) => slots.at(index),
+            Self::Spec(slots) | Self::Entity(slots) => slots.at(index),
             Self::Opened(slots) => slots[index],
         }
     }
 
     /// Return all `(key, value)` property pairs stored in this font value.
     ///
-    /// For `Spec`, emits each non-nil fixed slot followed by the `FONT_EXTRA_INDEX`
-    /// alist entries in oldest-first order (so re-inserting through
-    /// `font_spec_from_pairs` preserves the exact alist order).
+    /// For `Spec` and `Entity`, emits each non-nil fixed slot (`0..12`) followed
+    /// by the `FONT_EXTRA_INDEX` alist entries in oldest-first order (so
+    /// re-inserting through `font_spec_from_pairs` preserves the exact alist order).
     pub(crate) fn pairs(self) -> Vec<(Value, Value)> {
         match self {
-            Self::Spec(slots) => {
+            Self::Spec(slots) | Self::Entity(slots) => {
                 let mut out = Vec::new();
                 for slot in neovm_value::display_vocab::FontSpecSlot::FIXED_SLOTS {
                     let val = slots.at(slot.index());
@@ -1997,7 +1996,7 @@ impl<'a> FontValueFields<'a> {
                 }
                 out
             }
-            Self::Vector(_) | Self::Opened(_) => {
+            Self::Opened(_) => {
                 let mut out = Vec::new();
                 let mut i = 1;
                 while i + 1 < self.len() {
@@ -2031,20 +2030,13 @@ impl<'a> From<&'a neovm_value::tagged::header::LispValueVec> for FontValueFields
     }
 }
 
-impl<'a> From<&'a neovm_value::tagged::header::LispValueSlice> for FontValueFields<'a> {
-    #[inline]
-    fn from(slots: &'a neovm_value::tagged::header::LispValueSlice) -> Self {
-        Self::Vector(slots)
-    }
-}
-
 pub(crate) fn font_value_fields(value: &Value) -> Option<FontValueFields<'_>> {
     match value.kind() {
         ValueKind::Veclike(VecLikeType::FontSpec) => {
             value.as_font_spec_data().map(FontValueFields::Spec)
         }
-        ValueKind::Veclike(VecLikeType::Vector) => {
-            value.as_vector_data().map(FontValueFields::Vector)
+        ValueKind::Veclike(VecLikeType::FontEntity) => {
+            value.as_font_entity_slots().map(FontValueFields::Entity)
         }
         ValueKind::Veclike(VecLikeType::Font) => {
             OpenedFont::decode(value).map(|font| FontValueFields::Opened(font.fields()))
@@ -2178,6 +2170,18 @@ pub(crate) fn font_spec_put_slot(spec: Value, prop: Value, val: Value) -> EvalRe
     font_spec_put_extra(spec, prop, val)
 }
 
+/// Store `(prop . val)` into a `font-entity`'s `FONT_EXTRA_INDEX` alist using
+/// GNU `font_put_extra`'s lexical key order (`src/font.c:775-801`).
+pub(crate) fn font_entity_put_extra(entity: Value, prop: Value, val: Value) -> EvalResult {
+    let extra = entity
+        .font_entity_slot(neovm_value::display_vocab::FontEntitySlot::Extra)
+        .unwrap_or(Value::NIL);
+    if let Some(new_head) = alist_put_extra_sorted(extra, prop, val)? {
+        entity.set_font_entity_slot(neovm_value::display_vocab::FontEntitySlot::Extra, new_head);
+    }
+    Ok(val)
+}
+
 /// Construct a `font-spec` pseudovector from `(key, value)` pairs.
 pub(crate) fn font_spec_from_pairs(pairs: impl IntoIterator<Item = (Value, Value)>) -> Value {
     let spec = Value::make_empty_font_spec();
@@ -2203,7 +2207,7 @@ fn font_spec_apply_tagged_elems(spec: Value, elems: &[Value]) {
 /// `prop` (keyword vs symbol distinction is preserved).
 fn font_vector_get<'a>(vec_elems: impl Into<FontValueFields<'a>>, prop: &Value) -> Value {
     let vec_elems = vec_elems.into();
-    if let FontValueFields::Spec(slots) = vec_elems {
+    if let FontValueFields::Spec(slots) | FontValueFields::Entity(slots) = vec_elems {
         if let Some(id) = prop.as_bare_keyword_id()
             && let Some(slot) =
                 neovm_value::display_vocab::FontSpecSlot::from_keyword_name(resolve_sym(id))
@@ -2232,7 +2236,7 @@ pub(crate) fn font_vector_get_flexible<'a>(
 ) -> Option<Value> {
     let vec_elems = vec_elems.into();
     let prop_norm = prop.strip_prefix(':').unwrap_or(prop);
-    if let FontValueFields::Spec(slots) = vec_elems {
+    if let FontValueFields::Spec(slots) | FontValueFields::Entity(slots) = vec_elems {
         if let Some(slot) = neovm_value::display_vocab::FontSpecSlot::from_keyword_name(prop_norm) {
             let val = slots.at(slot.index());
             return (!val.is_nil()).then_some(val);
@@ -3516,7 +3520,7 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
     }
 
     match args[0].kind() {
-        ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::Vector | VecLikeType::Font) => {
+        ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::FontEntity | VecLikeType::Font) => {
             // GNU `Ffont_get` (`src/font.c:4253-4269`) consults
             // `FONT_EXTRA_INDEX` before falling back to object-only slots or
             // dynamic driver capability hooks. An explicit entry in the extra
@@ -3539,7 +3543,7 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
             let elems =
                 font_value_fields(&args[0]).expect("validated font value exposes properties");
             let exact = font_vector_get(elems, &args[1]);
-            if args[0].is_font_spec() || !exact.is_nil() {
+            if args[0].is_font_spec() || args[0].is_font_entity() || !exact.is_nil() {
                 return Ok(exact);
             }
 
@@ -3666,20 +3670,6 @@ fn font_object_put_extra(font: Value, prop: Value, val: Value) -> EvalResult {
     Ok(val)
 }
 
-fn font_vector_put_raw(vec_elems: &mut Vec<Value>, prop: Value, val: Value) -> Value {
-    let mut i = 1;
-    while i + 1 < vec_elems.len() {
-        if eq_value(&vec_elems[i], &prop) {
-            vec_elems[i + 1] = val;
-            return val;
-        }
-        i += 2;
-    }
-    vec_elems.push(prop);
-    vec_elems.push(val);
-    val
-}
-
 /// `(font-put FONT PROP VAL)` -- set one property of FONT and return VAL.
 ///
 /// Mirrors GNU `Ffont_put` (`src/font.c:4358-4392`): built-in `font-spec`
@@ -3720,13 +3710,8 @@ pub(crate) fn font_put(args: &[Value]) -> EvalResult {
                     font_spec_put_extra(args[0], args[1], stored_val)?;
                     Ok(args[2])
                 }
-                ValueKind::Veclike(VecLikeType::Vector) => {
-                    let mut elems = args[0]
-                        .as_vector_data()
-                        .map(|items| items.to_vec())
-                        .unwrap_or_default();
-                    let _ = font_vector_put_raw(&mut elems, args[1], stored_val);
-                    let _ = args[0].replace_vector_data(elems);
+                ValueKind::Veclike(VecLikeType::FontEntity) => {
+                    font_entity_put_extra(args[0], args[1], stored_val)?;
                     Ok(args[2])
                 }
                 ValueKind::Veclike(VecLikeType::Font) => {
@@ -3929,17 +3914,9 @@ fn font_extra_pairs_from_spec(spec: &Value) -> Vec<(Value, Value)> {
 }
 
 fn append_font_entity_extras(entity: Value, extras: &[(Value, Value)]) {
-    if extras.is_empty() {
-        return;
-    }
-    let mut fields = entity
-        .as_vector_data()
-        .expect("font entity fields")
-        .to_vec();
     for &(key, val) in extras {
-        font_vector_put_raw(&mut fields, key, val);
+        let _ = font_entity_put_extra(entity, key, val);
     }
-    let _ = entity.replace_vector_data(fields);
 }
 
 fn listed_font_entity(listed: &neovm_eval::emacs_core::eval::ListedFontEntity) -> Value {
@@ -3963,15 +3940,17 @@ fn listed_font_entity_with_extras(
     entity
 }
 
-// Entities are immutable through Lisp font-put, but listing builds their
-// canonical fields before publishing the result to Lisp.
+// Entities are immutable through Lisp font-put for built-in slots, but listing
+// populates their canonical slots before publishing the result to Lisp.
 fn font_put_entity_field(entity: Value, key: &str, value: Value) {
-    let mut fields = entity
-        .as_vector_data()
-        .expect("font entity fields")
-        .to_vec();
-    font_parse_set(&mut fields, key, value);
-    let _ = entity.replace_vector_data(fields);
+    if let Some(slot) = neovm_value::display_vocab::FontSpecSlot::from_keyword_name(key) {
+        let _ = entity.set_font_entity_slot(
+            neovm_value::display_vocab::FontEntitySlot::from_spec_slot(slot),
+            value,
+        );
+    } else {
+        let _ = font_entity_put_extra(entity, keyword_name_value(key), value);
+    }
 }
 
 fn font_list_query(
@@ -4454,7 +4433,7 @@ pub(crate) fn font_family_list(
 /// object's `FONT_NAME_INDEX`.
 pub(crate) fn fontset_xlfd_with_registry(font: &Value, registry_alias: &str) -> Option<String> {
     let fields = font_value_fields(font)?;
-    let mut elems = vec![Value::keyword(FONT_ENTITY_TAG)];
+    let mut elems = vec![Value::keyword(FONT_SPEC_TAG)];
     for (key, value) in fields.pairs() {
         let key_name = key
             .as_bare_symbol_name()
@@ -4464,15 +4443,7 @@ pub(crate) fn fontset_xlfd_with_registry(font: &Value, registry_alias: &str) -> 
         // and drop the old registry, so the alias is the sole registry field.
         if !matches!(
             key_name,
-            "name"
-                | "full-name"
-                | "file"
-                | "type"
-                | "registry"
-                | "neomacs-entity-handle"
-                | "neomacs-opened-fonts"
-                | "neomacs-entity-file"
-                | "neomacs-entity-postscript-name"
+            "name" | "full-name" | "file" | "type" | "registry"
         ) {
             elems.push(key);
             elems.push(value);
@@ -4480,15 +4451,45 @@ pub(crate) fn fontset_xlfd_with_registry(font: &Value, registry_alias: &str) -> 
     }
     elems.push(Value::keyword("registry"));
     elems.push(Value::from_sym_id(intern(registry_alias)));
-    rendered_xlfd(&elems)
+    Some(render_xlfd_from_fields(
+        FontValueFields::Opened(&elems),
+        false,
+    ))
 }
 
-fn rendered_xlfd(elems: &[Value]) -> Option<String> {
-    let rendered = font_xlfd_name(&[Value::vector(elems.to_vec()), Value::NIL]).ok()?;
-    rendered
-        .is_string()
-        .then(|| font_string_text(&rendered))
-        .flatten()
+fn render_xlfd_from_fields(elems: FontValueFields<'_>, fold_wildcards: bool) -> String {
+    let (
+        foundry,
+        family,
+        weight,
+        slant,
+        set_width,
+        adstyle,
+        pixel,
+        resx,
+        spacing,
+        avg_width,
+        registry,
+    ) = xlfd_fields_from_font_vector(elems);
+    let name = format!(
+        "-{}-{}-{}-{}-{}-{}-{}-{}-{}-{}-{}",
+        foundry,
+        family,
+        weight,
+        slant,
+        set_width,
+        adstyle,
+        pixel,
+        resx,
+        spacing,
+        avg_width,
+        registry
+    );
+    if fold_wildcards {
+        fold_xlfd_wildcards(name)
+    } else {
+        name
+    }
 }
 
 /// `(font-xlfd-name FONT &optional FOLD-WILDCARDS)` -- render font-spec fields
@@ -4503,6 +4504,7 @@ pub(crate) fn font_xlfd_name(args: &[Value]) -> EvalResult {
         ));
     }
 
+    let fold_wildcards = args.get(1).is_some_and(|v| v.is_truthy());
     let elems = font_value_fields(&args[0]).expect("validated font value exposes properties");
     if is_font_object(&args[0])
         && font_vector_get_flexible(elems, "name").is_some_and(|v| v.is_string())
@@ -4513,63 +4515,17 @@ pub(crate) fn font_xlfd_name(args: &[Value]) -> EvalResult {
             .unwrap()
             .to_owned();
         if font_name.starts_with('-') {
-            return Ok(Value::string(
-                if args.get(1).is_some_and(|v| v.is_truthy()) {
-                    fold_xlfd_wildcards(font_name)
-                } else {
-                    font_name
-                },
-            ));
+            return Ok(Value::string(if fold_wildcards {
+                fold_xlfd_wildcards(font_name)
+            } else {
+                font_name
+            }));
         }
     }
-    let fields = xlfd_fields_from_font_vector(elems);
-
-    let (
-        foundry,
-        family,
-        weight,
-        slant,
-        set_width,
-        adstyle,
-        pixel,
-        resx,
-        spacing,
-        avg_width,
-        registry,
-    ) = fields;
-    let rendered = if args.get(1).is_some_and(|v| v.is_truthy()) {
-        let name = format!(
-            "-{}-{}-{}-{}-{}-{}-{}-{}-{}-{}-{}",
-            foundry,
-            family,
-            weight,
-            slant,
-            set_width,
-            adstyle,
-            pixel,
-            resx,
-            spacing,
-            avg_width,
-            registry
-        );
-        fold_xlfd_wildcards(name)
-    } else {
-        format!(
-            "-{}-{}-{}-{}-{}-{}-{}-{}-{}-{}-{}",
-            foundry,
-            family,
-            weight,
-            slant,
-            set_width,
-            adstyle,
-            pixel,
-            resx,
-            spacing,
-            avg_width,
-            registry
-        )
-    };
-    Ok(Value::string(rendered))
+    Ok(Value::string(render_xlfd_from_fields(
+        elems,
+        fold_wildcards,
+    )))
 }
 
 /// `(close-font FONT-OBJECT &optional FRAME)` -- close an open font object.
@@ -4932,9 +4888,11 @@ pub(crate) fn build_font_object_with_pixel_size(
 /// that the request is an opened font object.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn font_name_for_face(face: &RuntimeFace) -> Value {
-    let mut fields = font_object_property_fields(face, None);
-    fields[0] = Value::keyword(FONT_ENTITY_TAG);
-    font_xlfd_name(&[Value::vector(fields)]).unwrap_or(Value::NIL)
+    let fields = font_object_property_fields(face, None);
+    Value::string(render_xlfd_from_fields(
+        FontValueFields::Opened(&fields),
+        false,
+    ))
 }
 
 fn font_object_property_fields(face: &RuntimeFace, pixel_size: Option<i64>) -> Vec<Value> {
@@ -5004,12 +4962,12 @@ fn finish_opened_font(
     capability: Option<std::sync::Arc<neovm_eval::emacs_core::eval::FontOtfCapability>>,
     identity: ResolvedFontIdentity,
 ) -> Value {
-    // Render the public XLFD before changing the representation from an
-    // ordinary property vector to the opaque `PVEC_FONT` tag.
-    let mut xlfd_fields = fields.clone();
-    xlfd_fields[0] = Value::keyword(FONT_ENTITY_TAG);
-    let xlfd_source = Value::vector(xlfd_fields);
-    let name = font_xlfd_name(&[xlfd_source]).unwrap_or(Value::NIL);
+    // Render the public XLFD before sealing the representation as the opaque
+    // `PVEC_FONT` opened-font object.
+    let name = Value::string(render_xlfd_from_fields(
+        FontValueFields::Opened(&fields),
+        false,
+    ));
     let full_name = full_name
         .cloned()
         .map(Value::heap_string)
@@ -5040,39 +4998,25 @@ fn finish_opened_font(
 fn build_font_entity_for_spec_match(
     matched: &neovm_eval::emacs_core::eval::ResolvedFontSpecMatch,
 ) -> Value {
-    let mut elems = vec![Value::keyword(FONT_ENTITY_TAG)];
+    use neovm_value::display_vocab::FontEntitySlot;
+    use neovm_value::tagged::header::{FontEntityData, FontEntityInternal};
 
-    let mut push_field = |name: &str, value: Value| {
-        elems.push(keyword_name_value(name));
-        elems.push(value);
-    };
+    let mut slots = [Value::NIL; FontEntitySlot::COUNT];
 
-    if let Some(handle) = matched.coverage_handle {
-        push_field(
-            "neomacs-entity-handle",
-            Value::fixnum(i64::from(handle.get())),
-        );
-    }
     if let Some(driver) = matched.driver {
-        push_field("type", Value::from_sym_id(driver));
+        slots[FontEntitySlot::Type.index()] = Value::from_sym_id(driver);
     }
     // GNU orders entity fields foundry-first (XLFD order); the foundry is
     // a symbol (e.g. GOOG) read from fontconfig FC_FOUNDRY.
     if let Some(foundry) = &matched.foundry {
-        push_field(
-            "foundry",
-            Value::from_sym_id(intern(foundry.as_utf8_str().unwrap_or_default())),
-        );
+        slots[FontEntitySlot::Foundry.index()] =
+            Value::from_sym_id(intern(foundry.as_utf8_str().unwrap_or_default()));
     }
-    push_field(
-        "family",
-        Value::from_sym_id(intern(matched.family.as_utf8_str().unwrap_or_default())),
-    );
+    slots[FontEntitySlot::Family.index()] =
+        Value::from_sym_id(intern(matched.family.as_utf8_str().unwrap_or_default()));
     if let Some(registry) = &matched.registry {
-        push_field(
-            "registry",
-            Value::from_sym_id(intern(registry.as_utf8_str().unwrap_or_default())),
-        );
+        slots[FontEntitySlot::Registry.index()] =
+            Value::from_sym_id(intern(registry.as_utf8_str().unwrap_or_default()));
     }
     // Style symbols use GNU's canonical (first) style-table name —
     // font-get on a GNU entity reports e.g. `ultra-light`, never the
@@ -5081,40 +5025,35 @@ fn build_font_entity_for_spec_match(
     if let Some(weight) = matched.weight {
         let name = font_weight_symbol(weight);
         let name = gnu_style_first_name(GNU_WEIGHT_TABLE, name).unwrap_or(name);
-        push_field("weight", Value::from_sym_id(intern(name)));
+        slots[FontEntitySlot::Weight.index()] = Value::from_sym_id(intern(name));
     }
     if let Some(slant) = matched.slant {
         let name = slant.symbol_name();
         let name = gnu_style_first_name(GNU_SLANT_TABLE, name).unwrap_or(name);
-        push_field("slant", Value::from_sym_id(intern(name)));
+        slots[FontEntitySlot::Slant.index()] = Value::from_sym_id(intern(name));
     }
     if let Some(width) = matched.width {
         let name = width.symbol_name();
         let name = gnu_style_first_name(GNU_WIDTH_TABLE, name).unwrap_or(name);
-        push_field("width", Value::from_sym_id(intern(name)));
+        slots[FontEntitySlot::Width.index()] = Value::from_sym_id(intern(name));
+    }
+    if let Some(size) = matched.size {
+        slots[FontEntitySlot::Size.index()] = Value::fixnum(size.lisp_value());
     }
     if let Some(spacing) = matched.spacing {
-        push_field("spacing", Value::fixnum(spacing as i64));
-    }
-    if let Some(postscript_name) = &matched.postscript_name {
-        push_field(
-            "neomacs-entity-postscript-name",
-            Value::heap_string(postscript_name.clone()),
-        );
-    }
-    if let Some(file) = &matched.file {
-        push_field("neomacs-entity-file", Value::heap_string(file.clone()));
+        slots[FontEntitySlot::Spacing.index()] = Value::fixnum(spacing as i64);
     }
     // Scalable entities carry average width 0 (GNU src/ftfont.c sets
     // FONT_AVGWIDTH_INDEX to 0, exposed as `QCavgwidth`); the XLFD renders it
     // as "0", not "*".
-    push_field("avgwidth", Value::fixnum(0));
+    slots[FontEntitySlot::Avgwidth.index()] = Value::fixnum(0);
 
-    let entity = Value::vector(elems);
-    if let Some(size) = matched.size {
-        font_put_entity_field(entity, "size", Value::fixnum(size.lisp_value()));
-    }
-    entity
+    let internal = FontEntityInternal {
+        handle: matched.coverage_handle,
+        file: matched.file.clone(),
+        postscript_name: matched.postscript_name.clone(),
+    };
+    Value::make_font_entity(FontEntityData::new(slots, internal))
 }
 
 /// Materialize the core's opaque opened-font object from one host resolution.
@@ -5232,9 +5171,10 @@ pub fn font_object_from_opened(
         // A driver that repeats a non-positive request (w32font) names the
         // object from that size, which `font_unparse_xlfd` writes as `*`,
         // and `query-font` returns it; the strike it rendered is unchanged.
-        let mut xlfd_fields = fields.clone();
-        xlfd_fields[0] = Value::keyword(FONT_ENTITY_TAG);
-        let name = font_xlfd_name(&[Value::vector(xlfd_fields)]).unwrap_or(Value::NIL);
+        let name = Value::string(render_xlfd_from_fields(
+            FontValueFields::Opened(&fields),
+            false,
+        ));
         font_parse_set(&mut fields, "name", name);
         metrics.pixel_size = driver_pixel_size.lisp_value();
     }
@@ -5430,48 +5370,36 @@ fn font_info_snapshot_for_entity(
     requested_size: FontOpeningSize,
 ) -> Result<Option<neovm_eval::emacs_core::eval::data::face::CachedNamedFontInfo>, Flow> {
     let symbol_mode = eval.symbol_mode();
-    let Some(elems) = entity.as_vector_data().map(|elems| elems.clone()) else {
+    let Some(entity_data) = entity.as_font_entity_data() else {
         return Ok(None);
     };
-    let size = font_vector_get_flexible(&elems, "size")
+    let entity_fields = FontValueFields::Entity(
+        entity
+            .as_font_entity_slots()
+            .expect("validated font-entity exposes slots"),
+    );
+    let size = font_vector_get_flexible(entity_fields, "size")
         .and_then(|value| match value.kind() {
             ValueKind::Fixnum(n) => u32::try_from(n).ok().and_then(std::num::NonZeroU32::new),
             _ => None,
         })
         .map(FontOpeningSize::Pixels)
         .unwrap_or(requested_size);
-    let keyword_field = |name: &str| {
-        let mut index = 1;
-        while index + 1 < elems.len() {
-            if elems[index]
-                .as_symbol_name(symbol_mode)
-                .is_some_and(|key| key.strip_prefix(':') == Some(name))
-            {
-                return Some(elems[index + 1]);
-            }
-            index += 2;
-        }
-        None
-    };
     let text_field = |name| {
-        font_vector_get_flexible(&elems, name).and_then(|value| font_value_text_lisp_string(&value))
+        font_vector_get_flexible(entity_fields, name)
+            .and_then(|value| font_value_text_lisp_string(&value))
     };
-    let internal_text_field =
-        |name| keyword_field(name).and_then(|value| font_value_text_lisp_string(&value));
-    let handle = keyword_field("neomacs-entity-handle")
-        .and_then(|value| value.as_int())
-        .and_then(|value| u32::try_from(value).ok())
-        .and_then(neovm_value::display_vocab::FontEntityHandle::new);
+    let internal_file = entity_data.internal.file.clone();
     let request = neovm_eval::emacs_core::eval::FontEntityMetricsRequest {
         frame_id,
-        handle,
+        handle: entity_data.internal.handle,
         family: text_field("family"),
         registry: text_field("registry"),
-        file: internal_text_field("neomacs-entity-file"),
-        postscript_name: internal_text_field("neomacs-entity-postscript-name"),
-        weight: font_vector_get_flexible(&elems, "weight").and_then(font_weight_from_value),
-        slant: font_vector_get_flexible(&elems, "slant").and_then(font_slant_from_value),
-        width: font_vector_get_flexible(&elems, "width").and_then(|value| {
+        file: internal_file.clone(),
+        postscript_name: entity_data.internal.postscript_name.clone(),
+        weight: font_vector_get_flexible(entity_fields, "weight").and_then(font_weight_from_value),
+        slant: font_vector_get_flexible(entity_fields, "slant").and_then(font_slant_from_value),
+        width: font_vector_get_flexible(entity_fields, "width").and_then(|value| {
             value
                 .as_symbol_name(symbol_mode)
                 .and_then(FontWidth::from_symbol)
@@ -5480,11 +5408,8 @@ fn font_info_snapshot_for_entity(
     };
     // Where the display host is (S3b.1 class 1b-ii). A host refusal is "no
     // metrics" as before; a quit or other hop terminal propagates.
-    // ENTITY may be freshly built (a font name) and ELEMS is its field
-    // copy: both are read after the hops below (S3b.1 hop-roots).
-    let roots: Vec<Value> = std::iter::once(*entity)
-        .chain(elems.iter().copied())
-        .collect();
+    // Root ENTITY across the hops (S3b.1 hop-roots); it keeps all 14 slots live.
+    let roots = [*entity];
     let Some(opened) = eval.routed_host_hop(roots.as_slice(), |eval| {
         routed_entity_metrics(eval, request)
     })?
@@ -5493,9 +5418,7 @@ fn font_info_snapshot_for_entity(
     };
     let probe = opened.metrics;
     let driver_pixel_size = opened.driver_pixel_size;
-    let file = opened.file.or_else(|| {
-        keyword_field("neomacs-entity-file").and_then(|value| value.as_lisp_string().cloned())
-    });
+    let file = opened.file.or(internal_file);
     // Element 14: (opentype GSUB . GPOS) like GNU's
     // `Fcons (Qopentype, otf_capability (font))` (font.c Ffont_info).
     let capability = match opened.capability {
@@ -5512,6 +5435,11 @@ fn font_info_snapshot_for_entity(
         },
     };
 
+    let entity_fields = FontValueFields::Entity(
+        entity
+            .as_font_entity_slots()
+            .expect("rooted font-entity must remain valid across host hops"),
+    );
     let (
         foundry,
         family,
@@ -5524,7 +5452,7 @@ fn font_info_snapshot_for_entity(
         spacing_field,
         avg_width,
         registry,
-    ) = xlfd_fields_from_font_vector(&elems);
+    ) = xlfd_fields_from_font_vector(entity_fields);
     // GNU `font_unparse_xlfd` writes `*` for a pixel size of zero or less.
     let xlfd_pixels = driver_pixel_size
         .xlfd_pixels()
@@ -5543,7 +5471,7 @@ fn font_info_snapshot_for_entity(
         avg_width,
         registry
     );
-    let full_name = font_full_name(&elems, driver_pixel_size.lisp_value());
+    let full_name = font_full_name(entity_fields, driver_pixel_size.lisp_value());
 
     let metrics = OpenedFontMetrics {
         pixel_size: driver_pixel_size.lisp_value(),
@@ -5630,7 +5558,8 @@ fn routed_entity_metrics(
 
 /// GNU font_unparse_fcname, shared by stored objects and entity probes.
 /// A backend-provided native full name takes precedence at object creation.
-fn font_full_name(fields: &[Value], pixel_size: i64) -> String {
+fn font_full_name<'a>(fields: impl Into<FontValueFields<'a>>, pixel_size: i64) -> String {
+    let fields = fields.into();
     let text_field = |key| {
         font_vector_get_flexible(fields, key)
             .map(|value| font_spec_field_to_string(&value))
@@ -7207,7 +7136,7 @@ pub(crate) fn font_has_char_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    use super::display_host::{FontCoverageRequest, FontCoverageTarget, FontEntityHandle};
+    use super::display_host::{FontCoverageRequest, FontCoverageTarget};
     use neovm_value::emacs_char::EmacsChar;
 
     expect_args_range("font-has-char-p", &args, 2, 3)?;
@@ -7241,12 +7170,10 @@ pub(crate) fn font_has_char_p(
     let target = if let Some(opened) = args[0].as_font_data() {
         FontCoverageTarget::Opened(opened.identity.clone())
     } else {
-        let handle = font_value_fields(&args[0])
-            .and_then(|fields| font_vector_get_flexible(fields, "neomacs-entity-handle"))
-            .and_then(|value| value.as_int())
-            .and_then(|value| u32::try_from(value).ok())
-            .and_then(FontEntityHandle::new);
-        let Some(handle) = handle else {
+        let Some(handle) = args[0]
+            .as_font_entity_data()
+            .and_then(|entity| entity.internal.handle)
+        else {
             return Ok(Value::NIL);
         };
         FontCoverageTarget::Entity(handle)

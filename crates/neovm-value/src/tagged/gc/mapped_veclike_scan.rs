@@ -205,6 +205,7 @@ impl MappedVeclikeScanSnapshot {
                     | VecLikeType::Sqlite
                     | VecLikeType::Lambda
                     | VecLikeType::Font
+                    | VecLikeType::FontEntity
                     | VecLikeType::Macro
                     | VecLikeType::ByteCode
                     | VecLikeType::Timer

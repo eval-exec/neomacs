@@ -2129,31 +2129,73 @@ impl FontSpecSlot {
     }
 }
 
-/// Font-vector tag spellings (GNU font-spec/font-entity/font-object).
+/// Fixed slot indices of a GNU `font-entity` pseudovector (`src/font.h`,
+/// `FONT_ENTITY_MAX = 14`). Slots `0..13` mirror [`FontSpecSlot`]; slot `13`
+/// (`FONT_OBJLIST_INDEX`) caches opened `font-object` instances for this entity.
+#[repr(usize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FontEntitySlot {
+    Type = 0,
+    Foundry = 1,
+    Family = 2,
+    Adstyle = 3,
+    Registry = 4,
+    Weight = 5,
+    Slant = 6,
+    Width = 7,
+    Size = 8,
+    Dpi = 9,
+    Spacing = 10,
+    Avgwidth = 11,
+    Extra = 12,
+    Objlist = 13,
+}
+
+impl FontEntitySlot {
+    /// Total number of Lisp slots in a `font-entity` (`FONT_ENTITY_MAX`).
+    pub const COUNT: usize = 14;
+
+    /// Number of slots printed by GNU `print_vectorlike_unreadable`
+    /// (`src/print.c:1944-1957`), which prints slots `0..12` and omits
+    /// `FONT_EXTRA_INDEX` (12) and `FONT_OBJLIST_INDEX` (13).
+    pub const PRINT_COUNT: usize = 12;
+
+    /// Convert a [`FontSpecSlot`] (`0..=12`) to the matching `font-entity` slot.
+    #[inline]
+    pub const fn from_spec_slot(slot: FontSpecSlot) -> Self {
+        match slot {
+            FontSpecSlot::Type => Self::Type,
+            FontSpecSlot::Foundry => Self::Foundry,
+            FontSpecSlot::Family => Self::Family,
+            FontSpecSlot::Adstyle => Self::Adstyle,
+            FontSpecSlot::Registry => Self::Registry,
+            FontSpecSlot::Weight => Self::Weight,
+            FontSpecSlot::Slant => Self::Slant,
+            FontSpecSlot::Width => Self::Width,
+            FontSpecSlot::Size => Self::Size,
+            FontSpecSlot::Dpi => Self::Dpi,
+            FontSpecSlot::Spacing => Self::Spacing,
+            FontSpecSlot::Avgwidth => Self::Avgwidth,
+            FontSpecSlot::Extra => Self::Extra,
+        }
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Font-type symbol spellings (GNU font-spec/font-entity/font-object).
 pub const FONT_SPEC_TAG: &str = "font-spec";
 pub const FONT_ENTITY_TAG: &str = "font-entity";
 pub const FONT_OBJECT_TAG: &str = "font-object";
-
-/// Whether `val` is a vector whose first element is `tag` (with GNU's
-/// optional leading-colon spelling).
-pub fn is_tagged_font_vector(val: &Value, tag: &str) -> bool {
-    match val.kind() {
-        ValueKind::Veclike(VecLikeType::Vector) => {
-            let elems = val.as_vector_data().unwrap().clone();
-            elems
-                .first()
-                .and_then(|v| v.as_bare_symbol_name())
-                .is_some_and(|name| name.trim_start_matches(':') == tag)
-        }
-        _ => false,
-    }
-}
 
 /// GNU `cl-type-of`'s font classification.
 pub fn font_value_type_symbol(val: &Value) -> Option<&'static str> {
     if val.is_font_spec() {
         Some(FONT_SPEC_TAG)
-    } else if is_tagged_font_vector(val, FONT_ENTITY_TAG) {
+    } else if val.is_font_entity() {
         Some(FONT_ENTITY_TAG)
     } else if val.is_font_object() {
         Some(FONT_OBJECT_TAG)
@@ -2174,10 +2216,6 @@ pub enum FontPropertySlot {
     /// `:adstyle`, `:registry`, `:weight`, `:slant`, `:width`, `:size`,
     /// `:dpi`, `:spacing`, `:avgwidth`).
     SpecSlot,
-    /// Internal Neomacs entity bookkeeping slot (`:neomacs-entity-handle`,
-    /// `:neomacs-opened-fonts`, `:neomacs-entity-file`,
-    /// `:neomacs-entity-postscript-name`), never exposed in `FONT_EXTRA_INDEX`.
-    InternalSlot,
     /// `FONT_EXTRA_INDEX` property (`:name`, `:otf`, `:lang`, `:script`,
     /// `:user-spec`, `:file`, `:full-name`, `:postscript-name`, `:antialias`,
     /// `:minspace`, `:destination`, and any custom keyword or plain symbol).
@@ -2192,10 +2230,6 @@ impl FontPropertySlot {
         match resolve_sym(id) {
             ":type" | ":foundry" | ":family" | ":adstyle" | ":registry" | ":weight" | ":slant"
             | ":width" | ":size" | ":dpi" | ":spacing" | ":avgwidth" => Self::SpecSlot,
-            ":neomacs-entity-handle"
-            | ":neomacs-opened-fonts"
-            | ":neomacs-entity-file"
-            | ":neomacs-entity-postscript-name" => Self::InternalSlot,
             _ => Self::Extra,
         }
     }

@@ -455,6 +455,7 @@ fn raw_equal_hash_obj(value: Value, depth: u32) -> u64 {
             VecLikeType::Vector
             | VecLikeType::Record
             | VecLikeType::FontSpec
+            | VecLikeType::FontEntity
             | VecLikeType::TsNode
             | VecLikeType::CharTable => {
                 let Some(view) = StructuralPseudovectorView::from_value(&value, kind) else {

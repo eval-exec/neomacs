@@ -311,6 +311,65 @@ fn treesit_node_wrappers_keep_private_slot_equality_and_hashing() {
 }
 
 #[test]
+fn font_entity_header_is_opaque_and_uses_structural_14_slot_equality() {
+    crate::test_utils::init_test_tracing();
+    with_test_heap(|| {
+        use crate::display_vocab::FontEntitySlot;
+        use crate::tagged::header::{FontEntityData, FontEntityInternal};
+
+        let mut slots = [Value::NIL; FontEntitySlot::COUNT];
+        slots[FontEntitySlot::Type.index()] = Value::symbol("ftcrhb");
+        slots[FontEntitySlot::Family.index()] = Value::symbol("Monospace");
+        slots[FontEntitySlot::Weight.index()] = Value::symbol("regular");
+        slots[FontEntitySlot::Avgwidth.index()] = Value::fixnum(0);
+
+        let forged = Value::vector(vec![
+            Value::keyword("font-entity"),
+            Value::keyword("family"),
+            Value::symbol("Monospace"),
+        ]);
+        let left =
+            Value::make_font_entity(FontEntityData::new(slots, FontEntityInternal::default()));
+        let right =
+            Value::make_font_entity(FontEntityData::new(slots, FontEntityInternal::default()));
+
+        assert!(left.is_font_entity());
+        assert_eq!(left.veclike_type(), Some(VecLikeType::FontEntity));
+        assert_eq!(left.type_name(), "font-entity");
+        assert!(!left.is_vector());
+        assert!(!left.is_record());
+        assert!(left.as_vector_data().is_none());
+        assert!(left.as_record_data().is_none());
+        assert!(!forged.is_font_entity());
+        assert!(forged.as_font_entity_data().is_none());
+        assert!(!forged.set_font_entity_slot(FontEntitySlot::Size, Value::fixnum(12)));
+
+        // GNU `PVEC_FONT` compares all 14 `font-entity` slots structurally.
+        assert!(equal_value(&left, &right, 0));
+        assert!(!equal_value(&left, &forged, 0));
+        assert_eq!(
+            left.to_hash_key(&HashTableTest::Equal),
+            right.to_hash_key(&HashTableTest::Equal)
+        );
+        assert_eq!(
+            hash_index::equal_value_hash(left),
+            hash_index::equal_value_hash(right)
+        );
+
+        // Mutating slot 13 (`FONT_OBJLIST_INDEX`) updates structural equality.
+        let objlist = Value::cons(Value::fixnum(14), Value::NIL);
+        assert!(left.set_font_entity_slot(FontEntitySlot::Objlist, objlist));
+        assert_eq!(
+            left.font_entity_slot(FontEntitySlot::Objlist),
+            Some(objlist)
+        );
+        assert!(!equal_value(&left, &right, 0));
+        assert!(right.set_font_entity_slot(FontEntitySlot::Objlist, objlist));
+        assert!(equal_value(&left, &right, 0));
+    });
+}
+
+#[test]
 fn make_int_uses_gnu_fixnum_boundary() {
     crate::test_utils::init_test_tracing();
     with_test_heap(|| {

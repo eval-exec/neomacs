@@ -204,7 +204,9 @@ use neovm_value::value;
 //   `dump_treesit_compiled_query` (`src/pdumper.c:2244-2254`).
 // v68: `DumpHeapObject::FontSpec` and `DumpValue::FontSpec` serialize opaque
 //   13-slot `font-spec` pseudovectors (`PVEC_FONT`, `FONT_SPEC_MAX = 13`).
-const FORMAT_VERSION: u32 = 68;
+// v69: `DumpHeapObject::FontEntity` and `DumpValue::FontEntity` serialize
+//   opaque 14-slot `font-entity` pseudovectors (`PVEC_FONT`, `FONT_ENTITY_MAX = 14`).
+const FORMAT_VERSION: u32 = 69;
 
 const FINGERPRINT_PLACEHOLDER: [u8; 32] = *b"NEOMACS_PDUMP_FINGERPRINT_SLOT!!";
 

@@ -1748,7 +1748,7 @@ fn parse_font_spec_entry_with_scripts(
             spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
             Ok(FontSpecEntry::Font(spec))
         }
-        ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::Vector | VecLikeType::Font)
+        ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::FontEntity | VecLikeType::Font)
             if crate::emacs_core::font::is_font(value) =>
         {
             let fields = crate::emacs_core::font::font_value_fields(value)

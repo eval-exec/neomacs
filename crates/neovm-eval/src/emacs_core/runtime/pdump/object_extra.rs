@@ -32,7 +32,8 @@ const OBJECT_EXTRA_MAGIC: [u8; 16] = *b"NEOOBJEXTRA\0\0\0\0\0";
 /// v11: bytecode descriptors also carry `doc_string_object`.
 /// v12: compiled tree-sitter queries (`EXTRA_TS_COMPILED_QUERY`).
 /// v13: opaque 13-slot `font-spec` pseudovectors (`EXTRA_FONT_SPEC`).
-const OBJECT_EXTRA_FORMAT_VERSION: u32 = 13;
+/// v14: opaque 14-slot `font-entity` pseudovectors (`EXTRA_FONT_ENTITY`).
+const OBJECT_EXTRA_FORMAT_VERSION: u32 = 14;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -65,6 +66,7 @@ const EXTRA_OBARRAY: u8 = 114;
 const EXTRA_BOOL_VECTOR: u8 = 115;
 const EXTRA_TS_COMPILED_QUERY: u8 = 116;
 const EXTRA_FONT_SPEC: u8 = 117;
+const EXTRA_FONT_ENTITY: u8 = 118;
 
 /// Per-object extra data needed during load.
 ///
@@ -95,6 +97,12 @@ pub(crate) enum ObjectExtra {
     },
     /// Category C: opaque 13-slot `font-spec` pseudovector (no HeapImage bytes).
     FontSpec(Vec<DumpValue>),
+    /// Category C: opaque 14-slot `font-entity` pseudovector (no HeapImage bytes).
+    FontEntity {
+        slots: Vec<DumpValue>,
+        file: Option<DumpLispString>,
+        postscript_name: Option<DumpLispString>,
+    },
     /// Category C: bytecode function (no HeapImage bytes).
     ByteCode(DumpByteCodeFunction),
     /// Category C: char-table (no HeapImage bytes).
@@ -368,6 +376,10 @@ fn write_object_extra(
             object_value_codec::write_u8(out, EXTRA_FONT_SPEC);
             object_value_codec::write_heap_object(out, obj)?;
         }
+        DumpHeapObject::FontEntity { .. } => {
+            object_value_codec::write_u8(out, EXTRA_FONT_ENTITY);
+            object_value_codec::write_heap_object(out, obj)?;
+        }
         DumpHeapObject::ByteCode(function) => {
             object_value_codec::write_u8(out, EXTRA_BYTE_CODE);
             let mut function = function.clone();
@@ -602,6 +614,15 @@ fn object_extra_into_heap_object(extra: ObjectExtra) -> DumpHeapObject {
             DumpHeapObject::TsCompiledQuery { language, source }
         }
         ObjectExtra::FontSpec(slots) => DumpHeapObject::FontSpec(slots),
+        ObjectExtra::FontEntity {
+            slots,
+            file,
+            postscript_name,
+        } => DumpHeapObject::FontEntity {
+            slots,
+            file,
+            postscript_name,
+        },
         ObjectExtra::ByteCode(function) => DumpHeapObject::ByteCode(function),
         ObjectExtra::CharTable {
             defalt,
@@ -698,6 +719,7 @@ fn mapped_object_is_self_contained(
                 | VecLikeType::Sqlite
                 | VecLikeType::Font
                 | VecLikeType::FontSpec
+                | VecLikeType::FontEntity
                 | VecLikeType::Timer
                 | VecLikeType::SurfaceHandle
                 | VecLikeType::VideoHandle) => Err(DumpError::ImageFormatError(format!(
@@ -802,6 +824,25 @@ fn read_object_extra(cursor: &mut object_value_codec::Cursor) -> Result<ObjectEx
                 )));
             };
             Ok(ObjectExtra::FontSpec(slots))
+        }
+        EXTRA_FONT_ENTITY => {
+            let obj = cursor.read_heap_object()?;
+            let DumpHeapObject::FontEntity {
+                slots,
+                file,
+                postscript_name,
+            } = obj
+            else {
+                return Err(DumpError::ImageFormatError(format!(
+                    "expected FontEntity in ObjectExtra, got {:?}",
+                    obj.variant_name()
+                )));
+            };
+            Ok(ObjectExtra::FontEntity {
+                slots,
+                file,
+                postscript_name,
+            })
         }
         EXTRA_BYTE_CODE => {
             let obj = cursor.read_heap_object()?;
@@ -1004,6 +1045,7 @@ impl DumpHeapObject {
             DumpHeapObject::BoolVector { .. } => "BoolVector",
             DumpHeapObject::TsCompiledQuery { .. } => "TsCompiledQuery",
             DumpHeapObject::FontSpec(_) => "FontSpec",
+            DumpHeapObject::FontEntity { .. } => "FontEntity",
             DumpHeapObject::Str { .. } => "Str",
             DumpHeapObject::Float(_) => "Float",
             DumpHeapObject::Lambda(_) => "Lambda",
