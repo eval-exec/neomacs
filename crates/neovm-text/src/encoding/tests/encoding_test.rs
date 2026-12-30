@@ -3129,3 +3129,32 @@ fn pure_filename_utf7_and_hz_encoders_match_lisp_hooks() {
     let bmp_non_gb = LispString::from_utf8("\u{0100}");
     assert_eq!(encode_via_hz(&bmp_non_gb, gb2312, None), b"\\u0100");
 }
+
+#[test]
+fn utf16_signature_is_only_consumed_once_across_stream_chunks() {
+    crate::test_utils::init_test_tracing();
+    let mut state = Utf16DecodeState::default();
+    let first = decode_via_utf16(
+        &[0xFE, 0xFF, 0xD8, 0x00],
+        Utf16Endian::Big,
+        Utf16Bom::Declared,
+        &mut state,
+        DosEolLookahead::NotRequired,
+    );
+    assert!(emacs_char_codes(&first.bytes).is_empty());
+    assert!(state.bom_consumed);
+    assert_eq!(state.surrogate, Some(0xD800));
+
+    let second = decode_via_utf16(
+        &[0xFE, 0xFF, 0xDC, 0x00],
+        Utf16Endian::Big,
+        Utf16Bom::Declared,
+        &mut state,
+        DosEolLookahead::NotRequired,
+    );
+    assert_eq!(
+        emacs_char_codes(&second.bytes),
+        vec![0xD8, 0x00, 0xFEFF, 0x10000]
+    );
+    assert_eq!(state.surrogate, None);
+}

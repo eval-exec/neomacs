@@ -2828,9 +2828,15 @@ impl Iso2022DecodeState {
 pub struct CodingDecoderState {
     iso_2022: Iso2022DecodeState,
     utf8_signature: Utf8SignatureState,
-    utf16_surrogate: Option<u16>,
+    utf16: Utf16DecodeState,
     emacs_mule: emacs_mule::State,
     effective_decoder: EffectiveDecoder,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Utf16DecodeState {
+    bom_consumed: bool,
+    surrogate: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -3482,17 +3488,26 @@ fn decode_via_utf16(
     bytes: &[u8],
     default_endian: Utf16Endian,
     bom: Utf16Bom,
-    surrogate: &mut Option<u16>,
+    state: &mut Utf16DecodeState,
     eol: DosEolLookahead,
 ) -> DecodedSource {
-    let (endian, signature) = match (bom, bytes) {
-        (Utf16Bom::Declared, [0xFE, 0xFF, ..]) if matches!(default_endian, Utf16Endian::Big) => {
-            (Utf16Endian::Big, 2)
+    let (endian, signature) = if !state.bom_consumed && bytes.len() >= 2 {
+        state.bom_consumed = true;
+        match (bom, bytes) {
+            (Utf16Bom::Declared, [0xFE, 0xFF, ..])
+                if matches!(default_endian, Utf16Endian::Big) =>
+            {
+                (Utf16Endian::Big, 2)
+            }
+            (Utf16Bom::Declared, [0xFF, 0xFE, ..])
+                if matches!(default_endian, Utf16Endian::Little) =>
+            {
+                (Utf16Endian::Little, 2)
+            }
+            _ => (default_endian, 0),
         }
-        (Utf16Bom::Declared, [0xFF, 0xFE, ..]) if matches!(default_endian, Utf16Endian::Little) => {
-            (Utf16Endian::Little, 2)
-        }
-        _ => (default_endian, 0),
+    } else {
+        (default_endian, 0)
     };
     let body = &bytes[signature..];
     let unit_at = move |pair: &[u8]| -> u16 {
@@ -3502,6 +3517,7 @@ fn decode_via_utf16(
             Utf16Endian::Little => u16::from_le_bytes(pair),
         }
     };
+    let surrogate = &mut state.surrogate;
     let mut decoded = decode_units(body, eol, |unit, sink| {
         let c = unit_at(unit.take(2)?);
         if let Some(hi) = *surrogate {
@@ -6387,6 +6403,7 @@ fn decode_raw_bytes_segment<H: TextHost>(
 ) -> Result<(Vec<u8>, Vec<StringTextPropertyRun>), neovm_value::error::Flow> {
     if !at_stream_start {
         decoder_state.utf8_signature = Utf8SignatureState::Started;
+        decoder_state.utf16.bom_consumed = true;
     }
     let decoded = if codecs.no_conv_multibyte {
         Some(DecodedSource::whole(
@@ -6402,16 +6419,11 @@ fn decode_raw_bytes_segment<H: TextHost>(
     } else if codecs.custom_utf8_plain {
         Some(decode_via_utf8(bytes, dos_eol))
     } else if let Some((endian, bom)) = codecs.custom_utf16 {
-        let bom = if at_stream_start {
-            bom
-        } else {
-            Utf16Bom::Without
-        };
         Some(decode_via_utf16(
             bytes,
             endian,
             bom,
-            &mut decoder_state.utf16_surrogate,
+            &mut decoder_state.utf16,
             dos_eol,
         ))
     } else if let Some(spec) = &codecs.ccl {
@@ -7243,7 +7255,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
             bytes,
             endian,
             bom,
-            &mut run.decoder_state(&mut scratch).utf16_surrogate,
+            &mut run.decoder_state(&mut scratch).utf16,
             dos_eol,
         ))
     } else if let Some(spec) = &codecs.ccl {

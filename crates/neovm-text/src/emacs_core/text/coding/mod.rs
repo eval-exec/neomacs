@@ -4252,13 +4252,23 @@ fn coding_system_charset_list_syms(
     mode: SymbolMode,
 ) -> Option<Vec<SymId>> {
     let resolved_name = resolve_runtime_name(mgr, name)?;
+    if let Some(bucket) = runtime_bucket_name(mgr, &resolved_name)
+        && let Some(info) = mgr.get(&bucket)
+    {
+        if !info.charset_list.is_empty() {
+            return Some(info.charset_list.clone());
+        }
+        let canonical_base = strip_eol_suffix(resolve_sym(info.name));
+        if let Some(list) = coding_charset_list_for_base(canonical_base) {
+            return Some(list.iter().filter_map(|v| v.as_symbol_id(mode)).collect());
+        }
+        return Some(Vec::new());
+    }
     let base = strip_eol_suffix(&resolved_name);
     if let Some(list) = coding_charset_list_for_base(base) {
         return Some(list.iter().filter_map(|v| v.as_symbol_id(mode)).collect());
     }
-    let bucket = runtime_bucket_name(mgr, &resolved_name)?;
-    let info = mgr.get(&bucket)?;
-    Some(info.charset_list.clone())
+    None
 }
 
 /// Result of GNU `coding_system_charset_list` (`src/coding.c:5901-5927`) for
