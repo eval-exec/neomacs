@@ -1782,6 +1782,14 @@ impl CodingSystemManager {
                     {
                         attrs.ascii_compatible_p = true;
                     }
+                    if family == "undecided" && attrs.charset_list.is_empty() {
+                        attrs.charset_list = vec![
+                            literal_symbols
+                                .get("ascii")
+                                .copied()
+                                .unwrap_or_else(|| intern("ascii")),
+                        ];
+                    }
                     let id = stage.insert_attrs(attrs);
                     families.insert(family, id);
                     id
@@ -4244,13 +4252,82 @@ fn coding_system_charset_list_syms(
     mode: SymbolMode,
 ) -> Option<Vec<SymId>> {
     let resolved_name = resolve_runtime_name(mgr, name)?;
+    if let Some(bucket) = runtime_bucket_name(mgr, &resolved_name)
+        && let Some(info) = mgr.get(&bucket)
+    {
+        if !info.charset_list.is_empty() {
+            return Some(info.charset_list.clone());
+        }
+        let canonical_base = strip_eol_suffix(resolve_sym(info.name));
+        if let Some(list) = coding_charset_list_for_base(canonical_base) {
+            return Some(list.iter().filter_map(|v| v.as_symbol_id(mode)).collect());
+        }
+        return Some(Vec::new());
+    }
     let base = strip_eol_suffix(&resolved_name);
     if let Some(list) = coding_charset_list_for_base(base) {
         return Some(list.iter().filter_map(|v| v.as_symbol_id(mode)).collect());
     }
-    let bucket = runtime_bucket_name(mgr, &resolved_name)?;
-    let info = mgr.get(&bucket)?;
-    Some(info.charset_list.clone())
+    None
+}
+
+/// Result of GNU `coding_system_charset_list` (`src/coding.c:5901-5927`) for
+/// `char-charset`'s coding-system restriction argument.
+pub(crate) enum CodingCharsetRestriction {
+    /// Coding system has `nil` `:charset-list` (e.g. `raw-text`,
+    /// `no-conversion`), so GNU `char_charset` falls back to the unrestricted
+    /// charset priority order (`Vcharset_ordered_list`).
+    Unrestricted,
+    /// Concrete ordered list of charsets supported by the coding system.
+    Charsets(Vec<SymId>),
+}
+
+/// Resolve a non-nil, non-cons `RESTRICTION` for `char-charset` as a coding
+/// system, mirroring GNU `coding_system_charset_list` (`src/coding.c:5901-5927`).
+pub(crate) fn coding_system_charsets_for_restriction(
+    mgr: &CodingSystemManager,
+    restriction: Value,
+    mode: SymbolMode,
+) -> Result<CodingCharsetRestriction, Flow> {
+    let from_metadata = |info: &CodingSystemMetadata<'_>| -> Vec<SymId> {
+        match resolve_sym(info.coding_type) {
+            "iso-2022" if coding_is_iso2022_full_support(info) => {
+                super::charset::charset_iso2022_priority_members()
+            }
+            "emacs-mule" => super::charset::charset_emacs_mule_priority_members(),
+            _ => CodingRepertoire::from_metadata(info, mode).charsets,
+        }
+    };
+
+    let sym = coding_symbol_id(restriction, mode)?;
+    let charsets = if let Some(info) = mgr.metadata_symbol(sym) {
+        from_metadata(&info)
+    } else {
+        // Only interned symbols can match derived EOL-suffix coding names; an
+        // unregistered uninterned symbol like `(make-symbol "ascii")` must
+        // never resolve to the interned coding system of the same spelling.
+        let name = resolve_sym(sym);
+        if lookup_interned(name) != Some(sym) || !is_known_or_derived_coding_system(mgr, name) {
+            return Err(signal(LispCondition::CodingSystemError, vec![restriction]));
+        }
+        if let Some(resolved) = resolve_runtime_name(mgr, name)
+            && let Some(bucket) = runtime_bucket_name(mgr, &resolved)
+            && let Some(info) = mgr.get(&bucket)
+        {
+            from_metadata(&info.as_metadata())
+        } else {
+            let Some(repertoire) = CodingRepertoire::for_coding_system(mgr, name, mode) else {
+                return Err(signal(LispCondition::CodingSystemError, vec![restriction]));
+            };
+            repertoire.charsets
+        }
+    };
+
+    if charsets.is_empty() {
+        Ok(CodingCharsetRestriction::Unrestricted)
+    } else {
+        Ok(CodingCharsetRestriction::Charsets(charsets))
+    }
 }
 
 /// The concrete set of charsets through which a coding system can represent
@@ -4263,19 +4340,14 @@ struct CodingRepertoire {
 }
 
 impl CodingRepertoire {
-    fn for_coding_system(mgr: &CodingSystemManager, name: &str, mode: SymbolMode) -> Option<Self> {
-        let mut charsets = coding_system_charset_list_syms(mgr, name, mode)?;
+    fn from_charset_list(mut charsets: Vec<SymId>, iso2022_safe: Option<Vec<SymId>>) -> Self {
         // GNU `Fdefine_coding_system_internal` (`src/coding.c:11018-11031`)
         // expands the symbolic `:charset-list` markers `iso-2022` and
         // `emacs-mule` into `Viso_2022_charset_list` / `Vemacs_mule_charset_list`.
         if charsets.len() == 1 {
             match resolve_sym(charsets[0]) {
                 "iso-2022" => {
-                    charsets = resolve_runtime_name(mgr, name)
-                        .and_then(|resolved| runtime_bucket_name(mgr, &resolved))
-                        .and_then(|bucket| mgr.get(&bucket))
-                        .and_then(|info| stored_iso2022_safe_charsets(&info, mode))
-                        .unwrap_or_else(super::charset::charset_iso2022_members);
+                    charsets = iso2022_safe.unwrap_or_else(super::charset::charset_iso2022_members);
                 }
                 "emacs-mule" => {
                     charsets = super::charset::charset_emacs_mule_members();
@@ -4286,10 +4358,34 @@ impl CodingRepertoire {
         let ascii_compatible = charsets
             .iter()
             .any(|&charset| super::charset::charset_is_ascii_compatible(charset));
-        Some(Self {
+        Self {
             charsets,
             ascii_compatible,
-        })
+        }
+    }
+
+    fn from_metadata(info: &CodingSystemMetadata<'_>, mode: SymbolMode) -> Self {
+        let charsets = if !info.charset_list.is_empty() {
+            info.charset_list.clone()
+        } else {
+            let canonical_base = strip_eol_suffix(resolve_sym(info.name));
+            coding_charset_list_for_base(canonical_base)
+                .map(|list| list.iter().filter_map(|v| v.as_symbol_id(mode)).collect())
+                .unwrap_or_default()
+        };
+        let iso2022_safe = stored_iso2022_safe_charsets(info, mode);
+        Self::from_charset_list(charsets, iso2022_safe)
+    }
+
+    fn for_coding_system(mgr: &CodingSystemManager, name: &str, mode: SymbolMode) -> Option<Self> {
+        let resolved_name = resolve_runtime_name(mgr, name)?;
+        if let Some(bucket) = runtime_bucket_name(mgr, &resolved_name)
+            && let Some(info) = mgr.get(&bucket)
+        {
+            return Some(Self::from_metadata(&info, mode));
+        }
+        let charsets = coding_system_charset_list_syms(mgr, name, mode)?;
+        Some(Self::from_charset_list(charsets, None))
     }
 
     /// GNU `char_encodable_p`: whether `ch` belongs to any charset in this
@@ -5046,22 +5142,13 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
 
     let string_arg = args.get(4).copied().unwrap_or(Value::NIL);
     let count = args.get(3).copied().unwrap_or(Value::NIL);
+    let ascii_compatible = eval
+        .coding_systems()
+        .is_ascii_compatible(&coding_name, eval.symbol_mode());
 
-    // COUNT nil => find one (and return it bare via car); else a fixnat limit.
-    let (limit, return_list) = if count.is_nil() {
-        (1usize, false)
-    } else {
-        match count.kind() {
-            ValueKind::Fixnum(n) if n >= 0 => (n as usize, true),
-            _ => {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("natnump"), count],
-                ));
-            }
-        }
-    };
-
+    // GNU `Funencodable_char_position` (`src/coding.c:9245-9279`): validate
+    // the string/buffer range and apply the unibyte / ASCII-only fast-returns
+    // BEFORE checking `COUNT` with `CHECK_FIXNAT`.
     let (text, base_pos) = if !string_arg.is_nil() {
         let string = eval.lisp_string(string_arg).ok_or_else(|| {
             signal(
@@ -5076,6 +5163,9 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
         }
         // Slice the [from, to) char range out of the string's Emacs bytes.
         let bytes = string_char_range_bytes(string.as_bytes(), from as usize, to as usize);
+        if ascii_compatible && bytes.is_ascii() {
+            return Ok(Value::NIL);
+        }
         (bytes, from)
     } else {
         let start_raw = marker_or_integer_position(&args[0])?;
@@ -5089,11 +5179,12 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
             .buffers()
             .current_buffer()
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let buffer_end = buffer.total_char_len().get() as i64 + 1;
-        if !(1 <= start && start <= end && end <= buffer_end) {
+        let point_min = buffer.point_min_lisp_char_pos().as_i64();
+        let point_max = buffer.point_max_lisp_char_pos().as_i64();
+        if !(point_min <= start && start <= end && end <= point_max) {
             return Err(signal(
                 LispCondition::ArgsOutOfRange,
-                vec![args[0], args[1]],
+                vec![Value::make_buffer(buffer.id()), args[0], args[1]],
             ));
         }
         if !buffer.get_multibyte() {
@@ -5106,10 +5197,25 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
         let string = buffer.buffer_substring_lisp_string_range(byte_range);
         // GNU returns nil for an ASCII-compatible coding when the region has no
         // multibyte characters (byte length == char length).
-        if repertoire.ascii_compatible && string.as_bytes().is_ascii() {
+        if ascii_compatible && string.as_bytes().is_ascii() {
             return Ok(Value::NIL);
         }
         (string.as_bytes().to_vec(), start)
+    };
+
+    // COUNT nil => find one (and return it bare via car); else a fixnat limit.
+    let (limit, return_list) = if count.is_nil() {
+        (1usize, false)
+    } else {
+        match count.kind() {
+            ValueKind::Fixnum(n) if n >= 0 => (n as usize, true),
+            _ => {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("wholenump"), count],
+                ));
+            }
+        }
     };
 
     let translation = ResolvedTranslationTables::resolve(eval, &coding_name, true);

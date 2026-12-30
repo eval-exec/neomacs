@@ -565,6 +565,10 @@ pub struct CharsetRegistry {
     /// first defined with an ISO final (`charset.c:1167-1168`). Redefinition
     /// does not add or remove an identity.
     iso2022_members: rustc_hash::FxHashSet<SymId>,
+    /// GNU's `Viso_2022_charset_list` in live order: new ISO-2022 definitions
+    /// append (`charset.c:1167-1168`), while `set-charset-priority` reorders
+    /// existing members into `priority_identities` order (`charset.c:2201-2219`).
+    iso2022_order: Vec<SymId>,
     /// Bumped only by `set_priority`. This is the in-process stand-in for
     /// GNU replacing `Viso_2022_charset_list` (`charset.c:2173-2223`).
     iso2022_epoch: u64,
@@ -635,6 +639,8 @@ pub struct CharsetRegistry {
     published_names: rustc_hash::FxHashMap<SymId, SymId>,
     /// See the production-struct comment.
     iso2022_members: rustc_hash::FxHashSet<SymId>,
+    /// See the production-struct comment.
+    iso2022_order: Vec<SymId>,
     /// Bumped only by `set_priority`. This is the in-process stand-in for
     /// GNU replacing `Viso_2022_charset_list` (`charset.c:2173-2223`).
     iso2022_epoch: u64,
@@ -701,6 +707,7 @@ impl CharsetRegistry {
             iso_charset_table: rustc_hash::FxHashMap::default(),
             published_names: rustc_hash::FxHashMap::default(),
             iso2022_members: rustc_hash::FxHashSet::default(),
+            iso2022_order: Vec::new(),
             iso2022_epoch: 0,
             coding_iso2022_epochs: rustc_hash::FxHashMap::default(),
             coding_iso2022_members: rustc_hash::FxHashMap::default(),
@@ -740,6 +747,7 @@ impl CharsetRegistry {
             iso_charset_table: rustc_hash::FxHashMap::default(),
             published_names: rustc_hash::FxHashMap::default(),
             iso2022_members: rustc_hash::FxHashSet::default(),
+            iso2022_order: Vec::new(),
             iso2022_epoch: 0,
             coding_iso2022_epochs: rustc_hash::FxHashMap::default(),
             coding_iso2022_members: rustc_hash::FxHashMap::default(),
@@ -1151,8 +1159,8 @@ impl CharsetRegistry {
             && !keep_public_identity;
         self.charsets.insert(name, info);
         self.record_emacs_mule_definition(name);
-        if joined {
-            self.iso2022_members.insert(name);
+        if joined && self.iso2022_members.insert(name) {
+            self.iso2022_order.push(name);
         }
         if !keep_public_identity {
             self.bind_new_slot(name);
@@ -1346,12 +1354,21 @@ impl CharsetRegistry {
     /// `unicode-bmp` once `set-language-environment "UTF-8"` moves the BMP
     /// subset to the front.
     pub(crate) fn classify_char(&self, ch: i64) -> SymId {
-        const MAX_UNICODE_CHAR: i64 = 0x10_FFFF;
-        const MAX_5_BYTE_CHAR: i64 = 0x3F_FF7F;
-
+        // GNU `CHAR_CHARSET (c)` (`src/charset.h`): ASCII bypasses
+        // `Vcharset_ordered_list` and always classifies as `ascii`.
         if (0..=0x7F).contains(&ch) {
             return intern("ascii");
         }
+        self.classify_char_in_priority_order(ch)
+    }
+
+    /// GNU `char_charset (c, Qnil, NULL)` (`src/charset.c:1969-1998`): walks
+    /// `Vcharset_ordered_list` without the `CHAR_CHARSET` ASCII shortcut. Used
+    /// when a coding-system restriction (such as `raw-text` or `no-conversion`)
+    /// has a `nil` `:charset-list`.
+    pub(crate) fn classify_char_in_priority_order(&self, ch: i64) -> SymId {
+        const MAX_UNICODE_CHAR: i64 = 0x10_FFFF;
+        const MAX_5_BYTE_CHAR: i64 = 0x3F_FF7F;
 
         for (i, &charset) in self.priority.iter().enumerate() {
             if self.encode_char(charset, ch).is_some() {
@@ -1428,6 +1445,12 @@ impl CharsetRegistry {
             .iter()
             .copied()
             .filter(|identity| mule_members.contains(identity))
+            .collect();
+        self.iso2022_order = self
+            .priority_identities
+            .iter()
+            .copied()
+            .filter(|identity| self.iso2022_members.contains(identity))
             .collect();
         // GNU assigns a new `Viso_2022_charset_list` object here
         // (`charset.c:2213-2222`). A later `nconc2` keeps that object, so
@@ -1705,8 +1728,7 @@ impl CharsetRegistry {
         let plist_lisp = (0..self.plists.len())
             .map(|index| self.plists.get(index).and_then(|slot| slot.lisp))
             .collect();
-        let mut iso2022_members: Vec<_> = self.iso2022_members.iter().copied().collect();
-        iso2022_members.sort_by_key(|name| resolve_sym(*name));
+        let iso2022_members = self.iso2022_order.clone();
         let mut iso2022_coding_epochs: Vec<_> = self
             .coding_iso2022_epochs
             .iter()
@@ -1901,13 +1923,27 @@ impl CharsetRegistry {
 
         let legacy_identities = snapshot.priority_identities.is_none();
         let iso_designations = snapshot.iso_designations;
-        let iso2022_members = match snapshot.iso2022_members {
-            Some(names) => names.into_iter().collect(),
-            None => charsets
-                .iter()
-                .filter(|(_, info)| info.iso_final_char.is_some())
-                .map(|(name, _)| *name)
-                .collect(),
+        let (iso2022_members, iso2022_order) = match snapshot.iso2022_members {
+            Some(names) => {
+                let set = names.iter().copied().collect();
+                (set, names)
+            }
+            None => {
+                let set: rustc_hash::FxHashSet<SymId> = charsets
+                    .iter()
+                    .filter(|(_, info)| info.iso_final_char.is_some())
+                    .map(|(name, _)| *name)
+                    .collect();
+                let order: Vec<SymId> = snapshot
+                    .priority_identities
+                    .as_deref()
+                    .unwrap_or(&snapshot.priority)
+                    .iter()
+                    .copied()
+                    .filter(|id| set.contains(id))
+                    .collect();
+                (set, order)
+            }
         };
         let mut registry = Self {
             charsets,
@@ -1925,6 +1961,7 @@ impl CharsetRegistry {
             iso_charset_table: rustc_hash::FxHashMap::default(),
             published_names: published_names.into_iter().collect(),
             iso2022_members,
+            iso2022_order,
             iso2022_epoch: snapshot.iso2022_epoch,
             coding_iso2022_epochs: snapshot.iso2022_coding_epochs.into_iter().collect(),
             coding_iso2022_members: snapshot.iso2022_coding_members.into_iter().collect(),
@@ -1961,6 +1998,17 @@ impl CharsetRegistry {
                     registry.charsets.contains_key(identity) && seen.insert(*identity)
                 })
                 .collect();
+            seen.clear();
+            registry.iso2022_order = registry
+                .iso2022_order
+                .iter()
+                .copied()
+                .map(|name| registry.resolve_name(name))
+                .filter(|identity| {
+                    registry.charsets.contains_key(identity) && seen.insert(*identity)
+                })
+                .collect();
+            registry.iso2022_members = registry.iso2022_order.iter().copied().collect();
         }
         registry.rebuild_physical_ids();
         registry
@@ -2952,6 +3000,22 @@ pub(crate) fn charset_iso2022_member(charset: SymId) -> bool {
     CHARSET_REGISTRY.with(|slot| slot.borrow().iso2022_members.contains(&charset))
 }
 
+/// Identities currently in `Viso_2022_charset_list` in GNU's live list order
+/// (`charset.c:1167-1168`, `charset.c:2201-2219`, `coding.c:5909-5916`): new
+/// ISO-2022 charsets append at definition time and `set-charset-priority`
+/// reorders existing members into `Vcharset_ordered_list` order.
+pub(crate) fn charset_iso2022_priority_members() -> Vec<SymId> {
+    CHARSET_REGISTRY.with(|slot| slot.borrow().iso2022_order.clone())
+}
+
+/// Identities currently in `Vemacs_mule_charset_list` in GNU's live list order
+/// (`charset.c:1181-1189`, `charset.c:2201-2219`, `coding.c:5918-5921`): new
+/// Mule charsets append at definition time and `set-charset-priority` reorders
+/// existing members into `Vcharset_ordered_list` order.
+pub(crate) fn charset_emacs_mule_priority_members() -> Vec<SymId> {
+    CHARSET_REGISTRY.with(|slot| slot.borrow().emacs_mule_order.clone())
+}
+
 /// Identities currently in `Viso_2022_charset_list`, in a stable order.
 ///
 /// Decode only tests membership. Encode re-sorts the intersection by charset
@@ -3490,15 +3554,19 @@ pub fn char_charset_name(ch: i64) -> &'static str {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_char_charset(args: &[Value]) -> EvalResult {
-    builtin_char_charset_with_symbols(&args, SymbolMode::Bare)
+    builtin_char_charset_with_symbols(args, SymbolMode::Bare, None)
 }
 
 #[doc(hidden)]
 pub fn builtin_char_charset_in_state<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
-    builtin_char_charset_with_symbols(args, eval.symbol_mode())
+    builtin_char_charset_with_symbols(args, eval.symbol_mode(), Some(eval.coding_systems()))
 }
 
-fn builtin_char_charset_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
+fn builtin_char_charset_with_symbols(
+    args: &[Value],
+    mode: SymbolMode,
+    coding_systems: Option<&crate::emacs_core::coding::CodingSystemManager>,
+) -> EvalResult {
     expect_min_args("char-charset", &args, 1)?;
     expect_max_args("char-charset", &args, 2)?;
     let ch = encode_char_input(&args[0])?;
@@ -3508,11 +3576,40 @@ fn builtin_char_charset_with_symbols(args: &[Value], mode: SymbolMode) -> EvalRe
         return Ok(Value::symbol(char_charset_name(ch)));
     }
 
-    // GNU only special-cases CONSP restrictions; a non-cons (coding-system)
-    // restriction goes through `coding_system_charset_list`, which neomacs does
-    // not yet model, so fall back to the unrestricted classification.
     if !matches!(restriction.kind(), ValueKind::Cons) {
-        return Ok(Value::symbol(char_charset_name(ch)));
+        let Some(mgr) = coding_systems else {
+            return Ok(Value::symbol(char_charset_name(ch)));
+        };
+        return match crate::emacs_core::coding::coding_system_charsets_for_restriction(
+            mgr,
+            restriction,
+            mode,
+        )? {
+            crate::emacs_core::coding::CodingCharsetRestriction::Unrestricted => {
+                let sym =
+                    CHARSET_REGISTRY.with(|slot| slot.borrow().classify_char_in_priority_order(ch));
+                Ok(Value::from_sym_id(sym))
+            }
+            crate::emacs_core::coding::CodingCharsetRestriction::Charsets(charsets) => {
+                for cs in charsets {
+                    let canonical = charset_canonical_name(cs);
+                    let contains = CHARSET_REGISTRY.with(|slot| {
+                        let reg = slot.borrow();
+                        reg.encode_member_char(cs, ch)
+                            .or_else(|| {
+                                (!reg.charsets.contains_key(&cs))
+                                    .then(|| reg.encode_char(cs, ch))
+                                    .flatten()
+                            })
+                            .is_some()
+                    });
+                    if contains {
+                        return Ok(Value::from_sym_id(canonical));
+                    }
+                }
+                Ok(Value::NIL)
+            }
+        };
     }
 
     let mut tail = restriction;
