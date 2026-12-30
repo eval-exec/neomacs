@@ -98,6 +98,27 @@ fn ns_scroll_policy_is_published_only_on_ns_surface() {
                 "materialized ns-use-mwheel-momentum = {value}"
             );
         }
+
+        eval.eval_str("(setq ns-use-mwheel-momentum t)").unwrap();
+        for (value, expected) in [("nil", false), ("t", true), ("1", true)] {
+            eval.eval_str(&format!("(setq ns-use-mwheel-acceleration {value})"))
+                .unwrap();
+            let FrameLayoutAttempt::Prepared(output) =
+                engine.redisplay_frame_attempt(&mut eval, frame)
+            else {
+                panic!("viewport must prepare")
+            };
+            let expected_policy = ScrollInputPolicy::ns(1.0, true).with_ns_acceleration(expected);
+            assert_eq!(
+                output.scroll_input_policy, expected_policy,
+                "ns-use-mwheel-acceleration = {value}"
+            );
+            assert_eq!(
+                output.materialize().scroll_input_policy,
+                expected_policy,
+                "materialized ns-use-mwheel-acceleration = {value}"
+            );
+        }
     });
 }
 
