@@ -7473,21 +7473,21 @@ impl crate::emacs_core::eval::Context {
                     _ => Value::NIL,
                 };
                 let event = Value::list(vec![Value::symbol("preedit-text"), arg]);
-                // When `read-key-sequence` deferred a synthesized `switch-frame`
-                // mid-prefix (`frame_already_routed == true`), the selected
-                // frame is still the previous frame. Temporarily select the
-                // event's source frame, its selected window's buffer (via the
-                // central `Context::select_current_buffer` seam, unrecorded),
-                // and that window's point so `x-preedit-text` creates its
-                // overlay in the focused window at the focused window's point,
-                // then restore the prior frame, buffer, and point while
-                // preserving the deferred `switch-frame`.
-                let prev_selection = if frame_already_routed && emacs_frame_id != 0 {
+                // Whenever the preedit's source frame differs from the
+                // currently selected frame (e.g. `read-key-sequence` deferred
+                // a synthesized `switch-frame` mid-prefix, across both the
+                // replayed first update and any subsequent updates from that
+                // frame), temporarily select the source frame, its selected
+                // window's buffer (unrecorded via `Context::select_current_buffer`),
+                // and that window's point inside RAII `ExcursionScope` guards so
+                // edit-tracking markers restore the prior frame, buffer, and
+                // point cleanly on both normal and error exits while preserving
+                // any deferred `switch-frame`.
+                let target_selection = if emacs_frame_id != 0 {
                     let target_fid = neovm_value::display_vocab::FrameId(emacs_frame_id);
                     let current_fid = self.frames.selected_frame().map(|f| f.id);
-                    if current_fid != Some(target_fid)
-                        && let Some((target_buf, target_point)) = self
-                            .frames
+                    if current_fid != Some(target_fid) {
+                        self.frames
                             .get(target_fid)
                             .and_then(|f| f.selected_window())
                             .and_then(|w| match w {
@@ -7495,60 +7495,61 @@ impl crate::emacs_core::eval::Context {
                                     buffer_id,
                                     point,
                                     ..
-                                } => Some((*buffer_id, *point)),
+                                } => Some((current_fid, target_fid, *buffer_id, *point)),
                                 crate::emacs_core::eval::data::window_state::Window::Internal {
                                     ..
                                 } => None,
                             })
-                    {
-                        let prev_buf = self.edit.buffers.current_buffer_id();
-                        let prev_target_point = self
-                            .edit
-                            .buffers
-                            .get(target_buf)
-                            .map(|b| b.point_emacs_byte_pos());
-                        if self.frames.select_frame(target_fid) {
-                            let _ = self.select_current_buffer(
-                                target_buf,
-                                neovm_edit::buffer::BufferRecording::Unrecorded,
-                            );
-                            if let Some(byte_pos) = self
-                                .edit
-                                .buffers
-                                .get(target_buf)
-                                .map(|b| b.lisp_pos_to_emacs_byte_pos(target_point))
-                            {
-                                let _ = self
-                                    .buffer_manager_view_mut()
-                                    .goto_buffer_emacs_byte_pos(target_buf, byte_pos);
-                            }
-                            Some((current_fid, prev_buf, target_buf, prev_target_point))
-                        } else {
-                            None
-                        }
                     } else {
                         None
                     }
                 } else {
                     None
                 };
-                let dispatch_res = self.execute_special_event_if_bound(event);
-                if let Some((prev_fid, prev_buf, target_buf, prev_target_point)) = prev_selection {
-                    if let Some(prev_pt) = prev_target_point {
-                        let _ = self
-                            .buffer_manager_view_mut()
-                            .goto_buffer_emacs_byte_pos(target_buf, prev_pt);
-                    }
-                    if let Some(prev_fid) = prev_fid {
-                        let _ = self.frames.select_frame(prev_fid);
-                    }
-                    if let Some(prev_buf) = prev_buf {
-                        let _ = self.select_current_buffer(
-                            prev_buf,
-                            neovm_edit::buffer::BufferRecording::Unrecorded,
-                        );
-                    }
-                }
+                let dispatch_res = if let Some((prev_fid, target_fid, target_buf, target_point)) =
+                    target_selection
+                {
+                    let mut outer_excursion = super::specpdl::ExcursionScope::enter(self);
+                    let inner_outcome = {
+                        let ctx = outer_excursion.context();
+                        let switched_frame = ctx.frames.select_frame(target_fid);
+                        let res = if switched_frame {
+                            let _ = ctx.select_current_buffer(
+                                target_buf,
+                                neovm_edit::buffer::BufferRecording::Unrecorded,
+                            );
+                            let mut inner_excursion = super::specpdl::ExcursionScope::enter(ctx);
+                            let handler_res = {
+                                let ctx = inner_excursion.context();
+                                if let Some(byte_pos) = ctx
+                                    .edit
+                                    .buffers
+                                    .get(target_buf)
+                                    .map(|b| b.lisp_pos_to_emacs_byte_pos(target_point))
+                                {
+                                    let _ = ctx
+                                        .buffer_manager_view_mut()
+                                        .goto_buffer_emacs_byte_pos(target_buf, byte_pos);
+                                }
+                                ctx.execute_special_event_if_bound(event)
+                            };
+                            inner_excursion
+                                .finish(handler_res.map(Value::bool_val))
+                                .map(|v| v.is_truthy())
+                        } else {
+                            ctx.execute_special_event_if_bound(event)
+                        };
+                        if switched_frame && let Some(prev_fid) = prev_fid {
+                            let _ = ctx.frames.select_frame(prev_fid);
+                        }
+                        res
+                    };
+                    outer_excursion
+                        .finish(inner_outcome.map(Value::bool_val))
+                        .map(|v| v.is_truthy())
+                } else {
+                    self.execute_special_event_if_bound(event)
+                };
                 if dispatch_res? {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }

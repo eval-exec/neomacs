@@ -3429,17 +3429,17 @@ fn ime_preedit_during_pending_prefix_runs_in_source_frame_and_restores_selection
 
     ev.eval_str_each(
         r#"(progn
-             (setq test-prefix-preedit-buf nil)
-             (setq test-prefix-preedit-win-buf nil)
+             (setq test-prefix-preedit-calls nil)
              (defalias 'command-execute
                (lambda (cmd &optional _record keys _special)
                  (funcall cmd (aref keys 0))))
              (defalias 'test-prefix-preedit-handler
                (lambda (_event)
                  (interactive "e")
-                 (setq test-prefix-preedit-buf (buffer-name (current-buffer)))
-                 (setq test-prefix-preedit-win-buf
-                       (buffer-name (window-buffer (selected-window))))))
+                 (setq test-prefix-preedit-calls
+                       (cons (list (buffer-name (current-buffer))
+                                   (buffer-name (window-buffer (selected-window))))
+                             test-prefix-preedit-calls))))
              (setq special-event-map (make-sparse-keymap))
              (define-key special-event-map [preedit-text] #'test-prefix-preedit-handler)
              (let ((gm (make-sparse-keymap))
@@ -3449,7 +3449,9 @@ fn ime_preedit_during_pending_prefix_runs_in_source_frame_and_restores_selection
                (use-global-map gm)))"#,
     );
 
-    // Send prefix `C-x` on F1, then IME preedit from F2 mid-prefix, then `a` on F2.
+    // Send prefix `C-x` on F1, then TWO IME preedit updates from F2 mid-prefix,
+    // then `a` on F2. Both handler calls must observe F2 (both the replayed
+    // first update and the fresh second update).
     let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
     tx.send(
         crate::emacs_core::eval::keyboard::InputEvent::key_press_in_frame(
@@ -3462,11 +3464,17 @@ fn ime_preedit_during_pending_prefix_runs_in_source_frame_and_restores_selection
     )
     .expect("queue C-x on F1");
     tx.send(crate::emacs_core::eval::keyboard::InputEvent::ImePreedit {
+        text: Some("b".to_string()),
+        cursor_range: Some((1, 1)),
+        emacs_frame_id: f2.0,
+    })
+    .expect("queue first F2 preedit mid-prefix");
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::ImePreedit {
         text: Some("ben".to_string()),
         cursor_range: Some((3, 3)),
         emacs_frame_id: f2.0,
     })
-    .expect("queue F2 preedit mid-prefix");
+    .expect("queue second F2 preedit mid-prefix");
     tx.send(
         crate::emacs_core::eval::keyboard::InputEvent::key_press_in_frame(
             crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
@@ -3480,18 +3488,14 @@ fn ime_preedit_during_pending_prefix_runs_in_source_frame_and_restores_selection
         .eval_str("(read-key-sequence nil)")
         .expect("read-key-sequence");
     assert_eq!(seq.as_utf8_str(), Some("\u{18}a"));
-    // Preedit handler must have run against F2's buffer & window...
+    // Both preedit dispatches must have run against F2's buffer & window...
     assert_eq!(
-        ev.eval_str("test-prefix-preedit-buf")
-            .expect("preedit current buffer")
-            .as_utf8_str(),
-        Some("*ime-prefix-f2*")
-    );
-    assert_eq!(
-        ev.eval_str("test-prefix-preedit-win-buf")
-            .expect("preedit window buffer")
-            .as_utf8_str(),
-        Some("*ime-prefix-f2*")
+        ev.eval_str("test-prefix-preedit-calls")
+            .expect("preedit handler calls"),
+        ev.eval_str(
+            "'((\"*ime-prefix-f2*\" \"*ime-prefix-f2*\") (\"*ime-prefix-f2*\" \"*ime-prefix-f2*\"))"
+        )
+        .unwrap()
     );
     // ...while restoring F1 as the selected frame/buffer until the deferred
     // `switch-frame` is read at the end of the key sequence!
@@ -3534,7 +3538,10 @@ fn ime_preedit_during_pending_prefix_runs_in_source_frame_and_restores_selection
              (defalias 'test-prefix-preedit-handler
                (lambda (_event)
                  (interactive "e")
-                 (setq test-shared-preedit-point (point)))))"#,
+                 (setq test-shared-preedit-point (point))
+                 (save-excursion
+                   (goto-char 1)
+                   (insert "X")))))"#,
     );
     let tx2 = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
     tx2.send(
@@ -3574,8 +3581,8 @@ fn ime_preedit_during_pending_prefix_runs_in_source_frame_and_restores_selection
     );
     assert_eq!(
         ev.eval_str("(point)").expect("restored SF1 point"),
-        Value::fixnum(2),
-        "SF1's buffer point (2) must be restored afterward"
+        Value::fixnum(3),
+        "SF1's restored point must track the edit before position 2 (2 -> 3)"
     );
 }
 
