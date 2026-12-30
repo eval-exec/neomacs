@@ -289,19 +289,38 @@ fn inflate_single_gzip(compressed: &[u8]) -> InflateOutcome {
         match status {
             Ok(Status::StreamEnd) => {
                 let trailer_start = payload_start + decoder.total_in() as usize;
-                let Some(trailer) = compressed.get(trailer_start..trailer_start + 8) else {
-                    // Truncated trailer: zlib consumes the partial trailer bytes
-                    // into its bit buffer, leaving `avail_in == 0`.
+                // zlib checks the 4-byte CRC32 before reading the 4-byte ISIZE:
+                // - Fewer than 4 bytes available -> consumed into bit buffer (`avail_in == 0`).
+                // - CRC32 mismatch -> stop immediately, leaving ISIZE and any trailing bytes
+                //   unconsumed (`compressed.len() - (trailer_start + 4)`).
+                let Some(crc_bytes) = compressed.get(trailer_start..trailer_start + 4) else {
                     return InflateOutcome::Partial {
                         output: InflatedBytes(output),
                         unconsumed: 0,
                     };
                 };
                 let expected_crc =
-                    u32::from_le_bytes([trailer[0], trailer[1], trailer[2], trailer[3]]);
-                let expected_isize =
-                    u32::from_le_bytes([trailer[4], trailer[5], trailer[6], trailer[7]]);
-                if crc.sum() == expected_crc && crc.amount() == expected_isize {
+                    u32::from_le_bytes([crc_bytes[0], crc_bytes[1], crc_bytes[2], crc_bytes[3]]);
+                if crc.sum() != expected_crc {
+                    return InflateOutcome::Partial {
+                        output: InflatedBytes(output),
+                        unconsumed: compressed.len() - (trailer_start + 4),
+                    };
+                }
+                // CRC32 matched; now read and check the 4-byte ISIZE.
+                let Some(isize_bytes) = compressed.get(trailer_start + 4..trailer_start + 8) else {
+                    return InflateOutcome::Partial {
+                        output: InflatedBytes(output),
+                        unconsumed: 0,
+                    };
+                };
+                let expected_isize = u32::from_le_bytes([
+                    isize_bytes[0],
+                    isize_bytes[1],
+                    isize_bytes[2],
+                    isize_bytes[3],
+                ]);
+                if crc.amount() == expected_isize {
                     return InflateOutcome::StreamEnd(InflatedBytes(output));
                 }
                 return InflateOutcome::Partial {

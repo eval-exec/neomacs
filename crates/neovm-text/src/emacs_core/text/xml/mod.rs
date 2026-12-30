@@ -893,7 +893,7 @@ fn convert_tl_node(node: &tl::Node, parser: &tl::Parser, shielded: &ShieldedHtml
                 .strip_suffix('/')
                 .unwrap_or(raw_tag.as_ref())
                 .to_ascii_lowercase();
-            let attrs = convert_tl_attributes(element.attributes());
+            let attrs = convert_tl_attributes(element);
 
             // libxml2 routes content directly under <html> into an implicit
             // <body>. Rebuild the html element's children through the fragment
@@ -1230,15 +1230,116 @@ fn closing_tag_start(text: &str, tag: &str) -> Option<usize> {
     None
 }
 
-fn convert_tl_attributes(attrs: &tl::Attributes) -> Vec<Value> {
+/// Extract HTML element attributes in source order with ASCII-lowercased names
+/// and first-wins case-insensitive deduplication, matching libxml2's HTML parser.
+///
+/// `tl::Attributes::iter()` stores `id` and `class` separately from its raw
+/// attribute map and can yield an uppercase duplicate (`ID`, `CLASS`) before
+/// an earlier lowercase one (`id`, `class`). Scanning the opening tag source
+/// directly preserves source order so `<p id=first ID=second>` retains
+/// `(id . "first")`.
+fn convert_tl_attributes(element: &tl::HTMLTag<'_>) -> Vec<Value> {
+    let raw = element.raw().as_utf8_str();
+    let Some(header) = raw.strip_prefix('<') else {
+        return convert_tl_attributes_fallback(element.attributes());
+    };
+    let header_end = opening_tag_end(raw.as_ref()).map_or(header.len(), |gt| gt.saturating_sub(1));
+    let header = &header[..header_end];
+    let bytes = header.as_bytes();
+
+    // Skip the tag name.
+    let mut i = 0;
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'/' {
+        i += 1;
+    }
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut result = Vec::new();
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let raw_name = &header[name_start..i];
+        if raw_name.is_empty() {
+            // Skip stray '=' without a preceding name.
+            if i < bytes.len() {
+                i += 1;
+            }
+            continue;
+        }
+        let attr_name = raw_name.to_ascii_lowercase();
+
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let raw_val = if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let quote = bytes[i];
+                i += 1;
+                let val_start = i;
+                while i < bytes.len() && bytes[i] != quote {
+                    i += 1;
+                }
+                let val = &header[val_start..i];
+                if i < bytes.len() {
+                    i += 1;
+                }
+                val
+            } else {
+                let val_start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                // Strip trailing '/' from self-closing `<a b=1/>` when unquoted.
+                let mut val = &header[val_start..i];
+                if i == bytes.len() {
+                    val = val.strip_suffix('/').unwrap_or(val);
+                }
+                val
+            }
+        } else {
+            ""
+        };
+
+        if seen.insert(attr_name.clone()) {
+            // Attribute reference recovery differs from text recovery when a
+            // semicolon is omitted and the next byte is alphanumeric or `='.
+            // libxml2 applies that context before exposing `property->content'.
+            let val_str = htmlize::unescape_attribute(raw_val);
+            result.push(Value::cons(
+                Value::from_sym_id(intern(&attr_name)),
+                Value::string(val_str.as_ref()),
+            ));
+        }
+    }
+    result
+}
+
+fn convert_tl_attributes_fallback(attrs: &tl::Attributes) -> Vec<Value> {
+    let mut seen: HashSet<String> = HashSet::new();
     let mut result = Vec::new();
     for (key, val) in attrs.iter() {
-        let val_str = val.unwrap_or_default();
-        // Attribute reference recovery differs from text recovery when a
-        // semicolon is omitted and the next byte is alphanumeric or `='.
-        // libxml2 applies that context before exposing `property->content'.
-        let val_str = htmlize::unescape_attribute(val_str.as_ref());
         let attr_name = key.as_ref().to_ascii_lowercase();
+        if !seen.insert(attr_name.clone()) {
+            continue;
+        }
+        let val_str = val.unwrap_or_default();
+        let val_str = htmlize::unescape_attribute(val_str.as_ref());
         result.push(Value::cons(
             Value::from_sym_id(intern(&attr_name)),
             Value::string(val_str.as_ref()),

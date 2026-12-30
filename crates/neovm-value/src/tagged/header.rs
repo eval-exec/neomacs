@@ -2834,6 +2834,16 @@ impl SqliteObj {
     pub fn stmt_ptr(&self) -> usize {
         self.stmt_ptr.load(Ordering::Acquire)
     }
+
+    /// Bytes held by the owned `name` allocation.
+    pub(crate) fn name_storage_bytes(&self) -> usize {
+        self.name.len()
+    }
+
+    /// Total owned heap bytes for GC allocation and survivor accounting.
+    pub(crate) fn owned_bytes(&self) -> usize {
+        std::mem::size_of::<Self>().saturating_add(self.name_storage_bytes())
+    }
 }
 
 /// Heap-allocated user pointer for dynamic module API.

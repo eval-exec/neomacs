@@ -1129,11 +1129,12 @@ impl TaggedHeap {
         kind: crate::tagged::header::SqliteObjKind,
     ) -> TaggedValue {
         let obj = Box::new(SqliteObj::new(id, kind));
+        let owned_bytes = obj.owned_bytes();
         let ptr = Box::into_raw(obj);
         // SAFETY: newly boxed object has an initialized `VecLikeHeader` and has not been linked yet.
         unsafe { self.link_veclike(ptr as *mut VecLikeHeader) };
         self.current_mutator_gc_mut().allocated_count += 1;
-        self.note_allocation_bytes(size_of::<SqliteObj>());
+        self.note_allocation_bytes(owned_bytes);
         unsafe { TaggedValue::from_veclike_ptr(ptr as *const VecLikeHeader) }
     }
 
@@ -1325,6 +1326,15 @@ impl TaggedHeap {
                         payload.backing_bytes(),
                     )
                 }
+                VecLikeType::Sqlite => {
+                    let bytes = (*(header as *const SqliteObj)).name_storage_bytes();
+                    PayloadLayout {
+                        logical_bytes: bytes,
+                        capacity_bytes: bytes,
+                        owned: bytes != 0,
+                        mapped: false,
+                    }
+                }
                 VecLikeType::Bignum
                 | VecLikeType::Marker
                 | VecLikeType::Overlay
@@ -1342,7 +1352,6 @@ impl TaggedHeap {
                 | VecLikeType::Xwidget
                 | VecLikeType::XwidgetView
                 | VecLikeType::ModuleFunction
-                | VecLikeType::Sqlite
                 | VecLikeType::Timer
                 | VecLikeType::SurfaceHandle
                 | VecLikeType::VideoHandle => PayloadLayout::default(),

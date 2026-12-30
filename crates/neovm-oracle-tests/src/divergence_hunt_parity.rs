@@ -1942,9 +1942,12 @@ fn oracle_libxml_parse_xml_wellformedness_blanks_and_html_case() {
    (funcall parse-xml "<a><!--c--> </a>")
    (funcall parse-xml "<a> <b> </b> </a>")
    (funcall parse-html "<BR>")
-   (funcall parse-html "<DIV CLASS=\"X\"><BR></DIV>")))"#;
+   (funcall parse-html "<DIV CLASS=\"X\"><BR></DIV>")
+   (funcall parse-html "<p id=first ID=second>")
+   (funcall parse-html "<p ID=first id=second>")
+   (funcall parse-html "<p class=a CLASS=b>")))"#;
     let expect = expect_test::expect![[
-        r#""OK (nil nil nil nil nil nil (a nil \" \") (a nil \"\\n\") (a nil (b nil)) (a nil (comment nil \"c\")) (a nil (b nil \" \")) (html nil (body nil (br nil))) (html nil (body nil (div ((class . \"X\")) (br nil)))))""#
+        r#""OK (nil nil nil nil nil nil (a nil \" \") (a nil \"\\n\") (a nil (b nil)) (a nil (comment nil \"c\")) (a nil (b nil \" \")) (html nil (body nil (br nil))) (html nil (body nil (div ((class . \"X\")) (br nil)))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((class . \"a\"))))))""#
     ]];
     assert_oracle_parity_expect(form, expect);
 }
@@ -1972,6 +1975,12 @@ fn oracle_zlib_decompress_region_single_member_and_partial() {
        ;; zlib("hello")
        (zl-hello (unibyte-string
                   #x78 #x9c #xcb #x48 #xcd #xc9 #xc9 #x07 #x00 #x06 #x2c #x02 #x15))
+       (gz-hello-bad-crc (let ((copy (copy-sequence gz-hello)))
+                           (aset copy 17 #x00)
+                           copy))
+       (gz-hello-bad-isize (let ((copy (copy-sequence gz-hello)))
+                             (aset copy 21 #x99)
+                             copy))
        (run (lambda (bytes partial)
               (with-temp-buffer
                 (set-buffer-multibyte nil)
@@ -1993,13 +2002,18 @@ fn oracle_zlib_decompress_region_single_member_and_partial() {
    (funcall run (substring gz-hello 0 4) t)
    (funcall run (substring gz-hello 0 10) t)
    (funcall run (substring gz-hello 0 (- (length gz-hello) 2)) t)
+   (funcall run gz-hello-bad-crc t)
+   (funcall run (concat gz-hello-bad-crc "TRAIL") t)
+   (funcall run (substring gz-hello-bad-crc 0 21) t)
+   (funcall run gz-hello-bad-isize t)
+   (funcall run (concat gz-hello-bad-isize "TRAIL") t)
    (funcall run (substring zl-hello 0 1) t)
    (funcall run (substring zl-hello 0 2) t)
    (funcall run (substring zl-hello 0 3) t)
    (funcall run (unibyte-string #x1f #x8b #x09 #x00 #x00 #x00 #x00 #x00 #x00 #x00) t)
    (funcall run (unibyte-string #x1f #x8b #x08 #xe0 #x00 #x00 #x00 #x00 #x00 #x00) t)))"#;
     let expect = expect_test::expect![[
-        r#""OK ((nil \"\") (0 \"\") (0 \"\") (0 \"\") (2 \"\") (t \"hello\") (t \"hello\") (t \"aa\") (0 \"\") (0 \"\") (0 \"\") (0 \"\") (0 \"\") (0 \"hello\") (0 \"\") (0 \"\") (0 \"\") (6 \"\") (6 \"\"))""#
+        r#""OK ((nil \"\") (0 \"\") (0 \"\") (0 \"\") (2 \"\") (t \"hello\") (t \"hello\") (t \"aa\") (0 \"\") (0 \"\") (0 \"\") (0 \"\") (0 \"\") (0 \"hello\") (4 \"hello\") (9 \"hello\") (0 \"hello\") (0 \"hello\") (5 \"hello\") (0 \"\") (0 \"\") (0 \"\") (6 \"\") (6 \"\"))""#
     ]];
     assert_oracle_parity_expect(form, expect);
 }
