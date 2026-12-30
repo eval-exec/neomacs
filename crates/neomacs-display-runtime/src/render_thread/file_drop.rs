@@ -254,6 +254,7 @@ mod tests {
                 x,
                 y,
                 target_frame_id: frame_id,
+                time: neomacs_display_protocol::frame_time::observe_platform_now(),
             },
             target: PointerTarget::Presented {
                 presentation: 7,
@@ -301,6 +302,7 @@ mod tests {
                         x: 40.0,
                         y: 60.0,
                         target_frame_id: 3,
+                        time: position.time,
                     }
                 );
                 assert_eq!(

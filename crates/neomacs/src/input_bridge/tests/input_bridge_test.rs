@@ -20,6 +20,7 @@ fn settled_point(
 }
 
 use super::*;
+use neomacs_display_protocol::frame_time::observe_platform_now;
 
 fn convert_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
     let mut converted = super::convert_display_event(event).into_iter();
@@ -42,6 +43,7 @@ fn unpresented_pointer(
             x,
             y,
             target_frame_id,
+            time: observe_platform_now(),
         },
         target: PointerTarget::Unpresented,
         action,
@@ -387,6 +389,7 @@ fn presented_pointer_reaches_keyboard_owner_without_losing_snapshot_or_phase() {
         x: 24.0,
         y: 8.0,
         emacs_frame_id: 42,
+        time: observe_platform_now(),
     };
     let event = convert_display_event(&display_event);
 
@@ -399,6 +402,7 @@ fn presented_pointer_reaches_keyboard_owner_without_losing_snapshot_or_phase() {
             x: 24.0,
             y: 8.0,
             emacs_frame_id: 42,
+            ..
         }) => {}
         other => panic!("unexpected event: {other:?}"),
     }
@@ -413,6 +417,7 @@ fn menu_bar_click_reaches_keyboard_owner() {
         menu_x: 5.0,
         anchor: neomacs_display_runtime::thread_comm::PopupAnchorRect::new(80.0, 0.0, 56.0, 24.0),
         emacs_frame_id: 42,
+        time: observe_platform_now(),
     };
     let event = convert_display_event(&display_event);
 
@@ -428,6 +433,7 @@ fn menu_bar_click_reaches_keyboard_owner() {
             anchor_width: 56.0,
             anchor_height: 24.0,
             emacs_frame_id: 42,
+            ..
         }) => assert_eq!(key, "tools"),
         other => panic!("unexpected event: {other:?}"),
     }
@@ -621,6 +627,7 @@ fn positioned_wheel_expands_to_observation_then_scroll_without_recomputing_the_h
                 x: 5.0,
                 y: 25.0,
                 target_frame_id: 44,
+                time: observe_platform_now(),
             },
             target: neomacs_display_runtime::thread_comm::PointerTarget::Presented {
                 presentation: 9,
@@ -675,8 +682,7 @@ fn positioned_pixel_scroll_maps_typed_pixels_to_core_smooth_scroll() {
             x: 12.0,
             y: 18.0,
             modifiers,
-            target_frame_id: 44,
-        }] if modifiers.shift
+            target_frame_id: 44, .. }] if modifiers.shift
     ));
 }
 
@@ -707,8 +713,7 @@ fn positioned_pinch_maps_to_core_pinch_event() {
             x: 32.0,
             y: 64.0,
             modifiers,
-            target_frame_id: 44,
-        }] if (*dx - 0.01).abs() < 1e-12
+            target_frame_id: 44, .. }] if (*dx - 0.01).abs() < 1e-12
             && *dy == 0.0
             && (*scale - 1.25).abs() < 1e-12
             && *angle == 0.0
@@ -733,6 +738,7 @@ fn positioned_touch_end_maps_to_core_touch_end_event() {
             x: 16.0,
             y: 48.0,
             target_frame_id: 55,
+            ..
         }]
     ));
 }
@@ -779,6 +785,7 @@ fn file_drop_reaches_keyboard_owner_with_paths_and_presentation() {
             x: 64.0,
             y: 92.0,
             target_frame_id: 42,
+            time: observe_platform_now(),
         },
         target: PointerTarget::Presented {
             presentation: 9,
@@ -805,6 +812,7 @@ fn file_drop_reaches_keyboard_owner_with_paths_and_presentation() {
             x,
             y,
             target_frame_id,
+            ..
         } => {
             assert_eq!(paths, &["/tmp/dropped.txt", "/tmp/my folder"]);
             assert_eq!(*x, 64.0);
@@ -820,6 +828,7 @@ fn file_drop_reaches_keyboard_owner_with_paths_and_presentation() {
             x: 12.0,
             y: 18.0,
             target_frame_id: 7,
+            time: observe_platform_now(),
         },
         target: PointerTarget::Unpresented,
     };
@@ -833,8 +842,7 @@ fn file_drop_reaches_keyboard_owner_with_paths_and_presentation() {
             paths,
             x: 12.0,
             y: 18.0,
-            target_frame_id: 7,
-        } if paths == &["/tmp/plain.txt"]
+            target_frame_id: 7, .. } if paths == &["/tmp/plain.txt"]
     ));
 }
 

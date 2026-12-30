@@ -20,6 +20,7 @@ pub mod frame_backdrop_blur;
 pub mod layout_input;
 pub mod minibuffer;
 pub mod minibuffer_entry;
+pub mod mouse_clicks;
 pub mod point_rows;
 pub mod posn_object_extent;
 pub mod process_spawn;

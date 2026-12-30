@@ -232,7 +232,9 @@ fn every_context_offset_is_mains() {
     //   `RawKeyBuffer` (24B on `CommandLoop`), growing `CommandLoop` from
     //   1096 -> 1104 (+8; net -32 from 1136). JIT Context offsets come from
     //   `offset_of!`, so no baked offset moves with them.
-    const COMMAND_LOOP_REDUCTION: usize = 32;
+    // - Boxing the mouse buttons of a `KBoard` (`Box<MouseButtons>`) shrinks
+    //   `CommandLoop` from 1104 -> 872 (-232).
+    const COMMAND_LOOP_REDUCTION: usize = 264;
     assert_eq!(
         size_of::<crate::emacs_core::eval::data::command_loop::KeyEchoState>(),
         8,

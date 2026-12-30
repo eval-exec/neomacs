@@ -901,9 +901,10 @@ const _: () = {
 // `KBoard` (shrinking `CommandLoop` 1176 -> 1136), and the -40 shift from
 // boxing `ReadKeySequenceState`'s event buffers (`Option<Box<..>>`, 8B vs
 // 48B prior / 72B after #1639, shrinking `CommandLoop` 1136 -> 1096), and
-// the +8 shift from #1648 splitting `CommandKeys` (`Vec<Value>` + `usize`,
-// 32B) on `KBoard` and global `RawKeyBuffer` (`Vec<Value>`, 24B) on
-// `CommandLoop` (growing `CommandLoop` 1096 -> 1104)).
+// the +8 shift from #1648 splitting `CommandKeys` on `KBoard` and the global
+// `RawKeyBuffer` on `CommandLoop` (1096 -> 1104), and the -232 shift from
+// boxing the mouse buttons of a `KBoard` (`Box<MouseButtons>`, shrinking
+// `CommandLoop` 1104 -> 872)).
 #[cfg(all(
     target_arch = "x86_64",
     target_os = "linux",
@@ -911,8 +912,8 @@ const _: () = {
     not(any(test, feature = "test-support"))
 ))]
 const _: () = {
-    assert!(core::mem::offset_of!(super::super::Context, processes) == 4728);
-    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6400);
+    assert!(core::mem::offset_of!(super::super::Context, processes) == 4496);
+    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6168);
 };
 
 /// Process allocation and round-robin discovery share one manager lifetime.

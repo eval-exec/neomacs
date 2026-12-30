@@ -1,6 +1,7 @@
 #![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use crate::emacs_core::eval::*;
+use neomacs_display_protocol::frame_time::observe_platform_now;
 mod moved_eval_prelude {
     #![allow(unused_imports, ambiguous_glob_reexports)]
     pub use crate::emacs_core::advice::VariableWatcherList;
@@ -5870,6 +5871,7 @@ fn read_char_mouse_press_uses_clicked_window_geometry() {
             y: click_y,
             modifiers: crate::emacs_core::eval::keyboard::Modifiers::none(),
             target_frame_id: fid.0,
+            time: observe_platform_now(),
         });
 
     let event = ev.read_char().expect("read mouse press");
@@ -6023,6 +6025,7 @@ fn read_key_sequence_uses_clicked_window_local_map_for_mouse_event() {
             y: click_y,
             modifiers: crate::emacs_core::eval::keyboard::Modifiers::none(),
             target_frame_id: fid.0,
+            time: observe_platform_now(),
         });
     ev.command_loop_mut()
         .keyboard
@@ -6033,6 +6036,8 @@ fn read_key_sequence_uses_clicked_window_local_map_for_mouse_event() {
                 x: click_x,
                 y: click_y,
                 target_frame_id: fid.0,
+                modifiers: crate::keyboard::Modifiers::none(),
+                time: observe_platform_now(),
             },
         );
 
@@ -6171,6 +6176,7 @@ fn read_key_sequence_drops_unbound_down_mouse_before_bound_click() {
             y: click_y,
             modifiers: crate::emacs_core::eval::keyboard::Modifiers::none(),
             target_frame_id: fid.0,
+            time: observe_platform_now(),
         });
     ev.command_loop_mut()
         .keyboard
@@ -6181,6 +6187,8 @@ fn read_key_sequence_drops_unbound_down_mouse_before_bound_click() {
                 x: click_x,
                 y: click_y,
                 target_frame_id: fid.0,
+                modifiers: crate::keyboard::Modifiers::none(),
+                time: observe_platform_now(),
             },
         );
 
@@ -6238,6 +6246,7 @@ fn read_key_sequence_drops_unbound_menu_bar_down_mouse_before_bound_click() {
             y: 14.0,
             modifiers: crate::emacs_core::eval::keyboard::Modifiers::none(),
             target_frame_id: fid.0,
+            time: observe_platform_now(),
         });
     ev.command_loop_mut()
         .keyboard
@@ -6248,6 +6257,8 @@ fn read_key_sequence_drops_unbound_menu_bar_down_mouse_before_bound_click() {
                 x: 24.0,
                 y: 14.0,
                 target_frame_id: fid.0,
+                modifiers: crate::keyboard::Modifiers::none(),
+                time: observe_platform_now(),
             },
         );
 
@@ -6613,6 +6624,7 @@ fn read_key_sequence_dispatches_gui_menu_bar_click_with_frame_id() {
                 anchor_width: 64.0,
                 anchor_height: 24.0,
                 emacs_frame_id: secondary.0,
+                time: observe_platform_now(),
             },
         );
 
@@ -6889,6 +6901,7 @@ fn read_key_sequence_uses_clicked_window_buffer_local_minor_mode_maps() {
             y: click_y,
             modifiers: crate::emacs_core::eval::keyboard::Modifiers::none(),
             target_frame_id: fid.0,
+            time: observe_platform_now(),
         });
     ev.command_loop_mut()
         .keyboard
@@ -6899,6 +6912,8 @@ fn read_key_sequence_uses_clicked_window_buffer_local_minor_mode_maps() {
                 x: click_x,
                 y: click_y,
                 target_frame_id: fid.0,
+                modifiers: crate::keyboard::Modifiers::none(),
+                time: observe_platform_now(),
             },
         );
 
@@ -7011,6 +7026,7 @@ fn read_key_sequence_prefixes_mode_line_mouse_click_for_lookup() {
             y: click_y,
             modifiers: crate::emacs_core::eval::keyboard::Modifiers::none(),
             target_frame_id: fid.0,
+            time: observe_platform_now(),
         });
     ev.command_loop_mut()
         .keyboard
@@ -7021,6 +7037,8 @@ fn read_key_sequence_prefixes_mode_line_mouse_click_for_lookup() {
                 x: click_x,
                 y: click_y,
                 target_frame_id: fid.0,
+                modifiers: crate::keyboard::Modifiers::none(),
+                time: observe_platform_now(),
             },
         );
 
@@ -32044,6 +32062,7 @@ fn file_drop_opens_regular_file_with_special_chars_via_neo_win_and_dnd() {
             x: 10.0,
             y: 10.0,
             target_frame_id: frame_id,
+            time: observe_platform_now(),
         });
     eval.command_loop_mut()
         .keyboard
@@ -32110,6 +32129,7 @@ fn file_drop_opens_directory_in_dired_mode_via_neo_win_and_dnd() {
             x: 10.0,
             y: 10.0,
             target_frame_id: frame_id,
+            time: observe_platform_now(),
         });
     eval.command_loop_mut()
         .keyboard
@@ -32159,6 +32179,7 @@ fn file_drop_emits_gnu_shaped_drag_n_drop_event_when_unbound() {
             x: 24.0,
             y: 36.0,
             target_frame_id: frame_id,
+            time: observe_platform_now(),
         });
 
     let (keys, _) = eval
@@ -32229,6 +32250,7 @@ fn file_drop_targets_dropped_split_window_and_on_deleted_frame_is_ignored() {
             x: rx,
             y: ry,
             target_frame_id: frame_id,
+            time: observe_platform_now(),
         });
     eval.command_loop_mut()
         .keyboard
@@ -32269,6 +32291,7 @@ fn file_drop_targets_dropped_split_window_and_on_deleted_frame_is_ignored() {
             x: 10.0,
             y: 10.0,
             target_frame_id: dead_frame_id.0,
+            time: observe_platform_now(),
         });
     eval.command_loop_mut()
         .keyboard

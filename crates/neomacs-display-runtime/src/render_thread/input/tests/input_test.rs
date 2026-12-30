@@ -251,6 +251,7 @@ fn wheel_input_atomically_carries_its_presented_region() {
                     x: 50.0,
                     y: 40.0,
                     target_frame_id: 0x42,
+                    ..
                 },
                 target: crate::thread_comm::PointerTarget::Presented {
                     presentation: 91,

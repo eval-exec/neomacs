@@ -30,6 +30,7 @@ use crate::emacs_core::load_boot::create_bootstrap_evaluator_cached;
 use crate::host_input::HostInputPublisher;
 use crate::keyboard::*;
 use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use neomacs_display_protocol::frame_time::observe_platform_now;
 use neovm_value::system_vocab::input::TtyInputDecoding;
 use neovm_value::value::Value;
 
@@ -134,6 +135,7 @@ fn discrete_scroll_preserves_horizontal_direction_and_multiple_steps() {
                 y: 40.0,
                 modifiers: Modifiers::default(),
                 target_frame_id: frame.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -166,6 +168,7 @@ fn invalid_or_empty_wheel_motion_does_not_dispatch_a_command() {
                     y: 40.0,
                     modifiers: Modifiers::default(),
                     target_frame_id: frame.0,
+                    time: observe_platform_now(),
                 },
                 TtyInputDecoding::KeyboardCodingSystem,
             )
@@ -190,6 +193,7 @@ fn precise_scroll_is_a_lisp_wheel_command_with_pixel_payload() {
                 y: 40.0,
                 modifiers: Modifiers::default(),
                 target_frame_id: frame.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -221,6 +225,7 @@ fn pinch_event_builds_gnu_list_with_event_kind_and_basic_type() {
                 y: 40.0,
                 modifiers: Modifiers::default(),
                 target_frame_id: frame.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -273,6 +278,7 @@ fn pinch_event_builds_gnu_list_with_event_kind_and_basic_type() {
                     ..Modifiers::default()
                 },
                 target_frame_id: frame.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -304,6 +310,7 @@ fn pinch_event_builds_gnu_list_with_event_kind_and_basic_type() {
                     y: 40.0,
                     modifiers: Modifiers::default(),
                     target_frame_id: frame.0,
+                    time: observe_platform_now(),
                 },
                 TtyInputDecoding::KeyboardCodingSystem,
             )
@@ -325,6 +332,7 @@ fn touch_end_event_builds_gnu_list_matching_keyboard_c() {
                 x: 24.0,
                 y: 36.0,
                 target_frame_id: frame.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -351,6 +359,7 @@ fn touch_end_event_builds_gnu_list_matching_keyboard_c() {
                 x: 24.0,
                 y: 36.0,
                 target_frame_id: frame.0 + 9999,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -412,6 +421,7 @@ fn pinch_event_uses_canonical_modifier_prefixes() {
                     y: 40.0,
                     modifiers,
                     target_frame_id: frame.0,
+                    time: observe_platform_now(),
                 },
                 TtyInputDecoding::KeyboardCodingSystem,
             )
@@ -481,6 +491,7 @@ fn mouse_wheel_and_pixel_scroll_events_use_canonical_modifier_prefixes() {
                     y: 30.0,
                     modifiers,
                     target_frame_id: frame.0,
+                    time: observe_platform_now(),
                 },
                 TtyInputDecoding::KeyboardCodingSystem,
             )
@@ -507,6 +518,7 @@ fn mouse_wheel_and_pixel_scroll_events_use_canonical_modifier_prefixes() {
                     y: 30.0,
                     modifiers,
                     target_frame_id: frame.0,
+                    time: observe_platform_now(),
                 },
                 TtyInputDecoding::KeyboardCodingSystem,
             )
@@ -533,6 +545,7 @@ fn mouse_wheel_and_pixel_scroll_events_use_canonical_modifier_prefixes() {
                     y: 30.0,
                     modifiers,
                     target_frame_id: frame.0,
+                    time: observe_platform_now(),
                 },
                 TtyInputDecoding::KeyboardCodingSystem,
             )
@@ -738,6 +751,7 @@ fn presented_pointer_preserves_phase_and_installs_snapshot_posn_string() {
                 x: 24.0,
                 y: 8.0,
                 emacs_frame_id: frame.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -753,6 +767,7 @@ fn presented_pointer_preserves_phase_and_installs_snapshot_posn_string() {
                 x: 24.0,
                 y: 8.0,
                 emacs_frame_id: frame.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -870,7 +885,13 @@ fn presented_tab_line_hit_joins_renderer_string_index_with_rooted_lisp_value() {
         frame_id: frame_id.0,
     });
 
-    let position = crate::emacs_core::Context::make_mouse_position(44.0, 8.0, frame_id.0, &eval);
+    let position = crate::emacs_core::Context::make_mouse_position(
+        44.0,
+        8.0,
+        frame_id.0,
+        observe_platform_now(),
+        &eval,
+    );
     let parts = neovm_value::value::list_to_vec(&position).expect("position");
     assert_eq!(parts[0], Value::make_window(window_id.0));
     assert_eq!(parts[1].as_bare_symbol_name(), Some("tab-line"));
@@ -984,7 +1005,13 @@ fn presented_fringe_and_margin_mouse_position_reports_window_x_and_text_area_y()
             y,
             frame_id: frame_id.0,
         });
-        let posn = crate::emacs_core::Context::make_mouse_position(x, y, frame_id.0, eval);
+        let posn = crate::emacs_core::Context::make_mouse_position(
+            x,
+            y,
+            frame_id.0,
+            observe_platform_now(),
+            eval,
+        );
         let parts = neovm_value::value::list_to_vec(&posn).expect("posn");
         let xy = (
             parts[2].cons_car().as_fixnum().unwrap(),
@@ -1142,6 +1169,7 @@ fn presented_region_drives_exact_gnu_mouse_position_and_rejects_stale_observatio
                 y: 12.0,
                 modifiers: Modifiers::none(),
                 target_frame_id: frame_id.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -1211,6 +1239,7 @@ fn presented_region_drives_exact_gnu_mouse_position_and_rejects_stale_observatio
                 y: 40.0,
                 modifiers: Modifiers::none(),
                 target_frame_id: frame_id.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -1251,6 +1280,7 @@ fn presented_region_drives_exact_gnu_mouse_position_and_rejects_stale_observatio
                 y: 12.0,
                 modifiers: Modifiers::none(),
                 target_frame_id: frame_id.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -1365,6 +1395,7 @@ fn tracked_mouse_motion_ignores_keyboard_modifiers_but_keeps_position() {
                     y: 30.0,
                     modifiers,
                     target_frame_id: frame_id.0,
+                    time: observe_platform_now(),
                 },
                 TtyInputDecoding::KeyboardCodingSystem,
             )
@@ -1451,6 +1482,7 @@ fn a_press_on_a_divider_opens_a_drag_that_only_its_release_closes() {
             y: 40.0,
             modifiers: Modifiers::none(),
             target_frame_id: frame_id.0,
+            time: observe_platform_now(),
         },
         frame_id,
     );
@@ -1468,6 +1500,7 @@ fn a_press_on_a_divider_opens_a_drag_that_only_its_release_closes() {
             y: 55.0,
             modifiers: Modifiers::none(),
             target_frame_id: frame_id.0,
+            time: observe_platform_now(),
         },
         frame_id,
     );
@@ -1480,6 +1513,8 @@ fn a_press_on_a_divider_opens_a_drag_that_only_its_release_closes() {
             x: 185.0,
             y: 60.0,
             target_frame_id: frame_id.0,
+            modifiers: Modifiers::none(),
+            time: observe_platform_now(),
         },
         frame_id,
     );
@@ -1517,6 +1552,7 @@ fn a_press_in_the_text_body_opens_no_drag() {
             y: 12.0,
             modifiers: Modifiers::none(),
             target_frame_id: frame_id.0,
+            time: observe_platform_now(),
         },
         frame_id,
     );
@@ -1552,6 +1588,7 @@ fn a_press_whose_observation_describes_another_point_opens_no_drag() {
             y: 12.0,
             modifiers: Modifiers::none(),
             target_frame_id: frame_id.0,
+            time: observe_platform_now(),
         },
         frame_id,
     );
@@ -1592,6 +1629,7 @@ fn pointer_before_retirement_resolves_before_snapshot_is_released() {
             x: 24.0,
             y: 8.0,
             emacs_frame_id: frame.0,
+            time: observe_platform_now(),
         });
     eval.command_loop_mut()
         .keyboard
@@ -1643,6 +1681,7 @@ fn retirement_before_pointer_rejects_stale_hit_without_reordering_key() {
             x: 24.0,
             y: 8.0,
             emacs_frame_id: frame.0,
+            time: observe_platform_now(),
         });
     eval.command_loop_mut()
         .keyboard
@@ -2854,8 +2893,13 @@ fn presented_mouse_position_over_the_inactive_echo_area_reports_the_mini_windows
         frame_id: frame_id.0,
     });
 
-    let position =
-        crate::emacs_core::Context::make_mouse_position(1230.0, 586.0, frame_id.0, &eval);
+    let position = crate::emacs_core::Context::make_mouse_position(
+        1230.0,
+        586.0,
+        frame_id.0,
+        observe_platform_now(),
+        &eval,
+    );
     let parts = neovm_value::value::list_to_vec(&position).expect("position");
 
     assert_eq!(parts[0], Value::make_window(minibuffer_window.0));
@@ -3516,6 +3560,7 @@ fn timed_read_does_not_resume_previous_idle_epoch_for_ignored_mouse_motion() {
             y: 0.0,
             modifiers: Modifiers::default(),
             target_frame_id: 0,
+            time: observe_platform_now(),
         });
     assert_eq!(
         eval.read_char_with_timeout(Some(std::time::Duration::ZERO))
@@ -3734,6 +3779,7 @@ fn mouse_left_press(
             y,
             modifiers: Modifiers::none(),
             target_frame_id: frame_id.0,
+            time: observe_platform_now(),
         },
         TtyInputDecoding::KeyboardCodingSystem,
     )
@@ -3753,6 +3799,8 @@ fn mouse_left_release(
             x,
             y,
             target_frame_id: frame_id.0,
+            modifiers: Modifiers::none(),
+            time: observe_platform_now(),
         },
         TtyInputDecoding::KeyboardCodingSystem,
     )
@@ -3813,6 +3861,257 @@ fn a_double_click_event_carries_the_click_count_like_gnu() {
     assert_eq!(slots[2], Value::fixnum(2));
 }
 
+/// What the mouse does in the tests below, MILLISECONDS after the first event.
+#[derive(Clone, Copy)]
+enum MouseAct {
+    Press(f32),
+    Release(f32),
+    WheelUp,
+    TouchpadUp,
+}
+
+fn mouse_act(
+    eval: &mut crate::emacs_core::eval::Context,
+    frame_id: crate::window::FrameId,
+    act: MouseAct,
+    modifiers: Modifiers,
+    time: neomacs_display_protocol::frame_time::EventTime,
+) -> Vec<Value> {
+    let (button, y, target_frame_id) = (MouseButton::Left, 12.0, frame_id.0);
+    let event = match act {
+        MouseAct::Press(x) => InputEvent::MousePress {
+            button,
+            x,
+            y,
+            modifiers,
+            target_frame_id,
+            time,
+        },
+        MouseAct::Release(x) => InputEvent::MouseRelease {
+            button,
+            x,
+            y,
+            modifiers,
+            target_frame_id,
+            time,
+        },
+        MouseAct::WheelUp => InputEvent::MouseScroll {
+            delta_x: 0.0,
+            delta_y: 1.0,
+            x: 22.0,
+            y,
+            modifiers,
+            target_frame_id,
+            time,
+        },
+        MouseAct::TouchpadUp => InputEvent::PixelScroll {
+            delta_x: 0.0,
+            delta_y: 1.0,
+            x: 22.0,
+            y,
+            modifiers,
+            target_frame_id,
+            time,
+        },
+    };
+    let event = eval
+        .handle_read_char_input_event(event, TtyInputDecoding::KeyboardCodingSystem)
+        .unwrap()
+        .expect("a Lisp event");
+    neovm_value::value::list_to_vec(&event).expect("a mouse event is a list")
+}
+
+/// The heads of the events that ACTS make, each at its own time.
+fn mouse_heads(setup: &str, acts: &[(u64, MouseAct)]) -> Vec<String> {
+    let (mut eval, frame_id, _window) = frame_with_a_divider();
+    eval.eval_str(setup).unwrap();
+    let start = observe_platform_now();
+    acts.iter()
+        .map(|&(ms, act)| {
+            let time = start.plus(std::time::Duration::from_millis(ms));
+            let event = mouse_act(&mut eval, frame_id, act, Modifiers::none(), time);
+            crate::emacs_core::print_value(&event[0])
+        })
+        .collect()
+}
+
+/// Events can wait in the queue while Lisp runs. GNU compares the times at
+/// which the clicks were made (`button_down_time`, src/keyboard.c:6590-6598).
+#[test]
+fn slow_clicks_that_are_read_together_are_single_clicks() {
+    use MouseAct::{Press, Release};
+    let acts = [
+        (0, Press(22.0)),
+        (50, Release(22.0)),
+        (900, Press(22.0)),
+        (950, Release(22.0)),
+    ];
+    assert_eq!(
+        mouse_heads("nil", &acts),
+        ["down-mouse-1", "mouse-1", "down-mouse-1", "mouse-1"]
+    );
+    assert_eq!(
+        mouse_heads("(setq double-click-time t)", &acts)[2..],
+        ["double-down-mouse-1", "double-mouse-1"]
+    );
+    let fast = [(0, Press(22.0)), (5, Release(22.0)), (10, Press(22.0))];
+    assert_eq!(
+        mouse_heads("(setq double-click-time nil)", &fast)[2],
+        "down-mouse-1"
+    );
+}
+
+#[test]
+fn the_fourth_click_in_a_row_is_triple_with_its_own_count() {
+    let (mut eval, frame_id, _window) = frame_with_a_divider();
+    let start = observe_platform_now();
+    let counts: Vec<_> = (0..4)
+        .map(|n| {
+            let time = start.plus(std::time::Duration::from_millis(100 * n));
+            let press = MouseAct::Press(22.0);
+            let event = mouse_act(&mut eval, frame_id, press, Modifiers::none(), time);
+            let head = crate::emacs_core::print_value(&event[0]);
+            (head, event.get(2).and_then(|count| count.as_fixnum()))
+        })
+        .collect();
+    let expected = [
+        ("down-mouse-1", None),
+        ("double-down-mouse-1", Some(2)),
+        ("triple-down-mouse-1", Some(3)),
+        ("triple-down-mouse-1", Some(4)),
+    ];
+    assert_eq!(
+        counts,
+        expected.map(|(head, count)| (head.to_owned(), count))
+    );
+}
+
+#[test]
+fn a_press_after_a_drag_is_a_single_click() {
+    use MouseAct::{Press, Release};
+    assert_eq!(
+        mouse_heads(
+            "nil",
+            &[(0, Press(22.0)), (50, Release(100.0)), (60, Press(100.0))]
+        ),
+        ["down-mouse-1", "drag-mouse-1", "down-mouse-1"]
+    );
+}
+
+#[test]
+fn a_release_keeps_its_modifiers() {
+    let (mut eval, frame_id, _window) = frame_with_a_divider();
+    let control = Modifiers {
+        ctrl: true,
+        ..Modifiers::none()
+    };
+    let time = observe_platform_now();
+    for (act, head) in [
+        (MouseAct::Press(22.0), "C-down-mouse-1"),
+        (MouseAct::Release(22.0), "C-mouse-1"),
+    ] {
+        let event = mouse_act(&mut eval, frame_id, act, control, time);
+        assert_eq!(crate::emacs_core::print_value(&event[0]), head);
+    }
+}
+
+/// `mouse-wheel-progressive-speed` scrolls by the count of the event.
+#[test]
+fn a_wheel_that_turns_fast_counts_up() {
+    use MouseAct::{Press, TouchpadUp, WheelUp};
+    assert_eq!(
+        mouse_heads(
+            "nil",
+            &[(0, WheelUp), (50, WheelUp), (90, WheelUp), (900, WheelUp)]
+        ),
+        ["wheel-up", "double-wheel-up", "triple-wheel-up", "wheel-up"]
+    );
+    assert_eq!(
+        mouse_heads(
+            "nil",
+            &[
+                (0, Press(22.0)),
+                (10, TouchpadUp),
+                (20, TouchpadUp),
+                (30, Press(22.0))
+            ]
+        ),
+        ["down-mouse-1", "wheel-up", "wheel-up", "down-mouse-1"]
+    );
+}
+
+#[test]
+fn positions_have_the_time_of_their_event() {
+    let (mut eval, frame_id, _window) = frame_with_a_divider();
+    let start = observe_platform_now();
+    let mut timestamp = |ms, act| {
+        let time = start.plus(std::time::Duration::from_millis(ms));
+        let event = mouse_act(&mut eval, frame_id, act, Modifiers::none(), time);
+        let position = neovm_value::value::list_to_vec(&event[1]).expect("a position");
+        position[3].as_fixnum().expect("a timestamp")
+    };
+    let press = timestamp(0, MouseAct::Press(22.0));
+    let release = timestamp(1234, MouseAct::Release(22.0));
+    // Both are rounded down to milliseconds.
+    assert!((1233..=1235).contains(&(release - press)));
+}
+
+/// "If the window (etc.) at the mouse position has changed between the down
+/// event and the up event, we assume there's been a redisplay between the two
+/// events, and we pretend the mouse is still in the old window"
+/// (src/keyboard.c:6690-6696).
+#[test]
+fn a_window_that_moves_under_a_held_button_still_gets_the_click() {
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let frame_id = eval.frame_manager().selected_frame().expect("a frame").id;
+    let row = eval
+        .eval_str(
+            "(progn (setq r6-below (split-window nil 8 'below))
+                    (nth 1 (window-edges r6-below)))",
+        )
+        .unwrap()
+        .as_fixnum()
+        .expect("the first row of the window below");
+    let time = observe_platform_now();
+    let (button, x, y) = (MouseButton::Left, 2.0, row as f32);
+    let (modifiers, target_frame_id) = (Modifiers::none(), frame_id.0);
+    let read = |eval: &mut crate::emacs_core::eval::Context, event| {
+        let event = eval
+            .handle_read_char_input_event(event, TtyInputDecoding::KeyboardCodingSystem)
+            .unwrap()
+            .expect("a Lisp event");
+        neovm_value::value::list_to_vec(&event).expect("a list")
+    };
+    let press = read(
+        &mut eval,
+        InputEvent::MousePress {
+            button,
+            x,
+            y,
+            modifiers,
+            target_frame_id,
+            time,
+        },
+    );
+    let below = eval.eval_str("r6-below").unwrap();
+    assert_eq!(press[1].cons_car(), below);
+    eval.eval_str("(adjust-window-trailing-edge (selected-window) 3)")
+        .unwrap();
+    let release = read(
+        &mut eval,
+        InputEvent::MouseRelease {
+            button,
+            x,
+            y,
+            modifiers,
+            target_frame_id,
+            time,
+        },
+    );
+    assert_eq!(crate::emacs_core::print_value(&release[0]), "mouse-1");
+    assert_eq!(release[1].cons_car(), below);
+}
+
 /// GNU drops an up event that has no matching down: the release branch
 /// returns Qnil when `start_pos` is not a cons (`src/keyboard.c:6628-6632`),
 /// and the down position is cleared on every release.
@@ -3849,6 +4148,7 @@ fn a_release_after_pointer_movement_is_a_drag_event_like_gnu() {
                 y: 12.0,
                 modifiers: Modifiers::none(),
                 target_frame_id: frame_id.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -3862,6 +4162,8 @@ fn a_release_after_pointer_movement_is_a_drag_event_like_gnu() {
                 x: 100.0,
                 y: 12.0,
                 target_frame_id: frame_id.0,
+                modifiers: Modifiers::none(),
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -3963,6 +4265,7 @@ fn real_mouse_events_mark_their_heads_as_mouse_click_like_gnu() {
             y: 12.0,
             modifiers: Modifiers::none(),
             target_frame_id: frame_id.0,
+            time: observe_platform_now(),
         },
         TtyInputDecoding::KeyboardCodingSystem,
     )
@@ -3982,6 +4285,7 @@ fn a_release_at_the_press_point_is_a_click_event_like_gnu() {
             y: 12.0,
             modifiers: Modifiers::none(),
             target_frame_id: frame_id.0,
+            time: observe_platform_now(),
         },
         TtyInputDecoding::KeyboardCodingSystem,
     )
@@ -3994,6 +4298,8 @@ fn a_release_at_the_press_point_is_a_click_event_like_gnu() {
                 x: 23.0,
                 y: 13.0,
                 target_frame_id: frame_id.0,
+                modifiers: Modifiers::none(),
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -4016,6 +4322,7 @@ fn a_moved_double_click_release_keeps_gnu_modifier_order() {
             y: 12.0,
             modifiers: Modifiers::none(),
             target_frame_id: frame_id.0,
+            time: observe_platform_now(),
         },
         TtyInputDecoding::KeyboardCodingSystem,
     )
@@ -4027,6 +4334,8 @@ fn a_moved_double_click_release_keeps_gnu_modifier_order() {
             x: 22.0,
             y: 12.0,
             target_frame_id: frame_id.0,
+            modifiers: Modifiers::none(),
+            time: observe_platform_now(),
         },
         TtyInputDecoding::KeyboardCodingSystem,
     )
@@ -4039,6 +4348,7 @@ fn a_moved_double_click_release_keeps_gnu_modifier_order() {
             y: 12.0,
             modifiers: Modifiers::none(),
             target_frame_id: frame_id.0,
+            time: observe_platform_now(),
         },
         TtyInputDecoding::KeyboardCodingSystem,
     )
@@ -4051,6 +4361,8 @@ fn a_moved_double_click_release_keeps_gnu_modifier_order() {
                 x: 100.0,
                 y: 12.0,
                 target_frame_id: frame_id.0,
+                modifiers: Modifiers::none(),
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -4191,7 +4503,7 @@ fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
 
     // drag-internal-border nil: GNU src/keyboard.c:6059-6093 returns a 4-element
     // frame posn (CHILD-FRAME nil (X . Y) 0) with no window and no area symbol.
-    let mv_nodrag = eval.make_lispy_movement(120.0, 0.0, child_id.0);
+    let mv_nodrag = eval.make_lispy_movement(120.0, 0.0, child_id.0, observe_platform_now());
     let mv_parts = neovm_value::value::list_to_vec(&mv_nodrag).expect("movement event");
     assert_eq!(mv_parts[0].as_bare_symbol_name(), Some("mouse-movement"));
     let posn = neovm_value::value::list_to_vec(&mv_parts[1]).expect("frame posn");
@@ -4223,7 +4535,7 @@ fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
         (120.0, 107.0, "bottom-edge"),
         (239.0, 107.0, "bottom-right-corner"),
     ] {
-        let mv = eval.make_lispy_movement(x, y, child_id.0);
+        let mv = eval.make_lispy_movement(x, y, child_id.0, observe_platform_now());
         let parts = neovm_value::value::list_to_vec(&mv).expect("movement event");
         let posn = neovm_value::value::list_to_vec(&parts[1]).expect("frame posn");
         assert_eq!(posn.len(), 4, "({x}, {y}) expected 4-element frame posn");
@@ -4250,6 +4562,7 @@ fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
                 y: 0.0,
                 modifiers: Modifiers::none(),
                 target_frame_id: child_id.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -4271,7 +4584,7 @@ fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
         .get_mut(child_id)
         .unwrap()
         .set_parameter(Value::symbol("child-frame-border-width"), Value::fixnum(0));
-    let mv_zero_cfbw = eval.make_lispy_movement(120.0, 0.0, child_id.0);
+    let mv_zero_cfbw = eval.make_lispy_movement(120.0, 0.0, child_id.0, observe_platform_now());
     let posn_zero_cfbw = neovm_value::value::list_to_vec(
         &neovm_value::value::list_to_vec(&mv_zero_cfbw).unwrap()[1],
     )
@@ -4304,7 +4617,7 @@ fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
         (10.0, 23.0, "bottom-left-corner"),
         (14.0, 23.0, "bottom-right-corner"),
     ] {
-        let mv = eval.make_lispy_movement(x, y, small_child.0);
+        let mv = eval.make_lispy_movement(x, y, small_child.0, observe_platform_now());
         let posn =
             neovm_value::value::list_to_vec(&neovm_value::value::list_to_vec(&mv).unwrap()[1])
                 .unwrap();
@@ -4346,7 +4659,7 @@ fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
         child.sync_window_area_bounds();
     }
     // Bottom edge (bottom == my == 15 -> iy = height = 10 -> bottom-edge)
-    let tty_mv_bot = eval.make_lispy_movement(15.0, 15.0, tty_parent.0);
+    let tty_mv_bot = eval.make_lispy_movement(15.0, 15.0, tty_parent.0, observe_platform_now());
     let tty_bot_parts = neovm_value::value::list_to_vec(&tty_mv_bot).expect("tty bottom event");
     let tty_bot_posn = neovm_value::value::list_to_vec(&tty_bot_parts[1]).expect("tty bottom posn");
     assert_eq!(tty_bot_posn.len(), 4);
@@ -4354,7 +4667,7 @@ fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
     assert_eq!(tty_bot_posn[1].as_bare_symbol_name(), Some("bottom-edge"));
 
     // Right edge (right == mx == 30 -> ix = width = 20 -> right-edge)
-    let tty_mv_right = eval.make_lispy_movement(30.0, 10.0, tty_parent.0);
+    let tty_mv_right = eval.make_lispy_movement(30.0, 10.0, tty_parent.0, observe_platform_now());
     let tty_right_parts = neovm_value::value::list_to_vec(&tty_mv_right).expect("tty right event");
     let tty_right_posn =
         neovm_value::value::list_to_vec(&tty_right_parts[1]).expect("tty right posn");
@@ -4363,7 +4676,7 @@ fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
     assert_eq!(tty_right_posn[1].as_bare_symbol_name(), Some("right-edge"));
 
     // Top edge (top == my + 1 -> GNU passes iy = -1 -> child frame, area nil)
-    let tty_mv_top = eval.make_lispy_movement(15.0, 4.0, tty_parent.0);
+    let tty_mv_top = eval.make_lispy_movement(15.0, 4.0, tty_parent.0, observe_platform_now());
     let tty_top_parts = neovm_value::value::list_to_vec(&tty_mv_top).expect("tty top event");
     let tty_top_posn = neovm_value::value::list_to_vec(&tty_top_parts[1]).expect("tty top posn");
     assert_eq!(tty_top_posn.len(), 4);
@@ -4834,12 +5147,23 @@ fn deleted_window_in_active_presentation_never_leaks_to_mouse_edge_help_or_glyph
     let frame_ref = eval.frame_manager().get(frame_id).expect("frame");
     assert!(
         crate::emacs_core::Context::make_presented_mouse_position(
-            frame_ref, frame_id.0, 255.0, 50.0, &eval
+            frame_ref,
+            frame_id.0,
+            255.0,
+            50.0,
+            observe_platform_now(),
+            &eval
         )
         .is_none(),
         "make_presented_mouse_position must reject hits on deleted windows"
     );
-    let posn = crate::emacs_core::Context::make_mouse_position(255.0, 50.0, frame_id.0, &eval);
+    let posn = crate::emacs_core::Context::make_mouse_position(
+        255.0,
+        50.0,
+        frame_id.0,
+        observe_platform_now(),
+        &eval,
+    );
     let parts = neovm_value::value::list_to_vec(&posn).expect("posn list");
     assert_eq!(
         parts[0],
@@ -4867,6 +5191,7 @@ fn deleted_window_in_active_presentation_never_leaks_to_mouse_edge_help_or_glyph
                 y: 50.0,
                 modifiers: Modifiers::none(),
                 target_frame_id: frame_id.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -4908,6 +5233,7 @@ fn deleted_window_in_active_presentation_never_leaks_to_mouse_edge_help_or_glyph
                 y: 50.0,
                 modifiers: Modifiers::none(),
                 target_frame_id: frame_id.0,
+                time: observe_platform_now(),
             },
             TtyInputDecoding::KeyboardCodingSystem,
         )
@@ -5185,6 +5511,7 @@ impl PointerMotion {
             y,
             modifiers: Modifiers::none(),
             target_frame_id,
+            time: observe_platform_now(),
         })
     }
 
@@ -5196,6 +5523,7 @@ impl PointerMotion {
             y,
             modifiers: Modifiers::none(),
             target_frame_id,
+            time: observe_platform_now(),
         })
     }
 }
@@ -5352,7 +5680,13 @@ fn a_click_below_the_text_is_at_the_end_of_the_buffer() {
         },
         frame_id,
     );
-    let position = crate::emacs_core::Context::make_mouse_position(100.0, 60.0, frame_id.0, &eval);
+    let position = crate::emacs_core::Context::make_mouse_position(
+        100.0,
+        60.0,
+        frame_id.0,
+        observe_platform_now(),
+        &eval,
+    );
     // POS (X . Y) TIMESTAMP OBJECT TEXTPOS (COL . ROW) IMAGE (DX . DY) (W . H)
     assert_eq!(
         crate::emacs_core::print_value(&position.cons_cdr()),

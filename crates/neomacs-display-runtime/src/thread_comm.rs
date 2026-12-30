@@ -67,6 +67,8 @@ pub struct PointerPosition {
     pub x: f32,
     pub y: f32,
     pub target_frame_id: u64,
+    /// When the window handler got the event. Lisp may read it much later.
+    pub time: neomacs_display_protocol::frame_time::EventTime,
 }
 
 /// How a pointer position relates to the immutable presentation on screen.
@@ -330,6 +332,7 @@ pub enum InputEvent {
         x: f32,
         y: f32,
         emacs_frame_id: u64,
+        time: neomacs_display_protocol::frame_time::EventTime,
     },
     /// Renderer installed this presentation as its drawing and hit-test source.
     /// This editor-snapshot lifetime event is neither GPU submission nor native
@@ -358,6 +361,7 @@ pub enum InputEvent {
         menu_x: f32,
         anchor: PopupAnchorRect,
         emacs_frame_id: u64,
+        time: neomacs_display_protocol::frame_time::EventTime,
     },
     /// Selection of an item from macOS's native global `NSMenu` bar.
     NativeMenuBarSelection {

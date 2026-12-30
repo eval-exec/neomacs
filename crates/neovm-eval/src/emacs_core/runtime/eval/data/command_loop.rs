@@ -17,9 +17,9 @@ use neovm_value::system_vocab::input::{
 };
 
 use crate::emacs_core::eval::frontend_events::FrontendEventQueue;
+use crate::emacs_core::eval::keyboard::InputEvent;
 #[cfg(any(test, feature = "test-support"))]
 use crate::emacs_core::eval::keyboard::KeyEvent;
-use crate::emacs_core::eval::keyboard::{InputEvent, MouseButton};
 use crate::emacs_core::eval::keyboard_input::KeyboardInputDecoder;
 use neovm_edit::buffer::{CharLen, CharPos0, CharRange, TextPropertyTable};
 use neovm_value::intern::{WellKnown, intern};
@@ -831,19 +831,8 @@ pub struct KBoard {
     /// from X11 `vendor-specific-keysyms` (`src/xterm.c:30882-30907`).
     /// Fits in the padding next to the other flag fields.
     pub(crate) system_key_alist_init: SystemKeyAlistInit,
-    /// Last mouse down event seen by the event-ingest path. GNU
-    /// `keyboard.c:6041-6130` (`make_lispy_event` / the
-    /// `button_down_time` / `last_mouse_click` globals) tracks
-    /// the previous click's button, position, frame, and
-    /// timestamp so it can compute the click count for
-    /// `double-click-time` / `double-click-fuzz` comparisons.
-    /// Keyboard audit Finding 12.
-    pub(crate) last_mouse_click: Option<LastMouseClick>,
-    /// Per-button down positions while the button is held.  GNU keeps one
-    /// `start_pos` per button in `button_down_location`; taking the entry on
-    /// release is what lets a stray up event be dropped
-    /// (`src/keyboard.c:6564-6566`, `6628-6632`).
-    pub(crate) button_down: [Option<MousePressState>; 5],
+    /// The mouse buttons that are down, and how often one was clicked in a row.
+    pub(crate) mouse: Box<super::mouse_clicks::MouseButtons>,
 }
 
 /// Whether a terminal's keyboard has already run X11 `vendor-specific-keysyms`
@@ -856,51 +845,6 @@ pub(crate) enum SystemKeyAlistInit {
     #[default]
     Uninitialized,
     Initialized,
-}
-
-/// Snapshot of the most recent mouse click used for double/triple
-/// click detection. Mirrors the GNU `button_down_info` bundle.
-/// Keyboard audit Finding 12.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct LastMouseClick {
-    pub button: MouseButton,
-    pub x: f32,
-    pub y: f32,
-    pub frame_id: u64,
-    pub timestamp: std::time::Instant,
-    /// Sequential click count: 1 = single, 2 = double, 3 = triple.
-    /// Reset to 1 whenever a click falls outside
-    /// `double-click-time` / `double-click-fuzz` of the previous
-    /// click. Capped at 3.
-    pub(crate) click_count: u32,
-}
-
-/// One entry of GNU's `button_down_location` table: the down event's
-/// position while its button is held.  The entry is taken on the matching
-/// release, so a later up event without a new down is dropped
-/// (`src/keyboard.c:6564-6566`, `6628-6632`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct MousePressState {
-    pub x: f32,
-    pub y: f32,
-    pub frame_id: u64,
-    /// Click count computed for this down event; the release reuses it.
-    pub(crate) click_count: u32,
-    /// The full Lisp position copied from the down event: a drag event's
-    /// START (`src/keyboard.c:6615`, `6739-6741`).
-    pub position: Value,
-}
-
-/// Payload shape of a mouse event, mirroring GNU `make_lispy_event`
-/// (`src/keyboard.c:6739-6745`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum MouseEventPayload {
-    /// `(HEAD POSITION)`.
-    Position(Value),
-    /// `(HEAD START END)`: START is the down event's position.
-    Drag { start: Value, end: Value },
-    /// `(HEAD POSITION COUNT)` for a double/triple click.
-    WithClickCount { position: Value, count: u32 },
 }
 
 /// Frame-pixel bounding box of the last glyph reported by `mouse-movement`,
@@ -1015,8 +959,7 @@ impl KBoard {
             dribble: None,
             in_input_method_function: false,
             system_key_alist_init: SystemKeyAlistInit::Uninitialized,
-            last_mouse_click: None,
-            button_down: [None; 5],
+            mouse: Box::default(),
         }
     }
 
@@ -1290,9 +1233,7 @@ impl neovm_value::gc_trace::GcTrace for KBoard {
         if let Some(event) = self.last_help_echo_event {
             roots.push(event);
         }
-        for press in self.button_down.iter().flatten() {
-            roots.push(press.position);
-        }
+        self.mouse.trace_roots(roots);
         roots.extend(self.unread_events.iter().copied());
         self.current_key_sequence.trace_roots(roots);
         self.command_keys.trace_roots(roots);

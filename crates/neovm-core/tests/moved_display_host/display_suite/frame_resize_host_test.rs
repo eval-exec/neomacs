@@ -1491,7 +1491,13 @@ fn explicit_size_before_tool_bar_allocation_omits_the_bar() {
         "an omitted tool bar is outside the native top"
     );
     let gap_y = fixture.menu_height as f32 + 1.0;
-    let position = Context::make_mouse_position(4.0, gap_y, fixture.frame_id.0, &fixture.eval);
+    let position = Context::make_mouse_position(
+        4.0,
+        gap_y,
+        fixture.frame_id.0,
+        neomacs_display_protocol::frame_time::observe_platform_now(),
+        &fixture.eval,
+    );
     let area = list_to_vec(&position).unwrap()[1].as_bare_symbol_name();
     assert_ne!(
         area,
