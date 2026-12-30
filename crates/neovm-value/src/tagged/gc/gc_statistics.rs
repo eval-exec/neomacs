@@ -188,9 +188,11 @@ impl TaggedHeap {
                             // addition to its Lisp cells (alloc.c:3323-3326).
                             data.len().saturating_add(1)
                         }
-                        // Hash backing is accounted separately, never as
+                        // Hash backing and SQLite name strings are separate byte
+                        // storage accounted in GC pacing/inventory, never as
                         // vector slots. Keep this row's footprint inline.
                         VecLikeType::HashTable => size_of::<HashTableObj>().div_ceil(word),
+                        VecLikeType::Sqlite => size_of::<SqliteObj>().div_ceil(word),
                         _ => self.collector_object_bytes(header).div_ceil(word),
                     };
                     counts.vector_slots_used += slots;

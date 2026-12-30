@@ -1186,9 +1186,13 @@ fn raw_text_content(element: &tl::HTMLTag<'_>, tag: &str) -> String {
 /// attribute-value state. An apostrophe inside an unquoted value, such as
 /// `data-x=don't`, is not a delimiter.
 fn opening_tag_end(raw: &str) -> Option<usize> {
+    opening_tag_end_bytes(raw.as_bytes())
+}
+
+fn opening_tag_end_bytes(raw: &[u8]) -> Option<usize> {
     let mut quote = None;
     let mut value_expected = false;
-    for (index, byte) in raw.bytes().enumerate() {
+    for (index, &byte) in raw.iter().enumerate() {
         match quote {
             Some(q) if byte == q => quote = None,
             Some(_) => {}
@@ -1239,12 +1243,19 @@ fn closing_tag_start(text: &str, tag: &str) -> Option<usize> {
 /// directly preserves source order so `<p id=first ID=second>` retains
 /// `(id . "first")`.
 fn convert_tl_attributes(element: &tl::HTMLTag<'_>) -> Vec<Value> {
-    let raw = element.raw().as_utf8_str();
-    let Some(header) = raw.strip_prefix('<') else {
+    if element.attributes().is_empty() {
+        return Vec::new();
+    }
+    // `tl::HTMLTag::raw()` spans the entire subtree; scan only the opening-tag
+    // byte prefix before UTF-8 conversion so nested elements stay linear in
+    // tag header length rather than re-validating subtree contents.
+    let raw_bytes = element.raw().as_bytes();
+    if raw_bytes.first() != Some(&b'<') {
         return convert_tl_attributes_fallback(element.attributes());
-    };
-    let header_end = opening_tag_end(raw.as_ref()).map_or(header.len(), |gt| gt.saturating_sub(1));
-    let header = &header[..header_end];
+    }
+    let gt = opening_tag_end_bytes(raw_bytes).unwrap_or(raw_bytes.len());
+    let header = String::from_utf8_lossy(&raw_bytes[1..gt]);
+    let header = header.as_ref();
     let bytes = header.as_bytes();
 
     // Skip the tag name.

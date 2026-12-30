@@ -1023,12 +1023,16 @@ pub mod enabled {
     pub fn close(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-close", &args, 1)?;
         let id = expect_db_object(&args[0])?;
-        // Drop the removed `DbEntry` outside `SQLITE_REGISTRY`.
-        if let Some(world) = current_world_id() {
-            drop(remove_db_in_world(world, id));
-        }
-        if let Some(obj) = args[0].as_sqlite() {
-            obj.clear_db_ptr();
+        // Drop the removed `DbEntry` outside `SQLITE_REGISTRY`, and clear the
+        // object's printed `db` pointer only when this World actually owned
+        // and removed the connection.
+        if let Some(world) = current_world_id()
+            && let Some(removed) = remove_db_in_world(world, id)
+        {
+            drop(removed);
+            if let Some(obj) = args[0].as_sqlite() {
+                obj.clear_db_ptr();
+            }
         }
         Ok(Value::T)
     }
@@ -1189,9 +1193,11 @@ pub mod enabled {
         let world = current_stmt_world_id()?;
         let id = expect_stmt(world, &args[0])?;
         // Drop the removed `Arc<Mutex<ResultSet>>` outside `SQLITE_REGISTRY`.
-        drop(remove_set_in_world(world, id));
-        if let Some(obj) = args[0].as_sqlite() {
-            obj.clear_db_ptr();
+        if let Some(removed) = remove_set_in_world(world, id) {
+            drop(removed);
+            if let Some(obj) = args[0].as_sqlite() {
+                obj.clear_db_ptr();
+            }
         }
         Ok(Value::T)
     }
