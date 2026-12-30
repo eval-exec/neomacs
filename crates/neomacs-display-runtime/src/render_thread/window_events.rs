@@ -11,17 +11,31 @@ use winit::keyboard::PhysicalKey;
 use winit::window::WindowId;
 
 impl RenderApp {
-    /// Whether to drop the press or release in STATE of the click that
+    /// Whether to drop EVENT as the press or release of the click that
     /// activated its window. AppKit sends GNU's view neither one when
     /// `acceptsFirstMouse:` answers nil `ns-click-through`
     /// (`src/nsterm.m:7183`). The release follows its press, even if the
-    /// variable changed in between.
+    /// variable changed in between or if winit marks only the press as
+    /// activating.
     #[cfg(target_os = "macos")]
-    fn ignores_activation_click(&mut self, state: ElementState) -> bool {
+    fn ignores_activation_click_event(&mut self, event: &WindowEvent) -> bool {
+        let WindowEvent::PointerButton {
+            state,
+            is_macos_activation_click,
+            ..
+        } = event
+        else {
+            return false;
+        };
         match state {
             ElementState::Pressed => {
-                self.activation_click_ignored = !self.ns_settings.click_through;
-                self.activation_click_ignored
+                if *is_macos_activation_click {
+                    self.activation_click_ignored = !self.ns_settings.click_through;
+                    self.activation_click_ignored
+                } else {
+                    self.activation_click_ignored = false;
+                    false
+                }
             }
             ElementState::Released => std::mem::take(&mut self.activation_click_ignored),
         }
@@ -57,11 +71,6 @@ impl RenderApp {
                 is_macos_activation_click,
                 ..
             } => {
-                #[cfg(target_os = "macos")]
-                if is_macos_activation_click && self.ignores_activation_click(state) {
-                    return Ok(());
-                }
-                #[cfg(not(target_os = "macos"))]
                 let _ = is_macos_activation_click;
                 if primary {
                     self.handle_pointer_position(window_id, position, PointerReport::Location);
@@ -312,6 +321,72 @@ impl RenderApp {
         }
     }
 
+    pub(super) fn handle_pre_lifecycle_window_event(
+        &mut self,
+        window_id: WindowId,
+        event: &WindowEvent,
+    ) -> bool {
+        if let (Some(gpu), Some(renderer)) = (&self.gpu, &mut self.renderer)
+            && self
+                .tooltips
+                .event(window_id, event, &gpu.device, &gpu.queue, renderer)
+        {
+            return true;
+        }
+        let live_owner = self.frame_windows.get_by_winit(window_id).is_some();
+        #[cfg(target_os = "macos")]
+        if (live_owner || self.frame_windows.is_primary_winit(window_id))
+            && self.ignores_activation_click_event(event)
+        {
+            return true;
+        }
+        let dismiss = match event {
+            WindowEvent::PointerButton {
+                state: ElementState::Pressed,
+                ..
+            }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. } => live_owner,
+            WindowEvent::KeyboardInput { event, .. } => {
+                live_owner && event.state == ElementState::Pressed
+            }
+            WindowEvent::PointerLeft { .. } => {
+                self.tooltips.owns_parent(window_id)
+                    || (live_owner && self.tooltips.owner().is_none())
+            }
+            WindowEvent::CloseRequested | WindowEvent::Destroyed => {
+                self.tooltips.owns_parent(window_id)
+            }
+            _ => false,
+        };
+        if dismiss {
+            self.comms.tooltip_context.invalidate();
+            self.tooltips.hide();
+        }
+        if self.handle_native_menu_bar_event(window_id, event)
+            || self.handle_native_menu_bar_key(window_id, event)
+        {
+            return true;
+        }
+        if let (Some(gpu), Some(renderer)) = (&self.gpu, &mut self.renderer)
+            && self
+                .menus
+                .event(window_id, event, &gpu.device, &gpu.queue, renderer)
+        {
+            // Reconcile native hierarchy changes after this event batch,
+            // never while winit is dispatching a borrowed update batch.
+            while let Some(index) = self.menus.take_result() {
+                self.comms.send_input(InputEvent::MenuSelection {
+                    index: index.index(),
+                    token: Some(index.token),
+                });
+            }
+            self.sync_menu_heading();
+            return true;
+        }
+        false
+    }
+
     pub(super) fn handle_window_event(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
@@ -347,56 +422,7 @@ impl RenderApp {
         {
             window_state.render.note_input_for_bell();
         }
-        if let (Some(gpu), Some(renderer)) = (&self.gpu, &mut self.renderer)
-            && self
-                .tooltips
-                .event(window_id, &event, &gpu.device, &gpu.queue, renderer)
-        {
-            return;
-        }
-        let live_owner = self.frame_windows.get_by_winit(window_id).is_some();
-        let dismiss = match &event {
-            WindowEvent::PointerButton {
-                state: ElementState::Pressed,
-                ..
-            }
-            | WindowEvent::MouseWheel { .. }
-            | WindowEvent::PinchGesture { .. } => live_owner,
-            WindowEvent::KeyboardInput { event, .. } => {
-                live_owner && event.state == ElementState::Pressed
-            }
-            WindowEvent::PointerLeft { .. } => {
-                self.tooltips.owns_parent(window_id)
-                    || (live_owner && self.tooltips.owner().is_none())
-            }
-            WindowEvent::CloseRequested | WindowEvent::Destroyed => {
-                self.tooltips.owns_parent(window_id)
-            }
-            _ => false,
-        };
-        if dismiss {
-            self.comms.tooltip_context.invalidate();
-            self.tooltips.hide();
-        }
-        if self.handle_native_menu_bar_event(window_id, &event)
-            || self.handle_native_menu_bar_key(window_id, &event)
-        {
-            return;
-        }
-        if let (Some(gpu), Some(renderer)) = (&self.gpu, &mut self.renderer)
-            && self
-                .menus
-                .event(window_id, &event, &gpu.device, &gpu.queue, renderer)
-        {
-            // Reconcile native hierarchy changes after this event batch,
-            // never while winit is dispatching a borrowed update batch.
-            while let Some(index) = self.menus.take_result() {
-                self.comms.send_input(InputEvent::MenuSelection {
-                    index: index.index(),
-                    token: Some(index.token),
-                });
-            }
-            self.sync_menu_heading();
+        if self.handle_pre_lifecycle_window_event(window_id, &event) {
             return;
         }
         // Ignore late events from destroyed native popups or frame windows.

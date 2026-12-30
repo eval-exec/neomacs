@@ -99,6 +99,7 @@ impl Tooltips {
                 .desktop_font_render_options
                 .map_or(options, |captured| options.with_desktop_options(captured));
             options.apply(&mut mapped.atlas);
+            mapped.host.request_redraw();
         }
     }
 

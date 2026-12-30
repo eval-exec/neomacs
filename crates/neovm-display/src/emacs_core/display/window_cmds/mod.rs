@@ -7483,6 +7483,7 @@ pub(crate) fn resize_live_gui_frame(
                 visibility,
                 decorated,
                 fullscreen: None,
+                fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
                 // A resize never recreates the native window.
                 override_redirect: false,
                 background: None,
@@ -7587,6 +7588,7 @@ pub(crate) fn request_live_gui_frame_resize(
                 visibility,
                 decorated,
                 fullscreen: None,
+                fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
                 // A resize never recreates the native window.
                 override_redirect: false,
                 background: None,
@@ -9636,10 +9638,7 @@ pub fn builtin_x_create_frame(
     // worker (S3b.1 hop-roots): root their lists.
     eval.routed_host_hop(
         &[parameters, defaults_value.unwrap_or(Value::NIL)][..],
-        |eval| {
-            super::display::ensure_daemon_graphical_connection(eval, display)?;
-            eval.publish_ns_settings()
-        },
+        |eval| super::display::ensure_daemon_graphical_connection(eval, display),
     )?;
     // GNU xfns.c supplies mode-derived defaults through gui_default_parameter
     // at creation, never through redisplay. Preserve explicit nil/zero and
@@ -9748,6 +9747,10 @@ pub fn builtin_x_create_frame(
     let override_redirect = eval
         .visible_variable_value_or_nil("x-no-window-manager")
         .is_truthy();
+    // Captured AFTER `resolve_gui_frame_minibuffer` so a nested
+    // `make-initial-minibuffer-frame` callback under the opposite binding
+    // cannot clobber the outer frame's `ns-use-native-fullscreen` preference.
+    let fullscreen_style = eval.ns_settings().fullscreen_style();
     // faces.el delays applying the font until after x-create-frame. GNU NS
     // first opens its fixed-pitch family at the requested fontsize, so the
     // delayed :font inherits that height (nsfns.m:1323-1336).
@@ -9833,6 +9836,7 @@ pub fn builtin_x_create_frame(
         initial_defaults,
         primary_size,
         override_redirect,
+        fullscreen_style,
     };
     let result = if eval.host_route_tier().is_routed() {
         x_create_frame_routed(eval, prepared)
@@ -9857,6 +9861,7 @@ pub fn builtin_x_create_frame(
                 prepared.parameters,
                 prepared.parsed,
                 prepared.override_redirect,
+                prepared.fullscreen_style,
             )
         });
         if result.is_err()
@@ -9958,6 +9963,7 @@ pub fn builtin_x_create_frame(
             let request = eval.frame_manager().get(frame_id).and_then(|frame| {
                 (frame.parent_frame.is_nil() && frame.visibility.is_visible()).then(|| {
                     neovm_eval::emacs_core::eval::GuiFrameHostRequest::for_frame(frame, grid)
+                        .with_fullscreen_style(fullscreen_style)
                 })
             });
             if let Some(request) = request {
@@ -10027,6 +10033,7 @@ struct PreparedGuiFrameCreation {
     initial_defaults: Option<crate::emacs_core::display_host::InitialGuiFrameDefaults>,
     primary_size: Option<neovm_eval::emacs_core::eval::GuiFrameHostSize>,
     override_redirect: bool,
+    fullscreen_style: neomacs_display_protocol::NsFullscreenStyle,
 }
 
 /// A hosted Green worker's or parallel owner's `x-create-frame` (S3b.3 class
@@ -10048,6 +10055,7 @@ fn x_create_frame_routed(
         initial_defaults,
         primary_size,
         override_redirect,
+        fullscreen_style,
     } = prepared;
     let explicit_font_value = parsed.all.get(&intern("font")).copied();
     let explicit_font_result = eval.routed_host_hop(&parameters, |eval| {
@@ -10118,6 +10126,7 @@ fn x_create_frame_routed(
             parameters,
             parsed,
             override_redirect,
+            fullscreen_style,
         );
         neovm_eval::emacs_core::eval::restore_scratch_gc_roots(saved);
         frame
@@ -10229,6 +10238,7 @@ pub(crate) fn x_create_frame_impl(
         parameters,
         parsed,
         override_redirect,
+        neomacs_display_protocol::NsFullscreenStyle::Native,
     );
     if result.is_err()
         && let Some(token) = opening_claim
@@ -10567,6 +10577,7 @@ fn x_create_frame_impl_prepared(
     parameters: Value,
     parsed: ParsedGuiFrameParams,
     override_redirect: bool,
+    fullscreen_style: neomacs_display_protocol::NsFullscreenStyle,
 ) -> EvalResult {
     tracing::debug!(
         "x_create_frame_impl: display_host_available={} params={:?}",
@@ -10889,6 +10900,7 @@ fn x_create_frame_impl_prepared(
             visibility,
             decorated,
             fullscreen: parsed.fullscreen,
+            fullscreen_style,
             override_redirect,
             background,
         })?;

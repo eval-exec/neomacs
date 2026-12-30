@@ -4227,6 +4227,7 @@ fn opening_gui_frame_adoption_does_not_push_stale_window_size() {
                 height_inc: 16,
             },
             fullscreen: None,
+            fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
             override_redirect: false,
             background: None,
         },
@@ -4318,6 +4319,7 @@ fn opening_gui_frame_adoption_applies_fullscreen_mode() {
                 height_inc: 16,
             },
             fullscreen: Some(FrameFullscreen::Maximized),
+            fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
             override_redirect: false,
             background: None,
         },
@@ -4330,6 +4332,7 @@ fn opening_gui_frame_adoption_applies_fullscreen_mode() {
         RenderCommand::Window(WindowCommand::SetWindowFullscreen {
             frame: FrameRef::Primary,
             mode: WindowFullscreenMode::Maximized,
+            style: neomacs_display_protocol::NsFullscreenStyle::Native,
         })
     )));
 }
@@ -5709,6 +5712,7 @@ fn primary_window_resize_does_not_wait_for_host_acknowledgement() {
                 height_inc: 31,
             },
             fullscreen: None,
+            fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
             override_redirect: false,
             background: None,
         },
@@ -12660,6 +12664,7 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
             decorated: true,
             geometry_hints: hints_a,
             fullscreen: None,
+            fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
             override_redirect: false,
             background: None,
         },
@@ -12716,6 +12721,7 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
             decorated: true,
             geometry_hints: hints_c,
             fullscreen: None,
+            fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
             override_redirect: false,
             background: None,
         },

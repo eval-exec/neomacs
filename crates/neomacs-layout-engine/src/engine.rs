@@ -7946,7 +7946,10 @@ impl LayoutEngine {
         };
 
         frame_display_state.scroll_input_policy = evaluator.scroll_input_policy();
-        frame_display_state.ns_settings = evaluator.ns_settings();
+        let ns_snapshot =
+            neomacs_display_protocol::NsSettingsSnapshot::capture(evaluator.ns_settings());
+        frame_display_state.ns_settings = ns_snapshot.settings;
+        frame_display_state.ns_settings_revision = ns_snapshot.revision;
         let sealed_face_arena = match face_seal.seal(&frame_display_state.faces, frame_face_epoch) {
             Ok(arena) => arena,
             Err(error) => {

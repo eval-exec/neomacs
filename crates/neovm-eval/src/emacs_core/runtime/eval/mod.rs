@@ -627,6 +627,13 @@ pub(crate) struct RedisplaySignature {
     /// keeps `Option<RedisplaySignature>` at its exact 288-byte footprint and
     /// shifts zero `Context` offsets).
     has_active_minibuffer_window: bool,
+    /// Exact bitpack of `NsSettings` (4 bits) + `ScrollInputPolicy` platform
+    /// tag & booleans (4 bits), occupying the remaining padding byte before
+    /// `scroll_delta_factor_digest`.
+    platform_policy_flags: u8,
+    /// Folded IEEE-754 bits of the active backend's scroll delta factor,
+    /// occupying the 4-byte alignment gap before `input_checkpoint`.
+    scroll_delta_factor_digest: u32,
     input_checkpoint: Vec<neomacs_display_protocol::input_progress::InputCheckpoint>,
     selected_frame: Option<u64>,
     selected_window: Option<u64>,
@@ -700,6 +707,14 @@ impl RedisplaySignature {
         }
         field!(compositor_scrolling_enabled);
         field!(compositor_pixel_scroll);
+        if (self.platform_policy_flags, self.scroll_delta_factor_digest)
+            != (
+                other.platform_policy_flags,
+                other.scroll_delta_factor_digest,
+            )
+        {
+            moved.push("platform_policy".to_string());
+        }
         field!(input_checkpoint);
         field!(selected_frame);
         field!(selected_window);
@@ -3100,6 +3115,10 @@ pub struct GuiFrameHostRequest {
     pub visibility: neovm_value::display_vocab::FrameVisibility,
     pub decorated: bool,
     pub fullscreen: Option<FrameFullscreen>,
+    /// Captured `ns-use-native-fullscreen` preference for this realization so
+    /// the fullscreen request cannot race with an older frame or nested Lisp
+    /// minibuffer creation.
+    pub fullscreen_style: neomacs_display_protocol::NsFullscreenStyle,
     /// GNU's `x-no-window-manager`: create a new top-level window
     /// override-redirect so a window manager never adopts Emacs's own frames
     /// (notably EXWM, which otherwise tiles its floating frames as clients).
@@ -3132,12 +3151,22 @@ impl GuiFrameHostRequest {
             fullscreen: frame
                 .known_parameter(neovm_value::display_vocab::FrameParam::Fullscreen)
                 .and_then(|value| FrameFullscreen::from_symbol_value(&value)),
+            fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
             // Override-redirect is a creation-time X property already applied
             // when the window was created; finalizing a live frame does not
             // recreate the native window.
             override_redirect: false,
             background: InitialFrameBackground::from_frame(frame),
         }
+    }
+
+    #[must_use]
+    pub const fn with_fullscreen_style(
+        mut self,
+        fullscreen_style: neomacs_display_protocol::NsFullscreenStyle,
+    ) -> Self {
+        self.fullscreen_style = fullscreen_style;
+        self
     }
 }
 

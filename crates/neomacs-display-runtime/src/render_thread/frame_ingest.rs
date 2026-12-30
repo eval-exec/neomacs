@@ -587,15 +587,26 @@ impl RenderApp {
         Self::update_frame_window_ime_cursor_area_if_needed(window_state, &cursor_sync.target);
     }
 
-    /// Apply the NS window variables the evaluator published.
+    /// Apply the NS window variables the evaluator published, ignoring any
+    /// snapshot older than the newest revision already adopted (for example a
+    /// deferred child frame retried after a newer parent frame).
     #[cfg(target_os = "macos")]
-    pub(super) fn adopt_ns_settings(&mut self, settings: neomacs_display_protocol::NsSettings) {
-        if self.ns_settings.antialias_text != settings.antialias_text {
+    pub(super) fn adopt_ns_settings(
+        &mut self,
+        snapshot: neomacs_display_protocol::NsSettingsSnapshot,
+    ) {
+        if snapshot.revision.is_older_than(self.ns_settings_revision) {
+            return;
+        }
+        self.ns_settings_revision = self.ns_settings_revision.max(snapshot.revision);
+        if self.ns_settings.antialias_text != snapshot.settings.antialias_text {
             self.set_font_raster_options(crate::display_raster::DisplayRasterOptions::AppKit(
-                crate::display_raster::TextAntialias::from_enabled(settings.antialias_text),
+                crate::display_raster::TextAntialias::from_enabled(
+                    snapshot.settings.antialias_text,
+                ),
             ));
         }
-        self.ns_settings = settings;
+        self.ns_settings = snapshot.settings;
         self.update_menu_bar_visibility();
     }
 
@@ -676,7 +687,10 @@ impl RenderApp {
                     ..
                 } = display_state;
                 #[cfg(target_os = "macos")]
-                self.adopt_ns_settings(frame.ns_settings);
+                self.adopt_ns_settings(neomacs_display_protocol::NsSettingsSnapshot {
+                    revision: frame.ns_settings_revision,
+                    settings: frame.ns_settings,
+                });
 
                 // ── Observation point: inspect what will be rendered ──
                 // `NEOMACS_DUMP_FRAME_GLYPHS=1`   → counts + role/text + raw glyph Debug.

@@ -2168,6 +2168,7 @@ impl PrimaryWindowDisplayHost {
                         RenderCommand::Window(WindowCommand::SetWindowFullscreen {
                             frame: FrameRef::Primary,
                             mode: render_fullscreen_mode(fullscreen),
+                            style: request.fullscreen_style,
                         }),
                         "failed to set primary GUI frame fullscreen mode",
                     )?;
@@ -2199,6 +2200,7 @@ impl PrimaryWindowDisplayHost {
                     RenderCommand::Window(WindowCommand::SetWindowFullscreen {
                         frame: fullscreen_frame,
                         mode: render_fullscreen_mode(fullscreen),
+                        style: request.fullscreen_style,
                     }),
                     "failed to set GUI frame fullscreen mode",
                 )?;
@@ -2566,6 +2568,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 mode: render_fullscreen_mode(
                     request.fullscreen.unwrap_or(FrameFullscreen::Windowed),
                 ),
+                style: request.fullscreen_style,
             },
         ] {
             self.send_render_command(
@@ -3257,12 +3260,18 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             // Resize requests carry geometry; a staged fullscreen change
             // remains part of this constructor until Lisp finalizes it.
             let fullscreen = request.fullscreen.or(pending.fullscreen);
+            let fullscreen_style = if request.fullscreen.is_some() {
+                request.fullscreen_style
+            } else {
+                pending.fullscreen_style
+            };
             let background = request.background.or(pending.background);
             let hints = request.geometry_hints;
             let frame_id = request.frame_id;
             let override_redirect = pending.override_redirect;
             *pending = GuiFrameHostRequest {
                 fullscreen,
+                fullscreen_style,
                 override_redirect,
                 background,
                 ..request
@@ -3342,10 +3351,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     #[cfg(target_os = "macos")]
     fn set_ns_settings(
         &mut self,
-        settings: neomacs_display_protocol::NsSettings,
+        snapshot: neomacs_display_protocol::NsSettingsSnapshot,
     ) -> Result<(), String> {
         self.send_render_command(
-            RenderCommand::Window(WindowCommand::SetNsSettings(settings)),
+            RenderCommand::Window(WindowCommand::SetNsSettings(snapshot)),
             "failed to publish the NS window variables",
         )
     }
@@ -3354,9 +3363,11 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         frame_id: neovm_core::window::FrameId,
         fullscreen: FrameFullscreen,
+        style: neomacs_display_protocol::NsFullscreenStyle,
     ) -> Result<(), String> {
         if let Some(request) = self.pending_primary_request_mut(frame_id) {
             request.fullscreen = Some(fullscreen);
+            request.fullscreen_style = style;
             return Ok(());
         }
         let frame = self.frame_ref_for_gui_frame(frame_id);
@@ -3364,6 +3375,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             RenderCommand::Window(WindowCommand::SetWindowFullscreen {
                 frame,
                 mode: render_fullscreen_mode(fullscreen),
+                style,
             }),
             "failed to set GUI frame fullscreen mode",
         )?;
@@ -5193,6 +5205,7 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
         eval.builtin_var_value_by_name("frame-alpha-lower-limit")
             .unwrap_or(Value::fixnum(20)),
     );
+    let fullscreen_style = eval.ns_settings().fullscreen_style();
     eval.with_local_display_host(|_ctx, host| {
         host.set_gui_frame_alpha(frame_id, alpha, limit)?;
         host.realize_gui_frame(GuiFrameHostRequest {
@@ -5205,6 +5218,7 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
             visibility,
             decorated,
             fullscreen,
+            fullscreen_style,
             override_redirect: false,
             background,
         })

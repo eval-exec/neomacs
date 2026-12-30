@@ -39,3 +39,31 @@ fn transparent_nonzero_raster_retains_advance_without_allocating_a_texture() {
     assert!(matches!(Rasterized::from_result(result),
         Ok(Rasterized::Empty { advance_width }) if advance_width == 12.0));
 }
+
+#[test]
+fn aliased_mask_quantizes_outline_alpha_and_preserves_color_artwork() {
+    let mask = RasterGlyphImage {
+        left: 0,
+        top: 2,
+        width: 4,
+        height: 1,
+        data: vec![0, 64, 127, 128, 200, 255],
+        content: RasterContent::Mask,
+        blend: GlyphCoverageBlend::Standard,
+    }
+    .into_aliased_mask();
+    assert_eq!(mask.data, vec![0, 0, 0, 255, 255, 255]);
+
+    let color_pixels = vec![120, 80, 40, 100];
+    let color = RasterGlyphImage {
+        left: 0,
+        top: 1,
+        width: 1,
+        height: 1,
+        data: color_pixels.clone(),
+        content: RasterContent::Color,
+        blend: GlyphCoverageBlend::Standard,
+    }
+    .into_aliased_mask();
+    assert_eq!(color.data, color_pixels);
+}

@@ -18,6 +18,20 @@ pub(crate) enum FullscreenStyle {
     InPlace,
 }
 
+impl FullscreenStyle {
+    /// Convert the evaluator's captured [`neomacs_display_protocol::NsFullscreenStyle`]
+    /// into this platform's executable fullscreen style.
+    pub(crate) const fn from_ns_style(style: neomacs_display_protocol::NsFullscreenStyle) -> Self {
+        match style {
+            neomacs_display_protocol::NsFullscreenStyle::Native => Self::Native,
+            #[cfg(target_os = "macos")]
+            neomacs_display_protocol::NsFullscreenStyle::InPlace => Self::InPlace,
+            #[cfg(not(target_os = "macos"))]
+            neomacs_display_protocol::NsFullscreenStyle::InPlace => Self::Native,
+        }
+    }
+}
+
 /// Whether WINDOW is fullscreen in either style.
 pub(crate) fn is_fullscreen(window: &dyn Window) -> bool {
     window.fullscreen().is_some() || is_in_place(window)

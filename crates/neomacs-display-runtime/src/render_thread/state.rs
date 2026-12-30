@@ -1609,9 +1609,12 @@ pub(super) struct RenderApp {
     pub(super) frame_windows: GuiFrameWindowManager,
     #[cfg(target_os = "macos")]
     pub(super) macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost,
-    /// The NS window variables as last published by the evaluator.
+    /// The NS window variables as last published by the evaluator, paired with
+    /// the newest revision adopted so older deferred frames cannot roll them back.
     #[cfg(target_os = "macos")]
     pub(super) ns_settings: neomacs_display_protocol::NsSettings,
+    #[cfg(target_os = "macos")]
+    pub(super) ns_settings_revision: neomacs_display_protocol::NsSettingsRevision,
     #[cfg(target_os = "macos")]
     pub(super) macos_menu_bar_visibility:
         crate::platform::macos::menu_bar_hiding::MenuBarVisibility,
@@ -1860,6 +1863,8 @@ impl RenderApp {
             macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost::default(),
             #[cfg(target_os = "macos")]
             ns_settings: neomacs_display_protocol::NsSettings::default(),
+            #[cfg(target_os = "macos")]
+            ns_settings_revision: neomacs_display_protocol::NsSettingsRevision::UNORDERED,
             #[cfg(target_os = "macos")]
             macos_menu_bar_visibility: Default::default(),
             #[cfg(target_os = "macos")]

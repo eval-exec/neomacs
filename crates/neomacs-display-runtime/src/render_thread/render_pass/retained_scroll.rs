@@ -25,6 +25,7 @@ struct RasterPaint {
     defaults: [f32; 3],
     font_catalog: neomacs_display_protocol::font::FontCatalogGeneration,
     desktop_font_render_options: Option<neomacs_display_protocol::DesktopFontRenderOptions>,
+    font_raster_options: crate::display_raster::DisplayRasterOptions,
     scale: DeviceScale,
     size: SnapshotSize,
     origin: (f32, f32),
@@ -41,6 +42,7 @@ impl RasterPaint {
             && self.defaults == next.defaults
             && self.font_catalog == next.font_catalog
             && self.desktop_font_render_options == next.desktop_font_render_options
+            && self.font_raster_options == next.font_raster_options
             && previous.epoch == coverage.epoch
             && previous.content.window_id == coverage.content.window_id
             && previous.content.text_clip_bounds == coverage.content.text_clip_bounds
@@ -304,6 +306,7 @@ pub(super) fn prepare(
         defaults,
         font_catalog: frame.font_catalog_generation,
         desktop_font_render_options: frame.desktop_font_render_options,
+        font_raster_options: render.font_raster_options,
         scale,
         size,
         origin,

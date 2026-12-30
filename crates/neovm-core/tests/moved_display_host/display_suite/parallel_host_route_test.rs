@@ -348,6 +348,7 @@ impl DisplayHost for ParallelHostSuite {
         &mut self,
         frame_id: FrameId,
         fullscreen: FrameFullscreen,
+        _style: neomacs_display_protocol::NsFullscreenStyle,
     ) -> Result<(), String> {
         self.0.note("set_gui_frame_fullscreen");
         self.0.fullscreen.borrow_mut().push((frame_id, fullscreen));

@@ -1630,6 +1630,54 @@ impl Context {
         }
     }
 
+    /// Pack the active platform display/scroll policy into the 5-byte padding slot
+    /// of [`RedisplaySignature`] (`platform_policy_flags: u8` +
+    /// `scroll_delta_factor_digest: u32`) so settings-only changes (such as a timer
+    /// toggling `ns-click-through`, `ns-antialias-text`, `ns-auto-hide-menu-bar`,
+    /// `ns-use-mwheel-acceleration`, `ns-use-mwheel-momentum`, or a scroll delta
+    /// factor) are never skipped by idle redisplay.
+    fn platform_policy_redisplay_stamp(
+        ns: neomacs_display_protocol::NsSettings,
+        scroll: neomacs_display_protocol::ScrollInputPolicy,
+    ) -> (u8, u32) {
+        let mut flags = 0u8;
+        if ns.native_fullscreen {
+            flags |= 1 << 0;
+        }
+        if ns.auto_hide_menu_bar {
+            flags |= 1 << 1;
+        }
+        if ns.click_through {
+            flags |= 1 << 2;
+        }
+        if ns.antialias_text {
+            flags |= 1 << 3;
+        }
+        let delta_bits = match scroll.platform {
+            neomacs_display_protocol::PlatformScrollPolicy::Generic => 0u64,
+            neomacs_display_protocol::PlatformScrollPolicy::X11 { delta_factor } => {
+                flags |= 1 << 4;
+                delta_factor.to_bits()
+            }
+            neomacs_display_protocol::PlatformScrollPolicy::Ns {
+                delta_factor,
+                use_mwheel_momentum,
+                use_mwheel_acceleration,
+            } => {
+                flags |= 2 << 4;
+                if use_mwheel_momentum {
+                    flags |= 1 << 6;
+                }
+                if use_mwheel_acceleration {
+                    flags |= 1 << 7;
+                }
+                delta_factor.to_bits()
+            }
+        };
+        let digest = (delta_bits as u32) ^ ((delta_bits >> 32) as u32).rotate_left(13);
+        (flags, digest)
+    }
+
     #[doc(hidden)]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn redisplay_signature(&self) -> RedisplaySignature {
@@ -1658,6 +1706,8 @@ impl Context {
                 }
             }
         }
+        let (platform_policy_flags, scroll_delta_factor_digest) =
+            Self::platform_policy_redisplay_stamp(self.ns_settings(), self.scroll_input_policy());
         RedisplaySignature {
             fontset_generation: super::display_query_hooks::fontset_generation(),
             compositor_scrolling_enabled: selected_window.is_some_and(|window| {
@@ -1674,6 +1724,8 @@ impl Context {
                     neovm_edit::emacs_core::display_metrics::WindowId(window),
                 )
             }),
+            platform_policy_flags,
+            scroll_delta_factor_digest,
             input_checkpoint: self.input_progress.checkpoint(),
             selected_frame,
             selected_window,

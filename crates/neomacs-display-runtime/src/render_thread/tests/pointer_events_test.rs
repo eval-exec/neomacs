@@ -550,19 +550,19 @@ fn an_activating_click_reaches_the_frame_only_with_ns_click_through() {
 
         for activating in [true, false] {
             for state in [ElementState::Pressed, ElementState::Released] {
-                app.dispatch_pointer_window_event(
-                    window_id,
-                    WindowEvent::PointerButton {
-                        device_id: None,
-                        state,
-                        position: PhysicalPosition::new(202.0, 240.0),
-                        primary: true,
-                        button: MouseButton::Left.into(),
-                        is_macos_activation_click: activating,
-                        timestamp: None,
-                    },
-                )
-                .expect("PointerButton is handled");
+                let event = WindowEvent::PointerButton {
+                    device_id: None,
+                    state,
+                    position: PhysicalPosition::new(202.0, 240.0),
+                    primary: true,
+                    button: MouseButton::Left.into(),
+                    is_macos_activation_click: activating,
+                    timestamp: None,
+                };
+                if !app.handle_pre_lifecycle_window_event(window_id, &event) {
+                    app.dispatch_pointer_window_event(window_id, event)
+                        .expect("PointerButton is handled");
+                }
             }
         }
 
@@ -584,4 +584,54 @@ fn an_activating_click_reaches_the_frame_only_with_ns_click_through() {
         }
         assert_eq!(presses, expected, "ns-click-through {click_through}");
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn older_ns_settings_revision_cannot_overwrite_newer_settings() {
+    use crate::thread_comm::ThreadComms;
+    use neomacs_display_protocol::{NsSettings, NsSettingsRevision, NsSettingsSnapshot};
+    use std::sync::{Arc, Mutex};
+
+    let comms = ThreadComms::new();
+    let (_emacs, render) = comms.split();
+    let mut app = RenderApp::new(
+        render,
+        800,
+        600,
+        "test".to_string(),
+        Arc::new(crate::render_thread::ImageRenderState::default()),
+        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
+        true,
+        #[cfg(feature = "neo-term")]
+        crate::terminal::new_shared_terminals(),
+    );
+
+    let older = NsSettingsSnapshot::capture(NsSettings {
+        click_through: true,
+        antialias_text: true,
+        auto_hide_menu_bar: false,
+        native_fullscreen: true,
+    });
+    let newer = NsSettingsSnapshot::capture(NsSettings {
+        click_through: false,
+        antialias_text: false,
+        auto_hide_menu_bar: true,
+        native_fullscreen: false,
+    });
+    assert!(older.revision.is_older_than(newer.revision));
+
+    // Newer parent frame arrives first, then deferred child frame retries with
+    // its older snapshot: the newer settings must stay in force.
+    app.adopt_ns_settings(newer);
+    app.adopt_ns_settings(older);
+    assert_eq!(app.ns_settings, newer.settings);
+    assert_eq!(app.ns_settings_revision, newer.revision);
+
+    // An unordered synthetic snapshot also cannot clobber an ordered one.
+    app.adopt_ns_settings(NsSettingsSnapshot {
+        revision: NsSettingsRevision::UNORDERED,
+        settings: older.settings,
+    });
+    assert_eq!(app.ns_settings, newer.settings);
 }
