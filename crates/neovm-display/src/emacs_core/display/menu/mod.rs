@@ -6,7 +6,7 @@ use neovm_eval::emacs_core::eval::PopupMenuEntry;
 use neovm_eval::emacs_core::eval::keymap_lookup as keymap;
 use neovm_value::error::{Flow, LispCondition};
 use neovm_value::value::Value;
-use resolve::parse;
+use resolve::{ParsedMenuItem, parse};
 
 pub mod native_menu_bar;
 mod resolve;
@@ -349,7 +349,7 @@ fn push_label_row(value: Value, out: &mut ResolvedMenu) {
     }
 }
 
-/// Non-selectable rows still occupy an event slot with a nil value, so
+/// Rows that cannot be chosen still occupy an event slot, with a nil value, so
 /// entries and events keep one index space.
 fn push_list_entry(out: &mut ResolvedMenu, kind: MenuItemKind, label: String) {
     push_event_entry(out, kind, label, Value::NIL);
@@ -413,8 +413,11 @@ fn append(
         ctx.symbol_mode(),
     );
     for (key, def) in bindings {
-        let Some((entry, child)) =
-            parse(ctx, def, traversal.path.len() as u32, is_tty, &out._roots)?
+        let Some(ParsedMenuItem {
+            entry,
+            child,
+            availability,
+        }) = parse(ctx, def, traversal.path.len() as u32, is_tty, &out._roots)?
         else {
             continue;
         };
@@ -423,8 +426,10 @@ fn append(
         }
         let child = child.filter(|_| entry.enabled());
         traversal.path.push(key);
-        out.events
-            .push(out._roots.keep(Value::list(traversal.path.clone())));
+        out.events.push(match availability {
+            MenuAvailability::Enabled => out._roots.keep(Value::list(traversal.path.clone())),
+            MenuAvailability::Disabled => Value::NIL,
+        });
         out.entries.push(entry);
         if !is_tty && let Some(child) = child {
             append(ctx, child, is_tty, traversal, out)?;

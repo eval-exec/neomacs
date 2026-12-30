@@ -11,13 +11,22 @@ use neovm_eval::emacs_core::eval::keymap_lookup::{
 use neovm_value::error::{EvalResult, Flow};
 use neovm_value::value::Value;
 
+/// A menu item once its properties have been evaluated.
+pub(super) struct ParsedMenuItem {
+    pub(super) entry: PopupMenuEntry,
+    /// The keymap of a submenu.
+    pub(super) child: Option<Value>,
+    /// GNU `ITEM_PROPERTY_ENABLE`. A label and a separator have it too.
+    pub(super) availability: MenuAvailability,
+}
+
 pub(super) fn parse(
     ctx: &mut Context,
     def: Value,
     depth: u32,
     is_tty: bool,
     roots: &MenuRoots,
-) -> Result<Option<(PopupMenuEntry, Option<Value>)>, Flow> {
+) -> Result<Option<ParsedMenuItem>, Flow> {
     let symbol_mode = ctx.symbol_mode();
     if !def.is_cons() {
         return Ok(None);
@@ -139,7 +148,8 @@ pub(super) fn parse(
         ]);
         command = roots.keep(property(ctx, call)?);
     }
-    let enabled = enable == Value::T || !property(ctx, enable)?.is_nil();
+    let availability =
+        MenuAvailability::from(enable == Value::T || !property(ctx, enable)?.is_nil());
     let map = keymap::get_keymap_in_runtime(ctx, &command, false, true)?;
     let child = (!map.is_nil()).then(|| roots.keep(map));
     let shortcut = if child.is_none() && !command.is_nil() {
@@ -171,27 +181,26 @@ pub(super) fn parse(
     let kind = if separator {
         MenuItemKind::Separator
     } else if child.is_some() {
-        MenuItemKind::Submenu {
-            availability: MenuAvailability::from(enabled),
-        }
+        MenuItemKind::Submenu { availability }
     } else if command.is_nil() {
         MenuItemKind::Label
     } else {
         MenuItemKind::Command {
-            availability: MenuAvailability::from(enabled),
+            availability,
             indicator,
         }
     };
-    Ok(Some((
-        PopupMenuEntry {
+    Ok(Some(ParsedMenuItem {
+        entry: PopupMenuEntry {
             kind,
             label,
             help,
             shortcut,
             depth,
         },
-        child.filter(|_| !separator),
-    )))
+        child: child.filter(|_| !separator),
+        availability,
+    }))
 }
 
 fn help_text(ctx: &mut Context, value: Value) -> Result<Option<String>, Flow> {

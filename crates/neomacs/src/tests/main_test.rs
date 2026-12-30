@@ -4446,7 +4446,8 @@ fn primary_display_host_popup_menu_routes_primary_and_secondary_frames() {
                 ),
                 title: Some("File".to_string()),
                 entries: vec![entry.clone()],
-                selected: 0,
+                first_item: 0,
+                selected: Some(0),
             },
         )
         .expect("show popup menu");
