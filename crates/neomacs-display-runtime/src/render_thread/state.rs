@@ -1570,6 +1570,9 @@ pub(super) struct RenderApp {
     /// winit's aggregate answer to "which modifiers are down", kept so a
     /// key event can be re-cooked with its own GNU kind at send time.
     pub(super) modifier_state: winit::keyboard::ModifiersState,
+    /// The click that activated a window was dropped, so its release must be.
+    #[cfg(target_os = "macos")]
+    pub(super) activation_click_ignored: bool,
     /// Per-side down/up tracking for the command/option/control families,
     /// which winit's aggregate `ModifiersState` cannot express; updated
     /// from the physical modifier keys' own key events.
@@ -1818,6 +1821,8 @@ impl RenderApp {
             modifiers: 0,
             modifier_policy: neomacs_display_protocol::ModifierPolicy::gnu_ns_default(),
             modifier_state: winit::keyboard::ModifiersState::empty(),
+            #[cfg(target_os = "macos")]
+            activation_click_ignored: false,
             modifier_sides: super::modifier_sides::ModifierSides::default(),
             file_drops: super::file_drop::FileDropState::default(),
             image_metadata,

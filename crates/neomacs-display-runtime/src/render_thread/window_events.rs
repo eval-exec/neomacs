@@ -11,6 +11,22 @@ use winit::keyboard::PhysicalKey;
 use winit::window::WindowId;
 
 impl RenderApp {
+    /// Whether to drop the press or release in STATE of the click that
+    /// activated its window. AppKit sends GNU's view neither one when
+    /// `acceptsFirstMouse:` answers nil `ns-click-through`
+    /// (`src/nsterm.m:7183`). The release follows its press, even if the
+    /// variable changed in between.
+    #[cfg(target_os = "macos")]
+    fn ignores_activation_click(&mut self, state: ElementState) -> bool {
+        match state {
+            ElementState::Pressed => {
+                self.activation_click_ignored = !self.ns_settings.click_through;
+                self.activation_click_ignored
+            }
+            ElementState::Released => std::mem::take(&mut self.activation_click_ignored),
+        }
+    }
+
     /// Record the physical modifier keys' own press and release.
     ///
     /// winit's `ModifiersState` aggregates the sides away, and GNU's
@@ -38,8 +54,15 @@ impl RenderApp {
                 button,
                 position,
                 primary,
+                is_macos_activation_click,
                 ..
             } => {
+                #[cfg(target_os = "macos")]
+                if is_macos_activation_click && self.ignores_activation_click(state) {
+                    return Ok(());
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = is_macos_activation_click;
                 if primary {
                     self.handle_pointer_position(window_id, position, PointerReport::Location);
                     if let Some(button) = button.mouse_button() {
