@@ -185,6 +185,8 @@ mod lazy_text_hit_test;
 mod mini_window_still_test;
 #[path = "mode_line_gate_engine_test.rs"]
 mod mode_line_gate_engine_test;
+#[path = "ns_settings_test.rs"]
+mod ns_settings_test;
 #[path = "position_query_repeat_test.rs"]
 mod position_query_repeat_test;
 #[cfg(test)]

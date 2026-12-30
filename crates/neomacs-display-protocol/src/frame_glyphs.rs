@@ -1400,6 +1400,7 @@ impl FrameMediaInventory {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct FrameGlyphBuffer {
     pub scroll_input_policy: crate::ScrollInputPolicy,
+    pub ns_settings: crate::NsSettings,
     /// Shared immutable off-screen text for compositor scrolling.
     pub scroll_surfaces: Vec<std::sync::Arc<crate::scroll_coverage::ScrollSurface>>,
     /// Coverage epochs this frame's publisher re-asserts without re-exporting
@@ -1819,6 +1820,7 @@ impl FrameGlyphBuffer {
     pub fn new() -> Self {
         Self {
             scroll_input_policy: crate::ScrollInputPolicy::default(),
+            ns_settings: crate::NsSettings::default(),
             scroll_surfaces: Vec::new(),
             scroll_coverage_renewals: Vec::new(),
             input_checkpoint: Vec::new(),

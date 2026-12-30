@@ -1602,6 +1602,9 @@ pub(super) struct RenderApp {
     pub(super) frame_windows: GuiFrameWindowManager,
     #[cfg(target_os = "macos")]
     pub(super) macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost,
+    /// The NS window variables as last published by the evaluator.
+    #[cfg(target_os = "macos")]
+    pub(super) ns_settings: neomacs_display_protocol::NsSettings,
     #[cfg(target_os = "macos")]
     pub(super) macos_dock: crate::platform::macos::dock::MacosDock,
     pub(super) frame_stacking: crate::platform::frame_stacking::FrameStackingQueue,
@@ -1839,6 +1842,8 @@ impl RenderApp {
             frame_windows,
             #[cfg(target_os = "macos")]
             macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost::default(),
+            #[cfg(target_os = "macos")]
+            ns_settings: neomacs_display_protocol::NsSettings::default(),
             #[cfg(target_os = "macos")]
             macos_dock: crate::platform::macos::dock::MacosDock::default(),
             frame_stacking: crate::platform::frame_stacking::FrameStackingQueue::default(),
