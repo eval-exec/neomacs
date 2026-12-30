@@ -5677,6 +5677,15 @@ fn partial_dirty_text_extent_prefix_folds_gnu_beg_unchanged_before_property_star
 
 #[test]
 fn backward_scroll_position_chains_multi_hop_pixels_geometry_prefixes() {
+    check_backward_scroll_position_chains_multi_hop_pixels_geometry_prefixes(false);
+}
+
+#[test]
+fn backward_scroll_position_chains_pixels_geometry_across_matrix_reallocation() {
+    check_backward_scroll_position_chains_multi_hop_pixels_geometry_prefixes(true);
+}
+
+fn check_backward_scroll_position_chains_multi_hop_pixels_geometry_prefixes(reallocate: bool) {
     let (text, line_starts) = build_ghostel_1500_lines();
     let start0 = line_starts[800];
     let start1 = line_starts[798];
@@ -5701,6 +5710,19 @@ fn backward_scroll_position_chains_multi_hop_pixels_geometry_prefixes() {
     ))
     .expect("setup");
 
+    let capacity = eval
+        .frame_manager()
+        .get(frame_id)
+        .unwrap()
+        .find_window(win_id)
+        .unwrap()
+        .display()
+        .unwrap()
+        .glyph_matrix_row_scale
+        .clone();
+    if reallocate {
+        capacity.adjust(800, 0, 11).expect("initial allocation");
+    }
     let mut warm = crate::font::metrics::test_catalog::layout_engine();
     warm.layout_frame_rust(&mut eval, frame_id);
 
@@ -5748,6 +5770,17 @@ fn backward_scroll_position_chains_multi_hop_pixels_geometry_prefixes() {
     eval.frame_manager_mut()
         .set_window_vscroll(win_id, 6.0, true, true)
         .expect("set vscroll");
+
+    if reallocate {
+        let old = capacity.snapshot();
+        let scale = usize::try_from(old.row_scale().get()).unwrap();
+        let font_rows = (old.allocated_rows().unwrap() - 5) / scale + 1;
+        let updated = capacity
+            .adjust(i64::try_from(font_rows * 11).unwrap(), 0, 11)
+            .expect("updated allocation");
+        assert_ne!(updated.allocated_rows(), old.allocated_rows());
+        assert_eq!(updated.row_scale(), old.row_scale());
+    }
 
     let pos_scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
     let warm_pos = warm
