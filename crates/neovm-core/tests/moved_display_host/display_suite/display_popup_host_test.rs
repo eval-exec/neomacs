@@ -219,8 +219,13 @@ fn x_popup_menu_interactive_cancel_returns_nil() {
 }
 
 #[test]
-fn x_popup_menu_interactive_ignores_tty_mouse_navigation() {
+fn a_window_system_popup_ignores_the_tty_menu_map() {
     let mut eval = crate::test_utils::new_context();
+    let frame = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .expect("selected frame")
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
     let tx = crate::host_input::HostInputPublisher::install(&mut eval);
 
     eval.set_display_host(Box::new(RecordingPopupHost::default()));
@@ -275,6 +280,7 @@ fn x_popup_menu_interactive_ignores_tty_mouse_navigation() {
 #[test]
 fn x_popup_menu_interactive_keyboard_select_roots_selected_event() {
     let mut eval = crate::test_utils::new_context();
+    install_tty_menu_navigation_map(&mut eval);
     let tx = crate::host_input::HostInputPublisher::install(&mut eval);
 
     eval.set_display_host(Box::new(RecordingPopupHost::default()));
@@ -395,6 +401,7 @@ fn x_popup_menu_interactive_keymap_collapses_submenu_on_tty() {
 #[test]
 fn x_popup_menu_interactive_keymap_returns_selected_event() {
     let mut eval = crate::test_utils::new_context();
+    install_tty_menu_navigation_map(&mut eval);
     let scratch = eval.edit.buffers.create_buffer("*scratch*");
     let frame_id = eval
         .frame_manager_mut()
@@ -579,6 +586,7 @@ fn x_popup_menu_interactive_menu_bar_position_uses_pending_native_anchor() {
 #[test]
 fn x_popup_menu_interactive_menu_bar_right_returns_next_menu_position() {
     let mut eval = crate::test_utils::new_context();
+    install_tty_menu_navigation_map(&mut eval);
     let tx = crate::host_input::HostInputPublisher::install(&mut eval);
 
     eval.set_display_host(Box::new(RecordingPopupHost::default()));

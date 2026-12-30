@@ -3640,7 +3640,11 @@ pub struct PopupMenuRequest {
     pub placement: neomacs_display_protocol::PopupPlacement,
     pub title: Option<String>,
     pub entries: Vec<PopupMenuEntry>,
-    pub selected: usize,
+    /// The item on the first row: a terminal menu can be scrolled.
+    pub first_item: usize,
+    /// The highlighted item. A terminal menu has none while the mouse is
+    /// beside it.
+    pub selected: Option<usize>,
 }
 
 /// How a `(throw 'exit VALUE)` unwinds a recursive command loop.

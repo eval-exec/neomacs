@@ -2099,7 +2099,7 @@ pub fn builtin_frame_old_selected_window(
         .unwrap_or(Value::NIL))
 }
 
-fn frame_root_position(frames: &FrameManager, fid: FrameId) -> (i64, i64) {
+pub(crate) fn frame_root_position(frames: &FrameManager, fid: FrameId) -> (i64, i64) {
     let mut x = 0;
     let mut y = 0;
     let mut current = Some(fid);

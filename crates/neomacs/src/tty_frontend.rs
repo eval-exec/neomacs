@@ -153,31 +153,15 @@ impl DisplayHost for TtyPopupDisplayHost {
             .popup_menu_visible_rows(origin.x, origin.y, menu.entries.len())
             .unwrap_or(menu.entries.len())
             .min(menu.entries.len());
-        let entries = &menu.entries[..visible_rows];
-
-        // `tty_menu_show` pads every item name in the pane to the widest
-        // name, then appends the key-equivalent description, which GNU
-        // prefixes with two spaces (src/keyboard.c:9093-9100,
-        // src/term.c:3995-4020).  A TTY submenu's name already carries its
-        // " >" marker (src/menu.c:407-413).  The pane width is therefore the
-        // widest padded name plus description; names without one are not
-        // padded, so they only matter through the widest-name measure.
-        let name_width = entries
+        // The pane is as wide as its widest item, shown or not.
+        let name_width = neomacs_display_protocol::menu::tty_name_width(&menu.entries);
+        let menu_width = neomacs_display_protocol::menu::tty_pane_width(&menu.entries);
+        let entries = menu
+            .entries
             .iter()
-            .map(|entry| entry.label.chars().count())
-            .max()
-            .unwrap_or(0);
-        let menu_width = entries
-            .iter()
-            .map(|entry| {
-                if entry.shortcut.is_empty() {
-                    entry.label.chars().count()
-                } else {
-                    name_width + 2 + entry.shortcut.chars().count()
-                }
-            })
-            .max()
-            .unwrap_or(0);
+            .enumerate()
+            .skip(menu.first_item)
+            .take(visible_rows);
 
         // GNU `display_tty_menu_item` (src/xdisp.c:27947-28025) writes one
         // leading space, the padded item, and pads the row to the pane width.
@@ -197,8 +181,8 @@ impl DisplayHost for TtyPopupDisplayHost {
         if let Some(title) = menu.title.as_deref() {
             write_row(first_row - 1, title, title.chars().count() + 1, true)?;
         }
-        for (idx, entry) in entries.iter().enumerate() {
-            let selected = idx == menu.selected;
+        for (row, (idx, entry)) in entries.enumerate() {
+            let selected = Some(idx) == menu.selected;
             let content = match entry.kind {
                 MenuItemKind::Separator => {
                     let glyph = match entry.label.as_str() {
@@ -216,7 +200,7 @@ impl DisplayHost for TtyPopupDisplayHost {
                     name_width = name_width
                 ),
             };
-            write_row(first_row + idx, &content, menu_width + 1, selected)?;
+            write_row(first_row + row, &content, menu_width + 1, selected)?;
         }
         stdout
             .flush()

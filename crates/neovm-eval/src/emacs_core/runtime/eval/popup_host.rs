@@ -401,7 +401,8 @@ pub struct PopupMenuRequestWire {
     placement: PopupPlacement,
     title: Option<String>,
     entries: Vec<PopupMenuItemWire>,
-    selected: usize,
+    first_item: usize,
+    selected: Option<usize>,
 }
 
 impl PopupMenuRequestWire {
@@ -419,6 +420,7 @@ impl PopupMenuRequestWire {
                 .into_iter()
                 .map(PopupMenuItemWire::from_item)
                 .collect(),
+            first_item: menu.first_item,
             selected: menu.selected,
         }
     }
@@ -443,6 +445,7 @@ impl PopupMenuRequestWire {
                 .into_iter()
                 .map(PopupMenuItemWire::into_item)
                 .collect(),
+            first_item: self.first_item,
             selected: self.selected,
         })
     }

@@ -95,6 +95,31 @@ pub struct PopupMenuItem {
     pub depth: u32,
 }
 
+/// How many columns a terminal needs for the widest item name.
+#[must_use]
+pub fn tty_name_width(items: &[PopupMenuItem]) -> usize {
+    items
+        .iter()
+        .map(|item| item.label.chars().count())
+        .max()
+        .unwrap_or(0)
+}
+
+/// How many columns a terminal needs for the widest item.
+///
+/// GNU `tty_menu_show` pads an item that has a key description to the widest
+/// name in the pane, then appends the description, which starts with two
+/// blanks.
+#[must_use]
+pub fn tty_pane_width(items: &[PopupMenuItem]) -> usize {
+    let name_width = tty_name_width(items);
+    items
+        .iter()
+        .filter(|item| !item.shortcut.is_empty())
+        .map(|item| name_width + 2 + item.shortcut.chars().count())
+        .fold(name_width, usize::max)
+}
+
 #[derive(Clone, Debug)]
 pub struct MenuPanel {
     /// Position (logical pixels)

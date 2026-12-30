@@ -80,6 +80,7 @@ fn assert_tty_popup_teardown_repaints(exit: PopupExit) {
              (define-key global-map [27 27 27] 'keyboard-escape-quit))"#,
     )
     .unwrap();
+    install_tty_menu_navigation_map(&mut eval);
     let menu = eval
         .eval_str(
             "(let ((map (make-sparse-keymap))) (define-key map [a] '(menu-item \"A\" ignore)) map)",

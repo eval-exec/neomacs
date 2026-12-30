@@ -54,6 +54,24 @@ impl DisplayHost for RecordingPopupHost {
     }
 }
 
+/// The keys and mouse events of GNU's `tty-menu-navigation-map` that these
+/// tests use. The contexts here do not load menu-bar.el.
+pub fn install_tty_menu_navigation_map(eval: &mut Context) {
+    eval.eval_str(
+        "(let ((map (make-sparse-keymap)))
+           (define-key map [down] 'tty-menu-next-item)
+           (define-key map [up] 'tty-menu-prev-item)
+           (define-key map [right] 'tty-menu-next-menu)
+           (define-key map [left] 'tty-menu-prev-menu)
+           (define-key map [return] 'tty-menu-select)
+           (define-key map [13] 'tty-menu-select)
+           (define-key map [27 27 27] 'tty-menu-exit)
+           (define-key map [mouse-movement] 'tty-menu-mouse-movement)
+           (setq tty-menu-navigation-map map))",
+    )
+    .expect("install tty-menu-navigation-map");
+}
+
 /// The display fixture entry: the public x-popup-menu entry, which takes the
 /// interactive dispatch when a display host and input receiver are installed
 /// (the fixture always installs both and queues a MenuSelection).

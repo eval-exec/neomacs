@@ -533,7 +533,12 @@ fn collect_top_level_panes(
             }
             seen_in_map.push(key);
 
-            let Ok(Some((entry, child_map))) = resolve::parse(ctx, def, 0, false, roots) else {
+            let Ok(Some(resolve::ParsedMenuItem {
+                entry,
+                child: child_map,
+                ..
+            })) = resolve::parse(ctx, def, 0, false, roots)
+            else {
                 continue;
             };
             // GNU `parse_menu_item(..., inmenubar = 1)` (`keyboard.c:9066-9091`):

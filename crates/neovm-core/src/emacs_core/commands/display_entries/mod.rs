@@ -9,6 +9,7 @@ use neovm_value::intern::intern;
 use crate::emacs_core::builtins::expect_string_lossy;
 use crate::emacs_core::builtins::strings::builtin_string_to_number;
 use crate::emacs_core::display;
+use crate::emacs_core::display::{MousePositionFunction, MousePositionUnits, mouse_position};
 use crate::emacs_core::error::signal;
 use crate::emacs_core::intern::resolve_sym;
 use crate::tagged::SymbolMode;
@@ -133,7 +134,11 @@ pub(crate) fn builtin_mouse_pixel_position(
     args: &[Value],
 ) -> EvalResult {
     expect_args("mouse-pixel-position", &args, 0)?;
-    current_mouse_position_value(eval, true)
+    mouse_position(
+        eval,
+        MousePositionUnits::Pixels,
+        MousePositionFunction::Call,
+    )
 }
 
 pub(crate) fn builtin_mouse_position(
@@ -141,74 +146,7 @@ pub(crate) fn builtin_mouse_position(
     args: &[Value],
 ) -> EvalResult {
     expect_args("mouse-position", &args, 0)?;
-    current_mouse_position_value(eval, false)
-}
-
-fn current_mouse_position_value(
-    eval: &mut crate::emacs_core::eval::Context,
-    pixel_units: bool,
-) -> EvalResult {
-    let selected_frame = selected_frame_value(eval);
-    let (frame_value, x, y) = match eval.command_loop().keyboard.mouse_pixel_position() {
-        Some(state) => {
-            // The position stores a bare id. The keyboard pins that object
-            // for as long as the id is held, so a deleted frame still
-            // answers here. A reclaimed id does not call `make_frame`.
-            let frame_value = state
-                .frame_id
-                .and_then(|frame_id| Value::registered_frame(frame_id.0))
-                .unwrap_or(Value::NIL);
-            let (x, y) = if pixel_units {
-                (Value::fixnum(state.x), Value::fixnum(state.y))
-            } else {
-                pixel_to_char_mouse_position(eval, state.frame_id, state.x, state.y)
-            };
-            (frame_value, x, y)
-        }
-        None => (selected_frame, Value::NIL, Value::NIL),
-    };
-    maybe_transform_mouse_position(eval, Value::cons(frame_value, Value::cons(x, y)))
-}
-
-fn maybe_transform_mouse_position(
-    eval: &mut crate::emacs_core::eval::Context,
-    value: Value,
-) -> EvalResult {
-    let transform = eval
-        .builtin_var_value_by_name("mouse-position-function")
-        .unwrap_or(Value::NIL);
-    if transform.is_truthy() {
-        eval.apply(transform, vec![value])
-    } else {
-        Ok(value)
-    }
-}
-
-fn selected_frame_value(eval: &mut crate::emacs_core::eval::Context) -> Value {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid =
-        crate::emacs_core::window_cmds::ensure_selected_frame_id_in_state(frames, &mut buffers);
-    Value::make_frame(fid.0)
-}
-
-fn pixel_to_char_mouse_position(
-    eval: &crate::emacs_core::eval::Context,
-    frame_id: Option<neovm_value::display_vocab::FrameId>,
-    x: i64,
-    y: i64,
-) -> (Value, Value) {
-    let Some(frame_id) = frame_id else {
-        return (Value::NIL, Value::NIL);
-    };
-    let Some(frame) = eval.frame_manager().get(frame_id) else {
-        return (Value::NIL, Value::NIL);
-    };
-    let char_width = frame.char_width.max(1.0);
-    let char_height = frame.char_height.max(1.0);
-    (
-        Value::fixnum((x as f32 / char_width).floor() as i64),
-        Value::fixnum((y as f32 / char_height).floor() as i64),
-    )
+    mouse_position(eval, MousePositionUnits::Cells, MousePositionFunction::Call)
 }
 
 pub(crate) fn builtin_old_selected_frame(

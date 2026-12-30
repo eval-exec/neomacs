@@ -224,6 +224,7 @@ mod tty_color_index;
 mod tty_input;
 #[path = "tty_menu_grid_oracle.rs"]
 mod tty_menu_grid_oracle;
+mod tty_menu_mouse_oracle;
 #[path = "tty_mode_strings.rs"]
 mod tty_mode_strings;
 
