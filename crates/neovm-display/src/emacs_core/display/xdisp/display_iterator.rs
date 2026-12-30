@@ -181,6 +181,7 @@ impl DisplayStopIterator {
                     line_start,
                     from,
                     to: to_pos,
+                    rewind: request.range.rewind,
                 }
             }
         };
@@ -188,10 +189,52 @@ impl DisplayStopIterator {
             StopVisit::Quiet => scan_end,
             StopVisit::RanLisp => range.to,
         };
+        let mut prop_env = MeasurePropEnv::read(eval, request.buffer_id);
+        // GNU `Fline_pixel_height` (`src/xdisp.c:1565-1569`) and
+        // `window_text_pixel_size` (`src/xdisp.c:11812, 11867`) run
+        // `start_display` (initial fontification at `FROM`/`PT`) BEFORE
+        // `move_it_by_lines (&it, 0)` -> `back_to_previous_visible_line_start`.
+        // Recomputing `line_start` here guarantees `current-buffer` is the
+        // window's buffer and reflects any `invisible` or `display` properties
+        // added or removed by that hook.
+        let (range, scan_end) = if range.rewind == LineStartRewind::VisibleDisplayLine {
+            let Some(from_anchor) =
+                AnchoredPositions::capture(eval, request.buffer_id, [range.from])
+            else {
+                return Ok(None);
+            };
+            let (line_start, rewind_ran_lisp) = visible_display_line_start_byte(
+                eval,
+                request.frame,
+                request.buffer_id,
+                range.from,
+                &mut prop_env,
+            )?;
+            let (from, to_pos, scan_end) = if rewind_ran_lisp {
+                let (Some([moved_from]), Some([moved_to])) =
+                    (from_anchor.resolve(eval), to.resolve(eval))
+                else {
+                    return Ok(None);
+                };
+                (moved_from, moved_to, moved_to)
+            } else {
+                (range.from, range.to, scan_end)
+            };
+            (
+                MeasuredRange {
+                    line_start,
+                    from,
+                    to: to_pos,
+                    rewind: LineStartRewind::None,
+                },
+                scan_end,
+            )
+        } else {
+            (range, scan_end)
+        };
         let Some(buf) = eval.edit.buffers.get(request.buffer_id) else {
             return Ok(None);
         };
-
         // GNU's `FETCH_BYTE (start_bpos) == '\n'` applies to
         // `window_text_pixel_size`, not `Fline_pixel_height`, where a newline
         // at point closes the current screen line.
@@ -200,27 +243,6 @@ impl DisplayStopIterator {
         let accessible_start = buf.accessible_emacs_byte_region().start();
         let origin_not_after_buffer_newline = range.from <= accessible_start
             || buf.emacs_byte_at_pos(EmacsBytePos::new(range.from.get() - 1)) != Some(b'\n');
-        let prop_env = MeasurePropEnv::read(eval, request.buffer_id);
-        // GNU `Fline_pixel_height` (`src/xdisp.c:1565-1569`) runs `start_display`
-        // (initial fontification at `PT`) BEFORE `move_it_by_lines (&it, 0)` ->
-        // `back_to_previous_visible_line_start`. Recomputing `line_start` here
-        // guarantees `current-buffer` is the window's buffer and reflects any
-        // `invisible` properties added or removed by that hook.
-        let range = if request.mode == DisplayStopMode::ScreenLineHeight {
-            let line_start = eval
-                .edit
-                .buffers
-                .get(request.buffer_id)
-                .map_or(range.line_start, |buf| {
-                    visible_display_line_start_byte(eval, buf, range.from, &prop_env)
-                });
-            MeasuredRange {
-                line_start,
-                ..range
-            }
-        } else {
-            range
-        };
         let spacing_base = request.cell.height.max(1.0);
         let spacing_value = eval
             .edit
@@ -654,18 +676,18 @@ impl DisplayStopIterator {
         from_rewind: &mut FromRewindState,
     ) -> Result<RegionTextMetrics, Flow> {
         let stopped = self.walk_stopped(&state, *from_rewind);
-        if !stopped && self.fontification.is_due(EmacsBytePos::new(self.end)) {
-            if self
+        if !stopped
+            && self.fontification.is_due(EmacsBytePos::new(self.end))
+            && self
                 .fontification
                 .visit(eval, EmacsBytePos::new(self.end))?
                 == StopVisit::RanLisp
-            {
-                let Some([moved]) = self.to.resolve(eval) else {
-                    return Ok(RegionTextMetrics::EMPTY);
-                };
-                self.end = moved.get();
-                self.prop_env.refresh(eval, self.buffer_id);
-            }
+        {
+            let Some([moved]) = self.to.resolve(eval) else {
+                return Ok(RegionTextMetrics::EMPTY);
+            };
+            self.end = moved.get();
+            self.prop_env.refresh(eval, self.buffer_id);
         }
         if !stopped && self.skip_overlay_strings_at_byte != Some(self.end) {
             let at_end_origin_rewind =
@@ -883,37 +905,173 @@ pub(super) fn walk_display_region(
     )?
 }
 
-/// Rewind to the start of the visible screen line containing `from`,
-/// stepping past consecutive invisible newlines just like GNU
-/// `back_to_previous_visible_line_start` (`src/xdisp.c:7808-7835`).
-fn visible_display_line_start_byte(
+/// Find the start of an active `composition` text-property span covering both
+/// `nl_pos` and `pos` (GNU `find_composition (IT_CHARPOS (*it), -1, &beg, ...)`,
+/// `src/xdisp.c:7846-7848`).
+fn composition_span_start_covering_newline(
+    buf: &neovm_edit::buffer::Buffer,
+    pos: EmacsBytePos,
+    nl_pos: EmacsBytePos,
+    begin: EmacsBytePos,
+) -> Option<EmacsBytePos> {
+    use neovm_value::value::text_props::PropertyNamePresence::DefinitelyAbsent;
+
+    let composition_sym = Value::symbol("composition");
+    if buf.text_props_property_name_presence(composition_sym) == DefinitelyAbsent {
+        return None;
+    }
+    let accessible_end = buf.accessible_emacs_byte_region().end();
+    if pos >= accessible_end {
+        return None;
+    }
+    let prop_at = |byte_pos: EmacsBytePos| -> Option<Value> {
+        let char_pos = buf.emacs_byte_pos_to_char_pos_clamped(byte_pos);
+        buf.with_interval_plist_run_at_char_pos(char_pos, |plist, _, _| {
+            let pl = plist?;
+            for (key, val) in pl.entries() {
+                let val = val?;
+                if eq_value(&key, &composition_sym) && !val.is_nil() {
+                    return Some(val);
+                }
+            }
+            None
+        })
+    };
+    let at_pos = prop_at(pos)?;
+    let at_nl = prop_at(nl_pos)?;
+    if !eq_value(&at_pos, &at_nl) {
+        return None;
+    }
+    let start = buf
+        .text_props_previous_single_change_before_emacs_byte_pos(nl_pos, composition_sym)
+        .unwrap_or(begin)
+        .max(begin);
+    Some(start.min(nl_pos))
+}
+
+/// Start byte of the winning `display` overlay or contiguous text-property
+/// run covering `nl_pos`, matching GNU `OVERLAY_START (overlay)` vs
+/// `get_property_and_range (pos, Qdisplay, ...)` (`src/xdisp.c:7859-7864`).
+fn display_property_span_start_at_byte(
     eval: &neovm_eval::emacs_core::eval::Context,
     buf: &neovm_edit::buffer::Buffer,
+    nl_pos: EmacsBytePos,
+    display_sym: Value,
+) -> Option<EmacsBytePos> {
+    if let Some((_, ov)) = neovm_edit::emacs_core::textprop::buffer_overlay_property_at_byte_pos(
+        eval.variables(),
+        &eval.edit.buffers,
+        buf,
+        nl_pos.get(),
+        display_sym,
+        None,
+    ) {
+        return buf.overlays().overlay_start_emacs_byte_pos(ov);
+    }
+    buf.text_props_previous_single_change_before_emacs_byte_pos(nl_pos, display_sym)
+}
+
+/// Rewind to the start of the visible screen line containing `from`,
+/// stepping past consecutive invisible, composed, and `display`-replaced
+/// newlines just like GNU `back_to_previous_visible_line_start`
+/// (`src/xdisp.c:7808-7878`).
+///
+/// Checking a `display` property on a preceding newline may evaluate Lisp
+/// (such as a `(when ...)` spec), so this anchors progress across Lisp calls
+/// and reports whether Lisp ran.
+pub(super) fn visible_display_line_start_byte(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+    buffer_id: BufferId,
     from: EmacsBytePos,
-    prop_env: &MeasurePropEnv,
-) -> EmacsBytePos {
-    let begin = buf.accessible_emacs_byte_region().start();
-    let mut pos = display_line_start_byte(buf, from);
-    if !prop_env.invis_active() {
-        return pos;
-    }
-    while pos > begin {
-        let nl_byte = pos.get() - 1;
-        if invisible_measure_run(
-            eval,
-            buf,
-            nl_byte,
-            &prop_env.invisible_sym,
-            prop_env.invis_spec,
-            nl_byte + 1,
-        )
-        .is_none()
-        {
-            break;
+    prop_env: &mut MeasurePropEnv,
+) -> Result<(EmacsBytePos, bool), Flow> {
+    let mut ran_lisp = false;
+    let mut pos = {
+        let Some(buf) = eval.edit.buffers.get(buffer_id) else {
+            return Ok((from, false));
+        };
+        display_line_start_byte(buf, from)
+    };
+    loop {
+        let nl_byte = {
+            let Some(buf) = eval.edit.buffers.get(buffer_id) else {
+                return Ok((pos, ran_lisp));
+            };
+            let begin = buf.accessible_emacs_byte_region().start();
+            if pos <= begin {
+                return Ok((begin, ran_lisp));
+            }
+            let nl_byte = pos.get() - 1;
+            let nl_pos = EmacsBytePos::new(nl_byte);
+            if prop_env.invis_active()
+                && invisible_measure_run(
+                    eval,
+                    buf,
+                    nl_byte,
+                    &prop_env.invisible_sym,
+                    prop_env.invis_spec,
+                    nl_byte + 1,
+                )
+                .is_some()
+            {
+                pos = display_line_start_byte(buf, nl_pos);
+                continue;
+            }
+            if let Some(comp_start) =
+                composition_span_start_covering_newline(buf, pos, nl_pos, begin)
+            {
+                pos = display_line_start_byte(buf, comp_start);
+                continue;
+            }
+            if prop_env.buffer_has_no_display(buf) {
+                return Ok((pos, ran_lisp));
+            }
+            nl_byte
+        };
+
+        let Some(anchor) =
+            AnchoredPositions::capture(eval, buffer_id, [EmacsBytePos::new(nl_byte)])
+        else {
+            return Ok((pos, ran_lisp));
+        };
+        let (display_res, step_ran_lisp) =
+            display_element_run(eval, frame, buffer_id, nl_byte, prop_env, nl_byte + 1)?;
+        if step_ran_lisp {
+            ran_lisp = true;
+            prop_env.refresh(eval, buffer_id);
         }
-        pos = display_line_start_byte(buf, EmacsBytePos::new(nl_byte));
+        let DisplayRunResolution::Replaced(_, _) = display_res else {
+            if step_ran_lisp
+                && let Some([moved_nl]) = anchor.resolve(eval)
+                && let Some(buf) = eval.edit.buffers.get(buffer_id)
+            {
+                let end = buf.accessible_emacs_byte_region().end();
+                let after_nl = EmacsBytePos::new(moved_nl.get().saturating_add(1)).min(end);
+                return Ok((display_line_start_byte(buf, after_nl), ran_lisp));
+            }
+            return Ok((pos, ran_lisp));
+        };
+
+        let Some([resolved_nl]) = anchor.resolve(eval) else {
+            return Ok((pos, ran_lisp));
+        };
+        let Some(next_pos) = eval.edit.buffers.get(buffer_id).map(|buf| {
+            let cur_begin = buf.accessible_emacs_byte_region().start();
+            let nl_pos = resolved_nl.max(cur_begin);
+            let beg = display_property_span_start_at_byte(eval, buf, nl_pos, prop_env.display_sym)
+                .unwrap_or(nl_pos)
+                .max(cur_begin);
+            let step_target = beg.min(nl_pos);
+            display_line_start_byte(buf, step_target)
+        }) else {
+            return Ok((pos, ran_lisp));
+        };
+        if next_pos >= pos {
+            return Ok((pos, ran_lisp));
+        }
+        pos = next_pos;
     }
-    pos
 }
 
 /// Walk the selected window's current screen line on a non-GUI (batch/TTY)
@@ -953,6 +1111,7 @@ pub(super) fn walk_non_gui_line_pixel_height(
             line_start: from,
             from,
             to,
+            rewind: LineStartRewind::VisibleDisplayLine,
         }
     }) else {
         return Ok(1);

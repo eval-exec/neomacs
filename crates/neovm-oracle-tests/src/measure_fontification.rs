@@ -579,3 +579,113 @@ fn oracle_line_pixel_height_post_fontify_visibility_and_truncated_eob_overlay() 
     let expect = expect_test::expect![[r##""OK ((1 t) (1 nil) (1 nil))""##]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// `line-pixel-height` rewinds past `display`-replaced newlines (text property,
+/// overlay spanning the newline, or added by `fontification-functions`), while
+/// stopping at a non-replacing `(raise ...)` display property on the newline
+/// (`src/xdisp.c:7850-7878`).
+#[test]
+fn oracle_line_pixel_height_rewinds_past_display_replaced_newlines() {
+    let form = r##"(progn
+  (defvar dnr-flag nil)
+  (defun dnr-lph-text-prop ()
+    (setq dnr-flag nil)
+    (with-temp-buffer
+      (set-window-buffer (selected-window) (current-buffer))
+      (setq-local bidi-display-reordering nil)
+      (insert "ab\ncd\n")
+      (put-text-property 1 2 'display '(when (progn (setq dnr-flag t) t) "A"))
+      (put-text-property 3 4 'display "X")
+      (goto-char 5)
+      (list (line-pixel-height) dnr-flag)))
+  (defun dnr-lph-overlay ()
+    (setq dnr-flag nil)
+    (with-temp-buffer
+      (set-window-buffer (selected-window) (current-buffer))
+      (setq-local bidi-display-reordering nil)
+      (insert "ab\ncd\n")
+      (put-text-property 1 2 'display '(when (progn (setq dnr-flag t) t) "A"))
+      (let ((ov (make-overlay 2 5)))
+        (overlay-put ov 'display "X"))
+      (goto-char 5)
+      (list (line-pixel-height) dnr-flag)))
+  (defun dnr-lph-fontify ()
+    (setq dnr-flag nil)
+    (with-temp-buffer
+      (set-window-buffer (selected-window) (current-buffer))
+      (setq-local bidi-display-reordering nil)
+      (insert "ab\ncd\n")
+      (put-text-property 1 2 'display '(when (progn (setq dnr-flag t) t) "A"))
+      (setq-local fontification-functions
+                  (list (lambda (pos)
+                          (when (= pos 5)
+                            (put-text-property 3 4 'display "X"))
+                          (put-text-property (point-min) (point-max) 'fontified t))))
+      (goto-char 5)
+      (list (line-pixel-height) dnr-flag)))
+  (defun dnr-lph-raise-stops ()
+    (setq dnr-flag nil)
+    (with-temp-buffer
+      (set-window-buffer (selected-window) (current-buffer))
+      (setq-local bidi-display-reordering nil)
+      (insert "ab\ncd\n")
+      (put-text-property 1 2 'display '(when (progn (setq dnr-flag t) t) "A"))
+      (put-text-property 3 4 'display '(raise 0.2))
+      (goto-char 5)
+      (list (line-pixel-height) dnr-flag)))
+  (defun dnr-lph-comp (from to)
+    (setq dnr-flag nil)
+    (with-temp-buffer
+      (set-window-buffer (selected-window) (current-buffer))
+      (setq-local bidi-display-reordering nil)
+      (insert "ab\ncd\n")
+      (put-text-property 1 2 'display '(when (progn (setq dnr-flag t) t) "A"))
+      (compose-region from to "X")
+      (goto-char 5)
+      (list (line-pixel-height) dnr-flag)))
+  (list (dnr-lph-text-prop) (dnr-lph-overlay) (dnr-lph-fontify) (dnr-lph-raise-stops)
+        (dnr-lph-comp 3 5) (dnr-lph-comp 3 4)))"##;
+    let expect = expect_test::expect![[r##""OK ((1 t) (1 t) (1 t) (1 nil) (1 t) (1 nil))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// `window-text-pixel-size` rewinds past `display`-replaced and `invisible`
+/// newlines (including those added by `fontification-functions`) so `start_x`
+/// and empty-range height match GNU (`src/xdisp.c:7808-7878, 11867-11912`).
+#[test]
+fn oracle_window_text_pixel_size_rewinds_past_replaced_and_invisible_newlines() {
+    let form = r##"(list
+  (with-temp-buffer
+    (set-window-buffer (selected-window) (current-buffer))
+    (insert "ab\ncd\n")
+    (put-text-property 3 4 'display "XXXXX")
+    (put-text-property 4 5 'display '(space :align-to 10))
+    (list (window-text-pixel-size (selected-window) 4 6)
+          (window-text-pixel-size (selected-window) 4 4)))
+  (with-temp-buffer
+    (set-window-buffer (selected-window) (current-buffer))
+    (insert "ab\ncd\n")
+    (let ((ov (make-overlay 3 4)))
+      (overlay-put ov 'display "XXXXX"))
+    (put-text-property 4 5 'display '(space :align-to 10))
+    (window-text-pixel-size (selected-window) 4 6))
+  (with-temp-buffer
+    (set-window-buffer (selected-window) (current-buffer))
+    (insert "ab\ncd\n")
+    (put-text-property 3 4 'invisible t)
+    (put-text-property 5 6 'display '(space :align-to 10))
+    (list (window-text-pixel-size (selected-window) 4 6)
+          (window-text-pixel-size (selected-window) 4 4)))
+  (with-temp-buffer
+    (set-window-buffer (selected-window) (current-buffer))
+    (insert "ab\ncd\n")
+    (setq-local fontification-functions
+                (list (lambda (_p)
+                        (put-text-property (point-min) (point-max) 'fontified t)
+                        (put-text-property 3 4 'display "XXXXX"))))
+    (put-text-property 4 5 'display '(space :align-to 10))
+    (window-text-pixel-size (selected-window) 4 6)))"##;
+    let expect =
+        expect_test::expect![[r##""OK (((4 . 1) (0 . 1)) (4 . 1) ((8 . 1) (0 . 1)) (4 . 1))""##]];
+    assert_oracle_parity_expect(form, expect);
+}

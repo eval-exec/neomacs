@@ -56,9 +56,94 @@ impl TextMeasurement {
 
     /// Only an absent frontend permits the startup/batch cell approximation.
     pub(super) fn measure(
-        self,
+        mut self,
         eval: &mut neovm_eval::emacs_core::eval::Context,
     ) -> Result<RegionTextMetrics, Flow> {
+        if self.y_limit == Some(0.0) {
+            return Ok(RegionTextMetrics::EMPTY);
+        }
+        if matches!(
+            eval.window_layout_query_adapter(),
+            neovm_eval::emacs_core::eval::data::window_layout_query::WindowLayoutQueryAdapter::Unavailable
+        ) {
+            return self.fallback(eval);
+        }
+        if self.range.rewind == LineStartRewind::VisibleDisplayLine {
+            let resolved_range = eval.with_display_buffer_current(
+                self.buffer,
+                |eval| -> Result<Option<MeasuredRange>, Flow> {
+                    // GNU fixes the `TO = t` trimmed endpoint before
+                    // `start_display` runs `fontification-functions`
+                    // (`src/xdisp.c:11780-11812`), matching `DisplayStopIterator::prepare`.
+                    let initial_to = if self.trim {
+                        let Some(buf) = eval.edit.buffers.get(self.buffer) else {
+                            return Ok(None);
+                        };
+                        let mut bytes = Vec::new();
+                        buf.copy_emacs_byte_range_to(
+                            EmacsByteRange::new(self.range.from, self.range.to),
+                            &mut bytes,
+                        );
+                        let trimmed_len = trim_window_text_to_non_empty_line_end(&bytes).len();
+                        EmacsBytePos::new(self.range.from.get() + trimmed_len)
+                    } else {
+                        self.range.to
+                    };
+                    let Some(anchors) = AnchoredPositions::capture(
+                        eval,
+                        self.buffer,
+                        [self.range.from, initial_to.max(self.range.from)],
+                    ) else {
+                        return Ok(None);
+                    };
+                    // GNU `window_text_pixel_size` (`src/xdisp.c:11812, 11867`)
+                    // runs `start_display` fontification at `FROM` BEFORE
+                    // `move_it_by_lines (&it, 0)` -> `back_to_previous_visible_line_start`.
+                    let (_, fontify_visit) = MeasureFontification::begin(
+                        eval,
+                        self.window,
+                        self.buffer,
+                        self.range.from,
+                    )?;
+                    let (from_after_fontify, to_after_fontify) = match fontify_visit {
+                        StopVisit::Quiet => (self.range.from, initial_to),
+                        StopVisit::RanLisp => {
+                            let Some([moved_from, moved_to]) = anchors.resolve(eval) else {
+                                return Ok(None);
+                            };
+                            (moved_from, moved_to)
+                        }
+                    };
+                    let mut prop_env = MeasurePropEnv::read(eval, self.buffer);
+                    let (line_start, ran_lisp) = display_iterator::visible_display_line_start_byte(
+                        eval,
+                        self.frame,
+                        self.buffer,
+                        from_after_fontify,
+                        &mut prop_env,
+                    )?;
+                    let (from, to) = if ran_lisp {
+                        let Some([moved_from, moved_to]) = anchors.resolve(eval) else {
+                            return Ok(None);
+                        };
+                        (moved_from, moved_to)
+                    } else {
+                        (from_after_fontify, to_after_fontify)
+                    };
+                    Ok(Some(MeasuredRange {
+                        line_start,
+                        from,
+                        to,
+                        rewind: LineStartRewind::None,
+                    }))
+                },
+            )??;
+            let Some(resolved_range) = resolved_range else {
+                return Ok(RegionTextMetrics::EMPTY);
+            };
+            self.range = resolved_range;
+            self.trim = false;
+        }
         let Self {
             frame,
             window,
@@ -72,9 +157,6 @@ impl TextMeasurement {
             y_limit,
             ..
         } = self;
-        if y_limit == Some(0.0) {
-            return Ok(RegionTextMetrics::EMPTY);
-        }
         let source = eval
             .edit
             .buffers
