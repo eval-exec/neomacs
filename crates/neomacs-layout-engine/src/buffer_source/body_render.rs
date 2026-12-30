@@ -30,9 +30,8 @@ use crate::display_row::metrics::DisplayRowFallbackMetrics;
 use crate::display_row::overlay_string::BufferOverlayStringTextRowRenderContext;
 use crate::display_row::source_render::TextRowSourceRenderState;
 use crate::display_row::walk_state::{
-    BoxFaceRowState, DisplayRowSourceStart, FaceScanCheckpoint, HorizontalScrollSkipState,
-    HorizontalScrollTruncationTarget, InvisibleTextScanCheckpoint, LineNumberRenderState,
-    TrailingWhitespaceRenderState, WordWrapRenderState,
+    BoxFaceRowState, DisplayRowSourceStart, FaceScanCheckpoint, InvisibleTextScanCheckpoint,
+    LineHscroll, LineNumberRenderState, TrailingWhitespaceRenderState, WordWrapRenderState,
 };
 use crate::display_source_progress::{
     DisplaySourceProgressState, DisplaySourceRowProgressState, DisplaySourceVisualRowProgress,
@@ -106,7 +105,7 @@ pub(crate) struct BufferSourceWalkSetup {
     pub(crate) window_top: f32,
     pub(crate) invisible_text_checkpoint: InvisibleTextScanCheckpoint,
     pub(crate) row_flags: DisplayRowFlags,
-    pub(crate) hscroll_skip: HorizontalScrollSkipState,
+    pub(crate) hscroll: LineHscroll,
     pub(crate) word_wrap: WordWrapRenderState,
     pub(crate) physical_line_tabs: DisplayPhysicalLineTabState,
     pub(crate) row_text_start_x: Px,
@@ -325,15 +324,7 @@ impl BufferSourceWalkSetupRequest {
             window_top: self.window_top,
             invisible_text_checkpoint: InvisibleTextScanCheckpoint::new(self.window_start),
             row_flags,
-            hscroll_skip: HorizontalScrollSkipState::new(
-                self.wrap_mode,
-                self.hscroll,
-                if self.line_number_pixel_width > 0.0 {
-                    HorizontalScrollTruncationTarget::LineNumberPrefix
-                } else {
-                    HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph
-                },
-            ),
+            hscroll: LineHscroll::new(self.wrap_mode, self.hscroll),
             word_wrap: WordWrapRenderState::new(self.word_wrap)
                 .with_policy(self.word_wrap_policy.clone()),
             physical_line_tabs: DisplayPhysicalLineTabState::default(),
@@ -462,7 +453,7 @@ impl BufferSourceWalkSetup {
             BufferSourceRowCarryoverState::new(
                 &mut self.prefix_request,
                 state.line_numbers,
-                &mut self.hscroll_skip,
+                &mut self.hscroll,
                 &mut self.word_wrap,
                 &mut self.trailing_whitespace,
             ),
@@ -524,7 +515,7 @@ impl BufferSourceWalkSetup {
             BufferSourceRowCarryoverState::new(
                 &mut self.prefix_request,
                 line_numbers,
-                &mut self.hscroll_skip,
+                &mut self.hscroll,
                 &mut self.word_wrap,
                 &mut self.trailing_whitespace,
             ),

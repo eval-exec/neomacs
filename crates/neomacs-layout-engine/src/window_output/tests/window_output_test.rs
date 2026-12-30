@@ -17,7 +17,6 @@ use super::TextWindowDisplayRange;
 use super::TextWindowOutputTarget;
 use super::TextWindowPendingRowFinish;
 use super::TextWindowRedisplayPositions;
-use super::TextWindowRowDecorationRequest;
 use super::WindowOutputEmitter;
 use super::begin_text_window_row;
 use super::close_text_window_output;
@@ -27,7 +26,6 @@ use super::finish_text_window_row;
 use super::install_text_window_body_output;
 use super::install_text_window_cursor_effects;
 use super::install_text_window_finished_rows;
-use super::install_text_window_row_decoration;
 use super::publish_text_window_cursor;
 use super::publish_text_window_decorative_cursor;
 use super::record_text_window_display_range;
@@ -1336,6 +1334,7 @@ fn display_text_row_metrics_finish_and_end_closes_matrix_row() {
             height: 16.0,
             ascent: 12.0,
         },
+        super::RowWalkEnd::NextRow(LayoutCharPos0::new(1)),
     );
 
     assert_eq!(emitter.rows().len(), 1);
@@ -1557,25 +1556,6 @@ fn install_text_window_body_output_records_redisplay_and_installs_rows() {
     assert_eq!(row.height_px, 20.0);
     assert_eq!(row.ascent_px, 15.0);
     assert_char_glyph(&row.glyphs[GlyphArea::Text.index()][0], 'x', FaceId::new(7));
-}
-
-#[test]
-fn mark_current_text_row_truncated_left_sets_current_row_flag() {
-    let mut builder = DisplayOutputBuilder::new();
-    builder.begin_window(1, 2, 5, Rect::new(0.0, 0.0, 40.0, 32.0), true);
-    builder.begin_row(1, GlyphRowRole::Text);
-
-    install_text_window_row_decoration(
-        &mut builder,
-        TextWindowRowDecorationRequest::MarkCurrentTruncatedLeft,
-    );
-
-    builder.end_row();
-    builder.end_window();
-    let state = builder.finish(10, 2, 8.0, 16.0);
-    let matrix = &state.window_matrices[0].matrix;
-    assert!(!matrix.rows[0].truncated_left);
-    assert!(matrix.rows[1].truncated_left);
 }
 
 #[test]

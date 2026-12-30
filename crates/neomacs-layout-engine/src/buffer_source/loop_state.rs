@@ -17,9 +17,8 @@ use crate::display_row::overlay_string::BufferOverlayStringTextRowRenderContext;
 use crate::display_row::source_render::TextRowSourceRenderState;
 use crate::display_row::transition::DisplayRowTransitionRenderState;
 use crate::display_row::walk_state::{
-    BoxFaceRowState, DisplayRowSourceStart, FaceScanCheckpoint, HorizontalScrollSkipState,
-    InvisibleTextScanCheckpoint, LineNumberRenderState, TrailingWhitespaceRenderState,
-    WordWrapRenderState,
+    BoxFaceRowState, DisplayRowSourceStart, FaceScanCheckpoint, InvisibleTextScanCheckpoint,
+    LineHscroll, LineNumberRenderState, TrailingWhitespaceRenderState, WordWrapRenderState,
 };
 use crate::display_source_progress::DisplaySourceProgressState;
 use crate::frame_face_arena::FrameFaceAttempt;
@@ -71,7 +70,7 @@ pub(crate) struct BufferSourceRowBuildState<'emit> {
 pub(crate) struct BufferSourceRowCarryoverState<'emit> {
     pub(crate) prefix_request: &'emit mut DisplayRowPrefixRequest,
     pub(crate) line_numbers: &'emit mut LineNumberRenderState,
-    pub(crate) hscroll_skip: &'emit mut HorizontalScrollSkipState,
+    pub(crate) hscroll: &'emit mut LineHscroll,
     pub(crate) word_wrap: &'emit mut WordWrapRenderState,
     pub(crate) trailing_whitespace: &'emit mut TrailingWhitespaceRenderState,
 }
@@ -121,14 +120,14 @@ impl<'emit> BufferSourceRowCarryoverState<'emit> {
     pub(crate) fn new(
         prefix_request: &'emit mut DisplayRowPrefixRequest,
         line_numbers: &'emit mut LineNumberRenderState,
-        hscroll_skip: &'emit mut HorizontalScrollSkipState,
+        hscroll: &'emit mut LineHscroll,
         word_wrap: &'emit mut WordWrapRenderState,
         trailing_whitespace: &'emit mut TrailingWhitespaceRenderState,
     ) -> Self {
         Self {
             prefix_request,
             line_numbers,
-            hscroll_skip,
+            hscroll,
             word_wrap,
             trailing_whitespace,
         }
@@ -138,7 +137,7 @@ impl<'emit> BufferSourceRowCarryoverState<'emit> {
         BufferSourceRowCarryoverState {
             prefix_request: self.prefix_request,
             line_numbers: self.line_numbers,
-            hscroll_skip: self.hscroll_skip,
+            hscroll: self.hscroll,
             word_wrap: self.word_wrap,
             trailing_whitespace: self.trailing_whitespace,
         }
@@ -152,7 +151,7 @@ impl<'emit> BufferSourceRowCarryoverState<'emit> {
             self.prefix_request,
             has_prefix,
             self.line_numbers,
-            self.hscroll_skip,
+            self.hscroll,
             self.word_wrap,
             self.trailing_whitespace,
         )

@@ -1203,9 +1203,8 @@ impl TextRowExtentState {
 /// The end of a line that horizontal scrolling moved out of the text area.
 ///
 /// GNU's display iterator still walks such a line and stops left of the first
-/// visible column; the row keeps no glyph that could tell where. Zero for a
-/// line that shows any of its text.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+/// visible column; the row keeps no glyph that could tell where.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HiddenLineEnd {
     /// Distance from the line's end to the first visible column.
     pub gap_px: f32,
@@ -1272,7 +1271,7 @@ pub struct GlyphRow {
     pub ends_in_ellipsis: bool,
     /// Where the line ends when horizontal scrolling hides all of its text.
     #[serde(default)]
-    pub hidden_line_end: HiddenLineEnd,
+    pub hidden_line_end: Option<HiddenLineEnd>,
     /// This is a mode-line, header-line, or tab-line row.
     pub mode_line: bool,
     /// Row start relative to the containing row area's left edge.
@@ -1507,7 +1506,7 @@ impl GlyphRow {
             ends_at_zv: false,
             ends_in_newline_from_string: false,
             ends_in_ellipsis: false,
-            hidden_line_end: HiddenLineEnd::default(),
+            hidden_line_end: None,
             mode_line: false,
             pixel_x: 0.0,
             start_col: 0,
@@ -1950,7 +1949,7 @@ impl GlyphRow {
         self.ends_at_zv = false;
         self.ends_in_newline_from_string = false;
         self.ends_in_ellipsis = false;
-        self.hidden_line_end = HiddenLineEnd::default();
+        self.hidden_line_end = None;
         self.pixel_y = 0.0;
         self.height_px = 0.0;
         self.line_spacing_px = 0.0;

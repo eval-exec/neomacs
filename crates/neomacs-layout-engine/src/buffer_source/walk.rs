@@ -8,10 +8,9 @@ use crate::buffer_source::face_resolution::BufferSourceFaceResolutionContext;
 use crate::buffer_source::overflow::BufferSourceTruncationSkipAction;
 use crate::buffer_source::producer::{BufferElementProducer, ProducedStep};
 use crate::buffer_source::row_lifecycle::{
-    BufferSourceHscrollSkipAction, BufferSourceInvisibleTextScanAction,
-    BufferSourceInvisibleTextScanContext, BufferSourceSelectiveDisplayContext,
-    BufferSourceSelectiveDisplayHiddenLines, BufferSourceSelectiveDisplayLineTailAction,
-    LongLineHscrollJump, consume_hscroll_skip_from_position, long_line_hscroll_jump,
+    BufferSourceInvisibleTextScanAction, BufferSourceInvisibleTextScanContext,
+    BufferSourceSelectiveDisplayContext, BufferSourceSelectiveDisplayHiddenLines,
+    BufferSourceSelectiveDisplayLineTailAction, LongLineHscrollJump, long_line_hscroll_jump,
 };
 use crate::display_row::append_context::{
     DisplayRowActiveFaceAppendContext, DisplayRowAppendSurface,
@@ -20,9 +19,7 @@ use crate::display_row::face_state::DisplayRowActiveFaceState;
 use crate::display_row::geometry::DisplayRowGeometryState;
 use crate::display_row::metrics::DisplayRowFallbackMetrics;
 use crate::display_row::source_render::TextRowSourceRenderState;
-use crate::display_row::walk_state::{
-    HorizontalScrollSkipState, InvisibleTextScanCheckpoint, LineNumberRenderState,
-};
+use crate::display_row::walk_state::{InvisibleTextScanCheckpoint, LineNumberRenderState};
 use crate::display_source::{
     DisplaySourceResumeCursor, DisplaySourceTextPosition, LispStringInvisibility,
 };
@@ -33,6 +30,7 @@ use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::{LayoutBufferView, ResolvedFace};
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::buffer::{BufferId, CharLen, CharPos0};
+use std::num::NonZeroU32;
 
 pub(crate) struct BufferSourceWalk<'request, B: LayoutBufferView> {
     producer: BufferElementProducer<'request, B>,
@@ -299,42 +297,21 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
         )
     }
 
-    pub(crate) fn try_long_line_hscroll_jump(
+    pub(crate) fn long_line_hscroll_jump(
         &self,
         text: &[u8],
         source_position: DisplaySourceTextPosition,
-        hscroll_skip: &mut HorizontalScrollSkipState,
+        columns: NonZeroU32,
         query_target: Option<i64>,
     ) -> LongLineHscrollJump {
         long_line_hscroll_jump(
             text,
             source_position,
-            hscroll_skip,
+            columns,
             self.producer.layout_buffer(),
             self.producer.text_start_byte(),
             query_target,
         )
-    }
-
-    pub(crate) fn consume_hscroll_skip(
-        &mut self,
-        text: &[u8],
-        source_position: DisplaySourceTextPosition,
-        hscroll_skip: &mut HorizontalScrollSkipState,
-        tab_width: i32,
-    ) -> DisplaySourcePositionConsumption<Option<BufferSourceHscrollSkipAction>> {
-        let mut source_position = source_position;
-        let action = consume_hscroll_skip_from_position(
-            text,
-            &mut source_position,
-            hscroll_skip,
-            tab_width,
-            self.producer.layout_buffer(),
-            self.producer.text_start_byte(),
-            self.producer.window_id(),
-            self.producer.point_charpos(),
-        );
-        DisplaySourcePositionConsumption::new(action, source_position)
     }
 
     pub(crate) fn consume_invisible_checkpoint(

@@ -1,7 +1,7 @@
 //! Buffer source special-row lifecycle rendering.
 //!
 //! This module owns the buffer source row lifecycle actions that sit between
-//! source walking and generic row/source append rendering: hscroll skip,
+//! source walking and generic row/source append rendering: hscroll jumps,
 //! selective display, invisible text, line breaks, and end-of-buffer tails.
 
 use crate::buffer_source::loop_state::{
@@ -37,29 +37,22 @@ use crate::display_row::transition::{
     DisplayRowTransitionContinuation,
 };
 use crate::display_row::walk_state::{
-    BoxFaceRowState, DisplayRowSourceStart, FaceScanCheckpoint, HorizontalScrollDisplayItem,
-    HorizontalScrollSkipState, HorizontalScrollTruncationTarget, HorizontalScrollVisibleRemainder,
-    HscrollConsumedTextDisposition, InvisibleTextScanCheckpoint, LineNumberRenderState,
-    TrailingWhitespaceRenderState, sync_position_after_row_transition,
+    BoxFaceRowState, DisplayRowSourceStart, FaceScanCheckpoint, InvisibleTextScanCheckpoint,
+    LineNumberRenderState, TrailingWhitespaceRenderState, sync_position_after_row_transition,
 };
-use crate::display_source::{
-    DisplaySourceStepChar, DisplaySourceTextPosition, DisplaySpaceWidthPolicy,
-};
+use crate::display_source::{DisplaySourceStepChar, DisplaySourceTextPosition};
 use crate::display_source_progress::{
     DisplaySourceProgressState, DisplaySourceRowProgressState, DisplaySourceVisualRowProgress,
 };
 use crate::frame_face_arena::FrameFaceAttempt;
-use crate::neovm_bridge::{
-    LayoutBufferView, LayoutCharPropertyLookup, LayoutVar, RustTextPropAccess,
-};
+use crate::neovm_bridge::{LayoutBufferView, LayoutVar, RustTextPropAccess};
 use crate::types::LayoutCharPos0;
-use crate::unicode::is_wide_char;
 use crate::window_output::{
     DisplayRowTerminator, DisplayRowTerminatorCell, DisplayTextRowTransition, WindowOutputEmitter,
 };
 use neomacs_display_protocol::types::Color;
-use neovm_core::buffer::{CharPos0, EmacsByteLen, EmacsBytePos, LispCharPos1};
-use neovm_core::emacs_core::value::{Value, list_to_vec};
+use neovm_core::buffer::{CharPos0, EmacsByteLen, EmacsBytePos};
+use std::num::NonZeroU32;
 
 mod source_line_restart;
 use source_line_restart::CanonicalSourceLineRestart;
@@ -115,305 +108,6 @@ fn sync_row_extend_to_active_face(
         row_extend.activate(row_geometry.current_row_marker(), fill);
     } else {
         row_extend.clear();
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BufferSourceHscrollSkipAction {
-    LineBreak {
-        source_char: DisplaySourceStepChar,
-    },
-    DisplayVectorLineBreak {
-        source_char: DisplaySourceStepChar,
-        mid_display_vector: bool,
-        crossed_buffer_newline: bool,
-    },
-    Text {
-        source_char: DisplaySourceStepChar,
-        disposition: HscrollConsumedTextDisposition,
-    },
-}
-
-impl BufferSourceHscrollSkipAction {
-    pub(crate) fn is_line_break(self) -> bool {
-        matches!(
-            self,
-            Self::LineBreak { .. } | Self::DisplayVectorLineBreak { .. }
-        )
-    }
-
-    pub(crate) fn line_break_transition(self) -> DisplayRowLineBreakTransitionPlan {
-        match self {
-            Self::DisplayVectorLineBreak {
-                crossed_buffer_newline: false,
-                ..
-            } => DisplayRowLineBreakTransitionPlan::display_string_line_break(),
-            _ => DisplayRowLineBreakTransitionPlan::hscroll_line_break(),
-        }
-    }
-
-    pub(crate) fn ch_start_byte_idx(self) -> usize {
-        match self {
-            Self::LineBreak { source_char }
-            | Self::DisplayVectorLineBreak { source_char, .. }
-            | Self::Text { source_char, .. } => source_char.start_byte_idx(),
-        }
-    }
-
-    pub(crate) fn end_charpos(self) -> i64 {
-        match self {
-            Self::DisplayVectorLineBreak {
-                source_char,
-                mid_display_vector: true,
-                ..
-            } => source_char.start_charpos(),
-            Self::LineBreak { source_char }
-            | Self::DisplayVectorLineBreak { source_char, .. }
-            | Self::Text { source_char, .. } => source_char.start_charpos() + 1,
-        }
-    }
-
-    /// The charpos of the first char AT or after the hscroll boundary: the
-    /// chars this action's skip consumed (and any before this one) are the
-    /// hscrolled-off prefix. Point below this charpos lies hidden.
-    pub(crate) fn hidden_prefix_end_charpos(self) -> i64 {
-        match self {
-            Self::LineBreak { source_char }
-            | Self::DisplayVectorLineBreak { source_char, .. }
-            | Self::Text { source_char, .. } => source_char.start_charpos(),
-        }
-    }
-
-    fn left_truncation_effect(
-        self,
-    ) -> Option<(
-        HorizontalScrollTruncationTarget,
-        HorizontalScrollVisibleRemainder,
-    )> {
-        match self {
-            Self::Text {
-                disposition:
-                    HscrollConsumedTextDisposition::InstallLeftTruncation {
-                        target,
-                        visible_remainder,
-                    },
-                ..
-            } => Some((target, visible_remainder)),
-            Self::LineBreak { .. }
-            | Self::DisplayVectorLineBreak { .. }
-            | Self::Text {
-                disposition: HscrollConsumedTextDisposition::Hidden,
-                ..
-            } => None,
-        }
-    }
-
-    pub(crate) fn apply_line_break_before_row_transition(
-        self,
-        row_extend: &mut DisplayRowExtendState,
-        output_emitter: &mut WindowOutputEmitter,
-        x: &mut f32,
-        content_x: f32,
-    ) {
-        if self.is_line_break() {
-            *x = content_x;
-            let note_pos = match self {
-                Self::DisplayVectorLineBreak {
-                    source_char,
-                    mid_display_vector: true,
-                    ..
-                } => source_char.start_charpos() + 1,
-                _ => self.end_charpos(),
-            };
-            output_emitter.note_display_buffer_pos(LispCharPos1::new(note_pos));
-            row_extend.clear();
-        }
-    }
-
-    /// The charpos the continuation row starts at, taken before the tracker
-    /// is advanced onto it so the two can never disagree.
-    pub(crate) fn line_break_next_row_start(
-        self,
-        row_source_start: &mut DisplayRowSourceStart,
-    ) -> Option<LayoutCharPos0> {
-        if !self.is_line_break() {
-            return None;
-        }
-        row_source_start.advance_to(self.end_charpos());
-        Some(LayoutCharPos0::new(self.end_charpos()))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn capture_line_break_cursor_if_point(
-        self,
-        target: &mut CursorCaptureState,
-        active_face_state: &DisplayRowActiveFaceState,
-        row_geometry: &DisplayRowGeometryState,
-        point_charpos: i64,
-        x: f32,
-        col: usize,
-        char_h: f32,
-    ) {
-        if !target.is_missing() || point_charpos != self.end_charpos() {
-            return;
-        }
-        capture_cursor_approximation(
-            target,
-            CapturedCursorInfo::line_break_from_active_face_state(
-                active_face_state,
-                CapturedCursorPlacement::from_row_text_position(
-                    row_geometry.text_position(x, self.ch_start_byte_idx(), col),
-                    CapturedCursorSlotWidth::FaceChar,
-                    false,
-                ),
-                char_h,
-            ),
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn apply_after_line_break_row_transition(
-        self,
-        row_transition: DisplayTextRowTransition,
-        target: &mut CursorCaptureState,
-        active_face_state: &DisplayRowActiveFaceState,
-        row_geometry: &DisplayRowGeometryState,
-        point_charpos: i64,
-        x: f32,
-        col: usize,
-        char_h: f32,
-    ) -> DisplayRowTransitionContinuation {
-        if row_transition.is_exhausted() {
-            return DisplayRowTransitionContinuation::Exhausted;
-        }
-        self.capture_line_break_cursor_if_point(
-            target,
-            active_face_state,
-            row_geometry,
-            point_charpos,
-            x,
-            col,
-            char_h,
-        );
-        DisplayRowTransitionContinuation::Continue
-    }
-
-    pub(crate) fn capture_text_cursor_if_point(
-        self,
-        target: &mut CursorCaptureState,
-        active_face_state: &DisplayRowActiveFaceState,
-        row_geometry: &DisplayRowGeometryState,
-        point_charpos: i64,
-        x: f32,
-        col: usize,
-    ) {
-        let Self::Text {
-            source_char,
-            disposition,
-        } = self
-        else {
-            return;
-        };
-        if !target.is_missing() || point_charpos != disposition.cursor_anchor_charpos(source_char) {
-            return;
-        }
-        capture_cursor_approximation(
-            target,
-            CapturedCursorInfo::from_active_face_state(
-                active_face_state,
-                CapturedCursorPlacement::from_row_text_position(
-                    row_geometry.text_position(x, source_char.start_byte_idx(), col),
-                    CapturedCursorSlotWidth::FaceChar,
-                    false,
-                ),
-            ),
-        );
-    }
-
-    pub(crate) fn append_left_truncation_marker_to_text_row_and_apply<
-        'ctx,
-        FS: crate::neovm_bridge::FaceServices,
-    >(
-        self,
-        render_context: BufferSyntheticTextRenderContext<'ctx>,
-        row_geometry: &'ctx mut DisplayRowGeometryState,
-        source_render: &mut TextRowSourceRenderState<'_, FS>,
-        mut row_progress: DisplaySourceRowProgressState<'_>,
-        content_x: f32,
-    ) -> Option<DisplayRowPosition> {
-        let (target, visible_remainder) = self.left_truncation_effect()?;
-        let body_position = row_progress.row_position();
-
-        // GNU produces the marker with `CHARPOS (truncate_it.position) = -1`
-        // and `object = Qnil` (src/xdisp.c:23858-23860), then overwrites an
-        // already-laid-out glyph.  In the ordinary case that glyph represents
-        // the first visible source character.  With line numbers it is the
-        // first structural prefix glyph, while the source walk is already at
-        // the first visible character (`maybe_produce_line_number`,
-        // xdisp.c:10182-10188, 10628-10634).
-        let metrics = render_context.metrics();
-        let active_face_id = render_context.active_face().face_id();
-        let marker_x = match target {
-            HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph => row_progress.x(),
-            HorizontalScrollTruncationTarget::LineNumberPrefix => render_context.text_area_left(),
-        };
-        let marker_pos = if target == HorizontalScrollTruncationTarget::LineNumberPrefix
-            && visible_remainder == HorizontalScrollVisibleRemainder::None
-        {
-            // When `LineNumberPrefix` lands on an exact hscroll column
-            // boundary, `self` is the last fully hidden character, so the
-            // first visible position is the character immediately after it.
-            LispCharPos1::new(self.end_charpos() + 1)
-        } else {
-            LispCharPos1::new(self.end_charpos())
-        };
-        source_render
-            .output_emitter()
-            .push_text_overlaid_marker_point(
-                marker_pos,
-                marker_x,
-                row_geometry.y(),
-                metrics.char_width(),
-                row_geometry.height(),
-                row_geometry.row(),
-                match target {
-                    HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph => row_progress.col(),
-                    HorizontalScrollTruncationTarget::LineNumberPrefix => 0,
-                },
-            );
-        append_hscroll_truncation_marker_to_text_row(
-            render_context,
-            row_geometry,
-            source_render,
-            &mut row_progress,
-            content_x,
-        );
-        if target == HorizontalScrollTruncationTarget::LineNumberPrefix {
-            source_render.install_leading_hscroll_marker_from_tail();
-            // The appended marker was only a vehicle for normal face/glyph
-            // construction.  Moving it over the prefix must not consume a
-            // body column; the next source character starts at `content_x`.
-            row_progress.apply_position(body_position);
-            source_render.move_text_output_to(row_geometry, body_position);
-        }
-        let cursor_anchor = row_progress.row_position();
-        if visible_remainder != HorizontalScrollVisibleRemainder::None {
-            let end = source_render.append_hscroll_visible_remainder(
-                visible_remainder,
-                active_face_id,
-                match self {
-                    Self::Text { source_char, .. } => source_char.start_charpos().max(0) as usize,
-                    Self::LineBreak { .. } | Self::DisplayVectorLineBreak { .. } => {
-                        unreachable!("line breaks have no visible remainder")
-                    }
-                },
-                metrics.char_width(),
-                cursor_anchor,
-            );
-            row_progress.apply_position(end);
-            source_render.move_text_output_to(row_geometry, end);
-        }
-        Some(cursor_anchor)
     }
 }
 
@@ -700,364 +394,19 @@ impl<'a> BufferSourceEndOfBufferTailRenderContext<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct BufferSourceHscrollSkipRenderContext<'a> {
-    text: &'a [u8],
-    tab_width: i32,
-    content_x: f32,
-    append_surface: &'a DisplayRowAppendSurface,
-    active_face_state: &'a DisplayRowActiveFaceState,
-    metrics: DisplayRowFallbackMetrics,
-    point_charpos: i64,
-    /// See `BufferSourceLoopRequestContext::query_target`.
-    query_target: Option<i64>,
-    has_prefix: bool,
-    row_geometry_defaults: DisplayRowGeometryDefaults,
-    display_text_row_base: usize,
-    max_rows: usize,
-    row_limit: DisplayRowLimit,
-}
-
-/// Characters the hscroll walk consumed one at a time. The long-line jump
-/// must make this independent of how far the window is hscrolled.
-#[cfg(test)]
-static HSCROLL_SKIP_CHAR_STEPS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
-#[cfg(test)]
-pub(crate) fn reset_hscroll_skip_char_steps() {
-    HSCROLL_SKIP_CHAR_STEPS.store(0, std::sync::atomic::Ordering::Relaxed);
-}
-
-#[cfg(test)]
-pub(crate) fn hscroll_skip_char_steps() -> usize {
-    HSCROLL_SKIP_CHAR_STEPS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-fn hscroll_text_display_columns(
-    text: &str,
-    tab_width: i32,
-    consumed_columns: i32,
-) -> (i32, Option<char>) {
-    let mut cols = 0i32;
-    let mut first = None;
-    let tw = tab_width.max(1);
-    for ch in text.chars() {
-        if first.is_none() {
-            first = Some(ch);
-        }
-        if ch == '\t' {
-            let cur = consumed_columns.saturating_add(cols);
-            cols = cols.saturating_add(((cur / tw + 1) * tw) - cur);
-        } else if is_wide_char(ch) {
-            cols = cols.saturating_add(2);
-        } else {
-            cols = cols.saturating_add(1);
-        }
-    }
-    (cols, first)
-}
-
-pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
-    text: &[u8],
-    position: &mut DisplaySourceTextPosition,
-    hscroll_skip: &mut HorizontalScrollSkipState,
-    tab_width: i32,
-    buffer: &B,
-    text_start_byte: usize,
-    window_id: Option<u64>,
-    point_char: Option<CharPos0>,
-) -> Option<BufferSourceHscrollSkipAction> {
-    #[cfg(test)]
-    HSCROLL_SKIP_CHAR_STEPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    if position.byte_idx() >= text.len() {
-        return None;
-    }
-    let typed_text = crate::unicode::EmacsTextSlice::new(text, buffer.layout_text_storage());
-
-    if position.dpvec_index() == 0 && crate::neovm_bridge::buffer_may_collapse_newlines(buffer) {
-        let saved_position = *position;
-        let cur_charpos_i64 = position.charpos();
-        let cur_charpos = CharPos0::new(cur_charpos_i64.max(0) as usize);
-        let cur_byte = EmacsBytePos::new(text_start_byte.saturating_add(position.byte_idx()));
-        let slice_end_byte = EmacsBytePos::new(text_start_byte.saturating_add(text.len()));
-        let point_max_byte = buffer.layout_point_max_emacs_byte_pos();
-
-        // 1. Invisible span (GNU `handle_invisible_prop`): consume hidden text
-        //    without breaking on hidden newlines.
-        let prop_access =
-            crate::neovm_bridge::RustTextPropAccess::new_for_optional_window(buffer, window_id);
-        let (invis, next_vis_charpos) = prop_access.check_invisible(cur_charpos_i64);
-        if invis.hidden() && next_vis_charpos > cur_charpos_i64 {
-            let target_char = CharPos0::new(next_vis_charpos as usize);
-            let target_byte = buffer.layout_char_pos_to_emacs_byte_pos(target_char);
-            if target_byte > slice_end_byte && slice_end_byte < point_max_byte {
-                *position = saved_position;
-                return None;
-            }
-            let first_char = position.consume_step_char(typed_text)?;
-            let target_rel = target_byte
-                .get()
-                .saturating_sub(text_start_byte)
-                .min(text.len());
-            while position.byte_idx() < target_rel {
-                if position.consume_step_char(typed_text).is_none() {
-                    break;
-                }
-            }
-            let disposition = if matches!(
-                invis,
-                crate::neovm_bridge::InvisibleStatus::Hidden { ellipsis: true, .. }
-            ) {
-                let ellipsis = crate::neovm_bridge::buffer_invisible_ellipsis_text(buffer)
-                    .unwrap_or_else(|| "...".to_string());
-                let (cols, first) = hscroll_text_display_columns(
-                    &ellipsis,
-                    tab_width,
-                    hscroll_skip.consumed_columns(),
-                );
-                if cols > 0 {
-                    hscroll_skip.consume_display_item(HorizontalScrollDisplayItem::glyph(
-                        first.unwrap_or('.'),
-                        cols,
-                    ))
-                } else {
-                    HscrollConsumedTextDisposition::Hidden
-                }
-            } else {
-                HscrollConsumedTextDisposition::Hidden
-            };
-            return Some(BufferSourceHscrollSkipAction::Text {
-                source_char: first_char,
-                disposition,
-            });
-        }
-
-        // 2. Replacing `display` property/overlay (string, stretch, media, etc.).
-        if let Some(repl) =
-            crate::neovm_bridge::display_replacement_span_at(buffer, cur_byte, window_id)
-        {
-            if !repl.is_stretch {
-                if repl.end_byte > slice_end_byte && slice_end_byte < point_max_byte {
-                    *position = saved_position;
-                    return None;
-                }
-                let first_char = position.consume_step_char(typed_text)?;
-                let target_rel = repl
-                    .end_byte
-                    .get()
-                    .saturating_sub(text_start_byte)
-                    .min(text.len());
-                while position.byte_idx() < target_rel {
-                    if position.consume_step_char(typed_text).is_none() {
-                        break;
-                    }
-                }
-                if repl.breaks_row {
-                    return Some(BufferSourceHscrollSkipAction::LineBreak {
-                        source_char: first_char,
-                    });
-                }
-                let disposition = if let Some(ref repl_text) = repl.string_text {
-                    let (cols, first) = hscroll_text_display_columns(
-                        repl_text,
-                        tab_width,
-                        hscroll_skip.consumed_columns(),
-                    );
-                    if cols > 0 {
-                        hscroll_skip.consume_display_item(HorizontalScrollDisplayItem::glyph(
-                            first.unwrap_or(' '),
-                            cols,
-                        ))
-                    } else {
-                        HscrollConsumedTextDisposition::Hidden
-                    }
-                } else {
-                    HscrollConsumedTextDisposition::Hidden
-                };
-                return Some(BufferSourceHscrollSkipAction::Text {
-                    source_char: first_char,
-                    disposition,
-                });
-            }
-        }
-
-        // 3. Valid static `composition` property spanning 1+ chars (may include `\n`).
-        if let Some(comp) =
-            crate::neovm_bridge::valid_static_composition_at(buffer, cur_charpos, point_char, true)
-        {
-            let count = comp.display.char_len().max(1);
-            let first_char = position.consume_step_char(typed_text)?;
-            for _ in 1..count {
-                if position.consume_step_char(typed_text).is_none() {
-                    if slice_end_byte < point_max_byte {
-                        *position = saved_position;
-                        return None;
-                    }
-                    break;
-                }
-            }
-            let (cols, first) = hscroll_text_display_columns(
-                comp.display.text(),
-                tab_width,
-                hscroll_skip.consumed_columns(),
-            );
-            let disposition = if cols > 0 {
-                hscroll_skip.consume_display_item(HorizontalScrollDisplayItem::glyph(
-                    first.unwrap_or(first_char.ch()),
-                    cols,
-                ))
-            } else {
-                HscrollConsumedTextDisposition::Hidden
-            };
-            return Some(BufferSourceHscrollSkipAction::Text {
-                source_char: first_char,
-                disposition,
-            });
-        }
-
-        // 4. Automatic composition span starting at or covering `cur_charpos`.
-        let auto_spans = buffer.layout_automatic_composition_spans();
-        if !auto_spans.is_empty() {
-            let idx = auto_spans.partition_point(|span| span.end() <= cur_charpos);
-            if let Some(span) = auto_spans.get(idx)
-                && span.start() <= cur_charpos
-                && cur_charpos < span.end()
-            {
-                let remain = span.end().get().saturating_sub(cur_charpos.get()).max(1);
-                let first_char = position.consume_step_char(typed_text)?;
-                for _ in 1..remain {
-                    if position.consume_step_char(typed_text).is_none() {
-                        if slice_end_byte < point_max_byte {
-                            *position = saved_position;
-                            return None;
-                        }
-                        break;
-                    }
-                }
-                let cols = if is_wide_char(first_char.ch()) { 2 } else { 1 };
-                let disposition = hscroll_skip.consume_display_item(
-                    HorizontalScrollDisplayItem::glyph(first_char.ch(), cols),
-                );
-                return Some(BufferSourceHscrollSkipAction::Text {
-                    source_char: first_char,
-                    disposition,
-                });
-            }
-        }
-    }
-
-    // When a display table maps the character at `position` to a glyph vector,
-    // iterate element-by-element starting at `position.dpvec_index()` (GNU
-    // `next_element_from_display_vector`), so an embedded `?\n` breaks the row
-    // leaving suffix glyphs at the same buffer charpos, and hitting the hscroll
-    // boundary mid-vector leaves the remaining suffix visible on this row.
-    if crate::neovm_bridge::buffer_has_active_display_table(buffer) {
-        let peek = position.peek_step_char(typed_text)?;
-        let spec_columns = if position.dpvec_index() == 0 {
-            hscroll_display_spec_columns(
-                buffer,
-                text_start_byte + peek.start_byte_idx(),
-                hscroll_skip.consumed_columns(),
-                window_id,
-            )
-        } else {
-            None
-        };
-        if spec_columns.is_none() {
-            if let Some(glyphs) =
-                crate::neovm_bridge::buffer_display_table_glyphs(buffer, peek.character())
-            {
-                let start_idx = position.dpvec_index();
-                let total_chars = glyphs.text.chars().count();
-                let tw = tab_width.max(1);
-                for (rel, g) in glyphs.text.chars().skip(start_idx).enumerate() {
-                    let next_idx = start_idx + rel + 1;
-                    if g == '\n' {
-                        if next_idx < total_chars {
-                            position.set_dpvec_index(next_idx);
-                            return Some(BufferSourceHscrollSkipAction::DisplayVectorLineBreak {
-                                source_char: peek,
-                                mid_display_vector: true,
-                                crossed_buffer_newline: false,
-                            });
-                        }
-                        let source_char = position.consume_step_char(typed_text)?;
-                        return Some(BufferSourceHscrollSkipAction::DisplayVectorLineBreak {
-                            source_char,
-                            mid_display_vector: false,
-                            crossed_buffer_newline: peek.ch() == '\n',
-                        });
-                    }
-                    let cols = if g == '\t' {
-                        let cur = hscroll_skip.consumed_columns();
-                        ((cur / tw + 1) * tw) - cur
-                    } else if is_wide_char(g) {
-                        2
-                    } else {
-                        1
-                    };
-                    let disposition = hscroll_skip
-                        .consume_display_item(HorizontalScrollDisplayItem::glyph(g, cols));
-                    if !matches!(disposition, HscrollConsumedTextDisposition::Hidden) {
-                        if next_idx < total_chars {
-                            position.set_dpvec_index(next_idx);
-                            return Some(BufferSourceHscrollSkipAction::Text {
-                                source_char: peek,
-                                disposition,
-                            });
-                        }
-                        let source_char = position.consume_step_char(typed_text)?;
-                        return Some(BufferSourceHscrollSkipAction::Text {
-                            source_char,
-                            disposition,
-                        });
-                    }
-                }
-                let source_char = position.consume_step_char(typed_text)?;
-                return Some(BufferSourceHscrollSkipAction::Text {
-                    source_char,
-                    disposition: HscrollConsumedTextDisposition::Hidden,
-                });
-            }
-        }
-    }
-
-    let source_char = position.consume_step_char(typed_text)?;
-    // A `(space :align-to N)` / `(space :width N)` spec on the skipped char
-    // occupies its RESOLVED width, not one column: GNU's hscroll move
-    // (`move_it_in_display_line_to_x` to `first_visible_x - 1`,
-    // src/xdisp.c) produces every element with glyph_row == NULL and
-    // accumulates the true advance, so a hscrolled line stops exactly at
-    // the spec's boundary and the field after it lands where GNU put it.
-    // Counting the spec's single source character as one column made the
-    // skip overshoot into the following field (issue #446).
-    let spec_columns = hscroll_display_spec_columns(
-        buffer,
-        text_start_byte + source_char.start_byte_idx(),
-        hscroll_skip.consumed_columns(),
-        window_id,
-    );
-    Some(consume_source_char_for_hscroll(
-        source_char,
-        hscroll_skip,
-        tab_width,
-        spec_columns,
-    ))
-}
-
 /// Outcome of GNU's long-line hscroll jump (`src/xdisp.c:25906-25922`,
 /// `fast_move_it_horizontally` at `src/xdisp.c:11676-11707`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LongLineHscrollJump {
     /// The shortcut does not apply on this row (no `long_line_optimizations_p`,
-    /// hscroll at or below `large-hscroll-threshold`, already mid-row or
-    /// mid-display-vector, or a synchronous query targets a hidden position);
-    /// fall back to the element-aware per-character skip.
+    /// hscroll at or below `large-hscroll-threshold`, in the middle of a
+    /// display vector, or a synchronous query targets a hidden position): the
+    /// line is laid out from its start.
     NotApplicable,
-    /// The shortcut applied and landed at the returned position inside the
-    /// current text slice.
-    Jumped(DisplaySourceTextPosition),
+    /// The text at the edge of the window (GNU `MOVE_X_REACHED`).
+    WindowEdge(DisplaySourceTextPosition),
+    /// The line ends left of the window, here.
+    LineEnd(DisplaySourceTextPosition),
     /// The shortcut applies, but the target position lies past the current
     /// bounded text slice. Advance directly to the slice end and break out of
     /// this attempt so the viewport read budget grows without walking the
@@ -1076,12 +425,12 @@ pub(crate) enum LongLineHscrollJump {
 pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
     text: &[u8],
     position: DisplaySourceTextPosition,
-    hscroll_skip: &mut HorizontalScrollSkipState,
+    columns: NonZeroU32,
     buffer: &B,
     text_start_byte: usize,
     query_target: Option<i64>,
 ) -> LongLineHscrollJump {
-    if hscroll_skip.consumed_columns() != 0 || !buffer.layout_long_line_optimizations_p() {
+    if !buffer.layout_long_line_optimizations_p() {
         return LongLineHscrollJump::NotApplicable;
     }
     // Mid-display-vector resumption is already inside a display element rather
@@ -1092,16 +441,15 @@ pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
     if position.dpvec_index() > 0 {
         return LongLineHscrollJump::NotApplicable;
     }
-    let configured_columns = hscroll_skip.configured_columns();
     let threshold = buffer
         .layout_buffer_local_value(LayoutVar::LargeHscrollThreshold)
         .and_then(|value| value.as_fixnum())
         .unwrap_or(10_000);
-    if i64::from(configured_columns) <= threshold {
+    if i64::from(columns.get()) <= threshold {
         return LongLineHscrollJump::NotApplicable;
     }
-    // GNU `find_newline_no_quit` starts after an already-consumed newline.
-    if text.get(position.byte_idx()) == Some(&b'\n') {
+    // An empty line has nothing to pass by.
+    if matches!(text.get(position.byte_idx()), None | Some(b'\n')) {
         return LongLineHscrollJump::NotApplicable;
     }
     let slice_end_byte = text_start_byte.saturating_add(text.len());
@@ -1113,7 +461,7 @@ pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
         1,
     );
     let from_char = position.charpos();
-    let chars_to_skip = i64::from(configured_columns);
+    let chars_to_skip = i64::from(columns.get());
 
     if crossed == 0 && slice_limit < point_max_byte {
         let slice_end_char = buffer.layout_emacs_byte_pos_to_char_pos(slice_limit).get() as i64;
@@ -1129,8 +477,7 @@ pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
             let target_byte =
                 buffer.layout_char_pos_to_emacs_byte_pos(CharPos0::new(target_char as usize));
             if target_byte.get() <= slice_end_byte {
-                hscroll_skip.complete_at_visible_boundary();
-                return LongLineHscrollJump::Jumped(DisplaySourceTextPosition::new(
+                return LongLineHscrollJump::WindowEdge(DisplaySourceTextPosition::new(
                     target_byte.get() - text_start_byte,
                     target_char,
                 ));
@@ -1166,368 +513,15 @@ pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
                 slice_end_char,
             ));
         }
-        hscroll_skip.complete_at_visible_boundary();
-        LongLineHscrollJump::Jumped(DisplaySourceTextPosition::new(
+        LongLineHscrollJump::WindowEdge(DisplaySourceTextPosition::new(
             target_byte.get() - text_start_byte,
             target_char,
         ))
     } else {
-        hscroll_skip.complete_hidden_line();
-        LongLineHscrollJump::Jumped(DisplaySourceTextPosition::new(
+        LongLineHscrollJump::LineEnd(DisplaySourceTextPosition::new(
             newline_byte.get() - text_start_byte,
             newline_char,
         ))
-    }
-}
-
-/// The column width a `(space …)` display spec occupies at the shared pen
-/// `consumed_columns`, resolved by the renderer's own
-/// [`DisplaySpaceWidthPolicy`] rather than a second parser.
-/// `None` leaves the char to the ordinary per-char width (a non-space
-/// `display` value or a spec that computes no width).
-///
-/// The lookup resolves the SAME effective `display` value the renderer uses
-/// (overlay properties win in priority order, then text properties, with
-/// window-filtered overlays); a text-property-only read made an overlay's
-/// stretch invisible to the skip, so the boundary clipped the whole stretch
-/// instead of leaving its visible padding columns (GNU overwrites the first
-/// cell with `$` and keeps the rest, `insert_left_trunc_glyphs`).
-///
-/// The skip works in terminal canonical cells, so the resolver context is a
-/// one-column frame: a display-spec pixel is a cell, the text area starts at
-/// 0, and the pen is the columns consumed so far. Numeric operands and
-/// `(+ …)` / `(- …)` expressions therefore resolve exactly as on a terminal
-/// (`(space :align-to (11))`, `(+ 6 5)`, `:width (8)`).
-fn hscroll_display_spec_columns<B: LayoutBufferView + ?Sized>(
-    buffer: &B,
-    byte_pos: usize,
-    consumed_columns: i32,
-    window_id: Option<u64>,
-) -> Option<i32> {
-    let spec = LayoutCharPropertyLookup::new(buffer, Value::symbol(&crate::fixed_symbols::DISPLAY))
-        .overlay_or_text_value_at(buffer, EmacsBytePos::new(byte_pos), window_id)?;
-    let items = list_to_vec(&spec)?;
-    let width_policy = DisplaySpaceWidthPolicy::from_items(&items);
-    if matches!(width_policy, DisplaySpaceWidthPolicy::Default) {
-        return None;
-    }
-    let pctx = crate::display_pixel_calc::PixelCalcContext {
-        frame_column_width: 1.0,
-        frame_line_height: 1.0,
-        frame_res_x: 96.0,
-        frame_res_y: 96.0,
-        face_font_height: 1.0,
-        face_font_width: 1.0,
-        text_area_left: 0.0,
-        text_area_right: f64::from(i32::MAX),
-        text_area_width: f64::from(i32::MAX),
-        left_margin_left: 0.0,
-        left_margin_width: 0.0,
-        right_margin_left: f64::from(i32::MAX),
-        right_margin_width: 0.0,
-        left_fringe_width: 0.0,
-        right_fringe_width: 0.0,
-        fringes_outside_margins: false,
-        scroll_bar_width: 0.0,
-        scroll_bar_on_left: false,
-        line_number_pixel_width: 0.0,
-        symbol_values: std::collections::HashMap::new(),
-        image_sizes: crate::display_pixel_calc::PixelCalcImageSizes::default(),
-    };
-    let width = width_policy.resolve(&pctx, consumed_columns as f32, 1.0, 1.0);
-    Some(width.max(0.0).trunc() as i32)
-}
-
-fn consume_source_char_for_hscroll(
-    source_char: DisplaySourceStepChar,
-    hscroll_skip: &mut HorizontalScrollSkipState,
-    tab_width: i32,
-    spec_columns: Option<i32>,
-) -> BufferSourceHscrollSkipAction {
-    if source_char.ch() == '\n' {
-        return BufferSourceHscrollSkipAction::LineBreak { source_char };
-    }
-
-    let columns = spec_columns.unwrap_or_else(|| {
-        hscroll_skip_column_width(source_char, tab_width, hscroll_skip.consumed_columns())
-    });
-    let display_item = if source_char.ch() == '\t' {
-        HorizontalScrollDisplayItem::tab(columns)
-    } else {
-        HorizontalScrollDisplayItem::glyph(source_char.ch(), columns)
-    };
-    let disposition = hscroll_skip.consume_display_item(display_item);
-    BufferSourceHscrollSkipAction::Text {
-        source_char,
-        disposition,
-    }
-}
-
-fn hscroll_skip_column_width(
-    source_char: DisplaySourceStepChar,
-    tab_width: i32,
-    consumed_columns: i32,
-) -> i32 {
-    if source_char.character().is_byte8() {
-        return 4;
-    }
-
-    if source_char.ch() == '\t' {
-        let tab_width = tab_width.max(1);
-        return ((consumed_columns / tab_width + 1) * tab_width) - consumed_columns;
-    }
-
-    if is_wide_char(source_char.ch()) { 2 } else { 1 }
-}
-
-impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
-    pub(crate) fn render_next_and_apply<
-        B: LayoutBufferView,
-        FS: crate::neovm_bridge::FaceServices,
-    >(
-        self,
-        source_walk: &mut BufferSourceWalk<'_, B>,
-        state: BufferSourceLoopMutableState<'_, '_, '_, FS>,
-    ) -> DisplayRowTransitionContinuation {
-        let BufferSourceLoopMutableState {
-            progress,
-            mut row_carryover,
-            row_build,
-            source_render,
-            row_source_start,
-            cursor_info,
-            row_y_positions,
-            face_ids,
-            ..
-        } = state;
-        let mut progress = progress;
-        let mut source_render = source_render;
-        let context = self;
-
-        // GNU's long-line hscroll shortcut (src/xdisp.c:25906) seats the
-        // iterator at the first visible boundary in one jump. Take it before
-        // the per-character skip; the next call renders the boundary glyph
-        // and installs the left-truncation marker.
-        let hscroll_start = progress.source_position();
-        match source_walk.try_long_line_hscroll_jump(
-            context.text,
-            hscroll_start,
-            row_carryover.hscroll_skip,
-            context.query_target,
-        ) {
-            LongLineHscrollJump::Jumped(jumped) => {
-                // The row starts at its first hidden position even though the
-                // walk never produced it (GNU records `row->start` before the
-                // skip, src/xdisp.c:25857).
-                source_render
-                    .output_emitter()
-                    .note_row_hscroll_start(LispCharPos1::new(hscroll_start.charpos() + 1));
-                progress.apply_source_position(jumped);
-                return DisplayRowTransitionContinuation::Continue;
-            }
-            LongLineHscrollJump::NeedsMoreText(slice_end) => {
-                progress.apply_source_position(slice_end);
-                return DisplayRowTransitionContinuation::Exhausted;
-            }
-            LongLineHscrollJump::NotApplicable => {}
-        }
-
-        let columns_before = row_carryover.hscroll_skip.consumed_columns();
-        let hscroll_columns = row_carryover.hscroll_skip.configured_columns();
-        let Some(hscroll_action) = source_walk
-            .consume_hscroll_skip(
-                context.text,
-                progress.source_position(),
-                row_carryover.hscroll_skip,
-                context.tab_width,
-            )
-            .apply_to_progress(&mut progress)
-        else {
-            return DisplayRowTransitionContinuation::Exhausted;
-        };
-
-        // If the line ends here, this is where it ended.
-        source_render.mark_hidden_line_end(
-            row_carryover
-                .hscroll_skip
-                .hidden_line_end(context.metrics.char_width),
-        );
-
-        // GNU `pos_visible_p` answers for a position the hscroll hides: its
-        // iterator keeps counting x from the line start while it skips
-        // (`move_it_in_display_line_to` up to `first_visible_x`), so the
-        // position is reported at its line x minus the hscroll, left of the
-        // text area, on its row (GNU 31.1: (-85 10) for column 0 under
-        // hscroll 85; `posn-at-point' then refuses x < -1).  Redisplay draws
-        // nothing for these characters and publishes nothing; a synchronous
-        // query that asks about one of them publishes exactly that one point,
-        // which is also the whole per-query cost.
-        if let Some(target) = context.query_target
-            && !hscroll_action.is_line_break()
-            && hscroll_action.hidden_prefix_end_charpos() == target
-        {
-            let char_width = context.metrics.char_width;
-            let hidden_col = i64::from(columns_before) - i64::from(hscroll_columns);
-            source_render
-                .output_emitter()
-                .push_text_hidden_display_point(
-                    LispCharPos1::new(target + 1),
-                    hidden_col as f32 * char_width,
-                    row_build.row_geometry.y(),
-                    char_width,
-                    row_build.row_geometry.height(),
-                    row_build.row_geometry.row(),
-                    hidden_col,
-                );
-        }
-
-        // GNU records a row's start BEFORE it skips the hscrolled columns
-        // (`row->start = it->start`, src/xdisp.c:25857; the skip is at
-        // :25878-25890), and `it->start` is the previous row's end
-        // (src/xdisp.c:26855).  A truncating row hscrolled by any amount
-        // therefore starts at its LINE start, which is why GNU's
-        // `vertical-motion 0' answers the same position at every hscroll.  The
-        // characters this skip consumes draw nothing, so they are the row's
-        // START and never its END; only the first one takes.
-        source_render
-            .output_emitter()
-            .note_row_hscroll_start(LispCharPos1::new(hscroll_action.end_charpos()));
-
-        if hscroll_action.is_line_break() {
-            progress.reset_physical_line_tabs();
-            hscroll_action.apply_line_break_before_row_transition(
-                row_build.row_extend,
-                source_render.output_emitter(),
-                progress.row_progress_mut().x_mut(),
-                context.content_x,
-            );
-            let row_position = progress.row_position();
-            let line_break_transition = hscroll_action.line_break_transition();
-            let next_row_start = hscroll_action
-                .line_break_next_row_start(row_source_start)
-                .expect("hscroll line break next row start");
-            let row_transition = DisplayRowTextWindowEmitContext::from_source_render(
-                context.row_geometry_defaults,
-                context.display_text_row_base,
-                row_y_positions,
-                context.max_rows,
-                row_build.row_geometry,
-                row_build.row_flags,
-                context.row_limit,
-                &mut source_render,
-            )
-            .emit_line_break_then_row_start(
-                line_break_transition,
-                next_row_start,
-                row_position,
-                0.0,
-                row_carryover.render_state(context.has_prefix),
-                progress.row_progress_mut().coordinates_mut().1,
-            );
-            return hscroll_action.apply_after_line_break_row_transition(
-                row_transition,
-                cursor_info,
-                context.active_face_state,
-                row_build.row_geometry,
-                context.point_charpos,
-                row_position.x_px(),
-                row_position.col(),
-                context.metrics.row_height(),
-            );
-        }
-
-        if matches!(
-            hscroll_action,
-            BufferSourceHscrollSkipAction::Text { source_char, .. } if source_char.ch() == '\n'
-        ) && progress.dpvec_index() == 0
-        {
-            row_carryover.line_numbers.resume_after_replacement(1);
-        }
-
-        let marker_cell_position = progress.row_position();
-        let point_hidden_on_this_line = row_source_start.covers(context.point_charpos)
-            && context.point_charpos < hscroll_action.hidden_prefix_end_charpos();
-        let cursor_position = hscroll_action
-            .append_left_truncation_marker_to_text_row_and_apply(
-                BufferSyntheticTextRenderContext::with_face_attempt(
-                    context.append_surface,
-                    context.active_face_state,
-                    0.0,
-                    context.metrics,
-                    face_ids.clone(),
-                ),
-                row_build.row_geometry,
-                &mut source_render.reborrow(),
-                progress.row_progress_mut().reborrow(),
-                context.content_x,
-            )
-            .unwrap_or_else(|| progress.row_position());
-        hscroll_action.capture_text_cursor_if_point(
-            cursor_info,
-            context.active_face_state,
-            row_build.row_geometry,
-            context.point_charpos,
-            cursor_position.x_px(),
-            cursor_position.col(),
-        );
-        // GNU keeps the cursor of a line whose point lies in the hscrolled-off
-        // prefix on the line's first visible cell -- the truncation marker's
-        // cell (the reporter's `C-x <`: GNU paints the cursor on the `$`,
-        // Neomacs left it hidden at the frame corner). The anchor capture
-        // above only answers point == the first visible char; a point deeper
-        // in the hidden prefix is clamped here, exactly once per walk (the
-        // capture marks the cursor found).
-        if point_hidden_on_this_line && cursor_info.is_missing() {
-            capture_cursor_approximation(
-                cursor_info,
-                CapturedCursorInfo::from_active_face_state(
-                    context.active_face_state,
-                    CapturedCursorPlacement::from_row_text_position(
-                        row_build.row_geometry.text_position(
-                            marker_cell_position.x_px(),
-                            0,
-                            marker_cell_position.col(),
-                        ),
-                        CapturedCursorSlotWidth::FaceChar,
-                        false,
-                    ),
-                ),
-            );
-        }
-        DisplayRowTransitionContinuation::Continue
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
-        text: &'a [u8],
-        tab_width: i32,
-        content_x: f32,
-        append_surface: &'a DisplayRowAppendSurface,
-        active_face_state: &'a DisplayRowActiveFaceState,
-        metrics: DisplayRowFallbackMetrics,
-        point_charpos: i64,
-        query_target: Option<i64>,
-        has_prefix: bool,
-        row_geometry_defaults: DisplayRowGeometryDefaults,
-        display_text_row_base: usize,
-        max_rows: usize,
-        row_limit: DisplayRowLimit,
-    ) -> Self {
-        Self {
-            text,
-            tab_width,
-            content_x,
-            append_surface,
-            active_face_state,
-            metrics,
-            point_charpos,
-            query_target,
-            has_prefix,
-            row_geometry_defaults,
-            display_text_row_base,
-            max_rows,
-            row_limit,
-        }
     }
 }
 
@@ -3615,27 +2609,6 @@ pub(crate) fn append_synthetic_request_to_text_row<'ctx, FS: crate::neovm_bridge
     };
     render_context.fold_visible_glyph_extents_into_row(source_render, row_geometry);
     row_progress.apply_position(progress.end());
-}
-
-pub(crate) fn append_hscroll_truncation_marker_to_text_row<
-    'ctx,
-    FS: crate::neovm_bridge::FaceServices,
->(
-    render_context: BufferSyntheticTextRenderContext<'ctx>,
-    row_geometry: &'ctx mut DisplayRowGeometryState,
-    source_render: &mut TextRowSourceRenderState<'_, FS>,
-    row_progress: &mut DisplaySourceRowProgressState<'_>,
-    content_x: f32,
-) {
-    let request = render_context.hscroll_truncation_request(source_render, content_x);
-    append_synthetic_request_to_text_row(
-        render_context,
-        row_geometry,
-        source_render,
-        row_progress,
-        request,
-    );
-    source_render.mark_current_text_row_truncated_left();
 }
 
 #[cfg(test)]

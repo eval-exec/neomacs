@@ -93,6 +93,11 @@
                                "xyz longer line here\nlast")))
     ("hscroll-end" . ,(lambda () (posn-grid-truncated 5 "abcdefgh\na\tb\nabc")))
     ("hscroll-empty" . ,(lambda () (posn-grid-truncated 5 "abcdefgh\n")))
+    ("hscroll-wide"
+     . ,(lambda ()
+          (posn-grid-truncated
+           5 "ab漢字x漢\nabcd漢x\nabcde漢x\nabcde\tx\nabcd"
+           (propertize " " 'display '(space :width 4)) "x漢\n")))
     ("hscroll-numbers"
      . ,(lambda ()
           (setq display-line-numbers t)

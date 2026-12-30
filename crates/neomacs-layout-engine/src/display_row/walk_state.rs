@@ -8,10 +8,10 @@ use crate::display_source::{DisplaySourceResumeCursor, DisplaySourceTextPosition
 use crate::neovm_bridge::{LayoutBufferView, RustBufferAccess};
 use crate::scroll_policy::{SCROLL_CONSERVATIVELY_LIMIT, ScrollPolicy};
 use crate::types::LineWrapMode;
-use neomacs_display_protocol::glyph_matrix::HiddenLineEnd;
 use neomacs_display_protocol::types::Color;
 use neovm_core::buffer::LispCharPos1;
 use neovm_core::window::{DisplayRowSnapshot, ScrollMargin};
+use std::num::NonZeroU32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct WordWrapBreakCandidate {
@@ -42,175 +42,20 @@ pub(crate) struct WordWrapRenderState {
     candidate: WordWrapBreakCandidate,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HorizontalScrollSkipState {
-    configured_columns: i32,
-    truncation_target: HorizontalScrollTruncationTarget,
-    phase: HorizontalScrollSkipPhase,
-}
-
-/// The already-laid-out glyph that GNU's left-truncation marker overwrites.
+/// The columns of each line that lie left of a window scrolled sideways, GNU's
+/// `it->first_visible_x`.
 ///
-/// `display_line` normally replaces the first visible source glyph.  With
-/// display line numbers, however, `maybe_produce_line_number` defers the
-/// prefix until horizontal skipping reaches `first_visible_x`, and
-/// `insert_left_trunc_glyphs` subsequently overwrites the prefix's first
-/// glyph.  Keeping those targets distinct prevents the line-number case from
-/// consuming one additional buffer character or one additional screen cell.
+/// A line's text is laid out from its start and cropped, so the row that
+/// starts the line takes the columns once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum HorizontalScrollTruncationTarget {
-    #[default]
-    FirstVisibleSourceGlyph,
-    LineNumberPrefix,
-}
-
-/// One source display item encountered while walking to the horizontal-scroll
-/// boundary.  The variant, rather than a width heuristic later in rendering,
-/// decides how GNU exposes an item that straddles `first_visible_x`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HorizontalScrollDisplayItem {
-    Glyph { ch: char, columns: u16 },
-    Tab { columns: u16 },
-}
-
-impl HorizontalScrollDisplayItem {
-    pub(crate) fn glyph(ch: char, columns: i32) -> Self {
-        Self::Glyph {
-            ch,
-            columns: columns.clamp(1, i32::from(u16::MAX)) as u16,
-        }
-    }
-
-    pub(crate) fn tab(columns: i32) -> Self {
-        Self::Tab {
-            columns: columns.clamp(1, i32::from(u16::MAX)) as u16,
-        }
-    }
-
-    fn columns(self) -> i32 {
-        i32::from(match self {
-            Self::Glyph { columns, .. } | Self::Tab { columns } => columns,
-        })
-    }
-
-    fn visible_remainder(
-        self,
-        visible_columns: i32,
-        target: HorizontalScrollTruncationTarget,
-    ) -> HorizontalScrollVisibleRemainder {
-        match target {
-            // The marker consumes the first visible cell of the boundary
-            // item.  A TAB or wide glyph can leave blank cells after it.
-            HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph => {
-                HorizontalScrollVisibleRemainder::blank_columns(visible_columns - 1)
-            }
-            // GNU suppresses a negative row offset when line numbers are
-            // present.  A wide glyph is therefore retained whole; a TAB uses
-            // `stretch_adjust` and retains only its visible suffix.
-            HorizontalScrollTruncationTarget::LineNumberPrefix => match self {
-                Self::Glyph { ch, columns } if columns > 1 => {
-                    HorizontalScrollVisibleRemainder::WholeWideGlyph { ch, columns }
-                }
-                Self::Tab { .. } => {
-                    HorizontalScrollVisibleRemainder::blank_columns(visible_columns)
-                }
-                Self::Glyph { .. } => HorizontalScrollVisibleRemainder::None,
-            },
-        }
-    }
-}
-
-/// The part of a boundary-crossing item that remains after the truncation
-/// marker has been installed.  This is deliberately independent from the
-/// marker target: matrix overwrite and source-item clipping are two different
-/// GNU redisplay operations.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum HorizontalScrollVisibleRemainder {
+pub(crate) enum LineHscroll {
+    /// The window shows its lines from their start.
     #[default]
     None,
-    BlankColumns(u16),
-    WholeWideGlyph {
-        ch: char,
-        columns: u16,
-    },
-}
-
-impl HorizontalScrollVisibleRemainder {
-    fn blank_columns(columns: i32) -> Self {
-        if columns <= 0 {
-            Self::None
-        } else {
-            Self::BlankColumns(columns.min(i32::from(u16::MAX)) as u16)
-        }
-    }
-
-    pub(crate) fn columns(self) -> usize {
-        usize::from(match self {
-            Self::None => 0,
-            Self::BlankColumns(columns) | Self::WholeWideGlyph { columns, .. } => columns,
-        })
-    }
-}
-
-/// What remains to be consumed at the left edge of a horizontally-scrolled
-/// row.  GNU lays out the first visible glyph and then overwrites it with the
-/// left-truncation mark.  `ReplaceNextGlyph` makes the exact-boundary case a
-/// distinct state: reaching the boundary is not the same as having consumed
-/// the glyph that the mark replaces.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum HorizontalScrollSkipPhase {
-    #[default]
-    Disabled,
-    Skipping {
-        remaining_columns: i32,
-    },
-    ReplaceNextGlyph,
-    Complete,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HscrollConsumedTextDisposition {
-    Hidden,
-    InstallLeftTruncation {
-        target: HorizontalScrollTruncationTarget,
-        visible_remainder: HorizontalScrollVisibleRemainder,
-    },
-}
-
-/// Which side of a consumed source item owns the cursor anchor.
-///
-/// Fully hidden items advance the best approximation to their end.  The item
-/// that reaches or crosses the visible boundary is different: GNU
-/// `set_cursor_from_row` places point at the first visible row position, so its
-/// source start owns the anchor even when a truncation marker covers it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HscrollConsumedTextCursorAnchor {
-    ConsumedItemEnd,
-    VisibleBoundaryItemStart,
-}
-
-impl HscrollConsumedTextCursorAnchor {
-    fn charpos(self, source_char: crate::display_source::DisplaySourceStepChar) -> i64 {
-        match self {
-            Self::ConsumedItemEnd => source_char.start_charpos() + 1,
-            Self::VisibleBoundaryItemStart => source_char.start_charpos(),
-        }
-    }
-}
-
-impl HscrollConsumedTextDisposition {
-    pub(crate) fn cursor_anchor_charpos(
-        self,
-        source_char: crate::display_source::DisplaySourceStepChar,
-    ) -> i64 {
-        match self {
-            Self::Hidden => HscrollConsumedTextCursorAnchor::ConsumedItemEnd,
-            Self::InstallLeftTruncation { .. } => {
-                HscrollConsumedTextCursorAnchor::VisibleBoundaryItemStart
-            }
-        }
-        .charpos(source_char)
-    }
+    /// The line's first row has not been cropped yet.
+    Pending(NonZeroU32),
+    /// The current row is laid out that far left of the window.
+    Applied(NonZeroU32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -664,12 +509,11 @@ impl TextRowTransitionStatePolicy {
     /// GNU keeps horizontal scrolling as a COORDINATE: `init_iterator` sets
     /// `it->first_visible_x` once from `w->hscroll`, and every row
     /// `display_line` produces drops glyphs while
-    /// `it->current_x < it->first_visible_x` (src/xdisp.c).  Nothing is
-    /// consumed, so nothing has to be reset.
+    /// `it->current_x < it->first_visible_x` (src/xdisp.c).
     ///
-    /// This port models the same thing as a consumable per-window budget
-    /// ([`HorizontalScrollSkipState`]), which must therefore be re-armed at the
-    /// start of every buffer line.  That is not an independent decision -- it is
+    /// Here the row that starts a line takes the columns ([`LineHscroll`]),
+    /// so they are pending again at the start of every buffer line.  That is
+    /// not an independent decision -- it is
     /// exactly [`TextRowTransitionPrefixAction::Line`] -- so it is DERIVED here
     /// rather than restated as a field each constructor has to remember.  When
     /// it was a field, `truncation()` and `special_truncation()` left it false,
@@ -677,15 +521,6 @@ impl TextRowTransitionStatePolicy {
     /// every line below it (ledger 201).
     const fn resets_hscroll(self) -> bool {
         matches!(self.prefix, TextRowTransitionPrefixAction::Line)
-    }
-
-    pub(crate) fn hscroll_line_break() -> Self {
-        Self::new(
-            TextRowLineNumberTransition::BufferNewline,
-            TextRowTransitionWordWrapAction::Keep,
-            true,
-            TextRowTransitionPrefixAction::Line,
-        )
     }
 
     pub(crate) fn line_break() -> Self {
@@ -761,7 +596,7 @@ impl TextRowTransitionStatePolicy {
     pub(crate) fn apply(
         self,
         line_numbers: &mut LineNumberRenderState,
-        hscroll_skip: &mut HorizontalScrollSkipState,
+        hscroll: &mut LineHscroll,
         word_wrap: &mut WordWrapRenderState,
         trailing_whitespace: &mut TrailingWhitespaceRenderState,
     ) -> TextRowTransitionPrefixAction {
@@ -773,7 +608,7 @@ impl TextRowTransitionStatePolicy {
             TextRowLineNumberTransition::Keep => {}
         }
         if self.resets_hscroll() {
-            hscroll_skip.reset_line();
+            hscroll.reset_line();
         }
         match self.word_wrap {
             TextRowTransitionWordWrapAction::Keep => {}
@@ -891,145 +726,42 @@ impl WordWrapRenderState {
     }
 }
 
-impl HorizontalScrollSkipState {
-    pub(crate) fn new(
-        wrap_mode: LineWrapMode,
-        hscroll_columns: i32,
-        truncation_target: HorizontalScrollTruncationTarget,
-    ) -> Self {
-        let configured_columns = if wrap_mode == LineWrapMode::Truncate {
-            hscroll_columns.max(0)
-        } else {
-            0
-        };
-        Self {
-            configured_columns,
-            truncation_target,
-            phase: if configured_columns > 0 {
-                HorizontalScrollSkipPhase::Skipping {
-                    remaining_columns: configured_columns,
-                }
-            } else {
-                HorizontalScrollSkipPhase::Disabled
-            },
+impl LineHscroll {
+    pub(crate) fn new(wrap_mode: LineWrapMode, columns: i32) -> Self {
+        match wrap_mode {
+            LineWrapMode::Truncate => u32::try_from(columns)
+                .ok()
+                .and_then(NonZeroU32::new)
+                .map_or(Self::None, Self::Pending),
+            _ => Self::None,
         }
     }
 
     pub(crate) fn reset_line(&mut self) {
-        self.phase = if self.configured_columns > 0 {
-            HorizontalScrollSkipPhase::Skipping {
-                remaining_columns: self.configured_columns,
-            }
-        } else {
-            HorizontalScrollSkipPhase::Disabled
-        };
-    }
-
-    pub(crate) fn should_skip(self) -> bool {
-        matches!(
-            self.phase,
-            HorizontalScrollSkipPhase::Skipping { .. }
-                | HorizontalScrollSkipPhase::ReplaceNextGlyph
-        )
-    }
-
-    /// The window's hscroll in columns: GNU's `first_visible_x` in cells.
-    pub(crate) fn configured_columns(self) -> i32 {
-        self.configured_columns
-    }
-
-    pub(crate) fn consumed_columns(self) -> i32 {
-        match self.phase {
-            HorizontalScrollSkipPhase::Disabled => 0,
-            HorizontalScrollSkipPhase::Skipping { remaining_columns } => {
-                self.configured_columns - remaining_columns
-            }
-            HorizontalScrollSkipPhase::ReplaceNextGlyph | HorizontalScrollSkipPhase::Complete => {
-                self.configured_columns
-            }
+        if let Self::Applied(columns) = *self {
+            *self = Self::Pending(columns);
         }
     }
 
-    /// Where the line ends if nothing follows what has been consumed.
-    pub(crate) fn hidden_line_end(self, char_width: f32) -> HiddenLineEnd {
-        let consumed = self.consumed_columns();
-        HiddenLineEnd {
-            gap_px: (self.configured_columns - consumed) as f32 * char_width,
-            last_advance_px: if consumed > 0 { char_width } else { 0.0 },
+    /// Take the columns for the row that starts the line.
+    pub(crate) fn take_pending(&mut self) -> Option<NonZeroU32> {
+        let columns = self.pending()?;
+        *self = Self::Applied(columns);
+        Some(columns)
+    }
+
+    pub(crate) fn pending(self) -> Option<NonZeroU32> {
+        match self {
+            Self::Pending(columns) => Some(columns),
+            Self::None | Self::Applied(_) => None,
         }
     }
 
-    /// GNU's long-line hscroll jump (`fast_move_it_horizontally`,
-    /// src/xdisp.c:25896-25920) stopped exactly at the first visible
-    /// boundary: the next source item is the glyph the left-truncation
-    /// marker replaces, or, with line numbers, the marker is complete.
-    pub(crate) fn complete_at_visible_boundary(&mut self) {
-        self.phase = match self.truncation_target {
-            HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph => {
-                HorizontalScrollSkipPhase::ReplaceNextGlyph
-            }
-            HorizontalScrollTruncationTarget::LineNumberPrefix => {
-                HorizontalScrollSkipPhase::Complete
-            }
-        };
-    }
-
-    /// The line ended before the hscroll boundary, so the jump clamped at the
-    /// newline and no source cell remains to consume on this row.
-    pub(crate) fn complete_hidden_line(&mut self) {
-        self.phase = HorizontalScrollSkipPhase::Complete;
-    }
-
-    pub(crate) fn consume_display_item(
-        &mut self,
-        item: HorizontalScrollDisplayItem,
-    ) -> HscrollConsumedTextDisposition {
-        let columns = item.columns();
-        match self.phase {
-            HorizontalScrollSkipPhase::Skipping { remaining_columns }
-                if columns < remaining_columns =>
-            {
-                self.phase = HorizontalScrollSkipPhase::Skipping {
-                    remaining_columns: remaining_columns - columns,
-                };
-                HscrollConsumedTextDisposition::Hidden
-            }
-            HorizontalScrollSkipPhase::Skipping { remaining_columns }
-                if columns == remaining_columns =>
-            {
-                match self.truncation_target {
-                    HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph => {
-                        self.phase = HorizontalScrollSkipPhase::ReplaceNextGlyph;
-                        HscrollConsumedTextDisposition::Hidden
-                    }
-                    HorizontalScrollTruncationTarget::LineNumberPrefix => {
-                        self.phase = HorizontalScrollSkipPhase::Complete;
-                        HscrollConsumedTextDisposition::InstallLeftTruncation {
-                            target: HorizontalScrollTruncationTarget::LineNumberPrefix,
-                            visible_remainder: HorizontalScrollVisibleRemainder::None,
-                        }
-                    }
-                }
-            }
-            HorizontalScrollSkipPhase::Skipping { remaining_columns } => {
-                self.phase = HorizontalScrollSkipPhase::Complete;
-                HscrollConsumedTextDisposition::InstallLeftTruncation {
-                    target: self.truncation_target,
-                    visible_remainder: item
-                        .visible_remainder(columns - remaining_columns, self.truncation_target),
-                }
-            }
-            HorizontalScrollSkipPhase::ReplaceNextGlyph => {
-                self.phase = HorizontalScrollSkipPhase::Complete;
-                HscrollConsumedTextDisposition::InstallLeftTruncation {
-                    target: self.truncation_target,
-                    visible_remainder: item.visible_remainder(columns, self.truncation_target),
-                }
-            }
-            HorizontalScrollSkipPhase::Disabled | HorizontalScrollSkipPhase::Complete => {
-                debug_assert!(false, "hscroll columns consumed after skipping completed");
-                HscrollConsumedTextDisposition::Hidden
-            }
+    /// How far left of the window the current row starts.
+    pub(crate) fn applied_columns(self) -> u32 {
+        match self {
+            Self::Applied(columns) => columns.get(),
+            Self::None | Self::Pending(_) => 0,
         }
     }
 }

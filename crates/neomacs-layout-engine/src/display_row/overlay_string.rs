@@ -373,8 +373,8 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> OverlayStringRenderState<'a, FS>
                 self.geometry,
                 state.face_scan,
             );
-        if state.carryover.hscroll_skip.should_skip()
-            && context.prelude.begin_canonical_graphical_hscroll(
+        if let Some(columns) = state.carryover.hscroll.take_pending() {
+            context.prelude.begin_canonical_graphical_hscroll(
                 &mut self.source_render,
                 &mut self.progress,
                 self.geometry,
@@ -382,10 +382,8 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> OverlayStringRenderState<'a, FS>
                 state.active_face,
                 self.face_ids,
                 context.params,
-                state.carryover.hscroll_skip.configured_columns().max(0) as usize,
-            )
-        {
-            state.carryover.hscroll_skip.complete_hidden_line();
+                columns,
+            );
         }
         let wrap_prefix = state.carryover.prefix_request.is_wrap();
         let position = if wrap_prefix {

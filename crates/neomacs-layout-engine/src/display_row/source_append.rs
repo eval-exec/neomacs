@@ -433,10 +433,6 @@ impl<'a> BufferSyntheticTextRenderContext<'a> {
         self.active_face
     }
 
-    pub(crate) fn metrics(&self) -> DisplayRowFallbackMetrics {
-        self.metrics
-    }
-
     /// Fold glyphs already on the current text row into both extent authorities.
     ///
     /// GNU `gui_produce_glyphs` takes `max_ascent`/`max_descent` of every
@@ -455,10 +451,6 @@ impl<'a> BufferSyntheticTextRenderContext<'a> {
             self.metrics,
             geometry,
         );
-    }
-
-    pub(crate) fn text_area_left(&self) -> f32 {
-        self.append_surface.text_area_left()
     }
 
     fn row_context(

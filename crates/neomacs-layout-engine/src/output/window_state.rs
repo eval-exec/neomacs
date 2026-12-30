@@ -5,8 +5,8 @@ use crate::display_cursor::{CursorVisualColumnResolutionContext, CursorVisualCol
 use crate::display_row::finalizer::GlyphRowFinalizationContext;
 use crate::output::row_request::{
     DisplayCurrentRowMutation, DisplayWindowRowMutation, DisplayWindowRowsMutation,
-    OutputCompleteRowInstallRequest, OutputCurrentRowDecorationRequest, OutputRowBeginRequest,
-    OutputRowLifecycleRequest, OutputRowMetricsRequest,
+    OutputCompleteRowInstallRequest, OutputRowBeginRequest, OutputRowLifecycleRequest,
+    OutputRowMetricsRequest,
 };
 use crate::output::window_request::{
     OutputWindowLifecycleRequest, OutputWindowRowCapacity, TerminalBorderColumn,
@@ -244,9 +244,6 @@ impl OutputWindowBuildState {
             OutputRowLifecycleRequest::Cursor { row, col, style } => {
                 self.write_row_cursor(row, col, style);
             }
-            OutputRowLifecycleRequest::CurrentDecoration(decoration) => {
-                self.decorate_current_row(decoration);
-            }
         }
     }
 
@@ -435,14 +432,6 @@ impl OutputWindowBuildState {
             .into_iter()
             .map(OutputWindowGridEntry::into_window_matrix_entry)
             .collect()
-    }
-
-    fn decorate_current_row(&mut self, decoration: OutputCurrentRowDecorationRequest) {
-        let _ = self.edit_current_row(|row| match decoration {
-            OutputCurrentRowDecorationRequest::MarkTruncatedLeft => {
-                row.truncated_left = true;
-            }
-        });
     }
 
     fn write_row_metrics_at(&mut self, row: usize, metrics: OutputRowMetricsRequest) {

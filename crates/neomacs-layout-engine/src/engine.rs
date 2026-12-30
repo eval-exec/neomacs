@@ -109,10 +109,8 @@ use crate::display_row::walk_state::FaceScanCheckpoint;
 use crate::display_row::walk_state::WordWrapBreakCandidate;
 #[cfg(test)]
 use crate::display_row::walk_state::{
-    BoxFaceRowState, DisplayRowSourceStart, HorizontalScrollDisplayItem, HorizontalScrollSkipState,
-    HorizontalScrollTruncationTarget, HorizontalScrollVisibleRemainder,
-    HscrollConsumedTextDisposition, InvisibleTextScanCheckpoint, LineNumberRenderState,
-    TrailingWhitespaceRenderState, WordWrapRenderState,
+    BoxFaceRowState, DisplayRowSourceStart, InvisibleTextScanCheckpoint, LineHscroll,
+    LineNumberRenderState, TrailingWhitespaceRenderState, WordWrapRenderState,
 };
 use crate::display_status_line::{max_mini_window_lines, max_mini_window_lines_for_buffer};
 use crate::font::frame_fonts::{FontServiceSlot, SlotTransition};

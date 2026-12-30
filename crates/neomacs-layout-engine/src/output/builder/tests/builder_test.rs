@@ -349,7 +349,6 @@ fn output_builder_installs_complete_row_metrics_and_cursor() {
     builder.install_complete_output_row(0, GlyphRowRole::Text, false, row);
     builder.set_output_row_metrics(0, 12.0, 18.0, 13.0);
     builder.set_output_row_cursor(0, 1, CursorStyle::Bar(2.0));
-    builder.mark_current_output_row_truncated_left();
     builder.finalize_output_row_index(0);
     builder.end_window();
 
@@ -361,7 +360,6 @@ fn output_builder_installs_complete_row_metrics_and_cursor() {
     assert_eq!(row.ascent_px, 13.0);
     assert_eq!(row.cursor_col, Some(1));
     assert_eq!(row.cursor_type, Some(CursorStyle::Bar(2.0)));
-    assert!(row.truncated_left);
     assert_ne!(row.hash, 0);
 }
 

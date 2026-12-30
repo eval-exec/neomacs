@@ -79,10 +79,8 @@ use crate::display_row::source_render::{
 use crate::display_row::transition::*;
 use crate::display_row::walk_state::{
     BoxFaceRowState, DisplayRowSourceStart, DisplayRowTextOverflowDecision, FaceScanCheckpoint,
-    HorizontalScrollDisplayItem, HorizontalScrollSkipState, HorizontalScrollTruncationTarget,
-    HorizontalScrollVisibleRemainder, HscrollConsumedTextDisposition, InvisibleTextScanCheckpoint,
-    LineNumberRenderState, TrailingWhitespaceRenderState, WordWrapBreakCandidate,
-    WordWrapRenderState,
+    InvisibleTextScanCheckpoint, LineHscroll, LineNumberRenderState, TrailingWhitespaceRenderState,
+    WordWrapBreakCandidate, WordWrapRenderState,
 };
 use crate::display_row::{
     CurrentTextRowRenderOutcome, DisplayRowActiveFaceState, DisplayRowFallbackMetrics,
@@ -967,12 +965,8 @@ fn display_row_text_window_emit_context_applies_line_break_render_state_after_tr
     let mut ctx = RowTransitionTestContext::new("text-window-transition-line-state");
     let mut prefix_request = DisplayRowPrefixRequest::None;
     let mut line_numbers = LineNumberRenderState::new(true, 4, 9);
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        4,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
-    hscroll_skip.consume_display_item(HorizontalScrollDisplayItem::tab(5));
+    let mut hscroll = LineHscroll::new(LineWrapMode::Truncate, 4);
+    hscroll.take_pending();
     let mut word_wrap = WordWrapRenderState::new(true);
     word_wrap.allow_after_current_char(' ');
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(true, 0x00ff00);
@@ -999,7 +993,7 @@ fn display_row_text_window_emit_context_applies_line_break_render_state_after_tr
             &mut prefix_request,
             true,
             &mut line_numbers,
-            &mut hscroll_skip,
+            &mut hscroll,
             &mut word_wrap,
             &mut trailing_whitespace,
         ),
@@ -1010,7 +1004,7 @@ fn display_row_text_window_emit_context_applies_line_break_render_state_after_tr
     assert_eq!(col, 0);
     assert_eq!(prefix_request, DisplayRowPrefixRequest::Line);
     assert_eq!(line_numbers.current_line(), 5);
-    assert!(hscroll_skip.should_skip());
+    assert!(hscroll.pending().is_some());
     assert_eq!(
         trailing_whitespace.start_marker(),
         DisplayRowStartMarker::Inactive
@@ -1022,11 +1016,7 @@ fn display_row_text_window_emit_context_applies_overflow_render_state_after_tran
     let mut ctx = RowTransitionTestContext::new("text-window-transition-overflow-state");
     let mut prefix_request = DisplayRowPrefixRequest::None;
     let mut line_numbers = LineNumberRenderState::new(true, 4, 9);
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(true);
     word_wrap.allow_after_current_char(' ');
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(true, 0x00ff00);
@@ -1059,7 +1049,7 @@ fn display_row_text_window_emit_context_applies_overflow_render_state_after_tran
             &mut prefix_request,
             true,
             &mut line_numbers,
-            &mut hscroll_skip,
+            &mut hscroll,
             &mut word_wrap,
             &mut trailing_whitespace,
         ),
@@ -1070,7 +1060,7 @@ fn display_row_text_window_emit_context_applies_overflow_render_state_after_tran
     assert_eq!(col, 0);
     assert_eq!(prefix_request, DisplayRowPrefixRequest::Wrap);
     assert_eq!(line_numbers.current_line(), 4);
-    assert!(!hscroll_skip.should_skip());
+    assert!(hscroll.pending().is_none());
     assert!(!word_wrap.has_candidate());
     assert_eq!(
         trailing_whitespace.start_marker(),
@@ -1083,12 +1073,8 @@ fn display_row_transition_render_state_applies_row_start_line_break_policy() {
     let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
     let mut prefix_request = DisplayRowPrefixRequest::None;
     let mut line_numbers = LineNumberRenderState::new(true, 4, 9);
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        4,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
-    hscroll_skip.consume_display_item(HorizontalScrollDisplayItem::tab(5));
+    let mut hscroll = LineHscroll::new(LineWrapMode::Truncate, 4);
+    hscroll.take_pending();
     let mut word_wrap = WordWrapRenderState::new(true);
     word_wrap.allow_after_current_char(' ');
     word_wrap.record_candidate(
@@ -1107,7 +1093,7 @@ fn display_row_transition_render_state_applies_row_start_line_break_policy() {
         &mut prefix_request,
         true,
         &mut line_numbers,
-        &mut hscroll_skip,
+        &mut hscroll,
         &mut word_wrap,
         &mut trailing_whitespace,
     )
@@ -1119,546 +1105,12 @@ fn display_row_transition_render_state_applies_row_start_line_break_policy() {
     assert_eq!(col, 0);
     assert_eq!(prefix_request, DisplayRowPrefixRequest::Line);
     assert_eq!(line_numbers.current_line(), 5);
-    assert!(hscroll_skip.should_skip());
+    assert!(hscroll.pending().is_some());
     assert!(!word_wrap.has_candidate());
     assert_eq!(
         trailing_whitespace.start_marker(),
         DisplayRowStartMarker::Inactive
     );
-}
-
-/// An empty snapshot-backed buffer view for the hscroll-skip fallback tests:
-/// every property lookup misses, so chars count with the ordinary widths.
-fn hscroll_skip_fixture() -> (Context, LayoutBufferSnapshot) {
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
-    let buf_id = eval
-        .buffer_manager()
-        .current_buffer()
-        .expect("current buffer")
-        .id();
-    {
-        let buffer = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
-        buffer.insert("\u{7f}"); // one placeholder char, no display property
-    }
-    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
-    let snapshot = LayoutBufferSnapshot::from_buffer(buffer);
-    (eval, snapshot)
-}
-
-#[test]
-fn buffer_hscroll_skip_preserves_line_break_action() {
-    let (_eval, snapshot) = hscroll_skip_fixture();
-    let mut position = DisplaySourceTextPosition::new(0, 10);
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        4,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
-
-    let action = consume_hscroll_skip_from_position(
-        b"\nnext",
-        &mut position,
-        &mut hscroll_skip,
-        8,
-        &snapshot,
-        0,
-        None,
-        None,
-    )
-    .expect("hscroll skip action");
-
-    assert_eq!(
-        action,
-        BufferSourceHscrollSkipAction::LineBreak {
-            source_char: DisplaySourceStepChar::new('\n', 0, 10),
-        }
-    );
-    assert_eq!(position, DisplaySourceTextPosition::new(1, 11));
-    assert!(hscroll_skip.should_skip());
-}
-
-#[test]
-fn buffer_hscroll_skip_consumes_tab_to_next_stop() {
-    let (_eval, snapshot) = hscroll_skip_fixture();
-    let mut position = DisplaySourceTextPosition::new(0, 0);
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        4,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
-
-    let action = consume_hscroll_skip_from_position(
-        b"\tabc",
-        &mut position,
-        &mut hscroll_skip,
-        8,
-        &snapshot,
-        0,
-        None,
-        None,
-    )
-    .expect("hscroll skip action");
-
-    assert_eq!(
-        action,
-        BufferSourceHscrollSkipAction::Text {
-            source_char: DisplaySourceStepChar::new('\t', 0, 0),
-            disposition: HscrollConsumedTextDisposition::InstallLeftTruncation {
-                target: HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-                visible_remainder: HorizontalScrollVisibleRemainder::BlankColumns(3),
-            }
-        }
-    );
-    assert_eq!(position, DisplaySourceTextPosition::new(1, 1));
-    assert!(!hscroll_skip.should_skip());
-}
-
-#[test]
-fn buffer_hscroll_skip_consumes_wide_char_columns() {
-    let (_eval, snapshot) = hscroll_skip_fixture();
-    let mut position = DisplaySourceTextPosition::new(0, 3);
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        2,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
-
-    let action = consume_hscroll_skip_from_position(
-        "界x".as_bytes(),
-        &mut position,
-        &mut hscroll_skip,
-        8,
-        &snapshot,
-        0,
-        None,
-        None,
-    )
-    .expect("hscroll skip action");
-
-    assert_eq!(
-        action,
-        BufferSourceHscrollSkipAction::Text {
-            source_char: DisplaySourceStepChar::new('界', 0, 3),
-            disposition: HscrollConsumedTextDisposition::Hidden
-        }
-    );
-    assert_eq!(position, DisplaySourceTextPosition::new("界".len(), 4));
-    assert!(hscroll_skip.should_skip());
-
-    let action = consume_hscroll_skip_from_position(
-        "界x".as_bytes(),
-        &mut position,
-        &mut hscroll_skip,
-        8,
-        &snapshot,
-        0,
-        None,
-        None,
-    )
-    .expect("left truncation replacement action");
-
-    assert_eq!(
-        action,
-        BufferSourceHscrollSkipAction::Text {
-            source_char: DisplaySourceStepChar::new('x', "界".len(), 4),
-            disposition: HscrollConsumedTextDisposition::InstallLeftTruncation {
-                target: HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-                visible_remainder: HorizontalScrollVisibleRemainder::None,
-            }
-        }
-    );
-    assert_eq!(position, DisplaySourceTextPosition::new("界x".len(), 5));
-    assert!(!hscroll_skip.should_skip());
-}
-
-#[test]
-fn buffer_hscroll_skip_keeps_marker_pending_while_still_skipping() {
-    let (_eval, snapshot) = hscroll_skip_fixture();
-    let mut position = DisplaySourceTextPosition::new(0, 0);
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        3,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
-
-    let action = consume_hscroll_skip_from_position(
-        b"abc",
-        &mut position,
-        &mut hscroll_skip,
-        8,
-        &snapshot,
-        0,
-        None,
-        None,
-    )
-    .expect("hscroll skip action");
-
-    assert_eq!(
-        action,
-        BufferSourceHscrollSkipAction::Text {
-            source_char: DisplaySourceStepChar::new('a', 0, 0),
-            disposition: HscrollConsumedTextDisposition::Hidden
-        }
-    );
-    assert_eq!(position, DisplaySourceTextPosition::new(1, 1));
-    assert!(hscroll_skip.should_skip());
-}
-
-#[test]
-fn buffer_hscroll_skip_render_request_appends_left_truncation_marker() {
-    let mut context = RowTransitionTestContext::new("hscroll-render-request-marker");
-    let table = FaceTable::new();
-    let face_resolver = FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, None);
-    let active_face = test_active_face_state(FaceId::new(7), 8.0);
-    let surface = DisplayRowAppendSurface::new(
-        DisplayRowAppendArea::new(0.0, 80.0, 80.0, 0.0, 0.0),
-        DisplayTabPolicy::every(8),
-        DisplayRowLineWrap::Truncate,
-    );
-    let mut byte_idx = 0;
-    let mut charpos = 0;
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        4,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
-    let mut row_extend = DisplayRowScopedValue::inactive();
-    let mut x = 0.0;
-    let mut col = 0;
-    let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut line_numbers = LineNumberRenderState::new(false, 0, 0);
-    let mut word_wrap = WordWrapRenderState::new(false);
-    let mut trailing_whitespace = TrailingWhitespaceRenderState::new(false, 0);
-    let mut invisible_text_checkpoint = InvisibleTextScanCheckpoint::new(charpos);
-    let mut box_face = BoxFaceRowState::inactive();
-    let mut face_scan = FaceScanCheckpoint::initial();
-    let mut row_source_start = DisplayRowSourceStart::new(0);
-    let mut cursor_info = CursorCaptureState::new();
-    let mut face_ids = FrameFaceAttempt::for_test_with_next_id(20);
-    context.builder.set_face_attempt(face_ids.clone());
-    let overlay_context = BufferOverlayStringTextRowRenderContext::new(
-        false,
-        1,
-        &surface,
-        DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
-        0.0,
-        0,
-        4,
-    );
-    let mut font_metrics = None;
-    let row_limit = context.row_limit;
-    let buf_id = context
-        .eval
-        .buffer_manager()
-        .current_buffer()
-        .expect("current buffer")
-        .id();
-    let snapshot = current_buffer_snapshot(&context.eval, buf_id);
-    let mut source_walk = BufferSourceWalk::new_for_window(
-        buf_id,
-        &snapshot,
-        None,
-        0,
-        0,
-        StringSourceRootScope::Rooted(context.eval.owned_root_retainer()),
-        crate::display_source::LispStringInvisibility::capture(&snapshot, &context.eval),
-    );
-
-    let continuation = BufferSourceHscrollSkipRenderContext::new(
-        b"\tabc",
-        8,
-        0.0,
-        &surface,
-        &active_face,
-        DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
-        99,
-        None,
-        false,
-        context.defaults,
-        0,
-        4,
-        row_limit,
-    )
-    .render_next_and_apply(
-        &mut source_walk,
-        BufferSourceLoopMutableState::new(
-            &mut invisible_text_checkpoint,
-            DisplaySourceProgressState::new(&mut byte_idx, &mut charpos, &mut x, &mut col),
-            text_row_source_render_state(
-                &mut context.builder,
-                &mut context.output_emitter,
-                &mut context.eval,
-                &mut font_metrics,
-                &face_resolver,
-            ),
-            BufferSourceRowBuildState::new(
-                &mut context.geometry,
-                &mut context.row_flags,
-                &mut row_extend,
-                &mut box_face,
-                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
-            ),
-            &mut row_source_start,
-            BufferSourceRowCarryoverState::new(
-                &mut prefix_request,
-                &mut line_numbers,
-                &mut hscroll_skip,
-                &mut word_wrap,
-                &mut trailing_whitespace,
-            ),
-            &mut face_scan,
-            &mut context.row_y_positions,
-            &mut cursor_info,
-            &mut face_ids,
-            BufferSourceSurfaceContext::new(&surface, overlay_context),
-        ),
-    );
-
-    assert_eq!(continuation, DisplayRowTransitionContinuation::Continue);
-    assert_eq!(byte_idx, 1);
-    assert_eq!(charpos, 1);
-    assert!(!hscroll_skip.should_skip());
-    assert_eq!(x, 32.0);
-    assert_eq!(col, 4);
-    context
-        .builder
-        .edit_current_row_for_test(|row| {
-            let text = &row.glyphs[GlyphArea::Text.index()];
-            assert_eq!(text.len(), 2);
-            assert!(matches!(text[0].glyph_type, GlyphType::Char { ch: '$' }));
-            assert!(matches!(
-                text[1].glyph_type,
-                GlyphType::Stretch { width_cols: 3 }
-            ));
-            assert!(row.truncated_left);
-        })
-        .expect("current row");
-}
-
-#[test]
-fn buffer_hscroll_skip_action_applies_line_break_transition_state() {
-    let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
-    let mut context = RowTransitionTestContext::new("hscroll-line-break-state");
-    let action = BufferSourceHscrollSkipAction::LineBreak {
-        source_char: DisplaySourceStepChar::new('\n', 3, 11),
-    };
-    let mut row_extend = DisplayRowScopedValue::inactive();
-    row_extend.activate(
-        geometry.current_row_marker(),
-        test_row_extend_face(0x112233, FaceId::new(17)),
-    );
-    let mut x = 80.0;
-
-    action.apply_line_break_before_row_transition(
-        &mut row_extend,
-        &mut context.output_emitter,
-        &mut x,
-        4.0,
-    );
-
-    assert_eq!(x, 4.0);
-    assert_eq!(row_extend.value_on(&geometry), None);
-
-    let mut row_source_start = DisplayRowSourceStart::new(7);
-    let next_row_start = action
-        .line_break_next_row_start(&mut row_source_start)
-        .expect("line break next row start");
-
-    assert_eq!(next_row_start, LayoutCharPos0::new(12));
-    assert_eq!(row_source_start.start(), 12);
-}
-
-#[test]
-fn buffer_hscroll_skip_action_captures_line_break_cursor() {
-    let active_face = test_active_face_state(FaceId::new(9), 8.0);
-    let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
-    let action = BufferSourceHscrollSkipAction::LineBreak {
-        source_char: DisplaySourceStepChar::new('\n', 3, 11),
-    };
-    let mut cursor = CursorCaptureState::new();
-
-    action.capture_line_break_cursor_if_point(
-        &mut cursor,
-        &active_face,
-        &geometry,
-        12,
-        32.0,
-        4,
-        16.0,
-    );
-
-    let captured = cursor.as_ref().expect("cursor captured");
-    assert_eq!(captured.x, 32.0);
-    assert_eq!(captured.byte_idx, 3);
-    assert_eq!(captured.col, 4);
-    assert_eq!(captured.slot_width, Some(8.0));
-}
-
-#[test]
-fn buffer_hscroll_skip_action_applies_after_line_break_transition() {
-    let active_face = test_active_face_state(FaceId::new(9), 8.0);
-    let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
-    let action = BufferSourceHscrollSkipAction::LineBreak {
-        source_char: DisplaySourceStepChar::new('\n', 3, 11),
-    };
-    let mut cursor = CursorCaptureState::new();
-
-    let continuation = action.apply_after_line_break_row_transition(
-        DisplayTextRowTransition::BeganNextRow,
-        &mut cursor,
-        &active_face,
-        &geometry,
-        12,
-        32.0,
-        4,
-        16.0,
-    );
-
-    assert_eq!(continuation, DisplayRowTransitionContinuation::Continue);
-    assert!(cursor.as_ref().is_some());
-}
-
-#[test]
-fn buffer_hscroll_skip_action_skips_after_state_when_transition_exhausted() {
-    let active_face = test_active_face_state(FaceId::new(9), 8.0);
-    let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
-    let action = BufferSourceHscrollSkipAction::LineBreak {
-        source_char: DisplaySourceStepChar::new('\n', 3, 11),
-    };
-    let mut cursor = CursorCaptureState::new();
-
-    let continuation = action.apply_after_line_break_row_transition(
-        DisplayTextRowTransition::ExhaustedRows,
-        &mut cursor,
-        &active_face,
-        &geometry,
-        12,
-        32.0,
-        4,
-        16.0,
-    );
-
-    assert_eq!(continuation, DisplayRowTransitionContinuation::Exhausted);
-    assert!(cursor.as_ref().is_none());
-}
-
-#[test]
-fn buffer_hscroll_skip_action_captures_text_cursor() {
-    let active_face = test_active_face_state(FaceId::new(9), 8.0);
-    let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
-    let action = BufferSourceHscrollSkipAction::Text {
-        source_char: DisplaySourceStepChar::new('x', 5, 8),
-        disposition: HscrollConsumedTextDisposition::Hidden,
-    };
-    let mut cursor = CursorCaptureState::new();
-
-    action.capture_text_cursor_if_point(&mut cursor, &active_face, &geometry, 9, 24.0, 3);
-
-    let captured = cursor.as_ref().expect("cursor captured");
-    assert_eq!(captured.x, 24.0);
-    assert_eq!(captured.byte_idx, 5);
-    assert_eq!(captured.col, 3);
-    assert_eq!(captured.slot_width, Some(8.0));
-}
-
-#[test]
-fn buffer_hscroll_boundary_item_anchors_cursor_at_its_source_start() {
-    let active_face = test_active_face_state(FaceId::new(9), 8.0);
-    let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
-    let action = BufferSourceHscrollSkipAction::Text {
-        source_char: DisplaySourceStepChar::new('\t', 5, 8),
-        disposition: HscrollConsumedTextDisposition::InstallLeftTruncation {
-            target: HorizontalScrollTruncationTarget::LineNumberPrefix,
-            visible_remainder: HorizontalScrollVisibleRemainder::BlankColumns(3),
-        },
-    };
-    let mut cursor = CursorCaptureState::new();
-
-    action.capture_text_cursor_if_point(&mut cursor, &active_face, &geometry, 8, 32.0, 4);
-
-    let captured = cursor.as_ref().expect("boundary cursor captured");
-    assert_eq!(captured.x, 32.0);
-    assert_eq!(captured.byte_idx, 5);
-    assert_eq!(captured.col, 4);
-}
-
-#[test]
-fn buffer_hscroll_skip_action_appends_left_truncation_marker_and_marks_row() {
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
-    let buf_id = eval
-        .buffer_manager()
-        .current_buffer()
-        .expect("current buffer")
-        .id();
-    let frame_id =
-        eval.frame_manager_mut()
-            .create_frame("hscroll-left-truncation-marker", 320, 120, buf_id);
-    let window_id = eval
-        .frame_manager()
-        .get(frame_id)
-        .expect("frame")
-        .selected_window;
-    let mut output_emitter =
-        crate::window_output::WindowOutputEmitter::new(frame_id, window_id, 0, 0.0, 0.0);
-    output_emitter.begin_update(&mut eval);
-    output_emitter.begin_text_row(&mut eval, 0, 0, 0.0, 0.0);
-
-    let table = FaceTable::new();
-    let face_resolver = FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, None);
-    let active_face = test_active_face_state(FaceId::new(7), 8.0);
-    let mut font_metrics = None;
-    let mut builder = crate::output::builder::DisplayOutputBuilder::new();
-    let face_attempt = FrameFaceAttempt::for_test_with_next_id(20);
-    builder.set_face_attempt(face_attempt.clone());
-    builder.begin_window(1, 1, 20, Rect::new(0.0, 0.0, 160.0, 16.0), true);
-    builder.begin_row(0, GlyphRowRole::Text);
-    let surface = DisplayRowAppendSurface::new(
-        DisplayRowAppendArea::new(0.0, 80.0, 80.0, 0.0, 0.0),
-        DisplayTabPolicy::every(8),
-        DisplayRowLineWrap::Truncate,
-    );
-    let mut geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
-    let mut x = 0.0;
-    let mut col = 0;
-    let mut source_render = text_row_source_render_state(
-        &mut builder,
-        &mut output_emitter,
-        &mut eval,
-        &mut font_metrics,
-        &face_resolver,
-    );
-    let action = BufferSourceHscrollSkipAction::Text {
-        source_char: DisplaySourceStepChar::new('x', 5, 8),
-        disposition: HscrollConsumedTextDisposition::InstallLeftTruncation {
-            target: HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-            visible_remainder: HorizontalScrollVisibleRemainder::None,
-        },
-    };
-
-    action.append_left_truncation_marker_to_text_row_and_apply(
-        BufferSyntheticTextRenderContext::with_face_attempt(
-            &surface,
-            &active_face,
-            0.0,
-            DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
-            face_attempt.clone(),
-        ),
-        &mut geometry,
-        &mut source_render,
-        DisplaySourceRowProgressState::new(&mut x, &mut col),
-        0.0,
-    );
-
-    assert_eq!(x, 8.0);
-    assert_eq!(col, 1);
-    builder
-        .edit_current_row_for_test(|row| {
-            let text = &row.glyphs[GlyphArea::Text.index()];
-            assert_eq!(text.len(), 1);
-            assert!(matches!(text[0].glyph_type, GlyphType::Char { ch: '$' }));
-            assert!(row.truncated_left);
-        })
-        .expect("current row");
 }
 
 #[test]
@@ -2023,11 +1475,7 @@ fn buffer_invisible_text_render_request_appends_ellipsis_and_captures_cursor() {
     let mut box_face = BoxFaceRowState::inactive();
     let mut line_numbers = LineNumberRenderState::new(false, 0, 0);
     let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(false);
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(false, 0);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -2075,7 +1523,7 @@ fn buffer_invisible_text_render_request_appends_ellipsis_and_captures_cursor() {
             BufferSourceRowCarryoverState::new(
                 &mut prefix_request,
                 &mut line_numbers,
-                &mut hscroll_skip,
+                &mut hscroll,
                 &mut word_wrap,
                 &mut trailing_whitespace,
             ),
@@ -3110,11 +2558,7 @@ fn buffer_text_line_break_render_request_emits_row_transition_and_syncs_position
     let mut col = 5;
     let mut prefix_request = DisplayRowPrefixRequest::None;
     let mut line_numbers = LineNumberRenderState::new(true, 1, 0);
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(false);
     let mut row_source_start = DisplayRowSourceStart::new(0);
     let mut invisible_text_checkpoint = InvisibleTextScanCheckpoint::new(charpos);
@@ -3201,7 +2645,7 @@ fn buffer_text_line_break_render_request_emits_row_transition_and_syncs_position
             BufferSourceRowCarryoverState::new(
                 &mut prefix_request,
                 &mut line_numbers,
-                &mut hscroll_skip,
+                &mut hscroll,
                 &mut word_wrap,
                 &mut trailing_whitespace,
             ),
@@ -3303,11 +2747,7 @@ fn buffer_selective_display_tail_render_request_appends_marker_and_transitions_r
     let mut line_numbers = LineNumberRenderState::new(false, 0, 0);
     let mut row_source_start = DisplayRowSourceStart::new(1);
     let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(false);
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(false, 0);
     let mut invisible_text_checkpoint = InvisibleTextScanCheckpoint::new(charpos);
@@ -3378,7 +2818,7 @@ fn buffer_selective_display_tail_render_request_appends_marker_and_transitions_r
             BufferSourceRowCarryoverState::new(
                 &mut prefix_request,
                 &mut line_numbers,
-                &mut hscroll_skip,
+                &mut hscroll,
                 &mut word_wrap,
                 &mut trailing_whitespace,
             ),
@@ -3647,11 +3087,7 @@ fn buffer_text_word_wrap_source_action_applies_transition_state() {
     let mut final_position = DisplaySourceTextPosition::new(20, 30);
     let mut prefix_request = DisplayRowPrefixRequest::None;
     let mut line_numbers = LineNumberRenderState::new(true, 4, 9);
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut wrap_state = WordWrapRenderState::new(true);
     wrap_state.allow_after_current_char(' ');
     wrap_state.record_candidate(
@@ -3688,7 +3124,7 @@ fn buffer_text_word_wrap_source_action_applies_transition_state() {
             &mut prefix_request,
             true,
             &mut line_numbers,
-            &mut hscroll_skip,
+            &mut hscroll,
             &mut wrap_state,
             &mut trailing_whitespace,
         ),
@@ -3884,11 +3320,7 @@ fn buffer_text_special_overflow_render_request_wraps_then_keeps_prepared_append(
     let mut line_numbers = LineNumberRenderState::new(false, 0, 0);
     let mut row_source_start = DisplayRowSourceStart::new(6);
     let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(false);
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(false, 0);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -3969,7 +3401,7 @@ fn buffer_text_special_overflow_render_request_wraps_then_keeps_prepared_append(
             BufferSourceRowCarryoverState::new(
                 &mut prefix_request,
                 &mut line_numbers,
-                &mut hscroll_skip,
+                &mut hscroll,
                 &mut word_wrap,
                 &mut trailing_whitespace,
             ),
@@ -4153,11 +3585,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
     let mut line_numbers = LineNumberRenderState::new(false, 0, 0);
     let mut row_source_start = DisplayRowSourceStart::new(6);
     let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(false);
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(false, 0);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -4263,7 +3691,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
             BufferSourceRowCarryoverState::new(
                 &mut prefix_request,
                 &mut line_numbers,
-                &mut hscroll_skip,
+                &mut hscroll,
                 &mut word_wrap,
                 &mut trailing_whitespace,
             ),
@@ -4292,11 +3720,7 @@ fn display_row_transition_render_state_applies_overflow_wrap_policy() {
     let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
     let mut prefix_request = DisplayRowPrefixRequest::None;
     let mut line_numbers = LineNumberRenderState::new(true, 4, 9);
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(true);
     word_wrap.allow_after_current_char(' ');
     word_wrap.record_candidate(
@@ -4323,7 +3747,7 @@ fn display_row_transition_render_state_applies_overflow_wrap_policy() {
         &mut prefix_request,
         true,
         &mut line_numbers,
-        &mut hscroll_skip,
+        &mut hscroll,
         &mut word_wrap,
         &mut trailing_whitespace,
     )
@@ -4332,7 +3756,7 @@ fn display_row_transition_render_state_applies_overflow_wrap_policy() {
     assert_eq!(col, 7);
     assert_eq!(prefix_request, DisplayRowPrefixRequest::Wrap);
     assert_eq!(line_numbers.current_line(), 4);
-    assert!(!hscroll_skip.should_skip());
+    assert!(hscroll.pending().is_none());
     assert!(!word_wrap.has_candidate());
     assert_eq!(
         trailing_whitespace.start_marker(),
@@ -7310,11 +6734,7 @@ fn buffer_text_source_render_request_appends_plain_text_run_with_cursor_inside()
     let mut line_numbers = LineNumberRenderState::new(false, 0, 0);
     let mut row_source_start = DisplayRowSourceStart::new(0);
     let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(false);
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(false, 0);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -7388,7 +6808,7 @@ fn buffer_text_source_render_request_appends_plain_text_run_with_cursor_inside()
             BufferSourceRowCarryoverState::new(
                 &mut prefix_request,
                 &mut line_numbers,
-                &mut hscroll_skip,
+                &mut hscroll,
                 &mut word_wrap,
                 &mut trailing_whitespace,
             ),
@@ -7471,11 +6891,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_trailing_enabled
     let mut line_numbers = LineNumberRenderState::new(false, 0, 0);
     let mut row_source_start = DisplayRowSourceStart::new(0);
     let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Truncate,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Truncate, 0);
     let mut word_wrap = WordWrapRenderState::new(false);
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(true, 0x00ff00);
     trailing_whitespace.track_rendered_char(' ', context.geometry.start_marker_at_x(0.0));
@@ -7550,7 +6966,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_trailing_enabled
             BufferSourceRowCarryoverState::new(
                 &mut prefix_request,
                 &mut line_numbers,
-                &mut hscroll_skip,
+                &mut hscroll,
                 &mut word_wrap,
                 &mut trailing_whitespace,
             ),
@@ -7641,11 +7057,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_word_wrap_enable
     let mut line_numbers = LineNumberRenderState::new(false, 0, 0);
     let mut row_source_start = DisplayRowSourceStart::new(0);
     let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(true);
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(false, 0);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -7719,7 +7131,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_word_wrap_enable
             BufferSourceRowCarryoverState::new(
                 &mut prefix_request,
                 &mut line_numbers,
-                &mut hscroll_skip,
+                &mut hscroll,
                 &mut word_wrap,
                 &mut trailing_whitespace,
             ),
@@ -7812,11 +7224,7 @@ fn buffer_text_source_render_request_renders_fit_prefix_before_overflow() {
     let mut line_numbers = LineNumberRenderState::new(false, 0, 0);
     let mut row_source_start = DisplayRowSourceStart::new(0);
     let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(false);
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(false, 0);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -7890,7 +7298,7 @@ fn buffer_text_source_render_request_renders_fit_prefix_before_overflow() {
             BufferSourceRowCarryoverState::new(
                 &mut prefix_request,
                 &mut line_numbers,
-                &mut hscroll_skip,
+                &mut hscroll,
                 &mut word_wrap,
                 &mut trailing_whitespace,
             ),
@@ -8156,11 +7564,7 @@ fn buffer_end_of_buffer_tail_render_request_captures_cursor_and_renders_overlay(
     let mut face_scan = FaceScanCheckpoint::initial();
     let mut font_metrics = None;
     let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut hscroll = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(false);
     let mut trailing = TrailingWhitespaceRenderState::new(false, 0);
 
@@ -13900,11 +13304,7 @@ fn display_property_live_render_outcome(
     let mut line_numbers = LineNumberRenderState::new(false, 0, 0);
     let mut row_source_start = DisplayRowSourceStart::new(0);
     let mut prefix_request = DisplayRowPrefixRequest::None;
-    let mut hscroll_skip = HorizontalScrollSkipState::new(
-        LineWrapMode::Wrap,
-        0,
-        HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph,
-    );
+    let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
     let mut word_wrap = WordWrapRenderState::new(false);
     let mut trailing_whitespace = TrailingWhitespaceRenderState::new(false, 0);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -13992,7 +13392,7 @@ fn display_property_live_render_outcome(
                 BufferSourceRowCarryoverState::new(
                     &mut prefix_request,
                     &mut line_numbers,
-                    &mut hscroll_skip,
+                    &mut hscroll,
                     &mut word_wrap,
                     &mut trailing_whitespace,
                 ),

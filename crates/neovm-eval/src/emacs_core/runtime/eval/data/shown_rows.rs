@@ -255,12 +255,16 @@ impl<'row> TextLine<'row> {
                 TextGeometryUnits::TerminalCells => shown.column_width,
             };
             for _ in 0..shown.elements_in(advance) {
-                elements.push(Element {
-                    glyph,
-                    hpos: elements.len() as i64,
-                    x,
-                    width,
-                });
+                // The iterator counts no cell left of the window, also when
+                // the character it belongs to reaches into it.
+                if x + width > 0.0 {
+                    elements.push(Element {
+                        glyph,
+                        hpos: elements.len() as i64,
+                        x,
+                        width,
+                    });
+                }
                 x += width;
             }
         };
@@ -285,6 +289,10 @@ impl<'row> TextLine<'row> {
             || elements.first().is_some_and(|first| {
                 matches!(first.glyph.provenance, GlyphProvenance::LeftTruncation)
             });
+        if row.hidden_line_end.is_some() {
+            // The mark of such a line covers no element.
+            elements.truncate(line_number);
+        }
         Self {
             row,
             elements,
@@ -334,20 +342,23 @@ impl<'row> TextLine<'row> {
         let pixel_width = if self.row.ends_at_zv {
             self.text()
                 .last()
-                .map_or(hidden.last_advance_px, |last| last.width)
+                .map(|last| last.width)
+                .or(hidden.map(|end| end.last_advance_px))
+                .unwrap_or(0.0)
         } else {
             0.0
         };
         // The iterator numbers a scrolled line when it comes to the first
         // visible column, which this line does not reach.
-        let drawn = if hidden.gap_px > 0.0 {
+        let gap_px = hidden.map_or(0.0, |end| end.gap_px);
+        let drawn = if gap_px > 0.0 {
             &[]
         } else {
             self.elements.as_slice()
         };
         Stop::LineEnd {
             hpos: drawn.len() as i64,
-            x: drawn.last().map_or(0.0, Element::end) - hidden.gap_px,
+            x: drawn.last().map_or(0.0, Element::end) - gap_px,
             pixel_width,
         }
     }
@@ -650,7 +661,7 @@ impl WindowDisplaySnapshot {
         // A line that ends before that column has its place left of it.
         let before_number = line.line_number > 0
             && to_x == 0.0
-            && row.hidden_line_end.gap_px <= 0.0
+            && row.hidden_line_end.is_none_or(|end| end.gap_px <= 0.0)
             && (!below_text || line.text().is_empty());
         let (hpos, stop_x, past_end) = if before_number {
             (0, 0.0, 0)

@@ -1693,14 +1693,12 @@ pub(crate) fn buffer_may_collapse_newlines<B: LayoutBufferView + ?Sized>(buffer:
     false
 }
 
-/// Resolved replacing `display` property at a buffer byte position, shared by
-/// truncation skip (`overflow.rs`) and hscroll skip (`row_lifecycle.rs`).
+/// Resolved replacing `display` property at a buffer byte position, for
+/// the truncation skip (`overflow.rs`).
 #[derive(Clone, Debug)]
 pub(crate) struct DisplayReplacementSpan {
     pub(crate) end_byte: EmacsBytePos,
     pub(crate) breaks_row: bool,
-    pub(crate) string_text: Option<String>,
-    pub(crate) is_stretch: bool,
 }
 
 /// Resolve whether an active replacing `display` property/overlay covers
@@ -1757,16 +1755,12 @@ pub(crate) fn display_replacement_span_at<B: LayoutBufferView + ?Sized>(
             Some(DisplayReplacementSpan {
                 end_byte,
                 breaks_row,
-                string_text: Some(text),
-                is_stretch: false,
             })
         }
         crate::display_property::DisplayReplacementProperty::Stretch(_) => {
             Some(DisplayReplacementSpan {
                 end_byte,
                 breaks_row: false,
-                string_text: None,
-                is_stretch: true,
             })
         }
         crate::display_property::DisplayReplacementProperty::Media(_)
@@ -1775,8 +1769,6 @@ pub(crate) fn display_replacement_span_at<B: LayoutBufferView + ?Sized>(
             Some(DisplayReplacementSpan {
                 end_byte,
                 breaks_row: false,
-                string_text: None,
-                is_stretch: false,
             })
         }
     }

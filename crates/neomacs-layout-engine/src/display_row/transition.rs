@@ -7,7 +7,7 @@ use crate::display_row::geometry::{
 use crate::display_row::lisp_string::DisplayRowPrefixRequest;
 use crate::display_row::source_render::{TextRowOutputRenderState, TextRowSourceRenderState};
 use crate::display_row::walk_state::{
-    HorizontalScrollSkipState, LineNumberRenderState, TextRowTransitionStatePolicy,
+    LineHscroll, LineNumberRenderState, TextRowTransitionStatePolicy,
     TrailingWhitespaceRenderState, WordWrapRenderState,
 };
 use crate::types::LayoutCharPos0;
@@ -51,7 +51,7 @@ pub(crate) struct DisplayRowTransitionRenderState<'a> {
     prefix_request: &'a mut DisplayRowPrefixRequest,
     has_prefix: bool,
     line_numbers: &'a mut LineNumberRenderState,
-    hscroll_skip: &'a mut HorizontalScrollSkipState,
+    hscroll: &'a mut LineHscroll,
     word_wrap: &'a mut WordWrapRenderState,
     trailing_whitespace: &'a mut TrailingWhitespaceRenderState,
 }
@@ -302,7 +302,7 @@ impl<'a> DisplayRowTransitionRenderState<'a> {
         prefix_request: &'a mut DisplayRowPrefixRequest,
         has_prefix: bool,
         line_numbers: &'a mut LineNumberRenderState,
-        hscroll_skip: &'a mut HorizontalScrollSkipState,
+        hscroll: &'a mut LineHscroll,
         word_wrap: &'a mut WordWrapRenderState,
         trailing_whitespace: &'a mut TrailingWhitespaceRenderState,
     ) -> Self {
@@ -310,7 +310,7 @@ impl<'a> DisplayRowTransitionRenderState<'a> {
             prefix_request,
             has_prefix,
             line_numbers,
-            hscroll_skip,
+            hscroll,
             word_wrap,
             trailing_whitespace,
         }
@@ -319,7 +319,7 @@ impl<'a> DisplayRowTransitionRenderState<'a> {
     fn apply_state_policy(&mut self, policy: TextRowTransitionStatePolicy) {
         let prefix_action = policy.apply(
             self.line_numbers,
-            self.hscroll_skip,
+            self.hscroll,
             self.word_wrap,
             self.trailing_whitespace,
         );
@@ -371,10 +371,6 @@ impl DisplayRowTransitionContinuation {
 impl DisplayRowLineBreakTransitionPlan {
     fn new(state_policy: TextRowTransitionStatePolicy) -> Self {
         Self { state_policy }
-    }
-
-    pub(crate) fn hscroll_line_break() -> Self {
-        Self::new(TextRowTransitionStatePolicy::hscroll_line_break())
     }
 
     pub(crate) fn hidden_line_break() -> Self {

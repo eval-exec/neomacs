@@ -43,11 +43,6 @@ pub(crate) struct DisplayOutputTextWindowBeginInstallRequest {
     content_kind: neovm_core::window::SnapshotContentKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TextWindowRowDecorationRequest {
-    MarkCurrentTruncatedLeft,
-}
-
 impl<'a> DisplayRowOutputInstall<'a> {
     pub(crate) fn from_row(display_row_index: usize, row: &'a GlyphRow) -> Self {
         Self {
