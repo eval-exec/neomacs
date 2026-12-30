@@ -2,13 +2,17 @@
 //! for loading init files, starting the ordinary server and announcing readiness.
 
 use super::platform_startup::LaunchDirectory;
-use neovm_core::emacs_core::eval::DaemonNotifier;
+use neovm_core::emacs_core::eval::{DaemonLifecycleEvent, DaemonNotifier};
 use std::ffi::OsString;
 #[cfg(unix)]
 use std::os::{
     fd::{AsRawFd, OwnedFd},
     unix::net::UnixStream,
 };
+
+#[cfg(unix)]
+#[path = "daemon/systemd.rs"]
+mod systemd;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DaemonMode {
@@ -193,7 +197,7 @@ impl ReadinessChannel {
 
     fn into_notifier(self, ready: AboveStderrSocket) -> DaemonNotifier {
         match self {
-            Self::ForegroundNotify => foreground_notifier(ready),
+            Self::ForegroundNotify => foreground_notifier(Some(ready)),
             #[cfg(target_os = "macos")]
             Self::BackgroundReexec => background_notifier(ready),
         }
@@ -239,19 +243,16 @@ pub(super) unsafe fn prepare(
                 // SAFETY: caller guarantees this process is single-threaded.
                 unsafe { std::env::remove_var(ReadinessChannel::BackgroundReexec.env_var()) };
             }
-            // Explicit inherited foreground handshakes remain supported.
-            // Ordinary automatic clients use the background launcher instead;
-            // server requests and the one-shot notification error contract are
-            // unchanged.
+            // Explicit inherited foreground handshakes remain supported, and
+            // foreground daemons also emit systemd `sd_notify` (`READY=1` /
+            // `STOPPING=1`) when `NOTIFY_SOCKET` is set, matching GNU
+            // `src/emacs.c:3005-3010` and `3431-3436`.
             // SAFETY: main calls prepare before starting any runtime threads.
-            let Some(ready) =
-                (unsafe { inherited_ready_socket(ReadinessChannel::ForegroundNotify) })?
-            else {
-                return Ok(None);
-            };
-            return Ok(Some(
-                ReadinessChannel::ForegroundNotify.into_notifier(ready),
-            ));
+            let ready = unsafe { inherited_ready_socket(ReadinessChannel::ForegroundNotify) }?;
+            return Ok(Some(match ready {
+                Some(socket) => ReadinessChannel::ForegroundNotify.into_notifier(socket),
+                None => foreground_notifier(None),
+            }));
         }
         DaemonMode::Background => {}
     }
@@ -382,50 +383,69 @@ unsafe fn detach_background(
     Ok(DetachOutcome::ParentMonitoring { child_pid })
 }
 
-/// Report readiness to a foreground supervisor without altering standard streams.
+/// Report readiness and shutdown to foreground supervisors (`sd_notify` and
+/// optional inherited `NEOMACS_DAEMON_NOTIFY_FD`) without altering standard
+/// streams.
 #[cfg(unix)]
-fn foreground_notifier(ready: AboveStderrSocket) -> DaemonNotifier {
+fn foreground_notifier(ready: Option<AboveStderrSocket>) -> DaemonNotifier {
     use std::io::Write;
 
-    let mut ready = ready.into_stream();
-    Box::new(move || {
-        ready
-            .write_all(b"\n")
-            .map_err(|error| format!("I/O error during daemon initialization: {error}"))
+    let mut ready = ready.map(AboveStderrSocket::into_stream);
+    Box::new(move |event| match event {
+        DaemonLifecycleEvent::Initialized => {
+            systemd::notify(systemd::SdNotifyState::Ready);
+            if let Some(mut stream) = ready.take() {
+                stream
+                    .write_all(b"\n")
+                    .map_err(|error| format!("I/O error during daemon initialization: {error}"))?;
+            }
+            Ok(())
+        }
+        DaemonLifecycleEvent::Stopping => {
+            systemd::notify(systemd::SdNotifyState::Stopping);
+            Ok(())
+        }
     })
 }
 
 /// Detach the standard streams, then report readiness to the launcher.
+/// Background daemons (`daemon_type == 2` / `-2`) do not emit `sd_notify`.
 #[cfg(unix)]
 fn background_notifier(ready: AboveStderrSocket) -> DaemonNotifier {
     use std::io::Write;
 
-    let mut ready = ready.into_stream();
-    Box::new(move || {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "Daemon/TTY lock, log, or device open; not published content."
-        )]
-        let null = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open("/dev/null")
-            .map_err(|error| error.to_string())?;
-        // Relocate `/dev/null` strictly above `STDERR_FILENO` so every
-        // `dup2(null_fd, 0..=2)` has `oldfd != newfd` (clearing `FD_CLOEXEC`
-        // on the standard descriptors) and dropping `null` never closes 0..=2.
-        let null = relocate_above_stderr(OwnedFd::from(null), "/dev/null descriptor")?;
-        let null_fd = null.as_raw_fd();
-        for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
-            // SAFETY: `null_fd` is an open `/dev/null` descriptor strictly
-            // above `STDERR_FILENO`, and `fd` is a standard descriptor.
-            if unsafe { libc::dup2(null_fd, fd) } < 0 {
-                return Err(std::io::Error::last_os_error().to_string());
+    let mut ready = Some(ready.into_stream());
+    Box::new(move |event| match event {
+        DaemonLifecycleEvent::Initialized => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Daemon/TTY lock, log, or device open; not published content."
+            )]
+            let null = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/null")
+                .map_err(|error| error.to_string())?;
+            // Relocate `/dev/null` strictly above `STDERR_FILENO` so every
+            // `dup2(null_fd, 0..=2)` has `oldfd != newfd` (clearing `FD_CLOEXEC`
+            // on the standard descriptors) and dropping `null` never closes 0..=2.
+            let null = relocate_above_stderr(OwnedFd::from(null), "/dev/null descriptor")?;
+            let null_fd = null.as_raw_fd();
+            for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+                // SAFETY: `null_fd` is an open `/dev/null` descriptor strictly
+                // above `STDERR_FILENO`, and `fd` is a standard descriptor.
+                if unsafe { libc::dup2(null_fd, fd) } < 0 {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
             }
+            if let Some(mut stream) = ready.take() {
+                stream
+                    .write_all(b"\n")
+                    .map_err(|error| format!("I/O error during daemon initialization: {error}"))?;
+            }
+            Ok(())
         }
-        ready
-            .write_all(b"\n")
-            .map_err(|error| format!("I/O error during daemon initialization: {error}"))
+        DaemonLifecycleEvent::Stopping => Ok(()),
     })
 }
 

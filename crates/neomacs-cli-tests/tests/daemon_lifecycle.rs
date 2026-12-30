@@ -2468,3 +2468,167 @@ fn daemon_startup_emits_elisp_messages_and_warnings_to_stderr() {
     assert!(fg_stderr.contains("FG-INIT-MSG"), "{fg_stderr:?}");
     assert!(fg_stderr.contains("FG-AFTER-INIT"), "{fg_stderr:?}");
 }
+
+#[test]
+fn fg_daemon_sends_sd_notify_ready_and_stopping_over_pathname_socket() {
+    use std::os::unix::net::UnixDatagram;
+
+    let fixture = Fixture::new();
+    let notify_path = fixture.path("sd-notify.sock");
+    let server = UnixDatagram::bind(&notify_path).expect("bind NOTIFY_SOCKET");
+    server
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .expect("set read timeout");
+
+    let mut cmd = fixture.editor();
+    cmd.arg("-Q")
+        .arg("--fg-daemon=sdnotify-path")
+        .env("NOTIFY_SOCKET", &notify_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut daemon = OwnedChild(cmd.spawn().expect("spawn --fg-daemon"));
+
+    let mut buf = [0u8; 256];
+    let n = server
+        .recv(&mut buf)
+        .expect("expected READY=1 datagram from --fg-daemon");
+    assert_eq!(&buf[..n], b"READY=1");
+
+    // Client connects and daemon reports its name cleanly while NOTIFY_SOCKET
+    // stays intact in the environment (GNU `sd_notify(0, ...)`).
+    assert_eq!(
+        fixture.eval("sdnotify-path", "(daemonp)"),
+        "\"sdnotify-path\""
+    );
+    assert_eq!(
+        fixture.eval("sdnotify-path", "(getenv \"NOTIFY_SOCKET\")"),
+        format!("{:?}", notify_path.to_string_lossy())
+    );
+
+    // Send SIGTERM and verify `STOPPING=1` arrives and process exits with 15.
+    let pid = i32::try_from(daemon.0.id()).expect("pid fits i32");
+    // SAFETY: `pid` is our owned child process.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    let n = server
+        .recv(&mut buf)
+        .expect("expected STOPPING=1 datagram on SIGTERM");
+    assert_eq!(&buf[..n], b"STOPPING=1");
+
+    let status = wait_child(&mut daemon.0, Duration::from_secs(30));
+    assert_eq!(status.code(), Some(libc::SIGTERM));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fg_daemon_sends_sd_notify_ready_and_stopping_over_abstract_socket() {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixDatagram};
+
+    let fixture = Fixture::new();
+    let abstract_name = format!(
+        "neomacs-cli-sd-notify-{}-{}",
+        std::process::id(),
+        fixture.path("x").display()
+    );
+    let sock_addr = SocketAddr::from_abstract_name(abstract_name.as_bytes()).expect("abstract");
+    let server = UnixDatagram::bind_addr(&sock_addr).expect("bind abstract NOTIFY_SOCKET");
+    server
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .expect("set read timeout");
+
+    let mut cmd = fixture.editor();
+    cmd.arg("-Q")
+        .arg("--fg-daemon=sdnotify-abs")
+        .env("NOTIFY_SOCKET", format!("@{abstract_name}"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut daemon = OwnedChild(cmd.spawn().expect("spawn --fg-daemon"));
+
+    let mut buf = [0u8; 256];
+    let n = server
+        .recv(&mut buf)
+        .expect("expected READY=1 datagram over abstract socket");
+    assert_eq!(&buf[..n], b"READY=1");
+
+    assert_eq!(
+        fixture.eval("sdnotify-abs", "(daemonp)"),
+        "\"sdnotify-abs\""
+    );
+
+    let pid = i32::try_from(daemon.0.id()).expect("pid fits i32");
+    // SAFETY: `pid` is our owned child process.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    let n = server
+        .recv(&mut buf)
+        .expect("expected STOPPING=1 datagram over abstract socket");
+    assert_eq!(&buf[..n], b"STOPPING=1");
+
+    let status = wait_child(&mut daemon.0, Duration::from_secs(30));
+    assert_eq!(status.code(), Some(libc::SIGTERM));
+}
+
+#[test]
+fn bg_daemon_pre_init_exit_and_unreachable_notify_socket_match_gnu() {
+    use std::os::unix::net::UnixDatagram;
+
+    let fixture = Fixture::new();
+    let notify_path = fixture.path("sd-notify-silent.sock");
+    let server = UnixDatagram::bind(&notify_path).expect("bind NOTIFY_SOCKET");
+    server
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .expect("set read timeout");
+
+    // 1. `--bg-daemon` does NOT send `READY=1` or `STOPPING=1` (GNU `daemon_type == 2 / -2`).
+    let mut bg = fixture.editor();
+    bg.arg("-Q")
+        .arg("--bg-daemon=sdnotify-bg")
+        .env("NOTIFY_SOCKET", &notify_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    assert!(bg.status().expect("bg-daemon status").success());
+    assert_eq!(fixture.eval("sdnotify-bg", "(daemonp)"), "\"sdnotify-bg\"");
+    fixture.eval("sdnotify-bg", "(kill-emacs 0)");
+    let mut buf = [0u8; 64];
+    assert!(
+        server.recv(&mut buf).is_err(),
+        "background daemon must not send sd_notify datagrams"
+    );
+
+    // 2. `--fg-daemon` exiting before `(daemon-initialized)` sends neither `READY=1` nor `STOPPING=1`.
+    let mut early = fixture.editor();
+    early
+        .arg("-Q")
+        .arg("--fg-daemon=sdnotify-early")
+        .arg("--eval")
+        .arg("(kill-emacs 0)")
+        .env("NOTIFY_SOCKET", &notify_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let early_status = early.status().expect("early fg-daemon status");
+    assert!(early_status.success());
+    assert!(
+        server.recv(&mut buf).is_err(),
+        "pre-init fg-daemon exit must not send sd_notify datagrams"
+    );
+
+    // 3. `--fg-daemon` with an unreachable `NOTIFY_SOCKET` still initializes and exits cleanly.
+    let unreachable = fixture.path("does-not-exist.sock");
+    let mut fg = fixture.editor();
+    fg.arg("-Q")
+        .arg("--fg-daemon=sdnotify-unreachable")
+        .env("NOTIFY_SOCKET", &unreachable)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = OwnedChild(fg.spawn().expect("spawn unreachable fg-daemon"));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !fixture.socket("sdnotify-unreachable").exists() {
+        assert!(Instant::now() < deadline, "fg-daemon never became ready");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(
+        fixture.eval("sdnotify-unreachable", "(daemonp)"),
+        "\"sdnotify-unreachable\""
+    );
+    fixture.eval("sdnotify-unreachable", "(kill-emacs 0)");
+    assert!(wait_child(&mut child.0, Duration::from_secs(30)).success());
+}

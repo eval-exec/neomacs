@@ -77,8 +77,10 @@ fn daemon_initialized_consumes_a_failing_notifier_and_rejects_retry() {
     let notified = Arc::clone(&calls);
     eval.configure_daemon(
         None,
-        Some(Box::new(move || {
-            if notified.fetch_add(1, Ordering::SeqCst) == 0 {
+        Some(Box::new(move |event| {
+            if event == DaemonLifecycleEvent::Initialized
+                && notified.fetch_add(1, Ordering::SeqCst) == 0
+            {
                 Err("I/O error during daemon initialization: fail-once".into())
             } else {
                 Ok(())
@@ -110,8 +112,10 @@ fn daemon_identity_and_initialization_are_host_owned_and_one_shot() {
     let notified = Arc::clone(&calls);
     eval.configure_daemon(
         Some("work".into()),
-        Some(Box::new(move || {
-            notified.fetch_add(1, Ordering::SeqCst);
+        Some(Box::new(move |event| {
+            if event == DaemonLifecycleEvent::Initialized {
+                notified.fetch_add(1, Ordering::SeqCst);
+            }
             Ok(())
         })),
     );
@@ -298,7 +302,7 @@ fn closed_standard_streams_relocate_socket_and_reopen_stdio_via_background_notif
         }
 
         let mut notifier = background_notifier(child);
-        notifier()?;
+        notifier(DaemonLifecycleEvent::Initialized)?;
 
         // Confirm stdin/stdout/stderr are all open and inheritable (no FD_CLOEXEC)
         // after `background_notifier` completes and drops its temporary `/dev/null`.
@@ -340,4 +344,140 @@ fn closed_standard_streams_relocate_socket_and_reopen_stdio_via_background_notif
         std::process::exit(1);
     }
     std::process::exit(0);
+}
+
+#[test]
+fn daemon_stopping_event_respects_initialization_order_and_preflight() {
+    use neovm_core::emacs_core::eval::ProcessRestartPreflight;
+    use std::sync::Mutex;
+
+    // 1. Pre-init kill-emacs MUST NOT send `Stopping` (GNU `daemon_type != -1`).
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&events);
+    let mut pre_init = neovm_core::emacs_core::eval_hook_installers::new_context();
+    pre_init.configure_daemon(
+        Some("pre".into()),
+        Some(Box::new(move |event| {
+            log.lock().unwrap().push(event);
+            Ok(())
+        })),
+    );
+    let _ = pre_init.eval_str("(kill-emacs 0)");
+    assert_eq!(*events.lock().unwrap(), vec![]);
+    drop(pre_init);
+
+    // 2. Post-init kill-emacs with failing restart preflight MUST NOT send `Stopping`.
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&events);
+    let mut post_init = neovm_core::emacs_core::eval_hook_installers::new_context();
+    post_init.configure_restart_preflight(ProcessRestartPreflight::UnixExecutable {
+        argv0: Some("missing-neomacs".into()),
+        executable: Some(std::path::PathBuf::from("/nonexistent/neomacs-binary")),
+    });
+    post_init.configure_daemon(
+        Some("post".into()),
+        Some(Box::new(move |event| {
+            log.lock().unwrap().push(event);
+            Ok(())
+        })),
+    );
+    post_init.set_variable("after-init-time", Value::T);
+    assert_eq!(
+        post_init.eval_str("(daemon-initialized)").unwrap(),
+        Value::T
+    );
+    assert!(post_init.eval_str("(kill-emacs 0 t)").is_err());
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![DaemonLifecycleEvent::Initialized]
+    );
+
+    // 3. Normal post-init kill-emacs sends `Stopping` BEFORE `kill-emacs-hook`
+    //    and sends it at most once even if the hook re-enters `kill-emacs`.
+    post_init
+        .eval_str(
+            "(progn \
+               (fset 'run-hook-query-error-with-timeout \
+                     (lambda (hook) (mapc #'funcall (symbol-value hook)))) \
+               (setq kill-emacs-hook \
+                     (list (lambda () (setq daemon-hook-ran t) (kill-emacs 0)))))",
+        )
+        .unwrap();
+    let _ = post_init.eval_str("(kill-emacs 0)");
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![
+            DaemonLifecycleEvent::Initialized,
+            DaemonLifecycleEvent::Stopping
+        ]
+    );
+    assert_eq!(post_init.eval_str("daemon-hook-ran").unwrap(), Value::T);
+}
+
+#[cfg(unix)]
+#[test]
+fn systemd_notify_socket_addr_parsing_and_datagram_delivery() {
+    use std::ffi::OsStr;
+    use std::os::unix::net::UnixDatagram;
+
+    assert_eq!(systemd::NotifySocketAddr::parse(OsStr::new("")), None);
+    assert_eq!(systemd::NotifySocketAddr::parse(OsStr::new("/")), None);
+    assert_eq!(systemd::NotifySocketAddr::parse(OsStr::new("@")), None);
+    assert_eq!(
+        systemd::NotifySocketAddr::parse(OsStr::new("relative/notify.sock")),
+        None
+    );
+    assert_eq!(
+        systemd::NotifySocketAddr::parse(OsStr::new("/run/systemd/notify")),
+        Some(systemd::NotifySocketAddr::Pathname(
+            std::path::PathBuf::from("/run/systemd/notify")
+        ))
+    );
+
+    // Pathname datagram delivery (`READY=1` and `STOPPING=1`).
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sock_path = dir.path().join("notify.sock");
+    let server = UnixDatagram::bind(&sock_path).expect("bind pathname notify socket");
+    server
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .expect("timeout");
+    let addr = systemd::NotifySocketAddr::parse(sock_path.as_os_str()).expect("pathname addr");
+
+    systemd::send_to(&addr, systemd::SdNotifyState::Ready).expect("send READY=1");
+    let mut buf = [0u8; 64];
+    let len = server.recv(&mut buf).expect("recv READY=1");
+    assert_eq!(&buf[..len], b"READY=1");
+
+    systemd::send_to(&addr, systemd::SdNotifyState::Stopping).expect("send STOPPING=1");
+    let len = server.recv(&mut buf).expect("recv STOPPING=1");
+    assert_eq!(&buf[..len], b"STOPPING=1");
+
+    // Linux abstract namespace socket (`@...`).
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::SocketAddr;
+
+        let abstract_name = format!("neomacs-sd-notify-unit-test-{}", std::process::id());
+        let raw_env = format!("@{abstract_name}");
+        let parsed = systemd::NotifySocketAddr::parse(OsStr::new(&raw_env)).expect("abstract addr");
+        assert_eq!(
+            parsed,
+            systemd::NotifySocketAddr::Abstract(abstract_name.as_bytes().to_vec())
+        );
+        let sock_addr = SocketAddr::from_abstract_name(abstract_name.as_bytes()).expect("addr");
+        let abs_server = UnixDatagram::bind_addr(&sock_addr).expect("bind abstract socket");
+        abs_server
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .expect("timeout");
+
+        systemd::send_to(&parsed, systemd::SdNotifyState::Ready).expect("send abstract READY=1");
+        let len = abs_server.recv(&mut buf).expect("recv abstract READY=1");
+        assert_eq!(&buf[..len], b"READY=1");
+
+        systemd::send_to(&parsed, systemd::SdNotifyState::Stopping)
+            .expect("send abstract STOPPING=1");
+        let len = abs_server.recv(&mut buf).expect("recv abstract STOPPING=1");
+        assert_eq!(&buf[..len], b"STOPPING=1");
+    }
 }

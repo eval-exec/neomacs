@@ -3884,14 +3884,46 @@ pub(crate) enum SymbolValueLookup {
     Unbound,
 }
 
-/// Host notification used by GNU's daemon-initialized primitive.
-pub type DaemonNotifier = Box<dyn FnMut() -> Result<(), String> + Send>;
+/// Lifecycle transitions emitted by the evaluator to the host daemon supervisor.
+///
+/// Matches GNU Emacs 31.1 `Fdaemon_initialized` (`src/emacs.c:3431-3462`) and
+/// `Fkill_emacs` (`src/emacs.c:3005-3010`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DaemonLifecycleEvent {
+    /// `(daemon-initialized)` succeeded after init files loaded.
+    Initialized,
+    /// `kill-emacs` (including `SIGTERM`/`SIGHUP`/`SIGINT`) is entering
+    /// shutdown after `(daemon-initialized)` has already run.
+    Stopping,
+}
+
+/// Host notification hook for daemon lifecycle transitions.
+pub type DaemonNotifier = Box<dyn FnMut(DaemonLifecycleEvent) -> Result<(), String> + Send>;
+
+/// Daemon lifecycle phase matching GNU `daemon_type` sign transitions:
+/// - `Initializing`: before `(daemon-initialized)` (`daemon_type > 0`)
+/// - `Running`: after `(daemon-initialized)` (`daemon_type < 0`)
+/// - `Stopping`: shutdown notification already dispatched in `kill-emacs`
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DaemonLifecyclePhase {
+    Initializing,
+    Running,
+    Stopping,
+}
 
 #[doc(hidden)]
 pub struct DaemonState {
     pub(crate) name: Option<String>,
-    pub initialized: bool,
+    pub(crate) phase: DaemonLifecyclePhase,
     pub(crate) notify: Option<DaemonNotifier>,
+}
+
+impl DaemonState {
+    /// Whether `(daemon-initialized)` has already run.
+    #[inline]
+    pub fn is_initialized(&self) -> bool {
+        !matches!(self.phase, DaemonLifecyclePhase::Initializing)
+    }
 }
 
 /// Host-installed process restart metadata used by `kill-emacs` pre-shutdown

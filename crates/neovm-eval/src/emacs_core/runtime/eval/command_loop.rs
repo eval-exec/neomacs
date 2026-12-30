@@ -599,9 +599,25 @@ impl Context {
     pub fn configure_daemon(&mut self, name: Option<String>, notify: Option<DaemonNotifier>) {
         *self.daemon = Some(DaemonState {
             name,
-            initialized: false,
+            phase: super::DaemonLifecyclePhase::Initializing,
             notify,
         });
+    }
+
+    /// GNU `Fkill_emacs` (`src/emacs.c:3005-3010`): notify systemd with
+    /// `STOPPING=1` before running `kill-emacs-hook`, only if this daemon has
+    /// already notified startup readiness (`daemon_type == -1`).
+    fn notify_daemon_stopping(&mut self) {
+        let Some(daemon) = self.daemon.as_mut() else {
+            return;
+        };
+        if daemon.phase != super::DaemonLifecyclePhase::Running {
+            return;
+        }
+        daemon.phase = super::DaemonLifecyclePhase::Stopping;
+        if let Some(notify) = daemon.notify.as_mut() {
+            let _ = notify(super::DaemonLifecycleEvent::Stopping);
+        }
     }
 
     /// GNU `Fkill_emacs` pre-shutdown validation (`src/emacs.c:2979-3003`):
@@ -645,6 +661,7 @@ impl Context {
         if request.restart {
             self.validate_restart_preflight()?;
         }
+        self.notify_daemon_stopping();
         match self.shutdown_phase {
             ShutdownPhase::Dying => self.shutdown_after_hooks_are_dead(request),
             ShutdownPhase::Running => {
