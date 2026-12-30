@@ -1,4 +1,5 @@
 use super::*;
+use neomacs_display_runtime::backend::tty::rif::CellAttrs;
 struct Database(std::collections::BTreeMap<&'static str, &'static [u8]>);
 impl TerminalCapabilityDatabase for Database {
     fn get_string(&mut self, cap: StringCapability<'_>) -> Option<Vec<u8>> {
@@ -384,24 +385,28 @@ fn a_menu_is_one_write_with_the_cursor_hidden_on_the_active_item() {
         .into(),
     );
     let caps = Capabilities::from_database(&mut database, "").unwrap();
-    let row = |row, text: &str, inverse| MenuRow {
+    let run = |row, text: &str, inverse| TtyCellRun {
         row,
-        text: text.to_owned(),
-        attrs: CellAttrs {
-            inverse,
-            ..CellAttrs::default()
-        },
+        col: 9,
+        cells: text
+            .chars()
+            .map(|ch| {
+                let mut cell = TtyCell::default();
+                cell.set_ch(ch);
+                cell.set_attrs(CellAttrs {
+                    inverse,
+                    ..CellAttrs::default()
+                });
+                cell
+            })
+            .collect(),
     };
-    let rows = [row(4, " One ", false), row(5, " Two ", true)];
-    let drawn = |cursor| {
-        let output = caps.menu(9, &rows, cursor, 80, 24).unwrap();
-        String::from_utf8(output.bytes).unwrap()
-    };
-    let hidden = drawn(MenuCursor::Hidden);
-    assert!(hidden.starts_with("HIDE<4,9> One "), "{hidden}");
-    assert!(hidden.contains("<5,9>ON Two "), "{hidden}");
-    assert_eq!(
-        drawn(MenuCursor::HiddenAt { row: 5, col: 9 }),
-        format!("{hidden}<5,9>")
-    );
+    let runs = [run(4, " One ", false), run(5, " Two ", true)];
+    let output = caps
+        .menu(&runs, TerminalMenuCell { row: 5, column: 9 }, 80, 24)
+        .unwrap();
+    let drawn = String::from_utf8(output.bytes).unwrap();
+    assert!(drawn.starts_with("HIDE<4,9> One "), "{drawn}");
+    assert!(drawn.contains("<5,9>ON Two "), "{drawn}");
+    assert!(drawn.ends_with("<5,9>"), "{drawn}");
 }

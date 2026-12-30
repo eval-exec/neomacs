@@ -3633,21 +3633,42 @@ pub struct ResolvedSurface {
 /// values remain in the evaluator's rooted session, never in this record.
 pub type PopupMenuEntry = neomacs_display_protocol::menu::PopupMenuItem;
 
+/// A menu the window system's popup shows and runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolkitMenu {
+    pub placement: neomacs_display_protocol::PopupPlacement,
+    pub title: Option<String>,
+    pub entries: Vec<PopupMenuEntry>,
+    /// The entry the arrow keys are on.
+    pub selected: usize,
+}
+
+/// What a display host puts on the glass for a menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuPresentation {
+    Toolkit(ToolkitMenu),
+    /// The evaluator runs a terminal's menu, so the host only draws it.
+    Terminal(neomacs_display_protocol::menu::TerminalMenuPicture),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupMenuRequest {
     pub tooltips: Option<neomacs_display_protocol::tooltip::MenuTooltips>,
     pub request_id: Option<neomacs_display_protocol::menu::MenuBarRequestId>,
     pub token: neomacs_display_protocol::menu::MenuToken,
     pub frame_id: neovm_value::display_vocab::FrameId,
-    pub placement: neomacs_display_protocol::PopupPlacement,
-    pub paint: neomacs_display_protocol::menu::MenuPaint,
-    pub title: Option<String>,
-    pub entries: Vec<PopupMenuEntry>,
-    /// The item on the first row: a terminal menu can be scrolled.
-    pub first_item: usize,
-    /// The highlighted item. A terminal menu has none while the mouse is
-    /// beside it.
-    pub selected: Option<usize>,
+    pub presentation: MenuPresentation,
+}
+
+impl PopupMenuRequest {
+    /// The window system's menu, if this is one.
+    #[must_use]
+    pub fn toolkit(&self) -> Option<&ToolkitMenu> {
+        match &self.presentation {
+            MenuPresentation::Toolkit(menu) => Some(menu),
+            MenuPresentation::Terminal(_) => None,
+        }
+    }
 }
 
 /// How a `(throw 'exit VALUE)` unwinds a recursive command loop.

@@ -37,7 +37,7 @@ fn gui_menu_symbolic_keymap_preserves_submenu_indicator() {
     )
     .expect("select submenu child");
     let shown = shown.lock().unwrap();
-    let entries = &shown[0].entries;
+    let entries = &shown[0].toolkit().expect("a toolkit menu").entries;
     assert_eq!(entries[0].label, "Text Properties");
     assert!(
         entries[0].submenu(),

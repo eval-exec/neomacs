@@ -1,10 +1,11 @@
 //! Windows output mode and screen-buffer ownership.
 //! Crossterm owns handles; the cursor adapter uses Microsoft windows-sys bindings.
 use super::super::tty_init;
-use super::{MenuCursor, MenuRow};
 use crossterm::Command;
 use crossterm_winapi::{Console, ConsoleMode, ScreenBuffer};
+use neomacs_display_protocol::menu::TerminalMenuCell;
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
+use neomacs_display_runtime::backend::tty::rif::menu::TtyCellRun;
 use neomacs_display_runtime::backend::tty::rif::painter::{
     CellOutput, TtyPainter, encode_cells_with,
 };
@@ -138,6 +139,34 @@ impl Session {
         output.and(restored)
     }
 
+    /// Write cells to a console without escape sequences.
+    fn write_cells(&self, row: usize, col: usize, cells: &[TtyCell]) -> io::Result<()> {
+        self.move_to(row, col)?;
+        let console = self.console();
+        let default_attributes = w32_console_legacy_char_attr().unwrap_or(self.original_attributes);
+        let mut last = None;
+        let mut text = String::new();
+        for cell in cells.iter().filter(|cell| !cell.padding()) {
+            let attributes = legacy_attributes(&cell.attrs(), default_attributes);
+            if last != Some(attributes) {
+                if !text.is_empty() {
+                    console.write_char_buffer(text.as_bytes())?;
+                    text.clear();
+                }
+                console.set_text_attribute(attributes)?;
+                last = Some(attributes);
+            }
+            text.push(cell.ch());
+            if let Some(extenders) = cell.extenders() {
+                text.push_str(extenders);
+            }
+        }
+        if !text.is_empty() {
+            console.write_char_buffer(text.as_bytes())?;
+        }
+        Ok(())
+    }
+
     fn move_to(&self, row: usize, col: usize) -> io::Result<()> {
         let window = self
             .alternate
@@ -269,31 +298,7 @@ impl TtyPainter for LegacyPainter<'_> {
         cursor_info::set(self.session.screen(), 99, false)
     }
     fn row(&mut self, row: usize, cells: &[TtyCell]) -> io::Result<()> {
-        self.session.move_to(row, 0)?;
-        let console = self.session.console();
-        let default_attributes =
-            w32_console_legacy_char_attr().unwrap_or(self.session.original_attributes);
-        let mut last = None;
-        let mut text = String::new();
-        for cell in cells.iter().filter(|cell| !cell.padding()) {
-            let attributes = legacy_attributes(&cell.attrs(), default_attributes);
-            if last != Some(attributes) {
-                if !text.is_empty() {
-                    console.write_char_buffer(text.as_bytes())?;
-                    text.clear();
-                }
-                console.set_text_attribute(attributes)?;
-                last = Some(attributes);
-            }
-            text.push(cell.ch());
-            if let Some(extenders) = cell.extenders() {
-                text.push_str(extenders);
-            }
-        }
-        if !text.is_empty() {
-            console.write_char_buffer(text.as_bytes())?;
-        }
-        Ok(())
+        self.session.write_cells(row, 0, cells)
     }
     fn finish(&mut self, cursor: Option<(u16, u16, TerminalCursorShape)>) -> io::Result<()> {
         let default_attributes =
@@ -370,46 +375,38 @@ pub(crate) fn ring_bell() -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn draw_menu(col: usize, rows: &[MenuRow], cursor: MenuCursor) -> io::Result<()> {
+pub(crate) fn draw_menu(runs: &[TtyCellRun], cursor: TerminalMenuCell) -> io::Result<()> {
     with_session(|session| {
         if session.vt {
             session
                 .console()
-                .write_char_buffer(&vt_menu(col, rows, cursor))?;
+                .write_char_buffer(&vt_menu(runs, cursor))?;
             return Ok(());
         }
         cursor_info::set(session.screen(), 99, false)?;
         let default_attributes =
             w32_console_legacy_char_attr().unwrap_or(session.original_attributes);
-        let drawn = rows.iter().try_for_each(|MenuRow { row, text, attrs }| {
-            session.move_to(*row, col)?;
-            let console = session.console();
-            console.set_text_attribute(legacy_attributes(attrs, default_attributes))?;
-            console.write_char_buffer(text.as_bytes()).map(|_| ())
-        });
+        let drawn = runs
+            .iter()
+            .try_for_each(|run| session.write_cells(run.row, run.col, &run.cells));
         let restored = session.console().set_text_attribute(default_attributes);
         drawn.and(restored)?;
-        match cursor {
-            MenuCursor::Hidden => Ok(()),
-            MenuCursor::HiddenAt { row, col } => session.move_to(row, col),
-        }
+        session.move_to(cursor.row, cursor.column)
     })
 }
 
 /// The bytes that draw a menu on a console that processes escape sequences.
-fn vt_menu(col: usize, rows: &[MenuRow], cursor: MenuCursor) -> Vec<u8> {
+fn vt_menu(runs: &[TtyCellRun], cursor: TerminalMenuCell) -> Vec<u8> {
     let caps = TtyAttributeCapabilities::full_with_color_cells(16_777_216);
     let mut bytes = b"\x1b[?25l".to_vec();
     let goto = |row: usize, col: usize| format!("\x1b[{};{}H", row + 1, col + 1).into_bytes();
-    for MenuRow { row, text, attrs } in rows {
-        bytes.extend(goto(*row, col));
-        encode_cells_with(&super::menu_cells(text, *attrs), &caps, |part| match part {
+    for TtyCellRun { row, col, cells } in runs {
+        bytes.extend(goto(*row, *col));
+        encode_cells_with(cells, &caps, |part| match part {
             CellOutput::Control(part) | CellOutput::Text(part) => bytes.extend_from_slice(part),
         });
     }
-    if let MenuCursor::HiddenAt { row, col } = cursor {
-        bytes.extend(goto(row, col));
-    }
+    bytes.extend(goto(cursor.row, cursor.column));
     bytes
 }
 

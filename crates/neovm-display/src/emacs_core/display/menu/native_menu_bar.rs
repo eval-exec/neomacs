@@ -35,9 +35,15 @@ use neovm_value::intern::intern;
 use neovm_value::tagged::SymbolMode;
 use neovm_value::value::{Value, eq_value_swp};
 
-use super::MenuSurface;
 use super::labels::PaneLabels;
+use super::{KeymapNames, MenuSurface};
 use super::{MenuRoots, resolve, resolve_popup};
+
+/// What a heading of the menu bar opens or runs.
+enum HeadingContent {
+    Menu(Value),
+    Command(PopupMenuEntry),
+}
 
 /// One top-level menu-bar pane collected with GNU `menu_bar_items` semantics
 /// (`src/keyboard.c:8638-8853, 8896-9091`).
@@ -535,35 +541,46 @@ fn collect_top_level_panes(
             }
             seen_in_map.push(key);
 
-            let Ok(Some(resolve::ParsedMenuItem {
-                entry,
-                child: child_map,
-            })) = resolve::parse(
+            let Ok(Some(parsed)) = resolve::parse(
                 ctx,
                 def,
                 0,
                 &mut PaneLabels::new(MenuSurface::Toolkit, 0),
                 &mut [],
                 roots,
-            )
-            else {
+            ) else {
                 continue;
             };
             // GNU `parse_menu_item(..., inmenubar = 1)` (`keyboard.c:9066-9091`):
             // ignore disabled top-level items and nil/label/separator defs.
-            if !entry.enabled() {
-                continue;
-            }
-            if child_map.is_none() && !matches!(entry.kind, MenuItemKind::Command { .. }) {
-                continue;
-            }
+            let (label, content) = match parsed {
+                // A heading cannot become a pane, so its name keeps the `@`.
+                resolve::ParsedBinding::Pane { name, map, enabled } => {
+                    if enabled == MenuAvailability::Disabled {
+                        continue;
+                    }
+                    (format!("@{name}"), HeadingContent::Menu(map))
+                }
+                resolve::ParsedBinding::Item(resolve::ParsedMenuItem { entry, child }) => {
+                    if !entry.enabled() {
+                        continue;
+                    }
+                    match (child, entry.kind) {
+                        (Some(map), _) => (entry.label, HeadingContent::Menu(map)),
+                        (None, MenuItemKind::Command { .. }) => {
+                            (entry.label.clone(), HeadingContent::Command(entry))
+                        }
+                        (None, _) => continue,
+                    }
+                }
+            };
             let Some(event_key) = NativeMenuBarEventKey::from_value(key, symbol_mode) else {
                 continue;
             };
             let key_name = key
                 .as_symbol_name(symbol_mode)
                 .map(ToOwned::to_owned)
-                .unwrap_or_else(|| entry.label.clone());
+                .unwrap_or_else(|| label.clone());
 
             if let Some(existing) = panes
                 .iter_mut()
@@ -572,29 +589,26 @@ fn collect_top_level_panes(
                 // GNU `keyboard.c:8844-8852`: when both maps bind a keymap,
                 // prepend the higher-priority map; otherwise the newer binding
                 // replaces the old one.
-                if let Some(child_map) = child_map {
-                    let rooted = roots.keep(child_map);
-                    if !existing.child_maps.is_empty() {
-                        existing.child_maps.insert(0, rooted);
-                    } else {
-                        existing.child_maps = vec![rooted];
+                match content {
+                    HeadingContent::Menu(map) => {
+                        existing.child_maps.insert(0, roots.keep(map));
                         existing.direct_entry = None;
                     }
-                } else {
-                    existing.child_maps.clear();
-                    existing.direct_entry = Some(entry);
+                    HeadingContent::Command(entry) => {
+                        existing.child_maps.clear();
+                        existing.direct_entry = Some(entry);
+                    }
                 }
             } else {
-                let title = entry.label.clone();
-                let (child_maps, direct_entry) = match child_map {
-                    Some(map) => (vec![roots.keep(map)], None),
-                    None => (Vec::new(), Some(entry)),
+                let (child_maps, direct_entry) = match content {
+                    HeadingContent::Menu(map) => (vec![roots.keep(map)], None),
+                    HeadingContent::Command(entry) => (Vec::new(), Some(entry)),
                 };
                 panes.push(TopLevelPane {
                     key_val: key,
                     key_name,
                     event_key,
-                    title,
+                    title: label,
                     child_maps,
                     direct_entry,
                 });
@@ -635,9 +649,10 @@ fn resolve_top_level_pane_items(
         } else {
             roots.keep(Value::list(pane.child_maps))
         };
-        let Ok(resolved) = resolve_popup(ctx, menu_arg, MenuSurface::Toolkit, false) else {
+        let Ok(resolved) = resolve_popup(ctx, menu_arg, MenuSurface::Toolkit) else {
             return Vec::new();
         };
+        let resolved = resolved.into_toolkit_rows(KeymapNames::Hidden);
         let mut cursor = 0;
         return build_items_from_resolved(
             pane.event_key,

@@ -19,6 +19,20 @@ pub(super) struct ParsedMenuItem {
     pub(super) child: Option<Value>,
 }
 
+/// What a keymap's binding puts in a menu: GNU `single_menu_item`
+/// (src/menu.c).
+pub(super) enum ParsedBinding {
+    Item(ParsedMenuItem),
+    /// A submenu whose name starts with `@` is not an item. It becomes a pane
+    /// of its own, and a disabled one is left out.
+    Pane {
+        /// Without the `@`.
+        name: String,
+        map: Value,
+        enabled: MenuAvailability,
+    },
+}
+
 /// Parse one item of a pane. `labels` composes the pane's names, and `items`
 /// are the entries before this one.
 pub(super) fn parse(
@@ -28,7 +42,7 @@ pub(super) fn parse(
     labels: &mut PaneLabels,
     items: &mut [PopupMenuEntry],
     roots: &MenuRoots,
-) -> Result<Option<ParsedMenuItem>, Flow> {
+) -> Result<Option<ParsedBinding>, Flow> {
     let symbol_mode = ctx.symbol_mode();
     if !def.is_cons() {
         return Ok(None);
@@ -153,6 +167,13 @@ pub(super) fn parse(
         MenuAvailability::from(enable == Value::T || !property(ctx, enable)?.is_nil());
     let map = keymap::get_keymap_in_runtime(ctx, &command, false, true)?;
     let child = (!map.is_nil()).then(|| roots.keep(map));
+    if let (Some(map), Some(name)) = (child, name.strip_prefix('@')) {
+        return Ok(Some(ParsedBinding::Pane {
+            name: name.to_owned(),
+            map,
+            enabled: availability,
+        }));
+    }
     let shortcut = if child.is_none() && !command.is_nil() {
         shortcuts::resolve(ctx, command, keys, roots)?
     } else {
@@ -192,7 +213,7 @@ pub(super) fn parse(
             indicator: button,
         }
     };
-    Ok(Some(ParsedMenuItem {
+    Ok(Some(ParsedBinding::Item(ParsedMenuItem {
         entry: PopupMenuEntry {
             kind,
             label,
@@ -201,7 +222,7 @@ pub(super) fn parse(
             depth,
         },
         child: child.filter(|_| !separator),
-    }))
+    })))
 }
 
 fn help_text(ctx: &mut Context, value: Value) -> Result<Option<String>, Flow> {

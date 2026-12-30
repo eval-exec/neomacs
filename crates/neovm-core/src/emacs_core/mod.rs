@@ -376,7 +376,8 @@ pub use edit_host::EditHost;
 pub use error::EvalError;
 pub use eval::{
     Context, GuiFrameFocusActivation, GuiFrameFocusTarget, GuiFrameHostRequest,
-    InitialFrameBackground, MenuBarRebuildGeneration, PopupMenuEntry, PopupMenuRequest,
+    InitialFrameBackground, MenuBarRebuildGeneration, MenuPresentation, PopupMenuEntry,
+    PopupMenuRequest, ToolkitMenu,
 };
 pub use intern::SymId;
 pub use print::{

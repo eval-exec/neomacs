@@ -145,6 +145,10 @@ fn x_popup_dialog_interactive_returns_selected_value() {
     let frame_id = eval
         .frame_manager_mut()
         .create_frame("dialog-owner", 800, 600, scratch);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
     eval.frame_manager_mut().select_frame(frame_id);
     let tx = crate::host_input::HostInputPublisher::install(&mut eval);
 
@@ -173,16 +177,17 @@ fn x_popup_dialog_interactive_returns_selected_value() {
     let shown = shown.lock().unwrap();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].frame_id, frame_id);
+    let menu = shown[0].toolkit().expect("a toolkit dialog");
     assert_eq!(
-        shown[0].placement,
+        menu.placement,
         neomacs_display_protocol::PopupPlacement::at(neomacs_display_protocol::Point::new(
             400.0, 300.0
         ),)
     );
-    assert_eq!(shown[0].title.as_deref(), Some("Confirm?"));
-    assert_eq!(shown[0].entries.len(), 2);
-    assert_eq!(shown[0].entries[0].label, "Yes");
-    assert_eq!(shown[0].entries[1].label, "No");
+    assert_eq!(menu.title.as_deref(), Some("Confirm?"));
+    assert_eq!(menu.entries.len(), 2);
+    assert_eq!(menu.entries[0].label, "Yes");
+    assert_eq!(menu.entries[1].label, "No");
     assert_eq!(*hidden.lock().unwrap(), 1);
 }
 
@@ -280,6 +285,7 @@ fn a_window_system_popup_ignores_the_tty_menu_map() {
 #[test]
 fn x_popup_menu_interactive_keyboard_select_roots_selected_event() {
     let mut eval = crate::test_utils::new_context();
+    select_terminal_frame(&mut eval);
     install_tty_menu_navigation_map(&mut eval);
     let tx = crate::host_input::HostInputPublisher::install(&mut eval);
 
@@ -392,10 +398,11 @@ fn x_popup_menu_interactive_keymap_collapses_submenu_on_tty() {
     assert_eq!(shown.len(), 1);
     // Only the collapsed submenu header is pushed — its children are NOT
     // inlined — and the label gains the GNU `" >"` suffix.
-    assert_eq!(shown[0].entries.len(), 1);
-    assert_eq!(shown[0].entries[0].label, "Line Wrapping in this Buffer >");
-    assert!(shown[0].entries[0].submenu());
-    assert_eq!(shown[0].entries[0].depth, 0);
+    let [title, item] = &terminal_rows(&shown[0])[..] else {
+        panic!("a title and one item, not {:?}", shown[0]);
+    };
+    assert_eq!(title.2, "  > ");
+    assert_eq!(item.2, " Line Wrapping in this Buffer > ");
 }
 
 #[test]
@@ -442,8 +449,10 @@ fn x_popup_menu_interactive_keymap_returns_selected_event() {
     let shown = shown.lock().unwrap();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].frame_id, frame_id);
-    assert_eq!(shown[0].entries.len(), 1);
-    assert_eq!(shown[0].entries[0].label, "Open");
+    assert_eq!(
+        terminal_rows(&shown[0]),
+        [(0, 0, "  > ".to_owned()), (1, 0, " Open ".to_owned())]
+    );
     assert_eq!(*hidden.lock().unwrap(), 1);
 }
 
@@ -458,6 +467,10 @@ fn x_popup_menu_interactive_menu_bar_position_anchors_below_menu_bar() {
         .get_mut(frame_id)
         .expect("frame")
         .menu_bar_height = 24;
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
     eval.frame_manager_mut().select_frame(frame_id);
     let tx = crate::host_input::HostInputPublisher::install(&mut eval);
 
@@ -501,7 +514,7 @@ fn x_popup_menu_interactive_menu_bar_position_anchors_below_menu_bar() {
     let shown = shown.lock().unwrap();
     assert_eq!(shown.len(), 1);
     assert_eq!(
-        shown[0].placement,
+        shown[0].toolkit().expect("a toolkit menu").placement,
         neomacs_display_protocol::PopupPlacement::new(
             neomacs_display_protocol::Rect::new(96.0, 0.0, 64.0, 24.0),
             neomacs_display_protocol::PopupPreferredSide::Below,
@@ -522,6 +535,10 @@ fn x_popup_menu_interactive_menu_bar_position_uses_pending_native_anchor() {
         .get_mut(frame_id)
         .expect("frame")
         .menu_bar_height = 24;
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
     eval.frame_manager_mut().select_frame(frame_id);
     let tx = crate::host_input::HostInputPublisher::install(&mut eval);
 
@@ -573,7 +590,7 @@ fn x_popup_menu_interactive_menu_bar_position_uses_pending_native_anchor() {
         Some(neomacs_display_protocol::menu::MenuBarRequestId(42))
     );
     assert_eq!(
-        shown[0].placement,
+        shown[0].toolkit().expect("a toolkit menu").placement,
         neomacs_display_protocol::PopupPlacement::new(
             neomacs_display_protocol::Rect::new(244.0, 0.0, 55.0, 18.0),
             neomacs_display_protocol::PopupPreferredSide::Below,
@@ -586,6 +603,7 @@ fn x_popup_menu_interactive_menu_bar_position_uses_pending_native_anchor() {
 #[test]
 fn x_popup_menu_interactive_menu_bar_right_returns_next_menu_position() {
     let mut eval = crate::test_utils::new_context();
+    select_terminal_frame(&mut eval);
     install_tty_menu_navigation_map(&mut eval);
     let tx = crate::host_input::HostInputPublisher::install(&mut eval);
 
@@ -780,6 +798,7 @@ fn x_popup_menu_preserves_heading_click_queued_before_old_cancellation() {
 #[test]
 fn x_popup_menu_publishes_selected_item_help_and_keeps_it_after_teardown() {
     let mut eval = crate::test_utils::new_context();
+    select_gui_frame(&mut eval);
     let tx = crate::host_input::HostInputPublisher::install(&mut eval);
 
     eval.set_display_host(Box::new(RecordingPopupHost::default()));

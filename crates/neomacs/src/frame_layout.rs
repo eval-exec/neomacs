@@ -798,7 +798,8 @@ fn install_window_layout_query_with_policy(
 
 pub(crate) fn tty_rows_host_authority()
 -> neovm_core::emacs_core::display_host::InertRowsHostAuthority {
-    // SAFETY: TtyPopupDisplayHost stores only the popup redraw AtomicBool.
+    // SAFETY: TtyPopupDisplayHost stores only the terminal's screen, which
+    // its menu methods draw on and no geometry service reads.
     // In every instance state its geometry/image/font services are inherited
     // inert defaults: image catalogs are absent and no external font geometry
     // is supplied. Popup/clipboard/terminal I/O methods are not part of the
@@ -1027,7 +1028,13 @@ pub fn run_tty_rif_redisplay_to(
 ///    pipeline.
 #[cfg(test)]
 pub fn install_tty_redisplay_callback(evaluator: &mut Context, startup: &StartupOptions) {
-    install_tty_redisplay_callback_with_popup_redraw(evaluator, startup, None, None);
+    install_tty_redisplay_callback_with_screen(
+        evaluator,
+        startup,
+        None,
+        super::primary_tty::PrimaryTtyScreen::default(),
+        None,
+    );
 }
 
 pub(crate) type TryRenderSelectedTerminal = Box<dyn Fn(&mut Context) -> bool>;
@@ -1062,18 +1069,14 @@ pub(crate) fn install_headless_tty_redisplay(
     install_font_driver(evaluator);
 }
 
-/// Output-only TTY state borrowed strictly outside Lisp/layout callbacks so
+/// The terminal's screen is borrowed strictly outside Lisp/layout callbacks so
 /// nested `recursive_edit_1` / `call_debugger` redisplays can paint the
 /// terminal without conflicting with an outer layout pass on the stack.
-struct TtyOutputState {
-    last_pty_size: (usize, usize),
-    tty_rif: TtyRif,
-}
-
-pub fn install_tty_redisplay_callback_with_popup_redraw(
+pub fn install_tty_redisplay_callback_with_screen(
     evaluator: &mut Context,
     startup: &StartupOptions,
     force_full_redraw: Option<Arc<AtomicBool>>,
+    screen: super::primary_tty::PrimaryTtyScreen,
     try_render_selected_auxiliary: Option<TryRenderSelectedTerminal>,
 ) {
     if startup.daemon.is_some() {
@@ -1095,14 +1098,12 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
         u32::from(size.columns()) as usize,
         u32::from(size.rows()) as usize,
     );
-    let tty_output = std::cell::RefCell::new(TtyOutputState {
-        last_pty_size: initial_pty_size,
-        tty_rif: TtyRif::new_with_caps(
-            initial_pty_size.0,
-            initial_pty_size.1,
-            super::tty_init::detect_term_caps(),
-        ),
-    });
+    let last_pty_size = std::cell::Cell::new(initial_pty_size);
+    screen.install(TtyRif::new_with_caps(
+        initial_pty_size.0,
+        initial_pty_size.1,
+        super::tty_init::detect_term_caps(),
+    ));
     // TTY frames use 1x1 character cell metrics (GNU Emacs
     // frame.c:1184-1185). Drop the layout engine's cosmic-text
     // FontMetricsService so char_advance,
@@ -1137,23 +1138,14 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
                         u32::from(size.rows()) as usize,
                     )
                 });
-            let (pty_resized, current_pty_size) = {
-                let mut output = tty_output.borrow_mut();
-                let mut resized = false;
-                if let Some(size) = pty_size
-                    && size != output.last_pty_size
-                {
-                    output.last_pty_size = size;
-                    resized = true;
-                }
-                if force_full_redraw
-                    .as_ref()
-                    .is_some_and(|force| force.swap(false, Ordering::AcqRel))
-                {
-                    output.tty_rif.force_redraw();
-                }
-                (resized, output.last_pty_size)
-            };
+            let current_pty_size = pty_size.unwrap_or(last_pty_size.get());
+            let pty_resized = last_pty_size.replace(current_pty_size) != current_pty_size;
+            if force_full_redraw
+                .as_ref()
+                .is_some_and(|force| force.swap(false, Ordering::AcqRel))
+            {
+                screen.with(TtyRif::force_redraw);
+            }
             // A physical PTY resize supersedes any logical `tty_device_size`
             // override immediately, before layout/fontification can re-enter,
             // so a nested pass in the same resize window paints at the new PTY
@@ -1168,7 +1160,7 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
                     frame.tty_device_size = None;
                 }
             }
-            // `tty_output` borrow is dropped before layout/fontification runs,
+            // No borrow of the screen is held while layout/fontification runs,
             // so a nested `recursive_edit_1` / `call_debugger` redisplay inside
             // `fontification-functions` can borrow and paint the terminal.
             if let Some((root, children)) = run_tty_layout_tree_with_auto_hscroll(eval) {
@@ -1196,14 +1188,15 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
                         .gnu_take_tty_frame_redraw(FrameId(child.frame_placement.frame().get()));
                 }
                 let very_visible = very_visible_cursor(eval);
-                let mut output = tty_output.borrow_mut();
-                if output.tty_rif.width() != target_cols || output.tty_rif.height() != target_rows {
-                    output.tty_rif.resize(target_cols, target_rows);
-                }
-                if full_redraw {
-                    output.tty_rif.force_redraw();
-                }
-                run_tty_rif_redisplay(&mut output.tty_rif, &root, &children, very_visible);
+                screen.with(|rif| {
+                    if rif.width() != target_cols || rif.height() != target_rows {
+                        rif.resize(target_cols, target_rows);
+                    }
+                    if full_redraw {
+                        rif.force_redraw();
+                    }
+                    run_tty_rif_redisplay(rif, &root, &children, very_visible);
+                });
             }
         })
     });

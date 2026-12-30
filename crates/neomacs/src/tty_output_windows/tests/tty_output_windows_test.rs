@@ -1,5 +1,7 @@
 use super::*;
 use neomacs_display_protocol::TerminalColor;
+use neomacs_display_protocol::menu::TerminalMenuCell;
+use neomacs_display_runtime::backend::tty::rif::menu::TtyCellRun;
 
 /// Owns a process-private Windows console allocated specifically for one test.
 ///
@@ -272,16 +274,23 @@ fn native_console_window_size_reads_srwindow_not_scrollback_buffer() {
 
 #[test]
 fn a_menu_has_its_colors_on_a_vt_console() {
-    let rows = [MenuRow {
+    let attrs = CellAttrs {
+        fg: Some(TerminalColor::Direct { r: 1, g: 2, b: 3 }),
+        bold: true,
+        ..CellAttrs::default()
+    };
+    let cells = " One ".chars().map(|ch| {
+        let mut cell = TtyCell::default();
+        cell.set_ch(ch);
+        cell.set_attrs(attrs);
+        cell
+    });
+    let runs = [TtyCellRun {
         row: 4,
-        text: " One ".to_owned(),
-        attrs: CellAttrs {
-            fg: Some(TerminalColor::Direct { r: 1, g: 2, b: 3 }),
-            bold: true,
-            ..CellAttrs::default()
-        },
+        col: 9,
+        cells: cells.collect(),
     }];
-    let bytes = vt_menu(9, &rows, MenuCursor::HiddenAt { row: 4, col: 9 });
+    let bytes = vt_menu(&runs, TerminalMenuCell { row: 4, column: 9 });
     let text = String::from_utf8(bytes).unwrap();
     assert!(text.starts_with("\x1b[?25l\x1b[5;10H"), "{text:?}");
     assert!(text.contains("38;2;1;2;3"), "{text:?}");

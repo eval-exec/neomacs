@@ -7,13 +7,13 @@ use neovm_eval::emacs_core::eval::PopupMenuEntry;
 use neovm_eval::emacs_core::eval::keymap_lookup as keymap;
 use neovm_value::error::{Flow, LispCondition};
 use neovm_value::value::Value;
-use resolve::{ParsedMenuItem, parse};
+use resolve::{ParsedBinding, ParsedMenuItem, parse};
 
 mod labels;
 pub mod native_menu_bar;
 mod resolve;
 
-mod separators;
+pub(crate) mod separators;
 mod shortcuts;
 
 /// What a menu is shown on: GNU `is_tty_frame (Vmenu_updating_frame)`.
@@ -44,6 +44,9 @@ impl MenuBuildError {
 #[derive(Default)]
 struct MenuTraversal {
     path: Vec<Value>,
+    /// How many submenus of a toolkit's menu are around the current keymap.
+    depth: u32,
+    items: usize,
     ancestors: std::collections::HashSet<Value>,
 }
 
@@ -73,26 +76,145 @@ impl Drop for MenuRoots {
     }
 }
 
-pub(crate) struct ResolvedMenu {
-    entries: Vec<PopupMenuEntry>,
-    events: Vec<Value>,
-    /// A keymap pane's synthesized name (`Fkeymap_prompt`).  A GUI popup
-    /// renders it as a title entry; a TTY menu draws it above the first item
-    /// (on the menu-bar row for a menu-bar drop-down), so the TTY host needs
-    /// the text even when the entry row is suppressed.
-    keymap_title: Option<String>,
-    _roots: MenuRoots,
+/// Which description a menu was made from: GNU `MENU_KEYMAPS` (src/menu.h).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuForm {
+    /// A keymap or a list of keymaps. A choice is a list of events.
+    Keymaps,
+    /// `(TITLE PANE...)`. A choice is the item's own value.
+    OldFashioned,
 }
 
-impl ResolvedMenu {
+/// Where a pane got its name from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PaneOrigin {
+    /// The caller described it.
+    Menu,
+    /// An item whose name starts with `@`: "display this submenu as a pane".
+    AtSubmenu,
+}
+
+/// One pane of a menu: GNU's items between two pane markers in `menu_items`
+/// (src/menu.c).
+pub(crate) struct MenuPane {
+    name: Option<String>,
+    origin: PaneOrigin,
+    entries: Vec<PopupMenuEntry>,
+    /// What choosing each entry returns.
+    events: Vec<Value>,
+}
+
+impl MenuPane {
+    fn new(name: Option<String>, origin: PaneOrigin) -> Self {
+        Self {
+            name,
+            origin,
+            entries: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(name: &str, entries: Vec<PopupMenuEntry>) -> Self {
+        Self {
+            events: vec![Value::NIL; entries.len()],
+            entries,
+            ..Self::new(Some(name.to_owned()), PaneOrigin::Menu)
+        }
+    }
+
+    /// The name, empty for a pane without one.
+    pub(crate) fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or_default()
+    }
     pub(crate) fn entries(&self) -> &[PopupMenuEntry] {
         &self.entries
     }
     pub(crate) fn events(&self) -> &[Value] {
         &self.events
     }
-    pub(crate) fn keymap_title(&self) -> Option<&str> {
-        self.keymap_title.as_deref()
+
+    fn push(&mut self, kind: MenuItemKind, label: String, event: Value) {
+        self.entries.push(PopupMenuEntry {
+            kind,
+            label,
+            help: None,
+            shortcut: String::new(),
+            depth: 0,
+        });
+        self.events.push(event);
+    }
+
+    /// A row that only shows text. It has an event slot too, so entries and
+    /// events keep one index space.
+    fn push_label(&mut self, label: String) {
+        let kind = MenuItemKind::Label {
+            availability: MenuAvailability::Disabled,
+        };
+        self.push(kind, label, Value::NIL);
+    }
+}
+
+pub(crate) struct ResolvedMenu {
+    form: MenuForm,
+    title: Option<String>,
+    panes: Vec<MenuPane>,
+    _roots: MenuRoots,
+}
+
+/// Whether a toolkit's menu shows the names of keymaps. A popup does. A menu
+/// that drops down from the menu bar does not: its heading is the name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeymapNames {
+    Shown,
+    Hidden,
+}
+
+/// A toolkit's menu: the rows of all panes, one after another.
+pub(crate) struct ToolkitRows {
+    entries: Vec<PopupMenuEntry>,
+    events: Vec<Value>,
+    _roots: MenuRoots,
+}
+
+impl ToolkitRows {
+    pub(crate) fn entries(&self) -> &[PopupMenuEntry] {
+        &self.entries
+    }
+    pub(crate) fn events(&self) -> &[Value] {
+        &self.events
+    }
+}
+
+impl ResolvedMenu {
+    pub(crate) fn panes(&self) -> &[MenuPane] {
+        &self.panes
+    }
+
+    pub(crate) fn into_toolkit_rows(self, keymap_names: KeymapNames) -> ToolkitRows {
+        let mut rows = MenuPane::new(None, PaneOrigin::Menu);
+        if let (MenuForm::OldFashioned, Some(title)) = (self.form, self.title) {
+            rows.push_label(title);
+        }
+        for pane in self.panes {
+            let shown = match (self.form, pane.origin) {
+                (MenuForm::OldFashioned, _) => true,
+                (MenuForm::Keymaps, PaneOrigin::Menu) => keymap_names == KeymapNames::Shown,
+                // GNU's toolkits do not show the names of a keymap's panes
+                // (`x_menu_show`, src/xmenu.c).
+                (MenuForm::Keymaps, PaneOrigin::AtSubmenu) => false,
+            };
+            if let Some(name) = pane.name.filter(|_| shown) {
+                rows.push_label(name);
+            }
+            rows.entries.extend(pane.entries);
+            rows.events.extend(pane.events);
+        }
+        ToolkitRows {
+            entries: rows.entries,
+            events: rows.events,
+            _roots: self._roots,
+        }
     }
 }
 
@@ -107,107 +229,67 @@ impl ResolvedMenu {
 /// only the returned value differs: a list of event paths for keymaps,
 /// the chosen item's VALUE for the old-fashioned form.
 ///
-/// `keymap_pane_title` controls the prompt-derived pane name that GNU gives
-/// a keymap pane (`Fkeymap_prompt`).  A true popup (GUI `x-popup-menu`)
-/// renders that pane name as a title row; a TTY menu and a menu-bar
-/// dropdown do not: GNU's TTY Help menu starts directly with its first
-/// item and the active heading is marked in the menu-bar row instead, and
-/// the toolkit menu-bar dropdown has no in-menu title.  The old-fashioned
-/// form's explicit TITLE/PANE names are always kept.
 pub(crate) fn resolve_popup(
     ctx: &mut Context,
     menu: Value,
     surface: MenuSurface,
-    keymap_pane_title: bool,
 ) -> Result<ResolvedMenu, Flow> {
-    let result = ResolvedMenu {
-        entries: Vec::new(),
-        events: Vec::new(),
-        keymap_title: None,
-        _roots: MenuRoots::new(),
-    };
-    result._roots.keep(menu);
+    let roots = MenuRoots::new();
+    roots.keep(menu);
     // `keymap = get_keymap (menu, 0, 0); if (CONSP (keymap))`: the branch
     // needs a real keymap OBJECT.  `get_keymap` returns an unloaded
     // keymap autoload symbol itself, which GNU does not take here.
     let map = keymap::get_keymap_in_runtime(ctx, &menu, false, false)?;
     if keymap::is_list_keymap(&map, ctx.symbol_mode()) {
-        result._roots.keep(map);
-        return finish_keymap_pane(ctx, map, surface, keymap_pane_title, result);
+        roots.keep(map);
+        return resolve_keymaps(ctx, vec![map], surface, roots);
     }
     // `else if (CONSP (menu) && KEYMAPP (XCAR (menu)))`: the first
     // element must itself be a keymap object; the remaining elements are
-    // resolved with the erroring `get_keymap` inside the branch.
+    // resolved with the erroring `get_keymap (XCAR (tem), 1, 0)`, so a
+    // non-keymap element signals `keymapp`.
     if menu.is_cons() && keymap::is_list_keymap(&menu.cons_car(), ctx.symbol_mode()) {
-        return resolve_keymap_list(ctx, menu, surface, keymap_pane_title, result);
+        let mut maps = Vec::new();
+        let mut rest = menu;
+        while rest.is_cons() {
+            let map = keymap::get_keymap_in_runtime(ctx, &rest.cons_car(), true, false)?;
+            maps.push(roots.keep(map));
+            rest = rest.cons_cdr();
+        }
+        return resolve_keymaps(ctx, maps, surface, roots);
     }
     // `else { title = Fcar (menu); CHECK_STRING (title); list_of_panes
     // (Fcdr (menu)); }`
-    resolve_old_fashioned(menu, result)
+    resolve_old_fashioned(menu, surface, roots)
 }
 
-/// GNU's single-keymap branch: `keymap_panes (&menu, 1)` makes one pane
-/// whose name is `(Fkeymap_prompt keymap)`.
-fn finish_keymap_pane(
+/// GNU `keymap_panes` (src/menu.c): every keymap is a pane named by its
+/// prompt. The first prompt found is the title, and `x_popup_menu_1` gives
+/// that title to the first pane.
+fn resolve_keymaps(
     ctx: &mut Context,
-    map: Value,
+    maps: Vec<Value>,
     surface: MenuSurface,
-    keymap_pane_title: bool,
-    mut out: ResolvedMenu,
+    roots: MenuRoots,
 ) -> Result<ResolvedMenu, Flow> {
-    let prompt = keymap_prompt(ctx, map);
-    if !prompt.is_nil() {
-        out._roots.keep(prompt);
-        out.keymap_title = prompt.as_runtime_string_owned();
+    let mut names = Vec::with_capacity(maps.len());
+    for map in &maps {
+        let prompt = roots.keep(keymap_prompt(ctx, *map));
+        names.push(prompt.as_runtime_string_owned());
     }
-    if keymap_pane_title {
-        push_label_row(prompt, &mut out);
+    let title = names.iter().flatten().next().cloned();
+    if let Some(first) = names.first_mut() {
+        first.clone_from(&title);
     }
-    append(ctx, map, surface, &mut MenuTraversal::default(), &mut out)?;
-    Ok(out)
-}
-
-/// GNU's list-of-keymaps branch (`src/menu.c:1322-1350`): every element is
-/// resolved with `get_keymap (XCAR (tem), 1, 0)`, so a non-keymap element
-/// signals `keymapp`; the first prompt found is the menu title, and that
-/// title becomes the FIRST pane's name (`ASET (menu_items,
-/// MENU_ITEMS_PANE_NAME, title)`).
-fn resolve_keymap_list(
-    ctx: &mut Context,
-    menu: Value,
-    surface: MenuSurface,
-    keymap_pane_title: bool,
-    mut out: ResolvedMenu,
-) -> Result<ResolvedMenu, Flow> {
-    let mut maps = Vec::new();
-    let mut title = Value::NIL;
-    let mut rest = menu;
-    while rest.is_cons() {
-        let map = keymap::get_keymap_in_runtime(ctx, &rest.cons_car(), true, false)?;
-        let map = out._roots.keep(map);
-        if title.is_nil() {
-            let prompt = keymap_prompt(ctx, map);
-            if !prompt.is_nil() {
-                title = out._roots.keep(prompt);
-            }
-        }
-        maps.push(map);
-        rest = rest.cons_cdr();
-    }
-    if !title.is_nil() {
-        out.keymap_title = title.as_runtime_string_owned();
-    }
-    for (index, map) in maps.iter().enumerate() {
-        if keymap_pane_title {
-            let pane_name = if index == 0 && !title.is_nil() {
-                title
-            } else {
-                keymap_prompt(ctx, *map)
-            };
-            out._roots.keep(pane_name);
-            push_label_row(pane_name, &mut out);
-        }
-        append(ctx, *map, surface, &mut MenuTraversal::default(), &mut out)?;
+    let mut out = ResolvedMenu {
+        form: MenuForm::Keymaps,
+        title,
+        panes: Vec::new(),
+        _roots: roots,
+    };
+    for (map, name) in maps.into_iter().zip(names) {
+        out.panes.push(MenuPane::new(name, PaneOrigin::Menu));
+        append(ctx, map, surface, &mut MenuTraversal::default(), &mut out)?;
     }
     Ok(out)
 }
@@ -221,14 +303,25 @@ fn resolve_keymap_list(
 /// * An item that is a string is a non-selectable line.
 /// * An item that is a cons is `(LABEL . VALUE)`; LABEL must be a string
 ///   and the popup returns VALUE.
-/// * Any other item is a left/right boundary, drawn as a separator.
-fn resolve_old_fashioned(menu: Value, mut out: ResolvedMenu) -> Result<ResolvedMenu, Flow> {
+/// * Any other item is a left/right boundary. A toolkit draws a separator.
+///   A terminal menu ignores it: "It's meaningful only for dialog boxes"
+///   (`tty_menu_show`, src/term.c).
+fn resolve_old_fashioned(
+    menu: Value,
+    surface: MenuSurface,
+    roots: MenuRoots,
+) -> Result<ResolvedMenu, Flow> {
     let title = car_or_nil(menu);
     if !title.is_string() {
         return Err(wrong_type_string(title));
     }
-    out._roots.keep(title);
-    push_label_row(title, &mut out);
+    roots.keep(title);
+    let mut out = ResolvedMenu {
+        form: MenuForm::OldFashioned,
+        title: title.as_runtime_string_owned(),
+        panes: Vec::new(),
+        _roots: roots,
+    };
     let mut panes = cdr_or_nil(menu);
     while panes.is_cons() {
         let pane = panes.cons_car();
@@ -237,7 +330,7 @@ fn resolve_old_fashioned(menu: Value, mut out: ResolvedMenu) -> Result<ResolvedM
             return Err(wrong_type_string(pane_name));
         }
         out._roots.keep(pane_name);
-        push_label_row(pane_name, &mut out);
+        let mut resolved = MenuPane::new(pane_name.as_runtime_string_owned(), PaneOrigin::Menu);
         let pane_data = cdr_or_nil(pane);
         if !pane_data.is_cons() {
             return Err(neovm_value::error::signal(
@@ -250,7 +343,9 @@ fn resolve_old_fashioned(menu: Value, mut out: ResolvedMenu) -> Result<ResolvedM
         while items.is_cons() {
             let item = items.cons_car();
             if item.is_string() {
-                push_label_row(item, &mut out);
+                if let Some(text) = item.as_runtime_string_owned() {
+                    resolved.push_label(text);
+                }
             } else if item.is_cons() {
                 let label = item.cons_car();
                 if !label.is_string() {
@@ -258,8 +353,7 @@ fn resolve_old_fashioned(menu: Value, mut out: ResolvedMenu) -> Result<ResolvedM
                 }
                 let value = out._roots.keep(item.cons_cdr());
                 if let Some(label) = label.as_runtime_string_owned() {
-                    push_event_entry(
-                        &mut out,
+                    resolved.push(
                         MenuItemKind::Command {
                             availability: MenuAvailability::Enabled,
                             indicator: MenuIndicator::None,
@@ -268,14 +362,15 @@ fn resolve_old_fashioned(menu: Value, mut out: ResolvedMenu) -> Result<ResolvedM
                         value,
                     );
                 }
-            } else {
+            } else if surface == MenuSurface::Toolkit {
                 let kind = MenuItemKind::Separator {
                     availability: MenuAvailability::Enabled,
                 };
-                push_event_entry(&mut out, kind, String::new(), Value::NIL);
+                resolved.push(kind, String::new(), Value::NIL);
             }
             items = items.cons_cdr();
         }
+        out.panes.push(resolved);
         panes = panes.cons_cdr();
     }
     Ok(out)
@@ -350,43 +445,8 @@ fn keymap_prompt(ctx: &mut Context, map: Value) -> Value {
     walk(ctx, map, &mut visited)
 }
 
-/// A pane name or non-selectable item renders as a label row.  GNU sets a
-/// pane name as the pane title (`push_menu_pane`), which the toolkit draws
-/// above the pane's items; a string item in an old-fashioned menu becomes
-/// a disabled menu item line (`list_of_items`).
-fn push_label_row(value: Value, out: &mut ResolvedMenu) {
-    if value.is_nil() {
-        return;
-    }
-    if let Some(label) = value.as_runtime_string_owned() {
-        let kind = MenuItemKind::Label {
-            availability: MenuAvailability::Disabled,
-        };
-        push_list_entry(out, kind, label);
-    }
-}
-
-/// Rows that cannot be chosen still occupy an event slot, with a nil value, so
-/// entries and events keep one index space.
-fn push_list_entry(out: &mut ResolvedMenu, kind: MenuItemKind, label: String) {
-    push_event_entry(out, kind, label, Value::NIL);
-}
-
-/// Selectable rows carry the value the popup returns when that row is
-/// chosen: an event path for keymap panes, the item's VALUE for the
-/// old-fashioned list form (`list_of_items` pushes `XCDR (item)` as the
-/// item key).
-fn push_event_entry(out: &mut ResolvedMenu, kind: MenuItemKind, label: String, event: Value) {
-    out.entries.push(PopupMenuEntry {
-        kind,
-        label,
-        help: None,
-        shortcut: String::new(),
-        depth: 0,
-    });
-    out.events.push(event);
-}
-
+/// GNU `single_keymap_panes` (src/menu.c): add the items of MAP to the last
+/// pane, then a pane for every submenu that wants to be one.
 fn append(
     ctx: &mut Context,
     map: Value,
@@ -399,7 +459,7 @@ fn append(
     if !traversal.ancestors.insert(map) {
         return Err(MenuBuildError::Cycle.signal());
     }
-    if traversal.path.len() >= MAX_DEPTH {
+    if traversal.ancestors.len() > MAX_DEPTH {
         return Err(MenuBuildError::TooDeep.signal());
     }
     let original_map = map;
@@ -418,7 +478,8 @@ fn append(
         map
     };
     let mut bindings = Vec::new();
-    let mut labels = PaneLabels::new(surface, out.entries.len());
+    let mut labels = PaneLabels::new(surface, last_pane(&mut out.panes).entries.len());
+    let mut at_submenus = Vec::new();
     let mut seen = std::collections::HashSet::new();
     keymap::list_keymap_for_each_binding_recursive(
         &map,
@@ -431,34 +492,66 @@ fn append(
         ctx.symbol_mode(),
     );
     for (key, def) in bindings {
-        let Some(ParsedMenuItem { entry, child }) = parse(
+        let parsed = parse(
             ctx,
             def,
-            traversal.path.len() as u32,
+            traversal.depth,
             &mut labels,
-            &mut out.entries,
+            &mut last_pane(&mut out.panes).entries,
             &out._roots,
-        )?
-        else {
-            continue;
+        )?;
+        let ParsedMenuItem { entry, child } = match parsed {
+            None => continue,
+            Some(ParsedBinding::Pane { name, map, enabled }) => {
+                if enabled == MenuAvailability::Enabled {
+                    at_submenus.push((key, name, map));
+                }
+                continue;
+            }
+            Some(ParsedBinding::Item(item)) => item,
         };
-        if out.entries.len() >= MAX_ITEMS {
+        traversal.items += 1;
+        if traversal.items >= MAX_ITEMS {
             return Err(MenuBuildError::TooManyItems.signal());
         }
         let child = child.filter(|_| entry.enabled());
         traversal.path.push(key);
-        out.events.push(match entry.kind.availability() {
+        let event = match entry.kind.availability() {
             MenuAvailability::Enabled => out._roots.keep(Value::list(traversal.path.clone())),
             MenuAvailability::Disabled => Value::NIL,
-        });
-        out.entries.push(entry);
+        };
+        let pane = last_pane(&mut out.panes);
+        pane.events.push(event);
+        pane.entries.push(entry);
         if surface == MenuSurface::Toolkit
             && let Some(child) = child
         {
+            traversal.depth += 1;
             append(ctx, child, surface, traversal, out)?;
+            traversal.depth -= 1;
         }
         traversal.path.pop();
     }
+    // GNU conses the maps to do later, so the last one comes first. The
+    // pane's key takes the place of the key of the keymap around it.
+    for (key, name, submenu) in at_submenus.into_iter().rev() {
+        if traversal.depth == 0 {
+            out.panes
+                .push(MenuPane::new(Some(name), PaneOrigin::AtSubmenu));
+        }
+        let around = traversal.path.pop();
+        traversal.path.push(key);
+        append(ctx, submenu, surface, traversal, out)?;
+        traversal.path.pop();
+        traversal.path.extend(around);
+    }
     traversal.ancestors.remove(&original_map);
     Ok(())
+}
+
+/// The pane that items go to.
+fn last_pane(panes: &mut [MenuPane]) -> &mut MenuPane {
+    panes
+        .last_mut()
+        .expect("a pane is opened before its keymap is read")
 }

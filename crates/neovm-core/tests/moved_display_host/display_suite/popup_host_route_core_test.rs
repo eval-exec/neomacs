@@ -171,10 +171,8 @@ fn a_worker_x_popup_menu_selection_matches_main() {
     let worker_shown = worker_state.shown_popups.borrow().clone();
     assert_eq!(worker_shown.len(), 1);
     assert_eq!(worker_shown[0].frame_id, main_shown[0].frame_id);
-    assert_eq!(worker_shown[0].placement, main_shown[0].placement);
-    assert_eq!(worker_shown[0].title, main_shown[0].title);
-    assert_eq!(worker_shown[0].entries, main_shown[0].entries);
-    assert_eq!(worker_shown[0].selected, main_shown[0].selected);
+    assert!(worker_shown[0].toolkit().is_some());
+    assert_eq!(worker_shown[0].presentation, main_shown[0].presentation);
     assert_eq!(worker_shown[0].tooltips, main_shown[0].tooltips);
     assert_eq!(
         *worker_state.visible_rows_queries.borrow(),
@@ -347,9 +345,8 @@ fn a_worker_x_popup_dialog_selection_cancel_and_error_match_main() {
     assert_eq!(eval(&mut worker_ev, &on_worker(form)), main_sel);
     let worker_shown = worker_state.shown_popups.borrow().clone();
     assert_eq!(worker_shown.len(), 1);
-    assert_eq!(worker_shown[0].title, main_shown[0].title);
-    assert_eq!(worker_shown[0].entries, main_shown[0].entries);
-    assert_eq!(worker_shown[0].placement, main_shown[0].placement);
+    assert!(worker_shown[0].toolkit().is_some());
+    assert_eq!(worker_shown[0].presentation, main_shown[0].presentation);
     assert_eq!(worker_state.hidden_popups.borrow().len(), 1);
 
     // Cancel signals (quit) on both main and worker.

@@ -20,7 +20,7 @@ enum SeparatorName {
     ShadowDoubleEtchedOutDash,
 }
 
-pub(super) fn is_separator(label: &str) -> bool {
+pub(crate) fn is_separator(label: &str) -> bool {
     label.bytes().all(|byte| byte == b'-')
         || label
             .strip_prefix("--")

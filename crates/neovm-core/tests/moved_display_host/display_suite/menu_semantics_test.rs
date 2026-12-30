@@ -410,6 +410,7 @@ fn gui_menu_key_sequence_hint_is_verified_against_current_bindings() {
 #[test]
 fn gui_menu_disabled_native_result_does_not_dispatch() {
     let mut eval = crate::test_utils::new_context();
+    select_gui_frame(&mut eval);
     let tx = crate::host_input::HostInputPublisher::install(&mut eval);
 
     eval.set_display_host(Box::new(RecordingPopupHost::default()));

@@ -16,7 +16,7 @@
 //! of it). A host refusal crosses back as the direct body's exact error string.
 
 use super::protocol::DisplayHost;
-use super::{Context, PopupMenuRequest};
+use super::{Context, MenuPresentation, PopupMenuRequest, ToolkitMenu};
 pub use crate::host_effect::popup_host::{
     PopupHostReply, PopupHostRequest, PopupMenuRequestPayload, ShowTooltipRequestPayload,
 };
@@ -24,8 +24,8 @@ use neomacs_display_protocol::PopupPlacement;
 use neomacs_display_protocol::face::Face;
 use neomacs_display_protocol::font::ResolvedFont;
 use neomacs_display_protocol::menu::{
-    MenuAvailability, MenuBarRequestId, MenuCheckState, MenuIndicator, MenuItemKind, MenuPaint,
-    MenuToken, PopupMenuItem,
+    MenuAvailability, MenuBarRequestId, MenuCheckState, MenuIndicator, MenuItemKind, MenuToken,
+    PopupMenuItem, TerminalMenuPicture,
 };
 use neomacs_display_protocol::tooltip::{
     MenuTooltips, TooltipGeneration, TooltipLimits, TooltipRequest, TooltipTextRun,
@@ -402,6 +402,56 @@ impl MenuTooltipsWire {
     }
 }
 
+/// `MenuPresentation` on the encoded wire.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+enum MenuPresentationWire {
+    Toolkit {
+        placement: PopupPlacement,
+        title: Option<String>,
+        entries: Vec<PopupMenuItemWire>,
+        selected: usize,
+    },
+    Terminal(TerminalMenuPicture),
+}
+
+impl MenuPresentationWire {
+    fn from_presentation(presentation: MenuPresentation) -> Self {
+        match presentation {
+            MenuPresentation::Toolkit(menu) => Self::Toolkit {
+                placement: menu.placement,
+                title: menu.title,
+                entries: menu
+                    .entries
+                    .into_iter()
+                    .map(PopupMenuItemWire::from_item)
+                    .collect(),
+                selected: menu.selected,
+            },
+            MenuPresentation::Terminal(picture) => Self::Terminal(picture),
+        }
+    }
+
+    fn into_presentation(self) -> MenuPresentation {
+        match self {
+            Self::Toolkit {
+                placement,
+                title,
+                entries,
+                selected,
+            } => MenuPresentation::Toolkit(ToolkitMenu {
+                placement,
+                title,
+                entries: entries
+                    .into_iter()
+                    .map(PopupMenuItemWire::into_item)
+                    .collect(),
+                selected,
+            }),
+            Self::Terminal(picture) => MenuPresentation::Terminal(picture),
+        }
+    }
+}
+
 /// `PopupMenuRequest` on the encoded wire (S3b.1 class 5).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PopupMenuRequestWire {
@@ -410,12 +460,7 @@ pub struct PopupMenuRequestWire {
     token_session: u64,
     token_revision: u64,
     frame_id: u64,
-    placement: PopupPlacement,
-    paint: MenuPaint,
-    title: Option<String>,
-    entries: Vec<PopupMenuItemWire>,
-    first_item: usize,
-    selected: Option<usize>,
+    presentation: MenuPresentationWire,
 }
 
 impl PopupMenuRequestWire {
@@ -426,16 +471,7 @@ impl PopupMenuRequestWire {
             token_session: menu.token.session,
             token_revision: menu.token.revision,
             frame_id: menu.frame_id.0,
-            placement: menu.placement,
-            paint: menu.paint,
-            title: menu.title,
-            entries: menu
-                .entries
-                .into_iter()
-                .map(PopupMenuItemWire::from_item)
-                .collect(),
-            first_item: menu.first_item,
-            selected: menu.selected,
+            presentation: MenuPresentationWire::from_presentation(menu.presentation),
         }
     }
 
@@ -452,16 +488,7 @@ impl PopupMenuRequestWire {
                 revision: self.token_revision,
             },
             frame_id: FrameId(self.frame_id),
-            placement: self.placement,
-            paint: self.paint,
-            title: self.title,
-            entries: self
-                .entries
-                .into_iter()
-                .map(PopupMenuItemWire::into_item)
-                .collect(),
-            first_item: self.first_item,
-            selected: self.selected,
+            presentation: self.presentation.into_presentation(),
         })
     }
 }

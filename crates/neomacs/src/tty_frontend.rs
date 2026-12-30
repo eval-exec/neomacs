@@ -8,7 +8,9 @@ use neomacs_display_protocol::{
     SelectionOwner, SelectionReply, SelectionRequest, SelectionValue,
 };
 use neomacs_display_runtime::thread_comm::{LifecycleCommand, RenderCommand, RenderCommandSender};
-use neovm_core::emacs_core::{DisplayHost, GuiFrameHostRequest, PopupMenuRequest};
+use neovm_core::emacs_core::{
+    DisplayHost, GuiFrameHostRequest, MenuPresentation, PopupMenuRequest,
+};
 
 // Re-export the cross-platform TTY input reader and pause handle from display-runtime.
 pub use neomacs_display_runtime::tty_input::{TtyInputPause, TtyInputReader};
@@ -55,12 +57,12 @@ impl TtyTerminalHost {
 /// services. `frame_layout::tty_rows_host_authority` audits those services for
 /// every instance state; adding a geometry service must revisit that contract.
 pub struct TtyPopupDisplayHost {
-    force_full_redraw: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    screen: super::primary_tty::PrimaryTtyScreen,
 }
 
 impl TtyPopupDisplayHost {
-    pub fn new(force_full_redraw: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
-        Self { force_full_redraw }
+    pub fn new(screen: super::primary_tty::PrimaryTtyScreen) -> Self {
+        Self { screen }
     }
 }
 
@@ -136,93 +138,19 @@ impl DisplayHost for TtyPopupDisplayHost {
     }
 
     fn show_popup_menu(&mut self, menu: PopupMenuRequest) -> Result<(), String> {
-        use super::tty_output::{MenuCursor, MenuRow};
-        use neomacs_display_protocol::menu::{MenuItemKind, MenuPaint, TerminalMenuHighlight};
-
-        let MenuPaint::Terminal(faces) = menu.paint else {
-            return Err("a terminal cannot show a window system's menu".to_owned());
-        };
-        let origin = menu
-            .placement
-            .preferred_origin(neomacs_display_protocol::Size::ZERO);
-        // GNU `tty_menu_show` clamps the anchor to the first usable row and
-        // column (src/term.c:4053-4055), then `tty_menu_activate`
-        // (src/term.c:3594-3599) draws the pane name one row above the first
-        // item: a menu-bar drop-down marks its heading on the menu-bar row
-        // ("Help >") and starts its items on the row below.
-        let first_row = (origin.y.max(0.0) as usize).max(1);
-        let col = (origin.x.max(0.0) as usize).max(1) - 1;
-        let visible_rows = self
-            .popup_menu_visible_rows(origin.x, origin.y, menu.entries.len())
-            .unwrap_or(menu.entries.len())
-            .min(menu.entries.len());
-        // The pane is as wide as its widest item, shown or not.
-        let name_width = neomacs_display_protocol::menu::tty_name_width(&menu.entries);
-        let menu_width = neomacs_display_protocol::menu::tty_pane_width(&menu.entries);
-
-        // GNU `display_tty_menu_item` (src/xdisp.c:27947-28025) writes one
-        // leading space, the padded item, and pads the row to the pane width.
-        let pad = |content: &str, width: usize| format!(" {content:<width$}");
-
-        let mut rows = Vec::with_capacity(visible_rows + 1);
-        // The title is one pane name wide, not pane-wide.
-        if let Some(title) = menu.title.as_deref() {
-            rows.push(MenuRow {
-                row: first_row - 1,
-                text: pad(title, title.chars().count() + 1),
-                attrs: faces.title(),
-            });
+        match menu.presentation {
+            MenuPresentation::Terminal(picture) => self.screen.show_menu(&picture),
+            MenuPresentation::Toolkit(_) => {
+                Err("a terminal cannot show a window system's menu".to_owned())
+            }
         }
-        let mut cursor = MenuCursor::Hidden;
-        let entries = menu.entries.iter().enumerate();
-        for (row, (index, entry)) in
-            (first_row..).zip(entries.skip(menu.first_item).take(visible_rows))
-        {
-            let highlight = if Some(index) == menu.selected {
-                cursor = MenuCursor::HiddenAt { row, col };
-                TerminalMenuHighlight::Pointed
-            } else {
-                TerminalMenuHighlight::Plain
-            };
-            let content = match entry.kind {
-                MenuItemKind::Separator { .. } => {
-                    let glyph = match entry.label.as_str() {
-                        "--space" => ' ',
-                        "--double-line" => '=',
-                        _ => '-',
-                    };
-                    std::iter::repeat_n(glyph, menu_width).collect()
-                }
-                _ if entry.shortcut.is_empty() => entry.label.clone(),
-                _ => format!("{:<name_width$}  {}", entry.label, entry.shortcut),
-            };
-            rows.push(MenuRow {
-                row,
-                text: pad(&content, menu_width + 1),
-                attrs: faces.item(entry.kind.availability(), highlight),
-            });
-        }
-        super::tty_output::draw_menu(col, &rows, cursor)
-            .map_err(|err| format!("failed to render TTY popup menu: {err}"))
-    }
-
-    fn popup_menu_visible_rows(&self, _x: f32, y: f32, entry_count: usize) -> Option<usize> {
-        let (_, rows) = super::tty_init::query_terminal_size_cells()?;
-        // GNU tty_menu_display keeps one screen line (the echo area) free and
-        // starts at the clamped first-item row (src/term.c:3227-3230).
-        let first_popup_row = (y.max(0.0) as usize).max(1);
-        let visible = (rows as usize)
-            .saturating_sub(first_popup_row)
-            .saturating_sub(1);
-        Some(visible.min(entry_count))
     }
 
     fn hide_popup_menu(
         &mut self,
         _token: neomacs_display_protocol::menu::MenuToken,
     ) -> Result<(), String> {
-        self.force_full_redraw
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.screen.close_menu();
         Ok(())
     }
 }
