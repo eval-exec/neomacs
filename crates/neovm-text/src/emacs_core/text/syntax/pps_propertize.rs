@@ -138,15 +138,24 @@ enum TriggerPause {
     AtLoopTop,
     /// Entering the next position, after the loop top's character is read.
     MidStep,
+    /// Periodic quit poll (GNU `rarely_quit (++quit_count)` at `src/syntax.c:3269`).
+    PollQuit,
 }
 
-/// The loop-top hook: pause where GNU would call `syntax-propertize`, and
-/// note whether the last loop top was inside a comment (the TO rule).
+/// Quit polling cadence matching GNU's `unsigned short quit_count` in
+/// `rarely_quit (++quit_count)` (`src/syntax.c:3269`).
+pub(super) const QUIT_POLL_INTERVAL: usize = 0x1_0000;
+
+/// The loop-top hook: pause where GNU would call `syntax-propertize` or poll
+/// `maybe_quit()`, and note whether the last loop top was inside a comment
+/// (the TO rule).
 struct Suspend {
     /// `syntax-propertize--done` while a trigger is live, else `i64::MAX`.
     done: i64,
     /// TO, as a Lisp position.
     to: i64,
+    /// Next 0-based character position where a quit poll is due.
+    next_quit_char: usize,
     last_top_in_comment: bool,
     pause: TriggerPause,
 }
@@ -160,7 +169,7 @@ impl ScanMode for Suspend {
         // needs c + 2 >= done; the TO rule needs the last two loop tops.
         let by_done = self.done.saturating_sub(2).max(0) as usize;
         let by_end = self.to.saturating_sub(3).max(0) as usize;
-        by_done.min(by_end)
+        by_done.min(by_end).min(self.next_quit_char)
     }
 
     fn at_loop_top(&mut self, top: LoopTop<'_>) -> TopAction {
@@ -174,7 +183,102 @@ impl ScanMode for Suspend {
             self.pause = TriggerPause::MidStep;
             return TopAction::Pause;
         }
-        TopAction::Continue(top.char_pos + 1)
+        if top.char_pos >= self.next_quit_char {
+            self.next_quit_char = top.char_pos.saturating_add(QUIT_POLL_INTERVAL);
+            self.pause = TriggerPause::PollQuit;
+            return TopAction::Pause;
+        }
+        let by_done = self.done.saturating_sub(2).max(0) as usize;
+        let by_end = self.to.saturating_sub(3).max(0) as usize;
+        let next_interesting = by_done.min(by_end).min(self.next_quit_char);
+        TopAction::Continue(next_interesting.max(top.char_pos + 1))
+    }
+}
+
+/// Loop-top hook for long non-propertizing `parse-partial-sexp` spans: pauses
+/// only every [`QUIT_POLL_INTERVAL`] characters so `C-g` interrupts the scan
+/// without adding overhead to short parses.
+struct QuitPollingMode {
+    next_quit_char: usize,
+}
+
+impl ScanMode for QuitPollingMode {
+    const ACTIVE: bool = true;
+    const OVERRIDE: bool = false;
+
+    fn first_target(&self) -> usize {
+        self.next_quit_char
+    }
+
+    fn at_loop_top(&mut self, top: LoopTop<'_>) -> TopAction {
+        if top.char_pos >= self.next_quit_char {
+            self.next_quit_char = top.char_pos.saturating_add(QUIT_POLL_INTERVAL);
+            return TopAction::Pause;
+        }
+        TopAction::Continue(self.next_quit_char.max(top.char_pos + 1))
+    }
+}
+
+/// Run a non-propertizing `parse-partial-sexp` over a long span while polling
+/// `eval.maybe_quit()?` every [`QUIT_POLL_INTERVAL`] characters.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn parse_partial_sexp_with_quit_polling<H: crate::emacs_core::text_host::TextHost>(
+    eval: &mut H,
+    from: i64,
+    to: i64,
+    target_depth: Option<i64>,
+    stop_before: bool,
+    state: PartialParseState,
+    from_oldstate: bool,
+    commentstop: CommentStopMode,
+) -> Result<(PartialParseState, i64), Flow> {
+    let (from_char, to_char) = {
+        let buf = current_buffer_or_error(eval)?;
+        clamped_parse_range(buf, from, to)
+    };
+    let mut entry = Entry::Fresh {
+        from_char,
+        state,
+        from_oldstate,
+    };
+    let mut mode = QuitPollingMode {
+        next_quit_char: from_char.saturating_add(QUIT_POLL_INTERVAL),
+    };
+    loop {
+        let end = {
+            let buf = current_buffer_or_error(eval)?;
+            let table = SyntaxTable::for_buffer(buf);
+            let honor = parse_sexp_lookup_properties_enabled(eval);
+            let props = SyntaxProperties::for_scan_with_symbols(
+                honor,
+                eval.variables(),
+                eval.buffers(),
+                eval.symbol_mode(),
+            );
+            let escape_policy = CommentEndEscapePolicy::for_context(eval);
+            run_parse_loop(
+                buf,
+                &table,
+                entry,
+                to_char,
+                target_depth,
+                stop_before,
+                commentstop,
+                props,
+                escape_policy,
+                &mut mode,
+            )
+        };
+        match end {
+            ScanEnd::Paused(at) => {
+                eval.maybe_quit()?;
+                entry = Entry::Resume {
+                    at,
+                    first_syntax: None,
+                };
+            }
+            ScanEnd::Finished(finish) => return Ok((finish.state, finish.stop)),
+        }
     }
 }
 
@@ -302,6 +406,7 @@ pub(super) fn parse_partial_sexp_propertizing<H: crate::emacs_core::text_host::T
     let mut mode = Suspend {
         done: i64::MAX,
         to,
+        next_quit_char: from_char.saturating_add(QUIT_POLL_INTERVAL),
         last_top_in_comment: false,
         pause: TriggerPause::AtLoopTop,
     };
@@ -336,15 +441,25 @@ pub(super) fn parse_partial_sexp_propertizing<H: crate::emacs_core::text_host::T
             (end, first_syntax)
         };
         match end {
-            ScanEnd::Paused(at) => {
-                let charpos = at.char_pos as i64
-                    + match mode.pause {
-                        TriggerPause::AtLoopTop => 1,
-                        TriggerPause::MidStep => 2,
+            ScanEnd::Paused(at) => match mode.pause {
+                TriggerPause::PollQuit => {
+                    eval.maybe_quit()?;
+                    entry = Entry::Resume {
+                        at,
+                        first_syntax: None,
                     };
-                run_propertize(eval, buffer_id, charpos)?;
-                entry = Entry::Resume { at, first_syntax };
-            }
+                }
+                TriggerPause::AtLoopTop | TriggerPause::MidStep => {
+                    let charpos = at.char_pos as i64
+                        + match mode.pause {
+                            TriggerPause::AtLoopTop => 1,
+                            TriggerPause::MidStep => 2,
+                            TriggerPause::PollQuit => unreachable!(),
+                        };
+                    run_propertize(eval, buffer_id, charpos)?;
+                    entry = Entry::Resume { at, first_syntax };
+                }
+            },
             ScanEnd::Finished(finish) => {
                 // The position the last step entered: checked already unless
                 // a two-character step ended the scan (a stop before TO), or a

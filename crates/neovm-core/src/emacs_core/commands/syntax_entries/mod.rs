@@ -12,10 +12,9 @@ use crate::emacs_core::eval::VariableView;
 use crate::emacs_core::syntax::{
     BackwardCommentStep, CommentUseSyntaxPpss, SexpScanPolicy, SyntaxProperties,
     SyntaxScanDirection, WordScan, builtin_backward_prefix_chars_in_buffers,
-    expect_forward_comment_count, forward_comment_backward_step, forward_comment_in_buffers,
-    forward_comment_scan_in_buffer, parse_sexp_lookup_properties_enabled,
-    resolve_backward_comment_lossage_from_start, scan_words, syntax_propertize_for_char,
-    syntax_propertize_for_scan_start, syntax_propertize_frontier_for_scan,
+    drive_forward_comment_forward, expect_forward_comment_count, forward_comment_backward_step,
+    forward_comment_in_buffers, parse_sexp_lookup_properties_enabled,
+    resolve_backward_comment_lossage_from_start, scan_words, syntax_propertize_for_scan_start,
 };
 use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
 use neovm_value::intern::intern;
@@ -39,87 +38,12 @@ pub(crate) fn builtin_forward_comment(
     let count = expect_forward_comment_count(&args)?;
     let honor = parse_sexp_lookup_properties_enabled(eval);
 
-    if honor && count > 0 {
-        // GNU propertizes lazily, only as far as the scan actually reaches.
-        // Propertizing the whole accessible tail here made every post-edit
-        // `forward-comment` re-run syntax-propertize from the edit point to
-        // point-max, which is quadratic under newcomment's per-line loops.
-        // Instead propertize a bounded window; the scan below is side-effect
-        // free (point commits only at the end) and moves strictly forward, so
-        // if it stopped near the propertized frontier we widen and re-run.
-        let (current_id, point_char, end_char) = {
-            let buf = eval
-                .edit
-                .buffers
-                .current_buffer()
-                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-            (
-                buf.id(),
-                buf.point_char_pos().get(),
-                buf.accessible_char_region().end().get(),
-            )
-        };
-        // GNU `parse_sexp_propertize (charpos)` asks Lisp for
-        // `min (zv, charpos + 1)` and lets `syntax-propertize` decide how far
-        // it actually goes (its own `syntax-propertize-chunk-size`, 500);
-        // the scan then runs up to that frontier (`gl_state.e_property`)
-        // and asks again only when it crosses it.  A fixed 1024-char window
-        // here re-propertized 2x GNU's text after EVERY flush -- newcomment's
-        // per-line insert flushes `syntax-propertize--done` back to the
-        // edit, so a comment-region over 100 lines paid ~176 Lisp calls of
-        // ~1K chars each (41% of the window; GNU's whole window was smaller).
-        syntax_propertize_for_scan_start(
-            eval,
-            CharPos0::new(point_char),
-            SyntaxScanDirection::Forward,
-        )?;
-        let mut last_window_end = 0usize;
-        loop {
-            let mut window_end = syntax_propertize_frontier_for_scan(eval, point_char, end_char);
-            if window_end <= last_window_end {
-                // The frontier did not advance (GNU: "internal--syntax-propertize
-                // did not move syntax-propertize--done"); scan the rest as is
-                // rather than spin.
-                window_end = end_char;
-            }
-            last_window_end = window_end;
-            // This is one semantic snapshot boundary: propertization above
-            // ran arbitrary Lisp and may have changed either the property
-            // resolver inputs or buffer-local comment escape policy.
-            let policy = SexpScanPolicy::for_context(eval);
-            let props = SyntaxProperties::for_scan_with_symbols(
-                honor,
-                eval.variables(),
-                &eval.edit.buffers,
-                eval.symbol_mode(),
-            );
-            let (ok, final_pos, final_char) = {
-                let buf = eval
-                    .edit
-                    .buffers
-                    .current_buffer()
-                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-                let (ok, final_pos) =
-                    forward_comment_scan_in_buffer(buf, count, props, policy.comment_end_escape());
-                let final_char = buf.emacs_byte_pos_to_char_pos_clamped(final_pos).get();
-                (ok, final_pos, final_char)
-            };
-            // Comment start/end matching peeks at most one char past the
-            // cursor, so a stop 2+ chars inside the window read only
-            // propertized text.
-            if window_end >= end_char || final_char.saturating_add(2) <= window_end {
-                let _ = eval
-                    .edit
-                    .buffers
-                    .goto_buffer_emacs_byte_pos(current_id, final_pos);
-                return Ok(if ok { Value::T } else { Value::NIL });
-            }
-            // Crossed the frontier: GNU's `UPDATE_SYNTAX_TABLE_FORWARD`
-            // would call `parse_sexp_propertize (window_end)` here.
-            syntax_propertize_for_char(eval, CharPos0::new(window_end))?;
-        }
+    if count > 0 {
+        let ok = drive_forward_comment_forward(eval, count as u64, honor)?;
+        return Ok(if ok { Value::T } else { Value::NIL });
     }
 
+    eval.maybe_quit()?;
     if honor {
         // count <= 0: the scan only reads before point.
         let from = eval
