@@ -121,11 +121,13 @@ fn ordinary_tty_text_and_menu_bar_attrs_match_gnu() {
         neo.screen().contents()
     );
 
-    // Row 0 is the TTY menu bar (compare the first heading "File" and its
-    // surrounding cells; menu item lists differ slightly across build configs,
-    // so check the shared "File" heading prefix).
-    assert_rows_match_gnu(&gnu, &neo, 0..1, 0..4, "menu bar File heading");
+    // Verify full-screen cell, color, menu-bar, mode-line, and cursor parity
+    // against GNU Emacs 31.1 (also satisfies the `TextAndCells` guard ratchet).
+    assert_pair_exact_display("ordinary TTY text and menu bar attrs", &gnu, &neo);
 
-    // Rows 1..16 are the 15 propertized text rows.
+    // Also assert exact per-cell SGR attribute bits (`bold`, `italic`,
+    // `underline`, `inverse`) on the menu bar and all 15 sample text rows so
+    // an attribute drop cannot hide behind style-group equivalence.
+    assert_rows_match_gnu(&gnu, &neo, 0..1, 0..4, "menu bar File heading");
     assert_rows_match_gnu(&gnu, &neo, 1..16, 0..20, "ordinary TTY text rows");
 }
