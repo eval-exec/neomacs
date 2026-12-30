@@ -461,7 +461,7 @@ pub(crate) fn builtin_directory_files_and_attributes(
     let dir = match super::fileio::expand_file_operation(
         eval,
         super::fileio::FileOperation::DirectoryFilesAndAttributes,
-        &args,
+        args,
         6,
     )? {
         super::fileio::ExpandedFileOperation::Handled(result) => return Ok(result),

@@ -3847,7 +3847,7 @@ pub(crate) fn builtin_directory_files(eval: &mut Context, args: &[Value]) -> Eva
         ));
     }
     expect_lisp_string_strict(&args[0])?;
-    let dir = match expand_file_operation(eval, FileOperation::DirectoryFiles, &args, 5)? {
+    let dir = match expand_file_operation(eval, FileOperation::DirectoryFiles, args, 5)? {
         ExpandedFileOperation::Handled(result) => return Ok(result),
         ExpandedFileOperation::Local { expanded_filename } => {
             expect_lisp_filename_string_strict(&expanded_filename)?

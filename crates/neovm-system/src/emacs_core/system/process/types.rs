@@ -7765,12 +7765,11 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             return Err(signal("error", vec![Value::string("Process not found")]));
         }
 
-        // A reentrant timer/filter cannot drive a suspended on-stack blocking
-        // TLS handshake.  Retain application data until verification succeeds,
-        // then flush it.
+        // A reentrant timer/filter/coding-hook cannot drive an on-stack
+        // blocking TLS preparation or handshake.  Retain application data
+        // until verification succeeds, then flush it.
         if self.processes().get(id).is_some_and(|process| {
-            process.gnutls_initstage == GnutlsInitStage::HandshakeTried
-                && process.tls_handshake_owner() == TlsHandshakeOwner::BlockingOnStack
+            process.tls_handshake_owner() == TlsHandshakeOwner::BlockingOnStack
         }) {
             return Ok(());
         }
