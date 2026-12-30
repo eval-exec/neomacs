@@ -7,14 +7,6 @@ pub(super) enum AppendAdmission {
     Continue,
     Stop,
 }
-pub(super) enum ZeroTerminator {
-    Literal,
-    Stop,
-}
-pub(super) enum TrailingPercent {
-    Emit,
-    Stop,
-}
 
 /// A decimal digit admitted by the single stop loop (or its legacy parser
 /// adapter); arithmetic policies cannot receive a non-digit native integer.
@@ -41,8 +33,6 @@ pub(super) trait PercentWidth: Sized {
 pub(super) trait PercentAppendDriver {
     type Error;
     type Width: PercentWidth<Error = Self::Error>;
-    const ZERO: ZeroTerminator;
-    const TRAILING: TrailingPercent;
 
     fn code_at(&self, position: CharPos0) -> Option<EmacsChar>;
     fn admit(&mut self) -> Result<AppendAdmission, Self::Error>;
@@ -55,14 +45,11 @@ pub(super) trait PercentAppendDriver {
     ) -> Result<(), Self::Error>;
 }
 
+/// GNU's `display_mode_element` reads the format as a C string.
 fn source_end<D: PercentAppendDriver>(driver: &D, cursor: CharPos0) -> bool {
-    match driver.code_at(cursor) {
-        None => true,
-        Some(code) => match D::ZERO {
-            ZeroTerminator::Literal => false,
-            ZeroTerminator::Stop => code == EmacsChar::from_char('\0'),
-        },
-    }
+    driver
+        .code_at(cursor)
+        .is_none_or(|code| code == EmacsChar::from_char('\0'))
 }
 
 #[inline(always)]
@@ -92,11 +79,9 @@ pub(super) fn append_percent_stops<D: PercentAppendDriver>(driver: &mut D) -> Re
             width = width.decimal_digit(digit)?;
             cursor = cursor.add_len(CharLen::new(1));
         }
+        // A `%` that nothing follows shows nothing.
         if source_end(driver, cursor) {
-            match D::TRAILING {
-                TrailingPercent::Stop => break,
-                TrailingPercent::Emit => {}
-            }
+            break;
         }
         let spec = driver.code_at(cursor);
         if spec.is_some() {

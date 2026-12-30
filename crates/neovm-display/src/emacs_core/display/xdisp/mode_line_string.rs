@@ -261,7 +261,20 @@ impl ModeLineNativeFieldLimit for NativeFieldPadding {
 }
 
 #[derive(Clone, Copy)]
-struct InheritedProperties(Value);
+pub(super) struct InheritedProperties(Value);
+
+impl InheritedProperties {
+    pub(super) const NONE: Self = Self(Value::NIL);
+
+    /// The PROPS of `(:propertize ELT PROPS...)`, whose cdr is ELEMENT.  They
+    /// replace what the element itself inherited, and the element can run Lisp
+    /// that changes its own list, so they get a root of their own.
+    pub(super) fn of_propertize(eval: &mut Context, element: Value) -> Self {
+        let properties = element.cons_cdr();
+        eval.push_specpdl_root(properties);
+        Self(properties)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct StringEmissionControls {
@@ -275,7 +288,7 @@ impl StringEmissionControls {
     fn unrestricted(risk: Risk) -> Self {
         Self {
             limits: FieldLimits::unrestricted(),
-            properties: InheritedProperties(Value::NIL),
+            properties: InheritedProperties::NONE,
             literal: ModeLineLiteral::Expand,
             risk,
         }
@@ -335,7 +348,7 @@ pub(super) fn format_child(
 
 /// Translate inherited properties at the actual string entry, never after a
 /// subtree's generated ordinal properties have already been attached.
-fn prepare_string(
+pub(super) fn prepare_string(
     eval: &mut Context,
     value: Value,
     properties: InheritedProperties,
@@ -404,6 +417,29 @@ fn fragment_value(source: Value, range: CharRange) -> Value {
         no_props: false,
         face: None,
     })
+}
+
+/// The character that selects what the `%` construct in RANGE of FORMAT shows.
+///
+/// ASCII codes have identical native/Emacs decoding. A non-ASCII unknown spec
+/// keeps the lossy conversion of its own fragment (including raw-unibyte,
+/// byte8 and 22-bit characters).
+pub(super) fn native_spec(
+    eval: &mut Context,
+    format: Value,
+    range: CharRange,
+    spec: Option<EmacsChar>,
+) -> Option<char> {
+    let spec = spec?;
+    if spec.code() < 128 {
+        return spec.as_rust_char();
+    }
+    let fragment = fragment_value(format, range);
+    eval.push_specpdl_root(fragment);
+    let string = fragment.as_lisp_string()?;
+    neovm_value::emacs_char::to_utf8_lossy(string.as_bytes())
+        .chars()
+        .last()
 }
 
 enum EmissionPiece<'source> {
@@ -533,8 +569,6 @@ impl PercentWidth for FieldBudget {
 impl PercentAppendDriver for StoredAppendDriver<'_, '_, '_, '_> {
     type Error = Flow;
     type Width = FieldBudget;
-    const ZERO: ZeroTerminator = ZeroTerminator::Stop;
-    const TRAILING: TrailingPercent = TrailingPercent::Stop;
 
     fn code_at(&self, position: CharPos0) -> Option<EmacsChar> {
         self.codes
@@ -586,23 +620,7 @@ impl PercentAppendDriver for StoredAppendDriver<'_, '_, '_, '_> {
             properties: self.inherited,
             ..self.controls.remaining(self.used)
         };
-        // ASCII codes have identical native/Emacs decoding. For a non-ASCII
-        // unknown spec preserve the old fragment's Emacs-to-lossy conversion
-        // (including raw-unibyte/byte8/22-bit characters), without rescanning
-        // its percent stop or decimal width.
-        let native_spec = match spec {
-            Some(code) if code.code() < 128 => code.as_rust_char(),
-            Some(_) => {
-                let fragment = fragment_value(self.prepared, range);
-                self.eval.push_specpdl_root(fragment);
-                fragment.as_lisp_string().and_then(|string| {
-                    neovm_value::emacs_char::to_utf8_lossy(string.as_bytes())
-                        .chars()
-                        .last()
-                })
-            }
-            None => None,
-        };
+        let native_spec = native_spec(self.eval, self.prepared, range, spec);
         let mut rendered = ModeLineRendered::default();
         let action = {
             let command_loop_depth =
@@ -616,7 +634,7 @@ impl PercentAppendDriver for StoredAppendDriver<'_, '_, '_, '_> {
             let mut cache = NativeSpecCache::default();
             let native_width = ModeLineNativeFieldWidth::try_from(CharLen::new(width.get()))
                 .unwrap_or(ModeLineNativeFieldWidth::MAX);
-            decode_one_native_spec::<StoredTarget<'_>, RecursiveGlobal>(
+            decode_one_native_spec(
                 NativeSpecInputs {
                     vars,
                     coding: CodingAccess::Registry(coding_systems),
@@ -642,7 +660,7 @@ impl PercentAppendDriver for StoredAppendDriver<'_, '_, '_, '_> {
             )
         };
         match action {
-            NativeSpecAction::RecurseGlobal(()) => {
+            NativeSpecAction::RecurseGlobal => {
                 let global = self
                     .pctx
                     .resolve_dynamic_symbol("global-mode-string")
@@ -683,7 +701,8 @@ impl PercentAppendDriver for StoredAppendDriver<'_, '_, '_, '_> {
                 )?;
                 self.used = self.used.checked_add(fragment_used)?;
                 if let StoredTarget::String(owner) = &self.pctx.target {
-                    let position = i64::try_from(range.start().get())
+                    // GNU reads the properties after the `%`.
+                    let position = i64::try_from(range.start().get() + 1)
                         .map_err(|_| signal(LispCondition::OverflowError, vec![]))?;
                     let properties =
                         neovm_edit::emacs_core::textprop::builtin_text_properties_at_2(

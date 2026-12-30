@@ -3,8 +3,9 @@
 //! Fresh live GNU31.1 expectations for the TTY current-matrix posn contract.
 //! Boundary, stale-tail and split cases compare the new sidecar's TEXT
 //! object dimensions, canonical iterator offsets and source identity to fresh
-//! GNU, retaining full captures. Main's documented col-row, hidden-EOB and
-//! named-chrome residuals are checked against the same binary with the extent
+//! GNU, retaining full captures. So do the mode, header and tab lines, whose
+//! cells name their own strings. Main's documented col-row and hidden-EOB
+//! residuals are checked against the same binary with the extent
 //! knob OFF; this lane cannot change those residuals. The split-cold
 //! "unavailable" stage is not one of them: GNU hands a cold sibling the
 //! accepted frame cells through fake_current_matrices, so the sidecar's
@@ -33,17 +34,12 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
          (hidden-eob (and (equal case "stale-tail")
                           (memq (car-safe stage) '(changed-hscroll new-matrix))
                           (memq query '(point back))
-                          (= (nth 2 label) (point-max))))
-         (chrome (memq (nth 1 posn) '(mode-line header-line tab-line))))
-    (cond (chrome 'chrome)
-          (hidden-eob 'hidden-eob)
+                          (= (nth 2 label) (point-max)))))
+    (cond (hidden-eob 'hidden-eob)
           (t 'col-row))))
 (defun d5-extent-project-contract (label posn)
   (let ((residual (d5-extent-main-residual label posn)))
     (cond
-     ;; Named chrome's physical extent/STRING cells are residual209; the
-     ;; TEXT sidecar deliberately does not consume or publish those cells.
-     ((eq residual 'chrome) 'preexisting-chrome-source-and-physical-geometry)
      ((eq residual 'hidden-eob) 'preexisting-hidden-eob-visibility)
      (t (list (nth 0 posn) (nth 1 posn) (nth 2 posn) (nth 4 posn)
               (nth 5 posn)
@@ -54,8 +50,7 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
               (nth 9 posn))))))
 (defun d5-extent-project-residual (label posn)
   (let ((residual (d5-extent-main-residual label posn)))
-    (cond ((eq residual 'chrome) posn)
-          ((eq residual 'hidden-eob)
+    (cond ((eq residual 'hidden-eob)
            (list (nth 0 posn) (nth 1 posn) (nth 2 posn)
                  (nth 4 posn) (nth 5 posn) (nth 6 posn)))
           (t (list (nth 6 posn))))))

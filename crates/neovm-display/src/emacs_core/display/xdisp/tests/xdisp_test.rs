@@ -1744,9 +1744,6 @@ fn mode_line_display_does_not_flush_a_terminal_min_width_run() {
 
 #[test]
 fn mode_line_display_closes_a_min_width_run_when_another_one_starts() {
-    // This historical flattening expectation exercises explicit OFF.
-    let _legacy_padding =
-        crate::test_utils::mode_line_numeric_padding_shared_helpers::PaddingPolicyGuard::set(false);
     crate::test_utils::init_test_tracing();
     let mut eval = interactive_context();
     let buffer_id = eval
@@ -1794,7 +1791,7 @@ fn mode_line_display_closes_a_min_width_run_when_another_one_starts() {
         80,
     );
 
-    assert_eq!(rendered.as_utf8_str(), Some("All  YXX"));
+    assert_eq!(rendered.as_utf8_str(), Some("All  Y   XX"));
 }
 
 #[test]
@@ -5972,9 +5969,11 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
         ],
     )
     .expect("posn-at-x-y");
+    // The fixture is a terminal frame, whose glyphs have no height of their
+    // own (`append_glyph`, src/term.c).
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&on_mode_line),
-        "(#<window 1> mode-line (0 . 352) 0 nil nil (0 . 22) nil (0 . 0) (8 . 16))",
+        "(#<window 1> mode-line (0 . 352) 0 nil nil (0 . 22) nil (0 . 0) (8 . 0))",
         "a mode-line coordinate answers the mode line, not nothing"
     );
 
@@ -5991,7 +5990,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     .expect("posn-at-x-y");
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&five_columns_in),
-        "(#<window 1> mode-line (40 . 352) 0 nil nil (5 . 22) nil (0 . 0) (8 . 16))"
+        "(#<window 1> mode-line (40 . 352) 0 nil nil (5 . 22) nil (0 . 0) (8 . 0))"
     );
 
     // The row above it is still the text area, so the classification decides
@@ -6036,7 +6035,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     .expect("named mode-line contract");
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&chrome),
-        "(#<window 1> mode-line (40 . 352) 0 nil nil (5 . 22) nil (0 . 0) (8 . 16))"
+        "(#<window 1> mode-line (40 . 352) 0 nil nil (5 . 22) nil (0 . 0) (8 . 0))"
     );
 }
 
@@ -6103,7 +6102,7 @@ fn posn_at_x_y_at_y_zero_of_a_window_with_a_header_line_answers_row_minus_one() 
     .expect("posn-at-x-y");
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&on_header_line),
-        "(#<window 1> header-line (0 . 0) 0 nil nil (0 . -1) nil (0 . 0) (8 . 16))"
+        "(#<window 1> header-line (0 . 0) 0 nil nil (0 . -1) nil (0 . 0) (8 . 0))"
     );
 
     // And the row below it is the first line of TEXT, on the same snapshot, so
@@ -6155,7 +6154,7 @@ fn posn_at_x_y_at_y_zero_of_a_window_with_a_header_line_answers_row_minus_one() 
     .expect("named header-line contract");
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&header),
-        "(#<window 1> header-line (0 . 0) 0 nil nil (0 . -1) nil (0 . 0) (8 . 16))"
+        "(#<window 1> header-line (0 . 0) 0 nil nil (0 . -1) nil (0 . 0) (8 . 0))"
     );
 }
 

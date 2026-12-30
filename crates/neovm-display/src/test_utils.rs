@@ -2923,7 +2923,6 @@ pub mod mode_line_min_width_boundary_test_upper_layer_helpers {
     /// GNU `create_terminal`'s defaults (`no-conversion` and `undecided`), since
     /// no startup Lisp has run.
     use crate::emacs_core::xdisp::format_mode_line_for_display_with_sources;
-    use crate::test_utils::mode_line_numeric_padding_shared_helpers::PaddingPolicyGuard;
     use crate::test_utils::xdisp_test_upper_layer_helpers::interactive_context;
     use neovm_value::value::Value;
     pub(crate) fn compare_fresh_gnu_row(
@@ -2931,7 +2930,6 @@ pub mod mode_line_min_width_boundary_test_upper_layer_helpers {
         kind: &str,
     ) {
         crate::test_utils::init_test_tracing();
-        let _policy = PaddingPolicyGuard::set(true);
         let mut eval = interactive_context(make_context);
         utf8_locale_terminal(&mut eval);
         let buffer_id = eval.edit.buffers.current_buffer_id().expect("buffer");
@@ -3290,22 +3288,6 @@ pub mod system_font_test_upper_layer_helpers {
                     None,
                 ),
             }))
-        }
-    }
-}
-
-/// Shared numeric-padding policy guard for the re-homed mode-line tests.
-/// One home; the display unit tests and the core destinations share it.
-pub mod mode_line_numeric_padding_shared_helpers {
-    pub(crate) struct PaddingPolicyGuard(Option<bool>);
-    impl PaddingPolicyGuard {
-        pub(crate) fn set(value: bool) -> Self {
-            Self(crate::emacs_core::xdisp::force_for_test(Some(value)))
-        }
-    }
-    impl Drop for PaddingPolicyGuard {
-        fn drop(&mut self) {
-            crate::emacs_core::xdisp::force_for_test(self.0);
         }
     }
 }

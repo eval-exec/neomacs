@@ -3,6 +3,7 @@
 //! Only stored STRING has an ordinal capability. DISPLAY contains neither the
 //! capability nor an enum alternative that could contain one.
 
+use super::mode_line_min_width::StretchGlyphs;
 use super::{CharLen, DisplayColumn, Flow, ModeLineNativeFieldWidth, ModeLineStringTarget};
 
 mod sealed {
@@ -16,38 +17,47 @@ pub(super) enum PointFieldPolicy {
     Suppressed,
 }
 
+/// Which text properties of a format string the text of its `%` constructs has.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-pub(super) enum PropertyApplication {
-    OverlayThenDisplayWidths,
-    MaterializeThenOverlay,
+pub(super) enum ConstructProperties {
+    /// Everything: `store_mode_line_string` puts them on the text.
+    All,
+    /// All but `display`: `display_string` takes the face from the format
+    /// string, and never looks for a `display` property to replace the text.
+    WithoutDisplay,
 }
 
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(super) trait TargetPolicy: sealed::Sealed + Copy {
-    const PROPERTY_APPLICATION: PropertyApplication;
+    const CONSTRUCT_PROPERTIES: ConstructProperties;
 
     fn point_fields(&self) -> PointFieldPolicy;
     fn dash_string(&self, used: CharLen, width: ModeLineNativeFieldWidth) -> String;
 }
 
 #[derive(Clone, Copy, Debug)]
-/// Native admission owns only the row width; it can be sent/shared without
+/// Native admission owns only the row's size; it can be sent/shared without
 /// evaluator state. The enclosing formatter still owns its mutable metadata.
 pub(super) struct DisplayTarget {
     columns: DisplayColumn,
+    stretch: StretchGlyphs,
 }
 
 impl DisplayTarget {
-    pub(super) fn new(columns: DisplayColumn) -> Self {
-        Self { columns }
+    pub(super) fn new(columns: DisplayColumn, stretch: StretchGlyphs) -> Self {
+        Self { columns, stretch }
+    }
+
+    pub(super) fn stretch(self) -> StretchGlyphs {
+        self.stretch
     }
 }
 
 impl sealed::Sealed for DisplayTarget {}
 
 impl TargetPolicy for DisplayTarget {
-    const PROPERTY_APPLICATION: PropertyApplication = PropertyApplication::OverlayThenDisplayWidths;
+    const CONSTRUCT_PROPERTIES: ConstructProperties = ConstructProperties::WithoutDisplay;
 
     fn point_fields(&self) -> PointFieldPolicy {
         PointFieldPolicy::Live
@@ -87,7 +97,7 @@ impl StoredTarget<'_> {
 impl sealed::Sealed for StoredTarget<'_> {}
 
 impl TargetPolicy for StoredTarget<'_> {
-    const PROPERTY_APPLICATION: PropertyApplication = PropertyApplication::MaterializeThenOverlay;
+    const CONSTRUCT_PROPERTIES: ConstructProperties = ConstructProperties::All;
 
     fn point_fields(&self) -> PointFieldPolicy {
         match self {
@@ -117,7 +127,6 @@ impl TargetPolicy for StoredTarget<'_> {
     }
 }
 
-static_assertions::assert_eq_size!(DisplayTarget, DisplayColumn);
 static_assertions::assert_impl_all!(DisplayTarget: Copy, Send, Sync);
 static_assertions::assert_impl_all!(StoredTarget<'static>: Copy);
 static_assertions::assert_not_impl_any!(StoredTarget<'static>: Send, Sync);

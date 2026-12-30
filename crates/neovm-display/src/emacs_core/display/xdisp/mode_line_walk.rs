@@ -1,6 +1,7 @@
 //! One semantic walker, specialized by the private sealed output contract.
 //! Target policies own field accounting and leaf output, never interpretation.
-use super::mode_line_string::{ElementDepth, Risk};
+use super::mode_line_display::{DisplayControls, append_display_string};
+use super::mode_line_string::{ElementDepth, InheritedProperties, Risk};
 use super::mode_line_target::{DisplayTarget, TargetPolicy};
 use super::*;
 use neovm_eval::emacs_core::eval::Context;
@@ -14,11 +15,6 @@ pub(super) enum Transfer {
 pub(super) enum Grammar {
     Native,
     Stored,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SymbolRiskTiming {
-    BeforeValue,
-    BeforeChild,
 }
 #[derive(Clone, Copy)]
 pub(super) enum TextOrigin {
@@ -108,8 +104,8 @@ pub(super) trait ChildEnvelope<P: WalkPolicy> {
 }
 
 /// Private: implementations are only for the sealed TargetPolicy types.
-/// DISPLAY has Controls=Risk, Extent=(), InputRoot=(): no stored properties,
-/// budgets, ordinal state, ordinal capability argument or runtime target tag.
+/// DISPLAY has Extent=(), InputRoot=(): no budgets, ordinal state, ordinal
+/// capability argument or runtime target tag.
 pub(super) trait WalkPolicy: TargetPolicy + Sized {
     type Controls: Copy;
     fn initial_controls(risk: Risk) -> Self::Controls;
@@ -130,7 +126,6 @@ pub(super) trait WalkPolicy: TargetPolicy + Sized {
     const GRAMMAR: Grammar;
     const SYMBOL_TRANSFER: Transfer;
     const CONDITIONAL_TRANSFER: Transfer;
-    const SYMBOL_RISK_TIMING: SymbolRiskTiming;
 
     fn admit_frame(depth: ElementDepth) -> FrameAdmission;
     fn root_input(eval: &mut Context, value: Value, controls: Self::Controls) -> Self::InputRoot;
@@ -166,6 +161,8 @@ pub(super) trait WalkPolicy: TargetPolicy + Sized {
         controls: Self::Controls,
         used: Self::Extent,
     ) -> Result<Self::Extent, Flow>;
+    /// Complete the text of the whole format.
+    fn finish_output(self, _result: &mut ModeLineRendered) {}
 }
 
 /// One RAII specpdl extent per real invocation. Tail dispatch stays in it.
@@ -284,13 +281,6 @@ fn symbol_risk<P: WalkPolicy>(
     symbol: mode_line_symbols::ResolvedModeLineSymbol,
     controls: P::Controls,
 ) -> P::Controls {
-    match P::SYMBOL_RISK_TIMING {
-        SymbolRiskTiming::BeforeValue => {}
-        SymbolRiskTiming::BeforeChild => match P::risk(controls) {
-            Risk::Untrusted => return controls,
-            Risk::Trusted => {}
-        },
-    }
     if symbol.is_risky(&eval.obarray()) {
         controls
     } else {
@@ -369,12 +359,7 @@ pub(super) fn walk<P: WalkPolicy>(
                 else {
                     break;
                 };
-                match P::SYMBOL_RISK_TIMING {
-                    SymbolRiskTiming::BeforeValue => {
-                        controls = symbol_risk::<P>(eval, symbol, controls);
-                    }
-                    SymbolRiskTiming::BeforeChild => {}
-                }
+                controls = symbol_risk::<P>(eval, symbol, controls);
                 let Some(value) = symbol.value(eval.variables(), &eval.edit.buffers) else {
                     break;
                 };
@@ -408,12 +393,6 @@ pub(super) fn walk<P: WalkPolicy>(
                         }
                         Transfer::Tail => controls = P::literal(controls),
                     }
-                }
-                match P::SYMBOL_RISK_TIMING {
-                    SymbolRiskTiming::BeforeChild => {
-                        controls = symbol_risk::<P>(eval, symbol, controls);
-                    }
-                    SymbolRiskTiming::BeforeValue => {}
                 }
                 match P::SYMBOL_TRANSFER {
                     Transfer::Tail => {
@@ -617,82 +596,73 @@ pub(super) fn walk<P: WalkPolicy>(
     pctx.target.finish(eval, pctx, result, controls, used)
 }
 
-pub(super) struct DisplayEnvelope {
-    rendered: ModeLineRendered,
-    controls: Risk,
-    finish: DisplayFinish,
-}
-enum DisplayFinish {
-    PropertizeLive(Value),
-    Numeric(NumericFieldValue),
+/// A child of a drawn element.
+pub(super) enum DisplayEnvelope {
+    /// `(:propertize ELT PROPS...)`: ELT inherits PROPS and draws in place.
+    Propertize(DisplayControls),
+    /// `(N ELT...)`: N limits or pads the finished text.
+    Numeric {
+        rendered: Box<ModeLineRendered>,
+        controls: DisplayControls,
+        limit: NumericFieldValue,
+    },
 }
 impl ChildEnvelope<DisplayTarget> for DisplayEnvelope {
-    fn controls(&self) -> Risk {
-        self.controls
+    fn controls(&self) -> DisplayControls {
+        match self {
+            Self::Propertize(controls) | Self::Numeric { controls, .. } => *controls,
+        }
     }
     fn output<'out>(
         &'out mut self,
-        _parent: &'out mut ModeLineRendered,
+        parent: &'out mut ModeLineRendered,
     ) -> &'out mut ModeLineRendered {
-        &mut self.rendered
+        match self {
+            Self::Propertize(_) => parent,
+            Self::Numeric { rendered, .. } => rendered,
+        }
     }
     fn finish(
         self,
         _eval: &mut Context,
-        pctx: &ModeLinePercentContext<DisplayTarget>,
+        _pctx: &ModeLinePercentContext<DisplayTarget>,
         parent: &mut ModeLineRendered,
         _used: (),
     ) -> Result<(), Flow> {
-        let mut rendered = self.rendered;
-        match self.finish {
-            DisplayFinish::PropertizeLive(cdr) => {
-                // IMPORTANT: read AFTER the child, retaining baseline mutation timing.
-                rendered.apply_propertize_properties(cdr.cons_cdr(), &pctx.target);
-                parent.append_rendered(&rendered);
-            }
-            DisplayFinish::Numeric(limit) => {
+        match self {
+            Self::Propertize(_) => {}
+            Self::Numeric {
+                rendered, limit, ..
+            } => {
                 // IMPORTANT: native limit interpretation occurs AFTER the child.
                 let limit = limit.native_after_child();
-                append_mode_line_numeric_segment(
-                    parent,
-                    &rendered,
-                    if limit > 0 { limit } else { 0 },
-                    if limit < 0 { -limit } else { 0 },
-                );
+                append_mode_line_rendered_segment(parent, &rendered, limit.max(0), -limit.min(0));
             }
         }
         Ok(())
     }
 }
 impl WalkPolicy for DisplayTarget {
-    type Controls = Risk;
+    type Controls = DisplayControls;
     #[inline(always)]
-    fn initial_controls(risk: Risk) -> Risk {
-        risk
+    fn initial_controls(risk: Risk) -> DisplayControls {
+        DisplayControls::unrestricted(risk)
     }
     fn append_text(
         eval: &mut Context,
         pctx: &ModeLinePercentContext<Self>,
         result: &mut ModeLineRendered,
         value: &Value,
-        _controls: Risk,
+        controls: DisplayControls,
         origin: TextOrigin,
-        _depth: ElementDepth,
+        depth: ElementDepth,
         _selection: Option<&mut mode_line_flow_policy::FormatSelection>,
     ) -> Result<(), Flow> {
         let literal = match origin {
             TextOrigin::CurrentControls => ModeLineLiteral::Expand,
             TextOrigin::ForcedLiteral => ModeLineLiteral::Literal,
         };
-        append_mode_line_string_in_eval_with_field_limit(
-            eval,
-            pctx,
-            result,
-            value,
-            literal,
-            NoModeLineNativeFieldLimit,
-        );
-        Ok(())
+        append_display_string(eval, pctx, result, *value, literal, controls, depth)
     }
     type Extent = ();
     type InputRoot = ();
@@ -700,7 +670,6 @@ impl WalkPolicy for DisplayTarget {
     const GRAMMAR: Grammar = Grammar::Native;
     const SYMBOL_TRANSFER: Transfer = Transfer::Child;
     const CONDITIONAL_TRANSFER: Transfer = Transfer::Child;
-    const SYMBOL_RISK_TIMING: SymbolRiskTiming = SymbolRiskTiming::BeforeChild;
     #[inline(always)]
     fn admit_frame(depth: ElementDepth) -> FrameAdmission {
         if depth.get() > 20 {
@@ -710,7 +679,7 @@ impl WalkPolicy for DisplayTarget {
         }
     }
     #[inline(always)]
-    fn root_input(eval: &mut Context, value: Value, _controls: Risk) {
+    fn root_input(eval: &mut Context, value: Value, _controls: DisplayControls) {
         eval.push_specpdl_root(value);
     }
     #[inline(always)]
@@ -730,15 +699,18 @@ impl WalkPolicy for DisplayTarget {
         (depth.get() + 1).into()
     }
     #[inline(always)]
-    fn risk(controls: Risk) -> Risk {
-        controls
+    fn risk(controls: DisplayControls) -> Risk {
+        controls.risk
     }
     #[inline(always)]
-    fn untrusted(_controls: Risk) -> Risk {
-        Risk::Untrusted
+    fn untrusted(controls: DisplayControls) -> DisplayControls {
+        DisplayControls {
+            risk: Risk::Untrusted,
+            ..controls
+        }
     }
     #[inline(always)]
-    fn literal(controls: Risk) -> Risk {
+    fn literal(controls: DisplayControls) -> DisplayControls {
         controls
     }
     #[inline(always)]
@@ -748,22 +720,35 @@ impl WalkPolicy for DisplayTarget {
         Ok(())
     }
     #[inline(always)]
-    fn sequence_child(controls: Risk, _used: (), _tail: Value) -> SequenceAction<Risk> {
+    fn sequence_child(
+        controls: DisplayControls,
+        _used: (),
+        _tail: Value,
+    ) -> SequenceAction<DisplayControls> {
         SequenceAction::Render(controls)
     }
-    fn propertize(_eval: &mut Context, live_cdr: Value, controls: Risk) -> DisplayEnvelope {
-        DisplayEnvelope {
-            rendered: ModeLineRendered::default(),
-            controls,
-            finish: DisplayFinish::PropertizeLive(live_cdr),
-        }
+    fn propertize(
+        eval: &mut Context,
+        live_cdr: Value,
+        controls: DisplayControls,
+    ) -> DisplayEnvelope {
+        DisplayEnvelope::Propertize(DisplayControls {
+            properties: InheritedProperties::of_propertize(eval, live_cdr),
+            ..controls
+        })
     }
-    fn numeric(limit: NumericFieldValue, controls: Risk) -> Result<NumericTransfer<Self>, Flow> {
-        Ok(NumericTransfer::Child(DisplayEnvelope {
-            rendered: ModeLineRendered::default(),
+    fn numeric(
+        limit: NumericFieldValue,
+        controls: DisplayControls,
+    ) -> Result<NumericTransfer<Self>, Flow> {
+        Ok(NumericTransfer::Child(DisplayEnvelope::Numeric {
+            rendered: Box::default(),
             controls,
-            finish: DisplayFinish::Numeric(limit),
+            limit,
         }))
+    }
+    fn finish_output(self, result: &mut ModeLineRendered) {
+        result.realize_min_width_calls(self.stretch());
     }
     #[inline(always)]
     fn finish(
@@ -771,7 +756,7 @@ impl WalkPolicy for DisplayTarget {
         _eval: &mut Context,
         _pctx: &ModeLinePercentContext<Self>,
         _result: &mut ModeLineRendered,
-        _controls: Risk,
+        _controls: DisplayControls,
         _used: (),
     ) -> Result<(), Flow> {
         Ok(())

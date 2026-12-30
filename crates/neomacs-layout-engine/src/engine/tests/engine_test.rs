@@ -2570,6 +2570,27 @@ fn tab_line_pointer_provenance_preserves_nested_source_string() {
                 && position.string() == nested_source.string_id()
                 && position.char_index() == 0)
     );
+
+    // A Lisp mouse position and the renderer's pointer read the same glyphs.
+    // The window begins at the left edge of the frame.
+    let mut pointer: Vec<_> = rendered
+        .presented_hit_index
+        .string_positions()
+        .iter()
+        .filter(|position| {
+            position.window().get() == window_id.0 as i64
+                && position.string() == nested_source.string_id()
+        })
+        .map(|position| (position.bounds().x().round() as i64, position.char_index()))
+        .collect();
+    pointer.sort_unstable();
+    let placed: Vec<_> = nested_source
+        .glyphs()
+        .iter()
+        .map(|glyph| (glyph.x, u64::from(glyph.charpos)))
+        .collect();
+    assert_eq!(placed, pointer);
+    assert_eq!(placed.len(), " tab-two ".len());
 }
 
 #[test]

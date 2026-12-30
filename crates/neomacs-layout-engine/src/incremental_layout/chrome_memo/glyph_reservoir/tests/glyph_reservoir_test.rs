@@ -145,6 +145,7 @@ fn complete_canonical_context_is_required_even_for_unchanged_text() {
                 output_start: 0,
                 output_end: 3,
                 source_start: 0,
+                mapping: neovm_core::emacs_core::xdisp::ModeLineSourceMapping::Consecutive,
                 source_index: 0,
             }]);
         },

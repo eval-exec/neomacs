@@ -52,6 +52,20 @@ pub enum TextGeometryUnits {
     Pixels,
 }
 
+/// One entry of GNU's `row->glyphs[TEXT_AREA]`, with the place it is drawn at.
+///
+/// A terminal row has an entry for every cell: both cells of a wide character
+/// and each cell of a stretch are glyphs of their own there (`append_glyph`,
+/// src/term.c). A graphical row has an entry for every glyph.
+#[derive(Clone, Copy, Debug)]
+pub struct TextRowGlyph<'row> {
+    pub glyph: &'row Glyph,
+    /// Index in the row, which GNU also calls the column.
+    pub index: usize,
+    pub x: f32,
+    pub width: f32,
+}
+
 /// A borrowed geometry view: the row cannot change while its mappings are
 /// being consumed. Construct after bidi/decorations for final placement.
 pub struct TextRowGeometry<'row> {
@@ -132,6 +146,39 @@ impl<'row> TextRowGeometry<'row> {
 
     pub fn origin_x(&self) -> f32 {
         self.origin_x
+    }
+
+    /// Visit the row's glyphs from left to right as GNU stores them.
+    pub fn for_each_glyph(&self, mut visit: impl FnMut(TextRowGlyph<'row>)) {
+        let glyphs = &self.row.glyphs[GlyphArea::Text.index()];
+        let mut x = self.origin_x;
+        let mut index = 0;
+        let mut emit = |glyph: &'row Glyph, width: f32| {
+            visit(TextRowGlyph {
+                glyph,
+                index,
+                x,
+                width,
+            });
+            x += width;
+            index += 1;
+        };
+        match self.units {
+            TextGeometryUnits::Pixels => {
+                for glyph in glyphs.iter().filter(|glyph| !glyph.padding) {
+                    emit(glyph, glyph.materialized_pixel_advance(self.char_width));
+                }
+            }
+            TextGeometryUnits::TerminalCells => {
+                let mut next = 0;
+                while let Some(run) = terminal_glyph_cells(glyphs, next, self.terminal_widths) {
+                    for _ in 0..run.cells {
+                        emit(&glyphs[next], self.char_width);
+                    }
+                    next += 1 + run.consumed_paddings;
+                }
+            }
+        }
     }
 
     pub fn x_at_glyph(&self, index: VisualTextGlyphIndex) -> Option<f32> {

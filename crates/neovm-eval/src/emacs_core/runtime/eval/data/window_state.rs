@@ -1881,6 +1881,30 @@ pub struct PresentedWindowChromeString {
     pub(crate) area: PresentedWindowChromeArea,
     pub(crate) string_id: neomacs_display_protocol::glyph_matrix::GlyphStringId,
     pub(crate) object: neovm_value::tagged::transport::SharedRoot,
+    /// Where the row shows the string, from left to right.
+    pub(crate) glyphs: Arc<[ChromeStringGlyph]>,
+}
+
+/// One glyph that a chrome row draws for a string: the part of GNU's `struct
+/// glyph` that `mode_line_string` (src/dispnew.c) reads.
+///
+/// A glyph belongs to its [`PresentedWindowChromeString`], so it cannot name a
+/// string the snapshot does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChromeStringGlyph {
+    /// Index of the glyph in the row.
+    pub col: i64,
+    /// Left edge relative to the window, in pixels.
+    pub x: i64,
+    pub width: i64,
+    /// Index of the glyph's character in the string.
+    pub charpos: u32,
+}
+
+impl ChromeStringGlyph {
+    const fn contains(self, x: i64) -> bool {
+        self.x <= x && x < self.x + self.width
+    }
 }
 
 /// Immutable rooted chrome sources shared across redisplay snapshots.
@@ -5509,6 +5533,16 @@ impl PresentedWindowChromeString {
             area,
             string_id,
             object,
+            glyphs: Arc::default(),
+        }
+    }
+
+    /// The same string, shown by GLYPHS.
+    #[must_use]
+    pub fn with_glyphs(self, glyphs: Vec<ChromeStringGlyph>) -> Self {
+        Self {
+            glyphs: glyphs.into(),
+            ..self
         }
     }
 
@@ -5523,6 +5557,11 @@ impl PresentedWindowChromeString {
     /// The rooted string object; the evaluator materializes it.
     pub fn object(&self) -> &neovm_value::tagged::transport::SharedRoot {
         &self.object
+    }
+
+    /// Where the row shows the string, from left to right.
+    pub fn glyphs(&self) -> &[ChromeStringGlyph] {
+        &self.glyphs
     }
 
     /// Share one private vector lease across all areas of a window snapshot.
@@ -5559,6 +5598,7 @@ impl PartialEq for PresentedWindowChromeString {
     fn eq(&self, other: &Self) -> bool {
         self.area == other.area
             && self.string_id == other.string_id
+            && self.glyphs == other.glyphs
             && (self.object.is_same_object(&other.object)
                 || self
                     .object
@@ -7037,11 +7077,8 @@ impl WindowDisplaySnapshot {
         window_x: i64,
         window_y: i64,
         window_height: i64,
-        line_height: i64,
-        column_width: i64,
-    ) -> ChromeLineHit {
-        let line_height = line_height.max(1);
-        let column_width = column_width.max(1);
+        units: ChromeLineUnits,
+    ) -> ChromeLineHit<'_> {
         // `*y = row - MATRIX_FIRST_TEXT_ROW (w->current_matrix)`
         // (src/dispnew.c:6460): the chrome row's own index in the matrix, minus
         // the number of rows the matrix reserves above the text. Both come from
@@ -7051,7 +7088,7 @@ impl WindowDisplaySnapshot {
         let row_index = match line {
             WindowChromeLine::TabLine => 0,
             WindowChromeLine::HeaderLine => i64::from(self.tab_line_height > 0),
-            WindowChromeLine::ModeLine => (window_height / line_height) - 1,
+            WindowChromeLine::ModeLine => (window_height / units.line_height) - 1,
         };
         let row = row_index - self.top_chrome_rows();
         let Some(published) = self.chrome_row(line, window_height) else {
@@ -7062,25 +7099,37 @@ impl WindowDisplaySnapshot {
                 dy: window_y,
                 width: 0,
                 height: 0,
+                string: None,
             };
+        };
+        let row_height = published.height.max(1);
+        let glyph_height = match units.glyph_height {
+            ChromeGlyphHeight::None => 0,
+            ChromeGlyphHeight::Row => row_height,
         };
         // "Find the glyph under X" (src/dispnew.c:6465-6470), then "Add extra
         // (default width) columns if clicked after EOL" (src/dispnew.c:6496).
-        // Every glyph a terminal chrome row draws is one column wide, so the
-        // walk over the row's glyphs and the division by the column width
-        // agree; a chrome glyph wider than one column would separate them, and
-        // this port's chrome rows publish their extent rather than their
-        // individual glyphs.
-        let (col, dx, width) = if window_x < published.end_x {
+        // The row's other glyphs are the fill after its strings, which has the
+        // default width.
+        let string = self.chrome_string_at(line.area(), window_x);
+        let (col, dx, width, height) = if let Some(ChromeStringHit { glyph, .. }) = string {
+            (glyph.col, window_x - glyph.x, glyph.width, glyph_height)
+        } else if window_x < published.end_x {
             let offset = (window_x - published.start_x).max(0);
             (
-                published.start_col + offset / column_width,
-                offset % column_width,
-                column_width,
+                published.start_col + offset / units.column_width,
+                offset % units.column_width,
+                units.column_width,
+                glyph_height,
             )
         } else {
             let offset = window_x - published.end_x;
-            (published.end_col + offset / column_width, offset, 0)
+            (
+                published.end_col + offset / units.column_width,
+                offset,
+                0,
+                row_height,
+            )
         };
         ChromeLineHit {
             col,
@@ -7088,8 +7137,27 @@ impl WindowDisplaySnapshot {
             dx,
             dy: window_y - published.y,
             width,
-            height: published.height.max(1),
+            height,
+            string,
         }
+    }
+
+    /// The string glyph of the chrome line AREA that is drawn at X.
+    fn chrome_string_at(
+        &self,
+        area: PresentedWindowChromeArea,
+        x: i64,
+    ) -> Option<ChromeStringHit<'_>> {
+        self.chrome_strings
+            .iter()
+            .filter(|string| string.area == area)
+            .find_map(|string| {
+                let glyph = string.glyphs.iter().find(|glyph| glyph.contains(x))?;
+                Some(ChromeStringHit {
+                    string,
+                    glyph: *glyph,
+                })
+            })
     }
 }
 
@@ -7779,7 +7847,7 @@ pub enum WindowSnapshotRowAtY<'a> {
 /// There is no buffer position among these: GNU sets `textpos = -1` for the
 /// chrome branch (src/keyboard.c:5900) and the posn's `posn-point` is nil.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ChromeLineHit {
+pub struct ChromeLineHit<'a> {
     /// The index of the glyph under X, extended past the row's last glyph by
     /// whole columns.
     pub col: i64,
@@ -7790,6 +7858,58 @@ pub struct ChromeLineHit {
     pub dy: i64,
     pub width: i64,
     pub height: i64,
+    /// GNU's return value: the string whose glyph is under X.
+    pub string: Option<ChromeStringHit<'a>>,
+}
+
+/// A string of a chrome line and the one of its glyphs that was hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChromeStringHit<'a> {
+    string: &'a PresentedWindowChromeString,
+    glyph: ChromeStringGlyph,
+}
+
+impl ChromeStringHit<'_> {
+    /// `(STRING . CHARPOS)`, the object of a mouse position. EVALUATOR must
+    /// be the one that displayed the string.
+    pub fn posn_object(self, evaluator: &crate::emacs_core::Context) -> Option<Value> {
+        let object = evaluator.materialize(&self.string.object).ok()?.value();
+        Some(Value::cons(
+            object,
+            Value::fixnum(i64::from(self.glyph.charpos)),
+        ))
+    }
+}
+
+/// The cell size and the glyph height of a frame's chrome lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChromeLineUnits {
+    line_height: i64,
+    column_width: i64,
+    glyph_height: ChromeGlyphHeight,
+}
+
+/// GNU reports `glyph->ascent + glyph->descent` as a glyph's height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChromeGlyphHeight {
+    /// `append_glyph` (src/term.c) leaves both zero on a terminal.
+    None,
+    /// The glyph's own height is not kept; its row's height stands for it.
+    Row,
+}
+
+impl ChromeLineUnits {
+    pub fn of_frame(frame: &Frame) -> Self {
+        Self {
+            line_height: frame.char_height.max(1.0).round() as i64,
+            column_width: frame.char_width.max(1.0).round() as i64,
+            glyph_height: if frame.effective_window_system().is_none() {
+                ChromeGlyphHeight::None
+            } else {
+                ChromeGlyphHeight::Row
+            },
+        }
+    }
 }
 
 // --- E5-FM-6b2 part/geometry record impls (stage-4 W2/E5) ---
@@ -8085,6 +8205,15 @@ impl CellOrigin {
 }
 
 impl WindowChromeLine {
+    /// The name redisplay publishes this line's strings under.
+    pub const fn area(self) -> PresentedWindowChromeArea {
+        match self {
+            Self::TabLine => PresentedWindowChromeArea::TabLine,
+            Self::HeaderLine => PresentedWindowChromeArea::HeaderLine,
+            Self::ModeLine => PresentedWindowChromeArea::ModeLine,
+        }
+    }
+
     pub const fn part(self) -> WindowPart {
         match self {
             Self::TabLine => WindowPart::TabLine,

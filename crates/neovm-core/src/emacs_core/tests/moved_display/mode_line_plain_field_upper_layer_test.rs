@@ -10,14 +10,6 @@ use neovm_display::test_utils::mode_line_plain_field_test_upper_layer_helpers::P
 use neovm_edit::buffer::CharPos0;
 use neovm_value::value::Value;
 #[derive(Debug, PartialEq, Eq)]
-struct TransitionTrace {
-    output_start: usize,
-    width_spec: Value,
-    columns: usize,
-    padding_properties: Vec<(Value, Value)>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
 struct RenderedTrace {
     text: Vec<u32>,
     intervals: Vec<(usize, usize, Vec<(Value, Value)>)>,
@@ -25,7 +17,6 @@ struct RenderedTrace {
     syntax_tick: u64,
     syntax_free_end: usize,
     sources: Vec<ModeLineDisplaySourceSpan>,
-    transitions: Vec<TransitionTrace>,
 }
 
 fn rendered_trace(rendered: &ModeLineRendered) -> RenderedTrace {
@@ -40,25 +31,6 @@ fn rendered_trace(rendered: &ModeLineRendered) -> RenderedTrace {
             CharPos0::new(rendered.char_len()),
         )
         .get();
-    let transitions = rendered
-        .min_width_transitions()
-        .iter()
-        .map(|transition| {
-            let mut padding_properties: Vec<_> = transition
-                .run()
-                .padding_properties()
-                .iter()
-                .map(|(name, value)| (*name, *value))
-                .collect();
-            padding_properties.sort_unstable_by_key(|(name, _)| name.bits());
-            TransitionTrace {
-                output_start: transition.output_start(),
-                width_spec: transition.run().width_spec(),
-                columns: transition.run().columns(),
-                padding_properties,
-            }
-        })
-        .collect();
     RenderedTrace {
         text: rendered.text().to_vec(),
         intervals: rendered.text_props().interval_plist_runs_for_test(),
@@ -66,27 +38,20 @@ fn rendered_trace(rendered: &ModeLineRendered) -> RenderedTrace {
         syntax_tick: rendered.text_props().syntax_prop_tick(),
         syntax_free_end,
         sources: rendered.source_spans().to_vec(),
-        transitions,
     }
 }
 
 #[test]
-fn empty_fields_preserve_ticks_intervals_sources_and_min_width_transitions() {
+fn empty_fields_preserve_ticks_intervals_and_sources() {
     crate::test_utils::init_test_tracing();
     let mut eval = interactive_context(crate::test_utils::new_context);
     let source = eval
         .eval_str(r#"(propertize "前A" 'face 'bold 'mouse-face 'highlight 'syntax-table '(2))"#)
         .expect("source");
     eval.set_variable("d5-plain-field-source", source);
-    let min_width = eval
-        .eval_str("'(display (min-width (6.0)) face italic)")
-        .expect("min width");
     let mut seed = ModeLineRendered::default();
     neovm_display::test_support::authority::mode_line_rendered_append_string_value_preserving_props(
         &mut seed, &source,
-    );
-    neovm_display::test_support::authority::mode_line_rendered_note_display_min_width_transition(
-        &mut seed, min_width,
     );
     seed.text_props()
         .syntax_prop_free_run_end(CharPos0::ZERO, CharPos0::new(seed.char_len()));
