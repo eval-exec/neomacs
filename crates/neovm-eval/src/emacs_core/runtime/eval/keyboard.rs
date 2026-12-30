@@ -10620,6 +10620,7 @@ impl crate::emacs_core::eval::Context {
         }
         let mut expanded = Vec::with_capacity(keys.len() + 1);
         for &key in keys {
+            let mut pushed_key = key;
             let sequence = &self.command_loop.keyboard.kboard.current_key_sequence;
             if !sequence.is_expanded(&key.event)
                 && let Some(area_key) = self.mouse_area_key(key)
@@ -10629,12 +10630,17 @@ impl crate::emacs_core::eval::Context {
                         expanded.push(ProvenancedKey::new(area, KeyEventOrigin::SyntheticArea));
                     }
                     // Lisp sees that the event has been expanded: GNU makes
-                    // the area a list.
+                    // the area a list. GNU `src/keyboard.c:11496-11504` also
+                    // shifts the bar event to `keybuf[t + 1]` without shifting
+                    // `used_mouse_menu_history`, so replay publishes the
+                    // expanded event to `last-nonmenu-event` while
+                    // `mock_input = t + 2` prevents repeated expansion.
                     MouseAreaKey::Bar(area) => {
                         expanded.push(ProvenancedKey::new(area, KeyEventOrigin::SyntheticArea));
                         if let Some(position) = Self::list_slot(&key.event, 1) {
                             position.cons_cdr().set_car(Value::list(vec![area]));
                         }
+                        pushed_key = ProvenancedKey::new(key.event, KeyEventOrigin::Translation);
                     }
                 }
                 self.command_loop
@@ -10643,7 +10649,7 @@ impl crate::emacs_core::eval::Context {
                     .current_key_sequence
                     .mark_expanded(key.event);
             }
-            expanded.push(key);
+            expanded.push(pushed_key);
         }
         (expanded.len() != keys.len()).then_some(expanded)
     }
@@ -12667,8 +12673,24 @@ mod key_reader_scope_tests {
             Value::fixnum(97)
         );
 
+        // An ordinary `NativeNonKey` event leaves `last-nonmenu-event` nil.
+        ctx.begin_key_sequence_read(KeySequenceRecording::StartOver);
+        ctx.enter_key_sequence_event(
+            Value::symbol("ns-open-file"),
+            KeyEventOrigin::NativeNonKey,
+            KeySequenceRecording::StartOver,
+        )
+        .unwrap();
+        assert!(
+            ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id())
+                .unwrap()
+                .is_nil()
+        );
+
         // A direct native toolbar event (`NativeNonKey`) expands its `tool-bar`
-        // prefix while still leaving `last-nonmenu-event` untouched.
+        // prefix and, matching GNU's replay at `src/keyboard.c:11202, 11496-11504`,
+        // publishes the expanded event to `last-nonmenu-event` without allowing
+        // repeated bar expansion.
         ctx.begin_key_sequence_read(KeySequenceRecording::StartOver);
         let toolbar_event = Value::list(vec![
             Value::symbol("save-buffer"),
@@ -12688,10 +12710,9 @@ mod key_reader_scope_tests {
                 .translated_events(),
             &[Value::symbol("tool-bar"), toolbar_event]
         );
-        assert!(
-            ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id())
-                .unwrap()
-                .is_nil()
+        assert_eq!(
+            ctx.eval_symbol_by_id(LAST_NONMENU_EVENT.id()).unwrap(),
+            toolbar_event
         );
 
         // A rewrite to empty clears `last-nonmenu-event` to nil.
