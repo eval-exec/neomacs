@@ -3121,6 +3121,18 @@ fn pure_filename_utf7_and_hz_encoders_match_lisp_hooks() {
     assert_eq!(encode_via_utf7(&surr, false), b"+2AA");
     assert_eq!(encode_via_utf7(&surr, true), b"&2AA-");
 
+    // Long shifted runs match `utf-7-encode` (`lisp/international/utf-7.el:104-112`):
+    // 28 CJK chars -> 75 Base64 chars (under 76); 30 CJK chars -> truncated at 76.
+    let s28 = LispString::from_utf8(&format!("{}.png", "中".repeat(28)));
+    let encoded_28 = encode_via_utf7(&s28, false);
+    assert_eq!(encoded_28.len(), 81);
+    assert!(encoded_28.starts_with(b"+Ti1O") && encoded_28.ends_with(b"Ti0-.png"));
+
+    let s30 = LispString::from_utf8(&format!("{}.png", "中".repeat(30)));
+    let encoded_30 = encode_via_utf7(&s30, false);
+    assert_eq!(encoded_30.len(), 82);
+    assert!(encoded_30.starts_with(b"+Ti1O") && encoded_30.ends_with(b"Ti1O-.png"));
+
     // HZ non-GB2312 characters emit `\uXXXX` / `\UXXXXXXXX` escapes, matching
     // `pre-write-encode-hz` (`lisp/language/china-util.el`).
     let gb2312 = neovm_value::intern::intern("chinese-gb2312");

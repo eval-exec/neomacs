@@ -5101,6 +5101,9 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
 
     let string_arg = args.get(4).copied().unwrap_or(Value::NIL);
     let count = args.get(3).copied().unwrap_or(Value::NIL);
+    let ascii_compatible = eval
+        .coding_systems()
+        .is_ascii_compatible(&coding_name, eval.symbol_mode());
 
     // GNU `Funencodable_char_position` (`src/coding.c:9245-9279`): validate
     // the string/buffer range and apply the unibyte / ASCII-only fast-returns
@@ -5119,7 +5122,7 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
         }
         // Slice the [from, to) char range out of the string's Emacs bytes.
         let bytes = string_char_range_bytes(string.as_bytes(), from as usize, to as usize);
-        if repertoire.ascii_compatible && bytes.is_ascii() {
+        if ascii_compatible && bytes.is_ascii() {
             return Ok(Value::NIL);
         }
         (bytes, from)
@@ -5153,7 +5156,7 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
         let string = buffer.buffer_substring_lisp_string_range(byte_range);
         // GNU returns nil for an ASCII-compatible coding when the region has no
         // multibyte characters (byte length == char length).
-        if repertoire.ascii_compatible && string.as_bytes().is_ascii() {
+        if ascii_compatible && string.as_bytes().is_ascii() {
             return Ok(Value::NIL);
         }
         (string.as_bytes().to_vec(), start)
@@ -5168,7 +5171,7 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
             _ => {
                 return Err(signal(
                     LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("natnump"), count],
+                    vec![Value::symbol("wholenump"), count],
                 ));
             }
         }

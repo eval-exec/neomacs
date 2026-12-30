@@ -4193,7 +4193,11 @@ fn encode_via_utf7(s: &neovm_value::heap_types::LispString, imap: bool) -> Vec<u
             if imap {
                 b64 = b64.replace('/', ",");
             }
-            out.extend_from_slice(b64.as_bytes());
+            // Match `utf-7-encode` (`lisp/international/utf-7.el:104-112`):
+            // `base64-encode-region` wraps at 76 columns and `(skip-chars-forward "^= \t\n")`
+            // deletes everything from the first newline onward.
+            let truncated = &b64.as_bytes()[..b64.len().min(76)];
+            out.extend_from_slice(truncated);
             if imap || i < chars.len() {
                 out.push(b'-');
             }

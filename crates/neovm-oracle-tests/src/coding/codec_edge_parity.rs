@@ -97,6 +97,8 @@ fn oracle_char_charset_unencodable_and_terminal_coding_validation_parity() {
    (let ((err (condition-case e (unencodable-char-position 0 3 'ascii "abc") (error e))))
      (list (car err) (bufferp (cadr err)) (cddr err))))
  (unencodable-char-position 1 1 'ascii "abc")
+ (condition-case err (unencodable-char-position 1 2 'utf-8-with-signature 'bad "ĀA") (error err))
+ (unencodable-char-position 1 2 'utf-8 'bad "ĀA")
  (condition-case err (keyboard-coding-system t) (error err))
  (condition-case err (keyboard-coding-system "tty") (error err))
  (condition-case err (keyboard-coding-system 0) (error err))
@@ -106,7 +108,7 @@ fn oracle_char_charset_unencodable_and_terminal_coding_validation_parity() {
  (condition-case err (set-keyboard-coding-system-internal 'utf-8 "tty") (error err)))
 "#;
     let expect = expect_test::expect![[
-        r#""OK (unicode chinese-gb2312 nil unicode-bmp unicode-bmp nil nil ascii unicode unicode (coding-system-error unicode) (wrong-type-argument symbolp 42) (args-out-of-range t (0 3)) nil (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p 0) (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\"))""#
+        r#""OK (unicode chinese-gb2312 nil unicode-bmp unicode-bmp nil nil ascii unicode unicode (coding-system-error unicode) (wrong-type-argument symbolp 42) (args-out-of-range t (0 3)) nil (wrong-type-argument wholenump bad) nil (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p 0) (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\") (wrong-type-argument terminal-live-p t) (wrong-type-argument terminal-live-p \"tty\"))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
