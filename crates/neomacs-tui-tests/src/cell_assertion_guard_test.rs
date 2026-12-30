@@ -209,14 +209,14 @@ struct CellAssertionPin {
 /// The terminal menu tests (`tty_menu_look_oracle.rs` and
 /// `tty_menu_panes_oracle.rs`, `PartialFaceOrSgr`, and
 /// `tty_menu_mouse_oracle.rs`), the key echo after a mouse event and the
-/// strings of the mode line: `text_and_face = 12`, `text_only = 238`.
+/// strings of the mode line: `text_and_face = 12`, `text_only = 239`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
         min_total: 1232,
         min_text_and_cells: 1004,
         text_and_face: 12,
-        text_only: 238,
+        text_only: 239,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1661,6 +1661,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
     NonCellAllowance {
         file: "tests/tty_menu_mouse_oracle.rs",
         test: "a_click_on_the_mode_line_is_not_a_click_in_the_text",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "which menu or command mouse and keys reach, against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_menu_mouse_oracle.rs",
+        test: "a_command_can_ask_for_the_keys_of_a_click_and_of_a_menu",
         kind: NonCellAssertionKind::EventOrProcessRouting,
         reason: "which menu or command mouse and keys reach, against GNU",
     },

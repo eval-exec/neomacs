@@ -145,6 +145,10 @@ pub struct DisplayServiceHooks {
         -> Option<data::layout_input::BufferLayoutInputState>,
     #[doc(hidden)]
     pub raise_frame: fn(&mut Context, neovm_value::display_vocab::FrameId) -> Result<(), Flow>,
+    /// GNU `x_popup_menu_1 (POSITION, MENU)`: show a menu and return the
+    /// chosen event path, or nil if the user dismissed it.
+    #[doc(hidden)]
+    pub popup_menu: fn(&mut Context, Value, Value) -> neovm_value::error::EvalResult,
 }
 
 /// System file-layer queries the file-notify backends need (one call per
@@ -458,6 +462,14 @@ pub(crate) mod display {
         frame: neovm_value::display_vocab::FrameId,
     ) -> Result<(), Flow> {
         (installed().display.raise_frame)(ctx, frame)
+    }
+
+    pub(crate) fn popup_menu(
+        ctx: &mut Context,
+        position: Value,
+        menu: Value,
+    ) -> neovm_value::error::EvalResult {
+        (installed().display.popup_menu)(ctx, position, menu)
     }
 }
 

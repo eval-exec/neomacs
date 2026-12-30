@@ -723,9 +723,10 @@ impl CommandLoopHost for Context {
                 crate::keyboard::CommandKeySequenceRead::End(
                     crate::keyboard::CommandKeySequenceEnd::MenuRejected,
                 ) => {
-                    // cancel_echoing (); the reader already reset
-                    // this_command_key_count (keyboard.c:1439-1440).
+                    // cancel_echoing (); this_command_key_count = 0;
+                    // (keyboard.c:1443-1445).
                     self.clear_key_echo_message()?;
+                    self.restart_command_keys();
                     continue;
                 }
                 crate::keyboard::CommandKeySequenceRead::End(_) => (Vec::new(), None),
@@ -992,7 +993,7 @@ impl CommandLoopHost for Context {
             // empty from now on, and the rendered keys stay visible but the
             // next command's events are not appended to them
             // (`src/keyboard.c:1584-1595`).
-            self.set_translated_command_keys(Vec::new());
+            self.restart_command_keys();
             self.finish_command_key_echo()?;
 
             // An error here reaches `command_loop_2`, as in GNU.
@@ -1087,7 +1088,7 @@ impl CommandLoopHost for Context {
         // sequence is therefore hidden from that hook.  Keep the raw sequence:
         // GNU does not clear `raw_keybuf_count` until immediately before
         // `read_key_sequence` (keyboard.c:1416-1424).
-        self.set_translated_command_keys(Vec::new());
+        self.restart_command_keys();
 
         if self
             .eval_symbol_by_id(CommandLoopSymbol::MemoryFull.id())

@@ -641,7 +641,7 @@ fn a_prefix_argument_stays_in_the_echo_after_its_command() {
     eval.update_key_echo().expect("echo_update");
     assert_eq!(shown(&eval).as_deref(), Some("C-u C-x f1"));
 
-    eval.set_translated_command_keys(Vec::new());
+    eval.restart_command_keys();
     eval.finish_command_key_echo().expect("end of a command");
     assert_eq!(shown(&eval).as_deref(), Some("C-u-"));
 
@@ -4672,42 +4672,6 @@ fn deleting_a_frame_drops_the_table_displayed_for_it() {
     assert!(
         !visited(&eval).contains(&sym),
         "nothing of a deleted frame's table is traced"
-    );
-}
-
-#[test]
-fn interactive_popup_selection_keeps_internal_menu_event_out_of_command_keys() {
-    crate::test_utils::init_test_tracing();
-    let mut eval = crate::test_utils::runtime_startup_context();
-    eval.set_variable("noninteractive", Value::NIL);
-    let result = eval
-        .eval_str(
-            r#"(let ((map (make-sparse-keymap))
-                      (menu-map (make-sparse-keymap)))
-                 (define-key menu-map [item] #'ignore)
-                 (define-key map [down-mouse-3] menu-map)
-                 (use-local-map map)
-                 (setq menu-prompting t)
-                 (fset 'x-popup-menu
-                       (lambda (_pos _menu)
-                         (setq unread-command-events (list '(menu-selection 0)))
-                         (read-key-sequence nil)
-                         '(item)))
-                 (setq unread-command-events
-                       (list (list 'down-mouse-3
-                                   (list (selected-window) 1 (cons 0 0) 0))))
-                 (let ((keys (read-key-sequence nil))
-                       (flat (lambda (seq)
-                               (mapcar (lambda (x) (if (consp x) (car x) x))
-                                       (append seq nil)))))
-                   (list (funcall flat keys)
-                         (funcall flat (this-command-keys-vector))
-                         (funcall flat (this-single-command-raw-keys)))))"#,
-        )
-        .expect("popup selection read");
-    assert_eq!(
-        crate::emacs_core::print_value(&result),
-        "((down-mouse-3 item) (down-mouse-3 item) (down-mouse-3 item))"
     );
 }
 

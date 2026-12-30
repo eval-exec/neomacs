@@ -878,3 +878,54 @@ fn x_popup_menu_publishes_selected_item_help_and_keeps_it_after_teardown() {
         "GNU read_menu_command still clears the prior logical echo message"
     );
 }
+
+/// The menu that a mouse event opens gives its whole event path to the key
+/// sequence at once, as GNU `record_menu_key` does. What the window system
+/// reported to the menu's own reader is recorded nowhere, and the raw keys
+/// that were read before the menu stay.
+#[test]
+fn a_mouse_menu_adds_only_the_chosen_path_to_the_command_keys() {
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let frame = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .expect("selected frame")
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+    let tx = crate::host_input::HostInputPublisher::install(&mut eval);
+    eval.set_display_host(Box::new(RecordingPopupHost::default()));
+    eval.set_variable("noninteractive", Value::NIL);
+    // Row 0 is the submenu's heading and row 1 its item.
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::MenuSelection {
+            index: 1,
+            token: None,
+        },
+    )
+    .unwrap();
+    let result = eval
+        .eval_str(
+            r#"(let ((menu (make-sparse-keymap)) (submenu (make-sparse-keymap))
+                     (map (make-sparse-keymap))
+                     (heads (lambda (keys)
+                              (mapcar (lambda (key) (if (consp key) (car key) key))
+                                      (append keys nil)))))
+                 (define-key submenu [item] '("Item" . ignore))
+                 (define-key menu [parent] (cons "Parent" submenu))
+                 (define-key map [down-mouse-3] menu)
+                 (use-local-map map)
+                 (setq menu-prompting t)
+                 (setq unread-command-events
+                       (list (list 'down-mouse-3
+                                   (list (selected-window) 1 (cons 0 0) 0))))
+                 (mapcar heads (list (read-key-sequence nil)
+                                     (this-command-keys-vector)
+                                     (this-single-command-keys)
+                                     (this-single-command-raw-keys))))"#,
+        )
+        .expect("the menu's key sequence");
+    let path = "(down-mouse-3 parent item)";
+    assert_eq!(
+        crate::emacs_core::print_value(&result),
+        format!("({path} {path} {path} {path})")
+    );
+}

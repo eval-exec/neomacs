@@ -382,7 +382,7 @@ pub(crate) fn unwind_minibuffer_session(
         "minibuffer-history-position",
         state.saved_minibuffer_history_position,
     );
-    shared.set_command_key_sequences(state.saved_command_keys, state.saved_raw_command_keys);
+    shared.restore_command_keys(state.saved_command_keys);
 
     tracing::debug!(
         "read-from-minibuffer: unwound current_buffer={:?} depth={} active_window={:?} selected_window={:?}",
