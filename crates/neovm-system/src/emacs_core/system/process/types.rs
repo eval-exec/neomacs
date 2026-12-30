@@ -5243,7 +5243,9 @@ impl SystemProcessExt for ProcessManager {
             return ProcessBytesRead::NoSource;
         };
 
-        if proc.gnutls_initstage == GnutlsInitStage::HandshakeTried {
+        if proc.gnutls_initstage == GnutlsInitStage::HandshakeTried
+            || proc.tls_handshake_owner() != TlsHandshakeOwner::None
+        {
             return ProcessBytesRead::WouldBlock;
         }
         let read_len = process_read_buffer_len(proc);
