@@ -394,7 +394,8 @@ impl DisplayOutputBuilder {
     ) -> Option<ResolvedDecoratedCursorPlacement> {
         CursorVisualColumnResolutionRequest::from_cursor(cursor).resolve_after_row_decoration(
             self.cursor_visual_column_context(),
-            self.window_state.current_window_text_pixel_bounds(),
+            self.window_state
+                .current_window_line_pixel_bounds(char_width),
             char_width,
             self.window_state.current_text_geometry_units(),
         )
@@ -413,7 +414,8 @@ impl DisplayOutputBuilder {
         }
         request.resolve_after_row_decoration(
             self.cursor_visual_column_context(),
-            self.window_state.current_window_text_pixel_bounds(),
+            self.window_state
+                .current_window_line_pixel_bounds(char_width),
             char_width,
             self.window_state.current_text_geometry_units(),
         )
@@ -540,6 +542,15 @@ impl DisplayOutputBuilder {
         f: impl FnOnce(&mut GlyphRow) -> R,
     ) -> Option<R> {
         self.apply_current_output_row_mutation(EditCurrentRowForTestMutation { f })
+    }
+
+    /// Give the row just begun the direction of its paragraph.
+    pub(crate) fn set_current_row_paragraph_direction(
+        &mut self,
+        direction: crate::glyph_row_writer::ResolvedRowParagraphDirection,
+    ) {
+        self.window_state
+            .set_current_row_paragraph_direction(direction);
     }
 
     pub(crate) fn resolve_current_row_paragraph_direction(

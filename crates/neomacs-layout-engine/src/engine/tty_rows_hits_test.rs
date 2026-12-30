@@ -52,10 +52,16 @@ fn same_complete_query(left: &WindowLayoutQuery, right: &WindowLayoutQuery) {
     // WindowDisplaySnapshot derives Debug over ALL fields but has no PartialEq.
     // Compare the complete numeric snapshot, including regenerated freshness,
     // points/point_rows, every row/region/cursor/end/posn field; no row masking.
-    assert_eq!(
-        format!("{:?}", left.geometry()),
-        format!("{:?}", right.geometry())
-    );
+    // Only the shared glyph rows stay out: their appearance handles are numbered
+    // anew in each layout.
+    let numeric = |query: &WindowLayoutQuery| {
+        let mut geometry = query.geometry().cloned();
+        if let Some(snapshot) = &mut geometry {
+            assert!(snapshot.shown_rows.take().is_some());
+        }
+        format!("{geometry:?}")
+    };
+    assert_eq!(numeric(left), numeric(right));
 }
 
 fn seed(context: &mut Context, engine: &mut LayoutEngine, frame: FrameId, window: WindowId) {

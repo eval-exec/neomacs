@@ -16780,7 +16780,7 @@ fn display_replacement_cursor_probe_at_height(height: i64) -> (i64, i64, i64, i6
     let text = "abcXYZdef";
     let repl_byte_start = text.find("XYZ").expect("replacement start");
     let repl_byte_end = repl_byte_start + "XYZ".len();
-    let point_pos = repl_byte_start + 2;
+    let point_pos = repl_byte_start + 1;
     {
         let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
         buf.insert(text);
@@ -16894,8 +16894,10 @@ fn layout_frame_rust_display_replacement_cursor_aligns_glyph_edge_across_font_si
     );
 }
 
+/// Point inside text that a display string replaces: GNU's
+/// `set_cursor_from_row` puts the cursor on the character after the string.
 #[test]
-fn layout_frame_rust_captures_cursor_at_display_replacement_slot_without_rescan() {
+fn layout_frame_rust_puts_the_cursor_after_the_display_string_around_point() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buf_id = eval
         .buffer_manager()
@@ -16957,8 +16959,8 @@ fn layout_frame_rust_captures_cursor_at_display_replacement_slot_without_rescan(
     let d = snapshot
         .point_for_buffer_pos(LispCharPos1::from_one_based_usize(7))
         .expect("d");
-    assert_eq!(cursor.x, c.x + c.width);
-    assert!(cursor.x < d.x, "cursor should target replacement slot");
+    assert_eq!(cursor.x, d.x);
+    assert!(cursor.x > c.x + c.width, "the string is before the cursor");
     assert_eq!(cursor.row, c.row);
 }
 

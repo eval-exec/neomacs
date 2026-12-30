@@ -254,6 +254,7 @@ pub(crate) struct TextWindowBegin {
     /// Whether this window's advances are terminal cells or graphical pixels
     /// (cursor geometry inside an RTL run differs between them).
     pub(crate) text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
+    pub(crate) terminal_border: crate::output::window_request::TerminalBorderColumn,
     /// Output detail level (`FullPresentation` vs monospace TTY geometry-only).
     pub(crate) content_kind: neovm_core::window::SnapshotContentKind,
 }
@@ -273,6 +274,7 @@ pub(crate) struct TextWindowOutputBegin {
     pub(crate) bidi_paragraph_directions: crate::bidi::ParagraphDirections,
     /// Whether this window's advances are terminal cells or graphical pixels.
     pub(crate) text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
+    pub(crate) terminal_border: crate::output::window_request::TerminalBorderColumn,
     /// Output detail level (`FullPresentation` vs monospace TTY geometry-only).
     pub(crate) content_kind: neovm_core::window::SnapshotContentKind,
 }
@@ -290,6 +292,7 @@ impl From<TextWindowBegin> for TextWindowOutputBegin {
             row_capacity: request.row_capacity,
             bidi_paragraph_directions: request.bidi_paragraph_directions,
             text_geometry_units: request.text_geometry_units,
+            terminal_border: request.terminal_border,
             content_kind: request.content_kind,
         }
     }
@@ -310,6 +313,7 @@ impl TextWindowOutputBegin {
         .with_content_kind(self.content_kind)
         .with_bidi_paragraph_directions(self.bidi_paragraph_directions)
         .with_text_geometry_units(self.text_geometry_units)
+        .with_terminal_border(self.terminal_border)
     }
 }
 
@@ -460,6 +464,7 @@ fn begin_display_text_row(
     begin.display_row_index
 }
 
+#[cfg(test)]
 fn finish_display_text_row(
     output_builder: &mut DisplayOutputBuilder,
     display_row_index: usize,
@@ -485,6 +490,17 @@ pub(crate) fn begin_text_window_row(
     begin: DisplayTextRowBegin,
 ) -> usize {
     let display_row_index = begin_display_text_row(output.builder(), begin);
+    if let Some(directions) = &mut output_emitter.row_directions {
+        let direction = directions.of_row(
+            evaluator,
+            neovm_core::buffer::CharPos0::new(
+                usize::try_from(begin.start_charpos.get()).unwrap_or(0),
+            ),
+        );
+        output
+            .builder()
+            .set_current_row_paragraph_direction(direction);
+    }
     output_emitter.begin_display_text_row_with_walk_start(
         evaluator,
         begin.display_row_index,
@@ -497,6 +513,7 @@ pub(crate) fn begin_text_window_row(
     display_row_index
 }
 
+#[cfg(test)]
 pub(crate) fn finish_text_window_row(
     mut output: TextWindowOutputTarget<'_>,
     output_emitter: &mut WindowOutputEmitter,
@@ -673,6 +690,13 @@ pub(crate) fn finish_pending_text_window_row(
                     output_emitter.current_display_text_row_index(),
                 ),
             );
+        } else if within_row_limit {
+            // The row stays on the screen without a finished source row: put
+            // it into display order here, before a cursor is placed on it.
+            finalize_display_text_row(
+                output.builder(),
+                output_emitter.current_display_text_row_index(),
+            );
         }
         return false;
     }
@@ -683,7 +707,7 @@ pub(crate) fn finish_pending_text_window_row(
         request.char_height,
     );
     let row_cursor = request.row_geometry.with_row_y(row_y_start).cursor();
-    finish_text_window_row(
+    finish_and_end_text_window_row(
         output,
         output_emitter,
         row_cursor.finish_open_row_with_line_spacing(request.extra_line_spacing),
@@ -2024,6 +2048,9 @@ pub(crate) struct WindowOutputEmitter {
     publish_live: bool,
     frame_id: neovm_core::window::FrameId,
     window_id: neovm_core::window::WindowId,
+    /// The base directions of this window's text rows. `None` for a producer
+    /// of chrome rows, which have no paragraphs.
+    row_directions: Option<crate::row_directions::RowDirections>,
     geometry: WindowRowGeometry,
     eob_overlay_motion: neovm_core::window::EobOverlayMotionCoverage,
     current_automatic_mini_row_end: AutomaticMiniRowEnd,
@@ -2479,6 +2506,7 @@ impl WindowOutputEmitter {
             query_restart_rows: Vec::new(),
             frame_id,
             window_id,
+            row_directions: None,
             geometry: WindowRowGeometry::new(text_row_base, text_x, window_top),
             eob_overlay_motion: neovm_core::window::EobOverlayMotionCoverage::NotObserved,
             current_automatic_mini_row_end: AutomaticMiniRowEnd::Ordinary,
@@ -2490,6 +2518,10 @@ impl WindowOutputEmitter {
             active_display_string_index: None,
             pending_display_string_row_end: None,
         }
+    }
+
+    pub(crate) fn set_row_directions(&mut self, directions: crate::row_directions::RowDirections) {
+        self.row_directions = Some(directions);
     }
 
     pub(crate) fn set_query_target(&mut self, target: Option<LayoutCharPos0>) {

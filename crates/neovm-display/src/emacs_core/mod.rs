@@ -1,5 +1,7 @@
 //! Stable `emacs_core` module roots moved from the core crate.
 
+#[path = "display/bidi_paragraph/mod.rs"]
+pub mod bidi_paragraph;
 #[path = "display/chrome_dirty/mod.rs"]
 pub mod chrome_dirty;
 #[path = "display/display/mod.rs"]

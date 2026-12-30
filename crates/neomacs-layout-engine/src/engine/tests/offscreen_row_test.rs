@@ -159,6 +159,11 @@ fn unseen_row_worker_glyphs_match_canonical_window_body() {
     let window_bounds = retained.display_snapshot.regions.outer;
     let ncols = retained.matrix.ncols;
     let mode = retained.display_snapshot.posn_object_extent_mode();
+    let mut directions = crate::row_directions::RowDirections::begin(
+        &eval,
+        crate::row_directions::WindowTextOrigin::of_retained(&eval, frame, window, &key, start),
+    );
+    directions.resolve_through(&eval, start);
     let actual = std::thread::spawn(move || {
         let row = program.compute(|| false)?;
         crate::window_output::prepared_body::position_buffer_rows(
@@ -170,7 +175,7 @@ fn unseen_row_worker_glyphs_match_canonical_window_body() {
             window.0,
             window_bounds,
             ncols,
-            crate::bidi::ParagraphDirection::Auto,
+            &directions,
             mode,
         )
     })

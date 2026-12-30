@@ -4237,8 +4237,9 @@ pub struct WindowDisplaySnapshot {
     /// publication authority. Immutable Arc data is safe for concurrent readers.
     pub posn_matrix:
         Option<std::sync::Arc<neomacs_display_protocol::posn_object_extent::PosnMatrixSnapshot>>,
-    /// The glyph rows of a window-system window, which say what a coordinate
-    /// means. `None` on a terminal, and for a measurement that drew nothing.
+    /// The glyph rows, which say where a position is shown and, in a
+    /// window-system window, what a coordinate means. `None` for a
+    /// measurement that drew nothing.
     pub shown_rows: Option<ShownRows>,
     /// Test-only numeric policy captured by the snapshot's exclusive producer.
     /// Published snapshots retain immutable copies; independent mutators share

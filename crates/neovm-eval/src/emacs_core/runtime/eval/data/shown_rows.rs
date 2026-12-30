@@ -1,4 +1,4 @@
-//! The glyph rows a graphical window shows, and the one reading of them that
+//! The glyph rows a window shows, and for a graphical window the one reading of them that
 //! answers a coordinate.
 //!
 //! GNU fills a `posn` for a mouse event and for `posn-at-x-y` in one function,
@@ -9,13 +9,14 @@
 //! the presentation. [`WindowDisplaySnapshot::graphical_posn`] reads it, and
 //! both callers use nothing else.
 //!
-//! A terminal frame keeps its own cell provenance
-//! ([`super::posn_object_extent`]).
+//! A terminal frame answers a coordinate from its own cell provenance
+//! ([`super::posn_object_extent`]). Its rows are here for
+//! [`WindowDisplaySnapshot::visual_x`].
 
 use std::sync::Arc;
 
 use neomacs_display_protocol::glyph_matrix::{
-    Glyph, GlyphArea, GlyphProvenance, GlyphRow, MatrixRow,
+    Glyph, GlyphArea, GlyphProvenance, GlyphRow, MatrixRow, TextGeometryUnits,
 };
 use neovm_edit::buffer::LispCharPos1;
 use neovm_value::tagged::transport::SharedRoot;
@@ -39,11 +40,18 @@ pub struct ShownRows {
     column_width: f32,
     /// `FRAME_LINE_HEIGHT`: the height of a row below the text.
     line_height: f32,
+    units: TextGeometryUnits,
 }
 
 impl ShownRows {
-    pub fn new(rows: &[MatrixRow], column_width: f32, line_height: f32) -> Self {
+    pub fn new(
+        rows: &[MatrixRow],
+        column_width: f32,
+        line_height: f32,
+        units: TextGeometryUnits,
+    ) -> Self {
         Self {
+            units,
             first_row: 0,
             rows: rows.into(),
             column_width: column_width.max(1.0),
@@ -53,7 +61,7 @@ impl ShownRows {
 
     /// Other rows of the same window, measured in the same units.
     pub fn with_rows(&self, rows: &[MatrixRow]) -> Self {
-        Self::new(rows, self.column_width, self.line_height)
+        Self::new(rows, self.column_width, self.line_height, self.units)
     }
 
     /// The same rows after the window's rows moved down by `row_delta`.
@@ -328,8 +336,8 @@ impl WindowDisplaySnapshot {
     /// fringes, the margins, the border, the scroll bars and the dividers.
     ///
     /// `window_x` is relative to the window's left edge and `at` is GNU's
-    /// `x2`/`y2`. `None` when the snapshot keeps no rows (a terminal, or a
-    /// measurement that drew nothing) or `part` is a chrome line.
+    /// `x2`/`y2`. `None` on a terminal, when the snapshot keeps no rows (a
+    /// measurement that drew nothing), or `part` is a chrome line.
     pub fn graphical_posn(
         &self,
         part: WindowPart,
@@ -337,7 +345,10 @@ impl WindowDisplaySnapshot {
         at: TextAreaCoordinate,
         choice: GlyphChoice,
     ) -> Option<GraphicalPosn<'_>> {
-        let shown = self.shown_rows.as_ref()?;
+        let shown = self
+            .shown_rows
+            .as_ref()
+            .filter(|shown| shown.units == TextGeometryUnits::Pixels)?;
         let mut posn = self.graphical_text_posn(shown, at, choice)?;
         let regions = &self.regions;
         let width_of =
@@ -397,6 +408,54 @@ impl WindowDisplaySnapshot {
             }
         }
         Some(posn)
+    }
+
+    /// The X `pos_visible_p` (src/xdisp.c) reports for a position on
+    /// OUTPUT_ROW, relative to the text area.
+    ///
+    /// LOGICAL_X is how far the layout had come when it reached the position,
+    /// counted in buffer order. A row that shows its text in another order has
+    /// the position where its glyph is, and in a right-to-left paragraph GNU
+    /// counts from the right edge and mirrors the result.
+    pub fn visual_x(&self, output_row: i64, pos: Option<LispCharPos1>, logical_x: i64) -> i64 {
+        let Some(shown) = self.shown_rows.as_ref() else {
+            return logical_x;
+        };
+        let Some(row) = shown.row(output_row) else {
+            return logical_x;
+        };
+        let is_reordered = row.reversed_p
+            || row.glyphs[GlyphArea::Text.index()]
+                .iter()
+                .any(|glyph| glyph.bidi_level % 2 == 1);
+        if !is_reordered {
+            return logical_x;
+        }
+        let line = TextLine::new(row, self.line_number_cols, shown.column_width);
+        let from_edge = pos
+            .and_then(|pos| {
+                let charpos = usize::try_from(pos.as_i64() - 1).ok()?;
+                line.text()
+                    .iter()
+                    .find(|element| match element.glyph.provenance {
+                        GlyphProvenance::Buffer { charpos: shown }
+                        | GlyphProvenance::EmptyLineNewline { charpos: shown } => shown == charpos,
+                        // Every position a string replaces is where the
+                        // string begins.
+                        GlyphProvenance::Str { source, .. } => row
+                            .string_source(source)
+                            .is_some_and(|string| string.covers_buffer_charpos(charpos)),
+                        GlyphProvenance::LineEnd
+                        | GlyphProvenance::Mark
+                        | GlyphProvenance::LeftTruncation => false,
+                    })
+            })
+            .map_or(logical_x, |element| px(element.x));
+        if row.reversed_p {
+            px(self.regions.text_body.width) - from_edge - 1
+        } else {
+            from_edge
+        }
     }
 
     /// GNU `buffer_posn_from_coords`.

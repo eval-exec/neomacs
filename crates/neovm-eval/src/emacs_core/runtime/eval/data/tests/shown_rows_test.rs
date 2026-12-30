@@ -6,7 +6,7 @@ use super::*;
 use crate::emacs_core::eval::data::window_state::{DisplayRowSnapshot, PresentedBodyRowSnapshot};
 use neomacs_display_protocol::Rect;
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
-use neomacs_display_protocol::glyph_matrix::HiddenLineEnd;
+use neomacs_display_protocol::glyph_matrix::{HiddenLineEnd, TextGeometryUnits};
 use neomacs_display_protocol::types::FaceId;
 
 const CELL: f32 = 7.0;
@@ -82,7 +82,12 @@ fn window(lines: Vec<Line>) -> WindowDisplaySnapshot {
         .into_iter()
         .map(|line| MatrixRow::new(line.row))
         .collect();
-    snapshot.shown_rows = Some(ShownRows::new(&rows, CELL, LINE as f32));
+    snapshot.shown_rows = Some(ShownRows::new(
+        &rows,
+        CELL,
+        LINE as f32,
+        TextGeometryUnits::Pixels,
+    ));
     snapshot
 }
 
@@ -276,4 +281,36 @@ fn an_empty_margin_answers_by_the_row() {
     assert_eq!(posn(2, 18), (8, 0, 1, 2, 4, 0, 14));
     // Below the text the margin is one blank as wide as itself.
     assert_eq!(posn(2, 131), (17, 0, 9, 2, 5, 21, 14));
+}
+
+/// GNU 31.1 for "abc" in a right-to-left paragraph: `posn-at-point` gives 545,
+/// 552 and 559 for the letters, 538 for the newline, and 559 on a blank line.
+#[test]
+fn positions_of_a_reversed_row_count_from_its_right_edge() {
+    let reversed = |mut line: Line| {
+        line.row.reversed_p = true;
+        for glyph in &mut line.row.glyphs[GlyphArea::Text.index()] {
+            glyph.bidi_level = 2;
+        }
+        line
+    };
+    let snapshot = window(vec![
+        reversed(newline(1, 3)),
+        reversed(newline(5, 0)),
+        newline(6, 3),
+    ]);
+    let x = |row, position: Option<i64>, logical_x| {
+        snapshot.visual_x(row, position.map(LispCharPos1::new), logical_x)
+    };
+    // The letters are shown left to right, so the last one is nearest the
+    // right edge, whatever the layout had come to when it reached it.
+    assert_eq!(
+        [x(0, Some(1), 0), x(0, Some(2), 7), x(0, Some(3), 14)],
+        [545, 552, 559]
+    );
+    assert_eq!(x(0, Some(4), 21), 538);
+    assert_eq!(x(1, Some(5), 0), 559);
+    assert_eq!(x(1, None, 0), 559);
+    // A left-to-right row keeps the layout's own answer.
+    assert_eq!(x(2, Some(7), 7), 7);
 }

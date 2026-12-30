@@ -401,6 +401,9 @@ pub(crate) enum ResolvedCursorSlot {
     HorizontallyClipped(u16),
     FollowingVisibleGlyph(u16),
     RowEnd(u16),
+    /// Point is after the last character of a right-to-left row, whose end is
+    /// left of its text. No slot is there, so this names the one past the row.
+    ReversedRowEnd(u16),
 }
 
 /// One semantic cursor lookup expressed in both coordinate spaces consumed by
@@ -536,7 +539,8 @@ impl ResolvedCursorSlot {
             Self::BufferGlyph { col, .. } | Self::ReplacementString { col, .. } => col,
             Self::HorizontallyClipped(col)
             | Self::FollowingVisibleGlyph(col)
-            | Self::RowEnd(col) => col,
+            | Self::RowEnd(col)
+            | Self::ReversedRowEnd(col) => col,
         }
     }
 
@@ -561,7 +565,9 @@ impl ResolvedCursorSlot {
                     },
                 )
             }
-            Self::RowEnd(col) => Some(plan.boundary_anchor(VisualCol::new(col))),
+            Self::RowEnd(col) | Self::ReversedRowEnd(col) => {
+                Some(plan.boundary_anchor(VisualCol::new(col)))
+            }
         }
     }
 }
@@ -895,6 +901,8 @@ impl CursorVisualColumnResolutionRequest {
                 }
                 ResolvedCursorSlot::RowEnd(target_col)
             }
+        } else if row.reversed_p {
+            ResolvedCursorSlot::ReversedRowEnd(col_acc)
         } else {
             ResolvedCursorSlot::RowEnd(col_acc)
         })
@@ -1038,9 +1046,18 @@ impl CursorVisualColumnResolutionRequest {
                 neovm_core::encoding::char_width,
             ),
         );
-        let x = geometry.x_at_slot(neomacs_display_protocol::glyph_matrix::TextSlotColumn::new(
-            target_col - left_margin_cols,
-        ))?;
+        let x = match slot {
+            ResolvedCursorSlot::ReversedRowEnd(_) => geometry.x_at_reversed_row_end(),
+            ResolvedCursorSlot::BufferGlyph { .. }
+            | ResolvedCursorSlot::ReplacementString { .. }
+            | ResolvedCursorSlot::HorizontallyClipped(_)
+            | ResolvedCursorSlot::FollowingVisibleGlyph(_)
+            | ResolvedCursorSlot::RowEnd(_) => {
+                geometry.x_at_slot(neomacs_display_protocol::glyph_matrix::TextSlotColumn::new(
+                    target_col - left_margin_cols,
+                ))?
+            }
+        };
         Some(ResolvedDecoratedCursorPlacement {
             coordinates,
             x,

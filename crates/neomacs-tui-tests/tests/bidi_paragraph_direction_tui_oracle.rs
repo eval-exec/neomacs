@@ -395,3 +395,91 @@ fn tty_rtl_rows_match_gnu_cells_cursor_and_extend_face() {
         );
     }
 }
+
+/// The screen and the cursor for each line of right-to-left paragraphs, with
+/// point at both ends of the line, alone and beside another window.
+#[test]
+fn tty_lines_of_rtl_paragraphs_and_their_cursors_match_gnu() {
+    use neomacs_tui_tests::pair::{
+        assert_pair_exact_display, boot_pair, send_both, settle_session, wait_for_both,
+    };
+
+    const LINES: usize = 11;
+    let home = TuiTempDirectory::new("neomacs-bidi-tty-lines-");
+    let script = home.path().join("lines.el");
+    // `a' goes from one end of a line to the other end or to the next line.
+    // Motion commands would add the rules of the goal column.
+    std::fs::write(
+        &script,
+        r#";;; -*- lexical-binding: t; coding: utf-8 -*-
+(setq inhibit-startup-screen t)
+(switch-to-buffer "lines")
+(insert "שלום abc\nghi\n\n123\n\nabc\nשלום\n\nשלום\n"
+        (make-string 200 #x5d0) "\nEND\n")
+(goto-char (point-min))
+(local-set-key "a" (lambda () (interactive)
+                     (if (eolp) (forward-char) (end-of-line))))
+(local-set-key "b" (lambda () (interactive)
+                     (goto-char (point-min))
+                     (split-window-right)))
+(local-set-key "t" (lambda () (interactive)
+                     (goto-char (point-min))
+                     (setq truncate-lines t)))
+"#,
+    )
+    .expect("write the buffer of right-to-left paragraphs");
+    let (mut gnu, mut neo) = boot_pair(&format!("-l {}", script.display()));
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(20), |grid| {
+        grid.iter().any(|row| row.contains("END"))
+    });
+    // Two ends for a line with text, one for a blank line. The far end of the
+    // long line scrolls a truncated window sideways, which is not tested here.
+    const STOPS: usize = 2 * LINES - 3;
+    const STOPS_BEFORE_SCROLLING: usize = 16;
+    for (setting, stops, next) in [
+        ("alone", STOPS, "b"),
+        ("beside another window", STOPS, "t"),
+        ("truncated", STOPS_BEFORE_SCROLLING, ""),
+    ] {
+        for stop in 0..stops {
+            settle_session(&mut gnu);
+            settle_session(&mut neo);
+            assert_pair_exact_display(&format!("{setting}, stop {stop}"), &gnu, &neo);
+            send_both(&mut gnu, &mut neo, "a");
+        }
+        send_both(&mut gnu, &mut neo, next);
+    }
+}
+
+/// The cursor at the end of a line, in a window that ends at another window's
+/// border. It gets there with one key, which redraws only the cursor.
+#[test]
+fn tty_cursor_at_line_ends_beside_another_window_matches_gnu() {
+    use neomacs_tui_tests::pair::{
+        assert_pair_exact_display, boot_pair, send_both, settle_session, wait_for_both,
+    };
+
+    let home = TuiTempDirectory::new("neomacs-tty-line-ends-");
+    let script = home.path().join("ends.el");
+    std::fs::write(
+        &script,
+        r#";;; -*- lexical-binding: t; coding: utf-8 -*-
+(setq inhibit-startup-screen t)
+(switch-to-buffer "ends")
+(insert "abc\n\ncost$\nEND$")
+(goto-char (point-min))
+(split-window-right)
+"#,
+    )
+    .expect("write the buffer of short lines");
+    let (mut gnu, mut neo) = boot_pair(&format!("-l {}", script.display()));
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(20), |grid| {
+        grid.iter().any(|row| row.contains("END"))
+    });
+    for stop in 0..15 {
+        settle_session(&mut gnu);
+        settle_session(&mut neo);
+        assert_pair_exact_display(&format!("position {}", stop + 1), &gnu, &neo);
+        send_both(&mut gnu, &mut neo, "C-f");
+    }
+}

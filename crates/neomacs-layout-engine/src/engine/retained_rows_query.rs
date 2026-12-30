@@ -8,6 +8,7 @@ use crate::neovm_bridge::{
     ForwardScrollMeasurement, LayoutBufferView, RustBufferAccess, point_breaks_static_composition,
     visible_display_value,
 };
+use crate::row_directions::{RowDirections, WindowTextOrigin};
 use neomacs_display_protocol::types::DisplayWindowId;
 use neovm_core::emacs_core::{Context, Value};
 use neovm_core::window::display::{
@@ -2044,6 +2045,24 @@ impl LayoutEngine {
             return None;
         }
         let new_top_y = body_top.checked_add(i64::from(new_vscroll))?;
+        // The kept rows answer for the new window start only while they keep
+        // the directions of their paragraphs.
+        let first_shown = window_start.to_char_pos();
+        if !RowDirections::begin(
+            evaluator,
+            WindowTextOrigin::of_retained(evaluator, frame, window, &retained.key, first_shown),
+        )
+        .hold_for(
+            evaluator,
+            retained
+                .matrix
+                .rows
+                .iter()
+                .map(|row| &**row)
+                .filter(|row| row.start_charpos >= first_shown.get()),
+        ) {
+            return None;
+        }
 
         Some(PreparedShiftedRetainedSnapshot {
             live_frame,

@@ -495,6 +495,7 @@ pub(crate) fn layout_mock_frame_content(
                 bidi_paragraph_directions: crate::bidi::ParagraphDirections::default(),
                 text_geometry_units:
                     neomacs_display_protocol::glyph_matrix::TextGeometryUnits::default(),
+                terminal_border: crate::output::window_request::TerminalBorderColumn::Absent,
                 content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
             },
         );
@@ -559,6 +560,7 @@ pub(crate) fn layout_mock_frame_content(
                 bidi_paragraph_directions: crate::bidi::ParagraphDirections::default(),
                 text_geometry_units:
                     neomacs_display_protocol::glyph_matrix::TextGeometryUnits::default(),
+                terminal_border: crate::output::window_request::TerminalBorderColumn::Absent,
                 content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
             },
         );
@@ -657,6 +659,7 @@ pub(crate) fn layout_mock_frame_content(
                 bidi_paragraph_directions: crate::bidi::ParagraphDirections::default(),
                 text_geometry_units:
                     neomacs_display_protocol::glyph_matrix::TextGeometryUnits::default(),
+                terminal_border: crate::output::window_request::TerminalBorderColumn::Absent,
                 content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
             },
         );

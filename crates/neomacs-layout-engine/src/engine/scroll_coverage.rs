@@ -11,6 +11,7 @@ use crate::display_row::face_state::{
 use crate::display_row::metrics::DisplayRowFallbackMetrics;
 use crate::frame_face_arena::{FrameFaceAttempt, PreparedFaceSnapshot};
 use crate::neovm_bridge::{BorrowedLayoutBuffer, LayoutBufferView, LayoutVar};
+use crate::row_directions::{RowDirections, WindowTextOrigin};
 use crate::row_layout::program::{
     RowMeasurements, RowProgram, RowProgramError, RowProgramGeometry, RowProgramLimits,
 };
@@ -79,6 +80,9 @@ struct Admission {
     faces: PreparedFaceSnapshot,
     row_base: usize,
     bridge_end: Option<CharPos0>,
+    /// Resolved down to the last captured row, so that the finished rows need
+    /// no evaluator.
+    directions: RowDirections,
 }
 
 struct Capture {
@@ -97,6 +101,7 @@ struct Capture {
     // row adjacency. A backward bridge need not recapture the covered suffix.
     stop_at_source: Option<CharPos0>,
     char_budget: usize,
+    directions: RowDirections,
     position: CharPos0,
     programs: Vec<RowProgram>,
     font_snapshots: crate::row_layout::font_measurement::FontSnapshotOwner,
@@ -341,7 +346,7 @@ impl ScrollCoverage {
             admission.window.get() as u64,
             regions.outer,
             admission.retained.matrix.ncols,
-            admission.retained.key.bidi_paragraph_directions.text,
+            &admission.directions,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             admission
                 .retained
@@ -1076,7 +1081,7 @@ impl LayoutEngine {
     /// changed. A failure leaves the normal synchronous path authoritative.
     pub(super) fn begin_scroll_coverage(
         &mut self,
-        _evaluator: &neovm_core::emacs_core::Context,
+        evaluator: &neovm_core::emacs_core::Context,
         frame: FrameId,
         window: WindowId,
         start: CharPos0,
@@ -1169,6 +1174,10 @@ impl LayoutEngine {
             "starting offscreen capture");
         retained.key.window_start = start.get() as i64;
         retained.key.vscroll = retained.key.vscroll.with_zero_offset();
+        let directions = RowDirections::begin(
+            evaluator,
+            WindowTextOrigin::of_retained(evaluator, frame, window, &retained.key, start),
+        );
         self.scroll_coverage.worker.cancel();
         self.scroll_coverage.admission = None;
         self.scroll_coverage.capture = Some(Capture {
@@ -1185,6 +1194,7 @@ impl LayoutEngine {
             next_preview_programs: None,
             stop_at_source: None,
             char_budget: 128,
+            directions,
             position: start,
             programs: Vec::with_capacity(row_count),
             font_snapshots: Default::default(),
@@ -1283,6 +1293,9 @@ impl LayoutEngine {
             Err(error) => return Err(error),
         };
         capture.reads = Some(reads.ok_or(RowProgramError::Budget)?);
+        capture
+            .directions
+            .resolve_through(evaluator, capture.position);
         // Reserve after every bounded step: an intervening timer redisplay
         // may seal another arena generation before the next idle wake.
         let faces = self
@@ -1352,6 +1365,7 @@ impl LayoutEngine {
                     faces: faces.clone(),
                     row_base: capture.row_base,
                     bridge_end: capture.stop_at_source,
+                    directions: capture.directions.clone(),
                 });
                 capture.next_preview_programs = Some(capture.programs.len().saturating_mul(2));
             }
@@ -1372,6 +1386,7 @@ impl LayoutEngine {
             faces,
             row_base: capture.row_base,
             bridge_end: capture.stop_at_source,
+            directions: capture.directions,
         });
         Ok(false)
     }
