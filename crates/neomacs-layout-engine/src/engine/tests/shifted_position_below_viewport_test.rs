@@ -155,8 +155,35 @@ fn shifted_position_reuses_rows_after_allocation_only_vscroll_change() {
 
 #[test]
 fn backward_shifted_position_remeasures_clipped_truncated_target_prefix() {
+    check_shifted_clipped_truncated_target_prefix(ClippedShift::Backward);
+}
+
+#[test]
+fn pure_vscroll_shifted_position_remeasures_clipped_truncated_target_prefix() {
+    check_shifted_clipped_truncated_target_prefix(ClippedShift::PureVscroll);
+}
+
+#[test]
+fn forward_shifted_position_remeasures_clipped_truncated_target_prefix() {
+    check_shifted_clipped_truncated_target_prefix(ClippedShift::Forward);
+}
+
+#[test]
+fn backward_shifted_position_remeasures_clipped_target_with_prefix_only_drift() {
+    check_shifted_clipped_truncated_target_prefix(ClippedShift::PrefixOnly);
+}
+
+#[derive(Clone, Copy)]
+enum ClippedShift {
+    Backward,
+    PureVscroll,
+    Forward,
+    PrefixOnly,
+}
+
+fn check_shifted_clipped_truncated_target_prefix(shift: ClippedShift) {
     let (text, line_starts) = build_200_line_buffer();
-    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 800, 300);
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 800, 300);
     realize_test_gui_frame(&mut eval, frame_id);
     let mut setup = String::from(
         "(progn
@@ -188,8 +215,37 @@ fn backward_shifted_position_remeasures_clipped_truncated_target_prefix() {
         .glyph_matrix_row_scale
         .clone();
     allocation.adjust(300, 0, 11).expect("initial allocation");
+    let mut initial_vscroll = if matches!(shift, ClippedShift::PureVscroll) {
+        6
+    } else {
+        0
+    };
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, initial_vscroll as f64, true, true)
+        .expect("initial vscroll");
     let mut warm = crate::font::metrics::test_catalog::layout_engine();
     warm.layout_frame_rust(&mut eval, frame_id);
+    if matches!(shift, ClippedShift::Forward) {
+        // Start with nearly the entire first row scrolled out so advancing
+        // one source row can still leave a clipped retained bottom row.
+        let row_height = eval
+            .frame_manager()
+            .get(frame_id)
+            .unwrap()
+            .redisplay_snapshot(win_id)
+            .unwrap()
+            .rows
+            .iter()
+            .find(|r| r.start_buffer_pos.is_some())
+            .unwrap()
+            .height;
+        initial_vscroll = row_height - 1;
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, initial_vscroll as f64, true, true)
+            .expect("forward initial vscroll");
+        warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+    }
     let initial = eval
         .frame_manager()
         .get(frame_id)
@@ -204,9 +260,16 @@ fn backward_shifted_position_remeasures_clipped_truncated_target_prefix() {
         .collect();
     let line_height = body_rows[0].height;
     assert!(line_height > 1);
-    let (vscroll, target) = (1..line_height)
+    let prefix_lines = match shift {
+        ClippedShift::Backward => 1,
+        ClippedShift::PureVscroll => 0,
+        ClippedShift::Forward => -1,
+        ClippedShift::PrefixOnly => 2,
+    };
+    let (vscroll, target) = (0..line_height)
+        .filter(|&vscroll| prefix_lines != 0 || vscroll != initial_vscroll)
         .find_map(|vscroll| {
-            let dy = line_height - vscroll;
+            let dy = prefix_lines * line_height + initial_vscroll - vscroll;
             body_rows
                 .iter()
                 .find(|r| r.y + dy < body_bottom && r.y + dy + r.height > body_bottom)
@@ -214,32 +277,110 @@ fn backward_shifted_position_remeasures_clipped_truncated_target_prefix() {
                 .map(|target| (vscroll, target))
         })
         .expect("one shifted bottom row must be partially visible");
-    let prefix = neovm_core::buffer::LispCharPos1::new(line_starts[19] as i64);
-    warm.query_window_layout_observed_with_policy(
-        &mut eval,
-        frame_id,
-        win_id,
-        neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
-            start: prefix,
-            height: std::num::NonZeroUsize::new((line_height * 3) as usize).unwrap(),
-        },
-        &RowsQueryPolicy::disabled(),
-        None,
-    )
-    .expect("measure prefix");
-    eval.eval_str(&format!(
-        "(set-window-start (selected-window) {} t)",
-        prefix.as_i64()
-    ))
-    .expect("backward start");
-    eval.frame_manager_mut()
-        .set_window_vscroll(win_id, vscroll as f64, true, true)
-        .expect("partial vscroll");
     let old = allocation.snapshot();
     let row_scale = old.row_scale().get() as usize;
     let font_rows = (old.allocated_rows().unwrap() - 5) / row_scale + 1;
-    let new = allocation.adjust((font_rows * 11) as i64, 0, 11).unwrap();
-    assert_ne!(old.allocated_rows(), new.allocated_rows());
+    let change_allocation = || {
+        let new = allocation.adjust((font_rows * 11) as i64, 0, 11).unwrap();
+        assert_ne!(old.allocated_rows(), new.allocated_rows());
+        assert_eq!(old.row_scale(), new.row_scale());
+    };
+    if matches!(shift, ClippedShift::PrefixOnly) {
+        // Only the earlier hop (18 -> 19) has stale allocation. The
+        // retained snapshot and the last hop (19 -> 20) must stay current.
+        change_allocation();
+        let earlier = neovm_core::buffer::LispCharPos1::new(line_starts[18] as i64);
+        let earlier_q = warm
+            .query_window_layout_observed_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+                    start: earlier,
+                    height: std::num::NonZeroUsize::new((line_height + 1) as usize).unwrap(),
+                },
+                &RowsQueryPolicy::disabled(),
+                None,
+            )
+            .expect("earlier prefix hop");
+        assert!(earlier_q.end().as_i64() <= line_starts[20] as i64);
+        assert!(
+            !earlier_q.geometry().unwrap().rows.iter().any(|row| {
+                row.start_buffer_pos
+                    == Some(neovm_core::buffer::LispCharPos1::new(
+                        line_starts[20] as i64,
+                    ))
+            }),
+            "earlier hop must not cover the final anchor"
+        );
+        allocation
+            .adjust(300, 0, 11)
+            .expect("restore retained allocation");
+        assert_eq!(allocation.snapshot(), old);
+    }
+    if prefix_lines > 0 {
+        let prefix = neovm_core::buffer::LispCharPos1::new(line_starts[19] as i64);
+        warm.query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+                start: prefix,
+                height: std::num::NonZeroUsize::new((line_height * 3) as usize).unwrap(),
+            },
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("measure prefix");
+        eval.eval_str(&format!(
+            "(set-window-start (selected-window) {} t)",
+            line_starts[(20 - prefix_lines) as usize]
+        ))
+        .expect("backward start");
+    } else if matches!(shift, ClippedShift::Forward) {
+        eval.eval_str(&format!(
+            "(set-window-start (selected-window) {} t)",
+            line_starts[21]
+        ))
+        .expect("forward start");
+    }
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, vscroll as f64, true, true)
+        .expect("partial vscroll");
+    if !matches!(shift, ClippedShift::PrefixOnly) {
+        change_allocation();
+    } else {
+        assert_eq!(allocation.snapshot(), old);
+        let paragraph_direction = crate::neovm_bridge::layout_paragraph_directions(
+            eval.buffer_manager().get(buf_id).unwrap(),
+            eval.variables(),
+        )
+        .text;
+        let metrics = |start: usize, end: usize| {
+            warm.query_cache
+                .cached_prefix_metrics_to(
+                    &eval,
+                    crate::engine::query_cache::CachedPrefixMetricsRequest {
+                        frame: frame_id,
+                        window: win_id,
+                        start: neovm_core::buffer::LispCharPos1::new(line_starts[start] as i64),
+                        end: neovm_core::buffer::LispCharPos1::new(line_starts[end] as i64),
+                        point_move_affects_geometry: false,
+                        text_body_width: initial.regions.text_body.width,
+                        paragraph_direction,
+                    },
+                )
+                .expect("certified prefix metrics")
+        };
+        let first = metrics(18, 19);
+        let last = metrics(19, 20);
+        let combined = metrics(18, 20);
+        assert!(first.allocation_changed);
+        assert!(!last.allocation_changed);
+        assert!(combined.allocation_changed);
+        assert_eq!(combined.rows, first.rows + last.rows);
+        assert_eq!(combined.height, first.height + last.height);
+    }
 
     let scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
     let warm_q = warm

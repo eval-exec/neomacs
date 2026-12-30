@@ -1589,14 +1589,23 @@ impl LayoutEngine {
         let prepared = self.prepare_shifted_retained_snapshot(evaluator, frame, window, scope)?;
         let shift_plan =
             self.plan_shifted_retained_scroll(evaluator, frame, window, &prepared, scope)?;
-        let (start_row_idx, row_offset, dy) = match shift_plan {
-            ShiftedRetainedScrollPlan::PureVscroll { dy } => (0usize, 0i64, dy),
+        let (start_row_idx, row_offset, dy, allocation_changed) = match shift_plan {
+            ShiftedRetainedScrollPlan::PureVscroll { dy } => {
+                (0usize, 0i64, dy, prepared.allocation_changed)
+            }
             ShiftedRetainedScrollPlan::ForwardScroll { start_row_idx, dy } => {
-                (start_row_idx, 0i64, dy)
+                (start_row_idx, 0i64, dy, prepared.allocation_changed)
             }
             ShiftedRetainedScrollPlan::BackwardScroll {
-                prefix_rows, dy, ..
-            } => (0usize, i64::try_from(prefix_rows).ok()?, dy),
+                prefix_rows,
+                dy,
+                allocation_changed,
+            } => (
+                0usize,
+                i64::try_from(prefix_rows).ok()?,
+                dy,
+                allocation_changed,
+            ),
         };
 
         let slice = &prepared.body_rows[start_row_idx..];
@@ -1660,18 +1669,13 @@ impl LayoutEngine {
                 // a later glyph raises the row height. A retained complete
                 // row can therefore report a clipped bottom target where the
                 // canonical target-prefix walk reports it fully visible.
-                // Do not expand backward-prefix reuse to that boundary when
+                // Do not expand any shifted-row reuse to that boundary when
                 // the allocation check was newly relaxed. Keep the existing
                 // allocation-stable fast paths unchanged; they are outside
                 // this optimization. Other retained rows and targets proven
                 // strictly below the viewport remain eligible.
-                if matches!(
-                    shift_plan,
-                    ShiftedRetainedScrollPlan::BackwardScroll {
-                        allocation_changed: true,
-                        ..
-                    }
-                ) && params.wrap_mode == crate::types::LineWrapMode::Truncate
+                if allocation_changed
+                    && params.wrap_mode == crate::types::LineWrapMode::Truncate
                     && !params.word_wrap
                     && last_shifted_y.checked_add(slice[kept_len - 1].height)?
                         > prepared.body_bottom
