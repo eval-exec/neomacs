@@ -1121,20 +1121,38 @@ impl TaggedHeap {
         unsafe { TaggedValue::from_veclike_ptr(ptr as *const VecLikeHeader) }
     }
 
-    /// Allocate an SQLite database or statement object.
+    /// Allocate an SQLite database or statement object with GNU print metadata.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn alloc_sqlite(&mut self, is_statement: bool, id: i64) -> TaggedValue {
-        let obj = Box::new(SqliteObj {
-            header: VecLikeHeader::new(VecLikeType::Sqlite),
-            is_statement,
-            id,
-        });
+    pub(crate) fn alloc_sqlite_with_kind(
+        &mut self,
+        id: i64,
+        kind: crate::tagged::header::SqliteObjKind,
+    ) -> TaggedValue {
+        let obj = Box::new(SqliteObj::new(id, kind));
         let ptr = Box::into_raw(obj);
         // SAFETY: newly boxed object has an initialized `VecLikeHeader` and has not been linked yet.
         unsafe { self.link_veclike(ptr as *mut VecLikeHeader) };
         self.current_mutator_gc_mut().allocated_count += 1;
         self.note_allocation_bytes(size_of::<SqliteObj>());
         unsafe { TaggedValue::from_veclike_ptr(ptr as *const VecLikeHeader) }
+    }
+
+    /// Allocate an SQLite database or statement object with empty print metadata (for tests).
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn alloc_sqlite(&mut self, is_statement: bool, id: i64) -> TaggedValue {
+        let kind = if is_statement {
+            crate::tagged::header::SqliteObjKind::Statement {
+                db_ptr: 0,
+                stmt_ptr: 0,
+                name: Box::from(""),
+            }
+        } else {
+            crate::tagged::header::SqliteObjKind::Database {
+                db_ptr: 0,
+                name: Box::from(""),
+            }
+        };
+        self.alloc_sqlite_with_kind(id, kind)
     }
 
     /// Allocate a user-pointer object for dynamic module API.

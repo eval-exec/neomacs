@@ -2975,12 +2975,32 @@ fn write_value_stateful_inner(
             }
         }
         ValueKind::Veclike(VecLikeType::Sqlite) => {
+            // Mirrors GNU `src/print.c:2110-2124` (`PVEC_SQLITE`):
+            // `#<sqlite db=%p [stmt=%p] name=%s>`
             let obj = value.as_sqlite().unwrap();
-            if obj.is_statement {
-                write!(out, "#<sqlite statement {}>", obj.id).unwrap();
+            out.push_str("#<sqlite db=");
+            let db_ptr = obj.db_ptr();
+            if db_ptr == 0 {
+                #[cfg(target_env = "gnu")]
+                out.push_str("(nil)");
+                #[cfg(not(target_env = "gnu"))]
+                out.push_str("0x0");
             } else {
-                write!(out, "#<sqlite db {}>", obj.id).unwrap();
+                write!(out, "0x{db_ptr:x}").unwrap();
             }
+            if obj.is_statement {
+                out.push_str(" stmt=");
+                let stmt_ptr = obj.stmt_ptr();
+                if stmt_ptr == 0 {
+                    #[cfg(target_env = "gnu")]
+                    out.push_str("(nil)");
+                    #[cfg(not(target_env = "gnu"))]
+                    out.push_str("0x0");
+                } else {
+                    write!(out, "0x{stmt_ptr:x}").unwrap();
+                }
+            }
+            write!(out, " name={}>", obj.name).unwrap();
         }
         ValueKind::Veclike(VecLikeType::UserPtr) => {
             out.push_str("#<user-ptr>");

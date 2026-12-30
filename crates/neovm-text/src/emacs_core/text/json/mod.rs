@@ -900,9 +900,11 @@ impl<'a> JsonParser<'a> {
     }
 
     /// Parse a JSON string value; the opening `"` has already been consumed.
+    /// GNU `json_parse_string` (`src/json.c`) always returns a multibyte
+    /// string, even for ASCII-only or empty strings.
     fn parse_string_value(&mut self) -> Result<Value, Flow> {
         let s = self.parse_string_body()?;
-        Ok(Value::string(s))
+        Ok(Value::multibyte_string(s))
     }
 
     /// Parse a JSON string body (the opening `"` has already been consumed)
@@ -1104,14 +1106,15 @@ impl<'a> JsonParser<'a> {
         let mut is_float = false;
 
         // After an optional leading minus, an integer part is required.
+        // GNU `json_parse_number` (`src/json.c:1274-1281`) reads the digit
+        // with `json_input_get`, so EOF signals `json-end-of-file` and a
+        // non-digit signals `json-parse-error` at the position after it.
         let first_digit = if c == b'-' {
-            match self.peek() {
-                Some(b) if b.is_ascii_digit() => {
-                    self.advance();
-                    b
-                }
-                _ => return Err(self.signal_at_pos(JsonError::Parse)),
+            let next = self.consume()?;
+            if !next.is_ascii_digit() {
+                return Err(self.signal_at_pos(JsonError::Parse));
             }
+            next
         } else {
             c
         };
@@ -1127,40 +1130,42 @@ impl<'a> JsonParser<'a> {
             }
         }
 
-        // Fractional part.
+        // Fractional part: GNU `src/json.c:1317-1335` reads the first
+        // fractional digit with `json_input_get`.
         if self.peek() == Some(b'.') {
             is_float = true;
             self.advance();
-            let frac_start = self.pos;
+            let next = self.consume()?;
+            if !next.is_ascii_digit() {
+                return Err(self.signal_at_pos(JsonError::Parse));
+            }
             while let Some(b) = self.peek() {
                 if b.is_ascii_digit() {
                     self.advance();
                 } else {
                     break;
                 }
-            }
-            if self.pos == frac_start {
-                return Err(self.signal_at_pos(JsonError::Parse));
             }
         }
 
-        // Exponent part.
+        // Exponent part: GNU `src/json.c:1336-1359` reads the optional sign
+        // and required first exponent digit with `json_input_get`.
         if let Some(b'e') | Some(b'E') = self.peek() {
             is_float = true;
             self.advance();
-            if let Some(b'+') | Some(b'-') = self.peek() {
-                self.advance();
+            let mut next = self.consume()?;
+            if matches!(next, b'+' | b'-') {
+                next = self.consume()?;
             }
-            let exp_start = self.pos;
+            if !next.is_ascii_digit() {
+                return Err(self.signal_at_pos(JsonError::Parse));
+            }
             while let Some(b) = self.peek() {
                 if b.is_ascii_digit() {
                     self.advance();
                 } else {
                     break;
                 }
-            }
-            if self.pos == exp_start {
-                return Err(self.signal_at_pos(JsonError::Parse));
             }
         }
 
@@ -1273,7 +1278,7 @@ impl<'a> JsonParser<'a> {
             let (key, val) = self.parse_object_member(c)?;
 
             {
-                let key_val = Value::string(&key);
+                let key_val = Value::multibyte_string(&key);
                 // SAFETY: the entry dispatch selected inactive Tier-H, and
                 // the entire parser extent above has no callback or GC safe
                 // point that could change that selection.
@@ -1316,7 +1321,7 @@ impl<'a> JsonParser<'a> {
             let (key, val) = self.parse_object_member(c)?;
 
             {
-                let key_val = Value::string(&key);
+                let key_val = Value::multibyte_string(&key);
                 insert_json_hash_member_concurrent(ht, key_val, val);
             }
 

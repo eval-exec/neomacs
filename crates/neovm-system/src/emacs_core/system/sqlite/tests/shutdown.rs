@@ -22,7 +22,13 @@ fn register_heap_sqlite_pair() -> (
             .unwrap()
             .into_raw()
     };
-    insert_db(world, database_id, Arc::clone(&connection));
+    insert_db(
+        world,
+        database_id,
+        Arc::clone(&connection),
+        0,
+        Arc::from(":memory:1"),
+    );
     insert_set(
         world,
         statement_id,
@@ -164,7 +170,13 @@ fn retire_world_isolates_handles_per_world_and_drops_outside_registry_lock() {
             .unwrap()
             .into_raw()
     };
-    insert_db(world_a, db_a, Arc::clone(&conn_a));
+    insert_db(
+        world_a,
+        db_a,
+        Arc::clone(&conn_a),
+        0,
+        Arc::from(":memory:1"),
+    );
     insert_set(
         world_a,
         stmt_a,
@@ -174,7 +186,7 @@ fn retire_world_isolates_handles_per_world_and_drops_outside_registry_lock() {
             eof: false,
         })),
     );
-    insert_db(world_b, db_b, conn_b);
+    insert_db(world_b, db_b, conn_b, 0, Arc::from(":memory:1"));
 
     // Cross-World lookup must reject foreign handles even while both Worlds are live.
     assert!(!is_open_db(world_a, db_b));
