@@ -67,7 +67,7 @@ fn pane_displaced_by_200px(presentation: PresentationId) -> InteractionProjectio
 #[test]
 fn the_shader_surface_a_pointer_reaches_is_the_one_drawn_under_it_while_its_pane_moves() {
     // Both `iMouse` routes — the press in `handle_mouse_input` and the
-    // hover in `handle_cursor_moved` — come through
+    // hover in `handle_pointer_position` — come through
     // `surface_target_for_frame_window`. If it stopped projecting, a click
     // or hover mid-`split-window` would drive the shader sitting at the
     // pointer's raw coordinates instead of the one under the pointer, and

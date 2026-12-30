@@ -738,14 +738,62 @@ pub struct LastMouseMotionGlyph {
 }
 
 impl LastMouseMotionGlyph {
-    /// GNU forgets the glyph only on a button event, on leaving or unmapping
-    /// the frame, or on motion over another frame (xterm.c:14740-14773,
-    /// 20938, 21953), never on redisplay, so a redrawn frame keeps it.
+    /// GNU forgets the glyph on motion over another frame, on leaving or
+    /// unmapping the frame, and, on some window systems, on a button event
+    /// ([`GlyphAfterButton`]), never on redisplay, so a redrawn frame keeps it.
     pub fn contains(self, px: i64, py: i64) -> bool {
         px >= self.x
             && px < self.x.saturating_add(self.width.max(1))
             && py >= self.y
             && py < self.y.saturating_add(self.height.max(1))
+    }
+}
+
+/// GNU's `f->mouse_moved` flag: whether motion off the remembered glyph is
+/// still waiting for `track-mouse` to read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnreadMotion {
+    #[default]
+    None,
+    Pending,
+}
+
+/// Pointer motion state of one frame: the glyph the pointer was last seen on
+/// and whether that sighting has been reported to Lisp.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameMouseMotion {
+    pub glyph: Option<LastMouseMotionGlyph>,
+    pub unread: UnreadMotion,
+}
+
+/// What a button or scroll event does to the remembered glyph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlyphAfterButton {
+    /// X11 and PGTK clear `last_mouse_glyph_frame` (xterm.c:21953, 23664,
+    /// pgtkterm.c:6129): the next motion is reported wherever it goes.
+    Forget,
+    /// The w32 and NS ports leave `last_mouse_glyph` alone (w32term.c, the
+    /// WM_LBUTTONDOWN case; nsterm.m `mouseDown:`): a hand that trembles
+    /// inside one character during a click reports no movement.
+    Keep,
+}
+
+impl GlyphAfterButton {
+    pub const HOST: Self = if cfg!(any(windows, target_os = "macos")) {
+        Self::Keep
+    } else {
+        Self::Forget
+    };
+}
+
+impl FrameMouseMotion {
+    /// A button or scroll event: motion seen before it is no longer reported.
+    pub fn after_button(&mut self, rule: GlyphAfterButton) {
+        self.unread = UnreadMotion::None;
+        match rule {
+            GlyphAfterButton::Forget => self.glyph = None,
+            GlyphAfterButton::Keep => {}
+        }
     }
 }
 
