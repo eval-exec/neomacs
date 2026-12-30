@@ -2554,15 +2554,28 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
     struct TokenCtorScan {
         rel_path: String,
         in_token_impl: bool,
-        aliases: BTreeSet<String>,
+        /// Lexical stack mapping each identifier bound in that scope to
+        /// `true` if it aliases `ReclaimSuspendedToken` and `false` if it
+        /// shadows an outer alias with an unrelated item.
+        alias_scopes: Vec<BTreeMap<String, bool>>,
         fn_stack: Vec<(String, bool)>,
         constructions: Vec<(String, String, bool)>,
     }
     impl TokenCtorScan {
+        fn resolves_to_token(&self, ident: &str) -> bool {
+            if ident == "ReclaimSuspendedToken" {
+                return true;
+            }
+            for scope in self.alias_scopes.iter().rev() {
+                if let Some(&is_token) = scope.get(ident) {
+                    return is_token;
+                }
+            }
+            false
+        }
+
         fn is_token_ident(&self, ident: &str) -> bool {
-            ident == "ReclaimSuspendedToken"
-                || self.aliases.contains(ident)
-                || (self.in_token_impl && ident == "Self")
+            self.resolves_to_token(ident) || (self.in_token_impl && ident == "Self")
         }
 
         fn record_here(&mut self) {
@@ -2575,22 +2588,58 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
                 .push((self.rel_path.clone(), fn_name, is_test_only));
         }
 
-        fn collect_use_aliases(&mut self, tree: &syn::UseTree) {
+        fn collect_use_tree(&self, tree: &syn::UseTree, bindings: &mut Vec<(String, bool)>) {
             match tree {
-                syn::UseTree::Path(p) => self.collect_use_aliases(&p.tree),
+                syn::UseTree::Path(p) => self.collect_use_tree(&p.tree, bindings),
                 syn::UseTree::Group(g) => {
                     for item in &g.items {
-                        self.collect_use_aliases(item);
+                        self.collect_use_tree(item, bindings);
                     }
                 }
                 syn::UseTree::Rename(r) => {
-                    if r.ident == "ReclaimSuspendedToken"
-                        || self.aliases.contains(&r.ident.to_string())
-                    {
-                        self.aliases.insert(r.rename.to_string());
+                    let target = r.ident.to_string();
+                    bindings.push((r.rename.to_string(), self.resolves_to_token(&target)));
+                }
+                syn::UseTree::Name(n) => {
+                    let name = n.ident.to_string();
+                    if name != "ReclaimSuspendedToken" {
+                        bindings.push((name, false));
                     }
                 }
-                syn::UseTree::Name(_) | syn::UseTree::Glob(_) => {}
+                syn::UseTree::Glob(_) => {}
+            }
+        }
+
+        fn precollect_items_into_top_scope(&mut self, items: &[syn::Item]) {
+            loop {
+                let mut changed = false;
+                let mut bindings: Vec<(String, bool)> = Vec::new();
+                for item in items {
+                    match item {
+                        syn::Item::Use(u) => self.collect_use_tree(&u.tree, &mut bindings),
+                        syn::Item::Type(t) => {
+                            let is_token = impl_self_type_name(&t.ty)
+                                .is_some_and(|name| self.resolves_to_token(&name));
+                            bindings.push((t.ident.to_string(), is_token));
+                        }
+                        syn::Item::Struct(s) if s.ident != "ReclaimSuspendedToken" => {
+                            bindings.push((s.ident.to_string(), false));
+                        }
+                        syn::Item::Enum(e) => bindings.push((e.ident.to_string(), false)),
+                        syn::Item::Fn(f) => bindings.push((f.sig.ident.to_string(), false)),
+                        _ => {}
+                    }
+                }
+                let scope = self.alias_scopes.last_mut().expect("active scope");
+                for (name, is_token) in bindings {
+                    if scope.get(&name).copied() != Some(is_token) {
+                        scope.insert(name, is_token);
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
             }
         }
 
@@ -2621,23 +2670,38 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
         }
     }
     impl<'ast> Visit<'ast> for TokenCtorScan {
-        fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-            self.collect_use_aliases(&item.tree);
-            visit::visit_item_use(self, item);
+        fn visit_file(&mut self, file: &'ast syn::File) {
+            self.alias_scopes.push(BTreeMap::new());
+            self.precollect_items_into_top_scope(&file.items);
+            visit::visit_file(self, file);
+            self.alias_scopes.pop();
         }
-        fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
-            if impl_self_type_name(&item.ty)
-                .is_some_and(|name| name == "ReclaimSuspendedToken" || self.aliases.contains(&name))
-            {
-                self.aliases.insert(item.ident.to_string());
+        fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            self.alias_scopes.push(BTreeMap::new());
+            if let Some((_, items)) = &item.content {
+                self.precollect_items_into_top_scope(items);
             }
-            visit::visit_item_type(self, item);
+            visit::visit_item_mod(self, item);
+            self.alias_scopes.pop();
+        }
+        fn visit_block(&mut self, block: &'ast syn::Block) {
+            self.alias_scopes.push(BTreeMap::new());
+            let items: Vec<syn::Item> = block
+                .stmts
+                .iter()
+                .filter_map(|stmt| match stmt {
+                    syn::Stmt::Item(item) => Some(item.clone()),
+                    _ => None,
+                })
+                .collect();
+            self.precollect_items_into_top_scope(&items);
+            visit::visit_block(self, block);
+            self.alias_scopes.pop();
         }
         fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
             let prev = self.in_token_impl;
-            self.in_token_impl = impl_self_type_name(&item.self_ty).is_some_and(|name| {
-                name == "ReclaimSuspendedToken" || self.aliases.contains(&name)
-            });
+            self.in_token_impl = impl_self_type_name(&item.self_ty)
+                .is_some_and(|name| self.resolves_to_token(&name));
             visit::visit_item_impl(self, item);
             self.in_token_impl = prev;
         }
@@ -2677,7 +2741,36 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
                 .last()
                 .map(|s| s.ident.to_string())
                 .unwrap_or_default();
-            if !is_compile_time_macro(&name) {
+            if is_compile_time_macro(&name) {
+                // Compile-time macro does not construct runtime values.
+            } else if name == "matches" {
+                // `matches!(expr, pat [if guard])`: visit only `expr` and `guard`
+                // so a pattern like `ReclaimSuspendedToken(_)` is not counted as
+                // a constructor, falling back conservatively on parse failure.
+                let mut any_parse_failed = false;
+                let (expr_ts, rest_opt) = split_macro_first_top_level_comma(mac.tokens.clone());
+                match syn::parse2::<syn::Expr>(expr_ts) {
+                    Ok(expr) => self.visit_expr(&expr),
+                    Err(_) => any_parse_failed = true,
+                }
+                if !any_parse_failed && let Some(rest) = rest_opt {
+                    let toks: Vec<proc_macro2::TokenTree> = rest.into_iter().collect();
+                    if let Some(pos) = toks
+                        .iter()
+                        .position(|t| matches!(t, proc_macro2::TokenTree::Ident(id) if id == "if"))
+                    {
+                        let guard_ts: proc_macro2::TokenStream =
+                            toks[pos + 1..].iter().cloned().collect();
+                        match syn::parse2::<syn::Expr>(guard_ts) {
+                            Ok(guard_expr) => self.visit_expr(&guard_expr),
+                            Err(_) => any_parse_failed = true,
+                        }
+                    }
+                }
+                if any_parse_failed {
+                    self.scan_macro_tokens(mac.tokens.clone());
+                }
+            } else {
                 self.scan_macro_tokens(mac.tokens.clone());
             }
             visit::visit_macro(self, mac);
@@ -2688,7 +2781,7 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
         let mut scan = TokenCtorScan {
             rel_path: rel_path.to_owned(),
             in_token_impl: false,
-            aliases: BTreeSet::new(),
+            alias_scopes: Vec::new(),
             fn_stack: Vec::new(),
             constructions: Vec::new(),
         };
@@ -2778,6 +2871,11 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
             "fn forge_macro() -> ReclaimSuspendedToken { vec![ReclaimSuspendedToken(std::marker::PhantomData)].pop().unwrap() }",
             "forge_macro",
         ),
+        (
+            "emacs_core/runtime/eval/child.rs",
+            "fn forge_before_alias() -> ReclaimSuspendedToken { LateTok(std::marker::PhantomData) } use self::ReclaimSuspendedToken as LateTok;",
+            "forge_before_alias",
+        ),
     ] {
         let ast = syn::parse_file(fixture_src).expect("valid negative fixture");
         let hits = scan_token_constructions(fixture_path, &ast);
@@ -2785,6 +2883,26 @@ fn reclaim_suspended_token_is_sealed_capability_witness() {
             hits.iter()
                 .any(|(p, f, _)| p == fixture_path && f == expected_fn),
             "negative control must catch extra ReclaimSuspendedToken constructor in {fixture_path}::{expected_fn} (hits={hits:?})"
+        );
+    }
+
+    // Positive non-construction controls: `matches!` patterns and shadowed/out-of-scope
+    // aliases must NOT be miscounted as token constructions.
+    for (fixture_path, fixture_src) in [
+        (
+            "emacs_core/runtime/eval/mod.rs",
+            "fn inspect(tok: &ReclaimSuspendedToken) -> bool { matches!(tok, ReclaimSuspendedToken(_)) }",
+        ),
+        (
+            "emacs_core/runtime/eval/child.rs",
+            "fn scoped() { use self::ReclaimSuspendedToken as Token; let _ = std::any::type_name::<Token>(); } fn sibling() { struct Token(u8); let _ = Token(1); }",
+        ),
+    ] {
+        let ast = syn::parse_file(fixture_src).expect("valid positive non-construction fixture");
+        let hits = scan_token_constructions(fixture_path, &ast);
+        assert!(
+            hits.is_empty(),
+            "non-construction fixture in {fixture_path} must report zero constructions (hits={hits:?})"
         );
     }
 
