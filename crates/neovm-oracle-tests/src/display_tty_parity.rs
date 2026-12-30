@@ -128,10 +128,13 @@ fn oracle_make_process_shared_stderr_default_sentinel_ordering_parity() {
 fn oracle_composition_width_substring_ctl_arrow_and_live_table() {
     let form = r#"
 (list
- ;; 1. Registered Form-B substring retains registered composition width.
- (let ((s (copy-sequence "国a")))
+ ;; 1. Registered Form-B substring retains registered composition width,
+ ;;    while a forged unregistered Form-B ID with mismatched length is ignored.
+ (let ((s (copy-sequence "国a"))
+       (forged (copy-sequence "国")))
    (compose-string-internal s 0 2 [?a])
-   (list (string-width s) (string-width (substring s 0 1))))
+   (put-text-property 0 1 'composition '(-1 2 [97]) forged)
+   (list (string-width s) (string-width (substring s 0 1)) (string-width forged)))
  ;; 2. Control characters respect ctl-arrow; TAB stays 1 and newline stays 0.
  (let ((ctl-arrow nil)
        (s1 (string 1))
@@ -162,6 +165,6 @@ fn oracle_composition_width_substring_ctl_arrow_and_live_table() {
      (let ((col (current-column)))
        (list col (nth 5 (find-composition-internal 1 nil nil t)))))))
 "#;
-    let expect = expect_test::expect![[r#""OK ((1 1) (4 0 1) 2 (5 5) (6 6))""#]];
+    let expect = expect_test::expect![[r#""OK ((1 1 2) (4 0 1) 2 (5 5) (6 6))""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

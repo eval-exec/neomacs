@@ -569,32 +569,35 @@ pub fn string_composition_width_at(
         return None;
     }
     let comp = composition_prop_symbol();
-    let (prop, _start, end) =
-        table.get_property_run_at_char_pos(CharPos0::new(char_pos), comp, len);
+    let (prop, start, end) = table.get_property_run_at_char_pos(CharPos0::new(char_pos), comp, len);
     let prop = prop.filter(|p| !p.is_nil())?;
+    let start_i64 = start.get() as i64;
     let end_i64 = end.get() as i64;
     let (length, components, mod_func, registered) = composition_parts_any(prop)?;
-    // GNU `get_composition_id` returns a registered Form-B ID without checking
-    // its stored length against the current run (e.g. a substring that shares a
-    // registered property keeps the registered composition width). Only
-    // unregistered Form-A is validated against `end - char_pos`.
-    if registered.is_none() && !composition_valid_unregistered(char_pos as i64, end_i64, prop) {
+    let registered_entry = registered.and_then(composition_lookup_entry);
+    // GNU `get_composition_id` returns an already-registered Form-B ID without
+    // re-validating stored length against the current substring run. Unregistered
+    // Form-A (and forged/unknown Form-B IDs that miss the registry) still require
+    // run-length validation.
+    let check_start = if registered.is_some() {
+        start_i64
+    } else {
+        char_pos as i64
+    };
+    if registered_entry.is_none() && !composition_valid_unregistered(check_start, end_i64, prop) {
         return None;
     }
     if length <= 0 {
         return None;
     }
-    let width = if let Some(id) = registered {
-        composition_lookup_entry(id).map_or_else(
-            || {
-                if composition_lookup_relative(id) {
-                    composition_relative_width(&components, width_env)
-                } else {
-                    composition_rule_based_width(&components, width_env)
-                }
-            },
-            |entry| entry.width,
-        )
+    let width = if let Some(entry) = registered_entry {
+        entry.width
+    } else if let Some(id) = registered {
+        if composition_lookup_relative(id) {
+            composition_relative_width(&components, width_env)
+        } else {
+            composition_rule_based_width(&components, width_env)
+        }
     } else {
         let key = composition_components_key(
             buffers,
