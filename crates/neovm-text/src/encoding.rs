@@ -2828,6 +2828,7 @@ impl Iso2022DecodeState {
 pub struct CodingDecoderState {
     iso_2022: Iso2022DecodeState,
     utf8_signature: Utf8SignatureState,
+    utf16_surrogate: Option<u16>,
     emacs_mule: emacs_mule::State,
     effective_decoder: EffectiveDecoder,
 }
@@ -3223,6 +3224,14 @@ impl DecodeSink {
         self.push(neovm_value::emacs_char::unibyte_to_char(byte), None);
     }
 
+    /// Record a charset run start at the current output position before reading
+    /// remaining position bytes, matching GNU `decode_coding_iso_2022`
+    /// (`src/coding.c:3882-3902, 3946-3960`) where `last_id` is updated before
+    /// `c2` validation and not cleared on `invalid_code:`.
+    fn note_charset(&mut self, charset: Option<SymId>) {
+        self.runs.push(self.char_index, charset);
+    }
+
     fn mark(&self) -> DecodeMark {
         DecodeMark {
             out_len: self.out.len(),
@@ -3460,19 +3469,20 @@ impl DecodedSource {
     }
 }
 
-/// GNU `decode_coding_utf_16` (src/coding.c:1580-1700), for a source that may
+/// GNU `decode_coding_utf_16` (src/coding.c:1578-1698), for a source that may
 /// still be continued.
 ///
-/// Two bytes are two `ONE_MORE_BYTE`s (:1626-1627) and a surrogate pair is
-/// four (:1661-1670), so a read that ends inside either leaves the whole unit
-/// for the next one -- which is why a `utf-16le` subprocess picks up mid-pair
-/// instead of turning half a unit into a character.  The signature is the
-/// coding system's business and not the bytes': only a [`Utf16Bom::Declared`]
-/// system reads one, and only for its OWN endianness (:1594-1609).
+/// Each 16-bit unit is two `ONE_MORE_BYTE`s; a leading high surrogate is stored
+/// in `surrogate` (`CODING_UTF_16_SURROGATE`) and consumed immediately, so a
+/// trailing unpaired high surrogate at EOF is dropped rather than flushed as
+/// raw bytes. A lone low surrogate is kept verbatim, and a high surrogate
+/// followed by a non-low-surrogate emits the high surrogate's two endian bytes
+/// as code points `0..=255` (`src/coding.c:1656-1676`).
 fn decode_via_utf16(
     bytes: &[u8],
     default_endian: Utf16Endian,
     bom: Utf16Bom,
+    surrogate: &mut Option<u16>,
     eol: DosEolLookahead,
 ) -> DecodedSource {
     let (endian, signature) = match (bom, bytes) {
@@ -3493,28 +3503,34 @@ fn decode_via_utf16(
         }
     };
     let mut decoded = decode_units(body, eol, |unit, sink| {
-        let first = unit_at(unit.take(2)?);
-        if (0xD800..0xDC00).contains(&first) {
-            // A high surrogate needs its low half, and GNU reads it with two
-            // more `ONE_MORE_BYTE`s before producing anything.
-            let second = unit_at(unit.take(2)?);
-            if (0xDC00..0xE000).contains(&second) {
-                let code =
-                    0x1_0000 + ((u32::from(first) - 0xD800) << 10) + (u32::from(second) - 0xDC00);
+        let c = unit_at(unit.take(2)?);
+        if let Some(hi) = *surrogate {
+            unit.override_dos_lookahead(false);
+            if (0xDC00..=0xDFFF).contains(&c) {
+                let code = 0x1_0000 + ((u32::from(hi) - 0xD800) << 10) + (u32::from(c) - 0xDC00);
+                *surrogate = None;
                 sink.push(code, None);
-                return Ok(());
-            }
-            unit.rewind();
-            unit.take(2)?;
-        }
-        sink.push(
-            if (0xD800..0xE000).contains(&first) {
-                u32::from(char::REPLACEMENT_CHARACTER)
             } else {
-                u32::from(first)
-            },
-            None,
-        );
+                let [b0, b1] = match endian {
+                    Utf16Endian::Big => hi.to_be_bytes(),
+                    Utf16Endian::Little => hi.to_le_bytes(),
+                };
+                sink.push(u32::from(b0), None);
+                sink.push(u32::from(b1), None);
+                if (0xD800..=0xDBFF).contains(&c) {
+                    *surrogate = Some(c);
+                } else {
+                    // GNU `src/coding.c:1666-1670` emits `c` without clearing
+                    // `CODING_UTF_16_SURROGATE (coding)`.
+                    sink.push(u32::from(c), None);
+                }
+            }
+        } else if (0xD800..=0xDBFF).contains(&c) {
+            *surrogate = Some(c);
+            unit.override_dos_lookahead(false);
+        } else {
+            sink.push(u32::from(c), None);
+        }
         Ok(())
     });
     decoded.consumed = SourceConsumed(signature + decoded.consumed.bytes());
@@ -3866,6 +3882,18 @@ fn decode_via_euc(
             _ => (&g1, 0),
         };
         let (register, width) = (slot.0, slot.1);
+        // GNU `decode_coding_iso_2022` (`src/coding.c:3588-3602, 3882-3902`):
+        // C1 bytes (`0x80..=0x9F` other than SS2/SS3) jump straight to
+        // `invalid_code:` without touching `last_id`. Graphic GR lead bytes
+        // (`0xA1..=0xFE`, or `0xA0`/`0xFF` for 96-char charsets) select G1's
+        // charset and update `last_id` BEFORE reading and validating `c2`, so
+        // an invalid second byte still keeps that charset run active.
+        if shift_bytes == 0 && (0x80..0xA0).contains(&b) {
+            return invalid_code(unit, sink);
+        }
+        if shift_bytes == 0 && (0xA1..=0xFE).contains(&b) {
+            sink.note_charset(register);
+        }
         let from = unit.start + shift_bytes;
         let rest = &unit.bytes[from.min(unit.bytes.len())..];
         // `ONE_MORE_BYTE` has to succeed for every position byte of the
@@ -3992,22 +4020,51 @@ fn encode_via_sjis(
     out
 }
 
+/// Two Shift-JIS-2004 plane-2 bytes -> JISX0213-2 code point. Mirrors
+/// `SJIS_TO_JIS2` (`src/coding.h:582-605`).
+fn sjis_to_jis2(s1: u8, s2: u8) -> u32 {
+    let s1 = s1 as i32;
+    let s2 = s2 as i32;
+    let (j1, j2) = if s2 >= 0x9F {
+        let j1 = match s1 {
+            0xF0 => 0x28,
+            0xF1 => 0x24,
+            0xF2 => 0x2C,
+            0xF3 => 0x2E,
+            _ => 0x6E + (s1 - 0xF4) * 2,
+        };
+        (j1, s2 - 0x7E)
+    } else {
+        let j1 = if s1 <= 0xF2 {
+            0x21 + (s1 - 0xF0) * 2
+        } else if s1 <= 0xF4 {
+            0x2D + (s1 - 0xF3) * 2
+        } else {
+            0x6F + (s1 - 0xF5) * 2
+        };
+        (j1, s2 - if s2 >= 0x7F { 0x20 } else { 0x1F })
+    };
+    ((j1 << 8) | j2) as u32
+}
+
 /// Decode Shift-JIS bytes: ASCII, half-width katakana (0xA1-0xDF), and the
-/// two-byte JISX0208 sequences (`SJIS_TO_JIS`); other bytes become eight-bit raw.
-/// GNU `decode_coding_sjis` (src/coding.c:4560-4625).
+/// two-byte JISX0208/JISX0213 sequences (`SJIS_TO_JIS` / `SJIS_TO_JIS2`);
+/// other bytes become eight-bit raw.
+/// GNU `decode_coding_sjis` (src/coding.c:4679-4785).
 ///
-/// A Shift-JIS lead byte is followed by `ONE_MORE_BYTE (c1)` (:4586), so a
+/// A Shift-JIS lead byte is followed by `ONE_MORE_BYTE (c1)` (:4747), so a
 /// lead byte that ends the source stops the decoder at `src_base` -- which is
 /// the whole reason this function reports what it consumed.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn decode_via_sjis(bytes: &[u8], charsets: &[SymId], eol: DosEolLookahead) -> DecodedSource {
     let kana = charsets[1];
     let kanji = charsets[2];
+    let kanji2 = charsets.get(3).copied();
     decode_units(bytes, eol, |unit, sink| {
         let b = unit.byte()?;
         // Half-width katakana annotates the `katakana-jisx0201` charset,
-        // two-byte sequences annotate the JISX0208 charset; ASCII and raw
-        // bytes carry no `charset` property.
+        // two-byte sequences annotate the JISX0208/JISX0213 charset; ASCII and
+        // raw bytes carry no `charset` property.
         if b < 0x80 {
             sink.push(u32::from(b), None);
             return Ok(());
@@ -4022,12 +4079,32 @@ fn decode_via_sjis(bytes: &[u8], charsets: &[SymId], eol: DosEolLookahead) -> De
                 None => invalid_code(unit, sink),
             };
         }
-        if (0x81..=0x9F).contains(&b) || (0xE0..=0xFC).contains(&b) {
+        if (0x81..=0x9F).contains(&b) || (0xE0..=0xEF).contains(&b) {
             let trail = unit.byte()?;
+            // GNU `src/coding.c:4748`: `if (c1 < 0x40 || c1 == 0x7F || c1 > 0xFC)`.
+            if !(0x40..=0xFC).contains(&trail) || trail == 0x7F {
+                return invalid_code(unit, sink);
+            }
             let jis = sjis_to_jis(b, trail);
             return match crate::emacs_core::charset::charset_decode_char(kanji, i64::from(jis)) {
                 Some(ch) => {
                     sink.push(ch as u32, Some(kanji));
+                    Ok(())
+                }
+                None => invalid_code(unit, sink),
+            };
+        }
+        if (0xF0..=0xFC).contains(&b)
+            && let Some(kanji2) = kanji2
+        {
+            let trail = unit.byte()?;
+            if !(0x40..=0xFC).contains(&trail) || trail == 0x7F {
+                return invalid_code(unit, sink);
+            }
+            let jis = sjis_to_jis2(b, trail);
+            return match crate::emacs_core::charset::charset_decode_char(kanji2, i64::from(jis)) {
+                Some(ch) => {
+                    sink.push(ch as u32, Some(kanji2));
                     Ok(())
                 }
                 None => invalid_code(unit, sink),
@@ -4083,78 +4160,6 @@ fn encode_via_utf7(s: &neovm_value::heap_types::LispString, imap: bool) -> Vec<u
             out.extend_from_slice(b64.as_bytes());
             if imap || i < chars.len() {
                 out.push(b'-');
-            }
-        }
-    }
-    out
-}
-
-/// Decode UTF-7 / modified UTF-7 to Emacs internal bytes.
-fn decode_via_utf7(bytes: &[u8], imap: bool) -> Vec<u8> {
-    let esc = if imap { b'&' } else { b'+' };
-    let is_b64 = |c: u8| {
-        c.is_ascii_alphanumeric() || c == b'+' || (if imap { c == b',' } else { c == b'/' })
-    };
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut buf = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
-    let mut emit = |code: u32, out: &mut Vec<u8>| {
-        let n = neovm_value::emacs_char::char_string(code, &mut buf);
-        out.extend_from_slice(&buf[..n]);
-    };
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b != esc {
-            // Direct byte; high bytes are not valid UTF-7 and become eight-bit raw.
-            let code = if b < 0x80 {
-                u32::from(b)
-            } else {
-                neovm_value::emacs_char::unibyte_to_char(b)
-            };
-            emit(code, &mut out);
-            i += 1;
-            continue;
-        }
-        i += 1; // consume the shift char
-        let run_start = i;
-        while i < bytes.len() && is_b64(bytes[i]) {
-            i += 1;
-        }
-        let mut run = bytes[run_start..i].to_vec();
-        if i < bytes.len() && bytes[i] == b'-' {
-            i += 1; // consume explicit terminator
-        }
-        if run.is_empty() {
-            emit(u32::from(esc), &mut out); // `+-` / `&-` -> literal shift char
-            continue;
-        }
-        if imap {
-            for x in run.iter_mut() {
-                if *x == b',' {
-                    *x = b'/';
-                }
-            }
-        }
-        while !run.len().is_multiple_of(4) {
-            run.push(b'=');
-        }
-        if let Some(decoded) = neovm_value::strings_core::base64_standard_decode(&run) {
-            let mut j = 0usize;
-            while j + 1 < decoded.len() {
-                let unit = u16::from_be_bytes([decoded[j], decoded[j + 1]]);
-                j += 2;
-                let code = if (0xD800..=0xDBFF).contains(&unit) && j + 1 < decoded.len() {
-                    let lo = u16::from_be_bytes([decoded[j], decoded[j + 1]]);
-                    if (0xDC00..=0xDFFF).contains(&lo) {
-                        j += 2;
-                        0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(lo) - 0xDC00)
-                    } else {
-                        u32::from(unit)
-                    }
-                } else {
-                    u32::from(unit)
-                };
-                emit(code, &mut out);
             }
         }
     }
@@ -4222,57 +4227,6 @@ fn encode_via_hz(
     out
 }
 
-/// Decode HZ-GB-2312 to Emacs internal bytes.
-fn decode_via_hz(bytes: &[u8], gb2312: SymId) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut buf = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
-    let mut emit = |code: u32, out: &mut Vec<u8>| {
-        let n = neovm_value::emacs_char::char_string(code, &mut buf);
-        out.extend_from_slice(&buf[..n]);
-    };
-    let mut in_gb = false;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'~' && i + 1 < bytes.len() {
-            match bytes[i + 1] {
-                b'{' => {
-                    in_gb = true;
-                    i += 2;
-                    continue;
-                }
-                b'}' => {
-                    in_gb = false;
-                    i += 2;
-                    continue;
-                }
-                b'~' => {
-                    emit(u32::from(b'~'), &mut out);
-                    i += 2;
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        if in_gb && (0x21..0x7F).contains(&b) && i + 1 < bytes.len() {
-            let code = (i64::from(b) << 8) | i64::from(bytes[i + 1]);
-            if let Some(ch) = crate::emacs_core::charset::charset_decode_char(gb2312, code) {
-                emit(ch as u32, &mut out);
-                i += 2;
-                continue;
-            }
-        }
-        let code = if b < 0x80 {
-            u32::from(b)
-        } else {
-            neovm_value::emacs_char::unibyte_to_char(b)
-        };
-        emit(code, &mut out);
-        i += 1;
-    }
-    out
-}
-
 /// Characters consumed by GNU's non-CCL coding encoders.
 ///
 /// `consume_chars` in GNU `src/coding.c` reads a multibyte source normally. For
@@ -4325,21 +4279,15 @@ fn is_emacs_mule<H: TextHost>(ctx: &H, coding: RuntimeCodingSystem) -> bool {
 
 /// True when an in-place encode runs a Lisp `:pre-write-conversion`.
 ///
-/// The built-in utf-7, HZ, and is13194 hook symbols are implemented by the
-/// native codec, so those encodes stay one replacement. Any other hook is
-/// the Lisp function `encode_coding_object` runs between the deleting
-/// after-change and the insertion after-change (coding.c:8349-8358, 8466).
+/// Built-in `utf-7` / `utf-7-imap` and `chinese-hz` hooks execute in Lisp just
+/// as in GNU Emacs (`lisp/international/utf-7.el`, `lisp/language/china-util.el`).
+/// Any Lisp pre-write hook runs between the deleting after-change and the
+/// insertion after-change (`coding.c:8349-8358, 8466`).
 fn in_place_encode_runs_lisp_pre_write<H: TextHost>(ctx: &H, coding: RuntimeCodingSystem) -> bool {
     let Some((hook, _)) = coding_conversion_hook(ctx, coding, true) else {
         return false;
     };
-    !matches!(
-        resolve_sym(hook),
-        "utf-7-pre-write-conversion"
-            | "utf-7-imap-pre-write-conversion"
-            | "pre-write-encode-hz"
-            | "in-is13194-pre-write-conversion"
-    )
+    !matches!(resolve_sym(hook), "in-is13194-pre-write-conversion")
 }
 
 /// Return the `:pre-write-conversion` (when `encode`) or `:post-read-conversion`
@@ -4386,22 +4334,6 @@ fn coding_conversion_hook<H: TextHost>(
 /// `euc-jp`, `shift_jis`, `iso-2022`, `ccl`, etc.) are NOT subsumed and execute
 /// in Lisp.
 fn codec_subsumes_conversion_hook(codecs: &ResolvedCodecs, hook: SymId, encode: bool) -> bool {
-    if codecs.utf7.is_some() {
-        return if encode {
-            hook == intern("utf-7-pre-write-conversion")
-                || hook == intern("utf-7-imap-pre-write-conversion")
-        } else {
-            hook == intern("utf-7-post-read-conversion")
-                || hook == intern("utf-7-imap-post-read-conversion")
-        };
-    }
-    if codecs.hz.is_some() {
-        return if encode {
-            hook == intern("pre-write-encode-hz")
-        } else {
-            hook == intern("post-read-decode-hz")
-        };
-    }
     if codecs.full_iso.is_some() || codecs.euc.is_some() {
         return if encode {
             hook == intern("in-is13194-pre-write-conversion")
@@ -4604,7 +4536,10 @@ fn run_post_read_conversion<H: TextHost>(
     ctx.push_specpdl_root(hook_input);
     let form = build_post_read_form(hook, hook_input, decoded_chars, target_multibyte);
     ctx.restore_specpdl_roots(root_scope);
-    let result = ctx.eval_sub(form)?;
+    let pair = ctx.eval_sub(form)?;
+    let hook_val = pair.cons_car();
+    check_post_read_return(hook_val)?;
+    let result = pair.cons_cdr();
     let result_ls = ctx.lisp_string(result).ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -4655,6 +4590,18 @@ fn post_read_call_form(hook: SymId, produced: i64, policy: PostReadSignalPolicy)
     }
 }
 
+/// Validate the return value of a `:post-read-conversion` hook against GNU
+/// `CHECK_FIXNAT (val)` (`src/coding.c:8026, 8193`).
+fn check_post_read_return(value: Value) -> Result<(), neovm_value::error::Flow> {
+    if !matches!(value.as_fixnum(), Some(n) if n >= 0) {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("wholenump"), value],
+        ));
+    }
+    Ok(())
+}
+
 /// Evaluate the post-read hook and apply `CHECK_FIXNAT` to a returned value.
 fn eval_post_read_hook<H: TextHost>(
     ctx: &mut H,
@@ -4664,13 +4611,7 @@ fn eval_post_read_hook<H: TextHost>(
 ) -> Result<(), neovm_value::error::Flow> {
     let form = post_read_call_form(hook, produced, policy);
     let value = ctx.eval_sub(form)?;
-    if !matches!(value.as_fixnum(), Some(n) if n >= 0) {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("wholenump"), value],
-        ));
-    }
-    Ok(())
+    check_post_read_return(value)
 }
 
 /// `:post-read-conversion` in the buffer after-change left current.
@@ -4746,14 +4687,16 @@ fn build_post_read_form(
     //   [(set-buffer-multibyte nil)]   ; when !target_multibyte
     //   (insert TEXT)
     //   (goto-char (point-min))
-    //   (funcall 'FN PRODUCED_CHARS)
-    //   (buffer-string))
-    let call = Value::list(vec![
-        Value::symbol("funcall"),
-        quote_value(Value::symbol(resolve_sym(hook))),
-        Value::fixnum(produced_chars as i64),
-    ]);
-    let mut forms = Vec::with_capacity(if target_multibyte { 5 } else { 6 });
+    //   (cons (condition-case nil (funcall 'FN PRODUCED_CHARS) (t nil))
+    //         (buffer-string)))
+    // Matches GNU `decode_coding_object` (`src/coding.c:8191-8193`): `safe_calln`
+    // followed by `CHECK_FIXNAT`.
+    let call = post_read_call_form(
+        hook,
+        produced_chars as i64,
+        PostReadSignalPolicy::MuteSignals,
+    );
+    let mut forms = Vec::with_capacity(if target_multibyte { 4 } else { 5 });
     forms.push(Value::symbol("with-temp-buffer"));
     if !target_multibyte {
         forms.push(Value::list(vec![
@@ -4766,8 +4709,11 @@ fn build_post_read_form(
         Value::symbol("goto-char"),
         Value::list(vec![Value::symbol("point-min")]),
     ]));
-    forms.push(call);
-    forms.push(Value::list(vec![Value::symbol("buffer-string")]));
+    forms.push(Value::list(vec![
+        Value::symbol("cons"),
+        call,
+        Value::list(vec![Value::symbol("buffer-string")]),
+    ]));
     Value::list(forms)
 }
 
@@ -5671,12 +5617,15 @@ fn decode_via_iso2022(
                         level4,
                     );
                 }
-                0x6E => {
-                    state.gl = 2;
-                    return Ok(());
-                }
-                0x6F => {
-                    state.gl = 3;
+                0x6E | 0x6F => {
+                    let reg = if e == 0x6E { 2 } else { 3 };
+                    // GNU `decode_coding_iso_2022` (`src/coding.c:3695-3709`):
+                    // LS2/LS3 require `CODING_ISO_FLAG_LOCKING_SHIFT` and a
+                    // designated register; otherwise replay as `invalid_code`.
+                    if !locking_shift || state.designation[reg].is_none() {
+                        return iso2022_reject(unit, sink, state, ascii);
+                    }
+                    state.gl = reg;
                     return Ok(());
                 }
                 0x24 => {
@@ -6414,11 +6363,7 @@ fn decode_raw_bytes_segment<H: TextHost>(
     if !at_stream_start {
         decoder_state.utf8_signature = Utf8SignatureState::Started;
     }
-    let decoded = if let Some(imap) = codecs.utf7 {
-        Some(DecodedSource::whole(decode_via_utf7(bytes, imap), bytes))
-    } else if let Some(gb2312) = codecs.hz {
-        Some(DecodedSource::whole(decode_via_hz(bytes, gb2312), bytes))
-    } else if codecs.no_conv_multibyte {
+    let decoded = if codecs.no_conv_multibyte {
         Some(DecodedSource::whole(
             decode_raw_text_multibyte(bytes),
             bytes,
@@ -6437,7 +6382,13 @@ fn decode_raw_bytes_segment<H: TextHost>(
         } else {
             Utf16Bom::Without
         };
-        Some(decode_via_utf16(bytes, endian, bom, dos_eol))
+        Some(decode_via_utf16(
+            bytes,
+            endian,
+            bom,
+            &mut decoder_state.utf16_surrogate,
+            dos_eol,
+        ))
     } else if let Some(spec) = &codecs.ccl {
         Some(DecodedSource::whole(
             decode_via_ccl_eol(bytes, *spec, EolType::Unix, ctx.symbol_mode())?,
@@ -7161,16 +7112,6 @@ fn decode_non_hook_bytes_core<H: TextHost>(
         || codecs.custom_raw_text
     {
         Some(decode_raw_text_source(bytes, dos_eol))
-    } else if let Some(imap) = codecs.utf7 {
-        // GNU implements utf-7 in Lisp, as a `:post-read-conversion` over
-        // `raw-text` (lisp/international/utf-7.el), so the C decoder under
-        // it consumes every byte and each chunk is converted on its own.
-        // Measured: a child writing `a+MEI` and then `-b` gives GNU the
-        // characters `a U+3042` and then the LITERAL `-b`.
-        Some(DecodedSource::whole(decode_via_utf7(bytes, imap), bytes))
-    } else if let Some(gb2312) = codecs.hz {
-        // The same, through lisp/language/china-util.el.
-        Some(DecodedSource::whole(decode_via_hz(bytes, gb2312), bytes))
     } else if codecs.emacs_mule {
         let last_block = run.flushes_last_block();
         let source = mule_source.unwrap_or(emacs_mule::Source::ExternalBytes(bytes));
@@ -7273,7 +7214,13 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     } else if codecs.custom_utf8_plain {
         Some(decode_via_utf8(bytes, dos_eol))
     } else if let Some((endian, bom)) = codecs.custom_utf16 {
-        Some(decode_via_utf16(bytes, endian, bom, dos_eol))
+        Some(decode_via_utf16(
+            bytes,
+            endian,
+            bom,
+            &mut run.decoder_state(&mut scratch).utf16_surrogate,
+            dos_eol,
+        ))
     } else if let Some(spec) = &codecs.ccl {
         // A CCL program decides for itself how many bytes it reads, and
         // this port drives it to the end of the source; GNU's
@@ -7794,17 +7741,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
                     .as_lisp_string()
                     .expect("string argument validated above")
             };
-            if let Some(imap) = codecs.utf7 {
-                let bytes = encode_via_utf7(source_string(), imap);
-                Ok(Value::heap_string(
-                    neovm_value::heap_types::LispString::from_unibyte(bytes),
-                ))
-            } else if let Some(gb2312) = codecs.hz {
-                let bytes = encode_via_hz(source_string(), gb2312, default_char);
-                Ok(Value::heap_string(
-                    neovm_value::heap_types::LispString::from_unibyte(bytes),
-                ))
-            } else if codecs.emacs_mule {
+            if codecs.emacs_mule {
                 let bytes = encode_via_emacs_mule(source_string(), default_char);
                 Ok(Value::heap_string(
                     neovm_value::heap_types::LispString::from_unibyte(bytes),

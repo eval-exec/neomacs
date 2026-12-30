@@ -1346,12 +1346,21 @@ impl CharsetRegistry {
     /// `unicode-bmp` once `set-language-environment "UTF-8"` moves the BMP
     /// subset to the front.
     pub(crate) fn classify_char(&self, ch: i64) -> SymId {
-        const MAX_UNICODE_CHAR: i64 = 0x10_FFFF;
-        const MAX_5_BYTE_CHAR: i64 = 0x3F_FF7F;
-
+        // GNU `CHAR_CHARSET (c)` (`src/charset.h`): ASCII bypasses
+        // `Vcharset_ordered_list` and always classifies as `ascii`.
         if (0..=0x7F).contains(&ch) {
             return intern("ascii");
         }
+        self.classify_char_in_priority_order(ch)
+    }
+
+    /// GNU `char_charset (c, Qnil, NULL)` (`src/charset.c:1969-1998`): walks
+    /// `Vcharset_ordered_list` without the `CHAR_CHARSET` ASCII shortcut. Used
+    /// when a coding-system restriction (such as `raw-text` or `no-conversion`)
+    /// has a `nil` `:charset-list`.
+    pub(crate) fn classify_char_in_priority_order(&self, ch: i64) -> SymId {
+        const MAX_UNICODE_CHAR: i64 = 0x10_FFFF;
+        const MAX_5_BYTE_CHAR: i64 = 0x3F_FF7F;
 
         for (i, &charset) in self.priority.iter().enumerate() {
             if self.encode_char(charset, ch).is_some() {
@@ -3490,15 +3499,19 @@ pub fn char_charset_name(ch: i64) -> &'static str {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_char_charset(args: &[Value]) -> EvalResult {
-    builtin_char_charset_with_symbols(&args, SymbolMode::Bare)
+    builtin_char_charset_with_symbols(&args, SymbolMode::Bare, None)
 }
 
 #[doc(hidden)]
 pub fn builtin_char_charset_in_state<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
-    builtin_char_charset_with_symbols(args, eval.symbol_mode())
+    builtin_char_charset_with_symbols(args, eval.symbol_mode(), Some(eval.coding_systems()))
 }
 
-fn builtin_char_charset_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
+fn builtin_char_charset_with_symbols(
+    args: &[Value],
+    mode: SymbolMode,
+    coding_systems: Option<&crate::emacs_core::coding::CodingSystemManager>,
+) -> EvalResult {
     expect_min_args("char-charset", &args, 1)?;
     expect_max_args("char-charset", &args, 2)?;
     let ch = encode_char_input(&args[0])?;
@@ -3508,11 +3521,32 @@ fn builtin_char_charset_with_symbols(args: &[Value], mode: SymbolMode) -> EvalRe
         return Ok(Value::symbol(char_charset_name(ch)));
     }
 
-    // GNU only special-cases CONSP restrictions; a non-cons (coding-system)
-    // restriction goes through `coding_system_charset_list`, which neomacs does
-    // not yet model, so fall back to the unrestricted classification.
     if !matches!(restriction.kind(), ValueKind::Cons) {
-        return Ok(Value::symbol(char_charset_name(ch)));
+        let Some(mgr) = coding_systems else {
+            return Ok(Value::symbol(char_charset_name(ch)));
+        };
+        return match crate::emacs_core::coding::coding_system_charsets_for_restriction(
+            mgr,
+            restriction,
+            mode,
+        )? {
+            crate::emacs_core::coding::CodingCharsetRestriction::Unrestricted => {
+                let sym =
+                    CHARSET_REGISTRY.with(|slot| slot.borrow().classify_char_in_priority_order(ch));
+                Ok(Value::from_sym_id(sym))
+            }
+            crate::emacs_core::coding::CodingCharsetRestriction::Charsets(charsets) => {
+                for cs in charsets {
+                    let canonical = charset_canonical_name(cs);
+                    let contains =
+                        CHARSET_REGISTRY.with(|slot| slot.borrow().encode_char(cs, ch).is_some());
+                    if contains {
+                        return Ok(Value::from_sym_id(canonical));
+                    }
+                }
+                Ok(Value::NIL)
+            }
+        };
     }
 
     let mut tail = restriction;

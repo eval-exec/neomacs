@@ -2966,7 +2966,7 @@ fn coding_charset_list_for_base(base: &str) -> Option<Vec<Value>> {
         "big5-hkscs" | "cn-big5-hkscs" | "chinese-big5-hkscs" => {
             Some(vec![Value::symbol("ascii"), Value::symbol("big5-hkscs")])
         }
-        "ascii" | "us-ascii" => Some(vec![Value::symbol("ascii")]),
+        "ascii" | "us-ascii" | "undecided" => Some(vec![Value::symbol("ascii")]),
         _ => None,
     }
 }
@@ -4253,6 +4253,43 @@ fn coding_system_charset_list_syms(
     Some(info.charset_list.clone())
 }
 
+/// Result of GNU `coding_system_charset_list` (`src/coding.c:5901-5927`) for
+/// `char-charset`'s coding-system restriction argument.
+pub(crate) enum CodingCharsetRestriction {
+    /// Coding system has `nil` `:charset-list` (e.g. `raw-text`,
+    /// `no-conversion`), so GNU `char_charset` falls back to the unrestricted
+    /// charset priority order (`Vcharset_ordered_list`).
+    Unrestricted,
+    /// Concrete ordered list of charsets supported by the coding system.
+    Charsets(Vec<SymId>),
+}
+
+/// Resolve a non-nil, non-cons `RESTRICTION` for `char-charset` as a coding
+/// system, mirroring GNU `coding_system_charset_list` (`src/coding.c:5901-5927`).
+pub(crate) fn coding_system_charsets_for_restriction(
+    mgr: &CodingSystemManager,
+    restriction: Value,
+    mode: SymbolMode,
+) -> Result<CodingCharsetRestriction, Flow> {
+    let Some(name) = restriction.as_symbol_name(mode) else {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("symbolp"), restriction],
+        ));
+    };
+    if !is_known_or_derived_coding_system(mgr, name) {
+        return Err(signal(LispCondition::CodingSystemError, vec![restriction]));
+    }
+    let Some(repertoire) = CodingRepertoire::for_coding_system(mgr, name, mode) else {
+        return Err(signal(LispCondition::CodingSystemError, vec![restriction]));
+    };
+    if repertoire.charsets.is_empty() {
+        Ok(CodingCharsetRestriction::Unrestricted)
+    } else {
+        Ok(CodingCharsetRestriction::Charsets(repertoire.charsets))
+    }
+}
+
 /// The concrete set of charsets through which a coding system can represent
 /// characters.  GNU derives both `char_encodable_p` and ASCII compatibility
 /// from `CODING_ATTR_CHARSET_LIST`; keeping them together prevents callers from
@@ -5047,21 +5084,9 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
     let string_arg = args.get(4).copied().unwrap_or(Value::NIL);
     let count = args.get(3).copied().unwrap_or(Value::NIL);
 
-    // COUNT nil => find one (and return it bare via car); else a fixnat limit.
-    let (limit, return_list) = if count.is_nil() {
-        (1usize, false)
-    } else {
-        match count.kind() {
-            ValueKind::Fixnum(n) if n >= 0 => (n as usize, true),
-            _ => {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("natnump"), count],
-                ));
-            }
-        }
-    };
-
+    // GNU `Funencodable_char_position` (`src/coding.c:9245-9279`): validate
+    // the string/buffer range and apply the unibyte / ASCII-only fast-returns
+    // BEFORE checking `COUNT` with `CHECK_FIXNAT`.
     let (text, base_pos) = if !string_arg.is_nil() {
         let string = eval.lisp_string(string_arg).ok_or_else(|| {
             signal(
@@ -5076,6 +5101,9 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
         }
         // Slice the [from, to) char range out of the string's Emacs bytes.
         let bytes = string_char_range_bytes(string.as_bytes(), from as usize, to as usize);
+        if repertoire.ascii_compatible && bytes.is_ascii() {
+            return Ok(Value::NIL);
+        }
         (bytes, from)
     } else {
         let start_raw = marker_or_integer_position(&args[0])?;
@@ -5089,11 +5117,12 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
             .buffers()
             .current_buffer()
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let buffer_end = buffer.total_char_len().get() as i64 + 1;
-        if !(1 <= start && start <= end && end <= buffer_end) {
+        let point_min = buffer.point_min_lisp_char_pos().as_i64();
+        let point_max = buffer.point_max_lisp_char_pos().as_i64();
+        if !(point_min <= start && start <= end && end <= point_max) {
             return Err(signal(
                 LispCondition::ArgsOutOfRange,
-                vec![args[0], args[1]],
+                vec![Value::make_buffer(buffer.id()), args[0], args[1]],
             ));
         }
         if !buffer.get_multibyte() {
@@ -5110,6 +5139,21 @@ pub fn builtin_unencodable_char_position<H: TextHost>(eval: &mut H, args: &[Valu
             return Ok(Value::NIL);
         }
         (string.as_bytes().to_vec(), start)
+    };
+
+    // COUNT nil => find one (and return it bare via car); else a fixnat limit.
+    let (limit, return_list) = if count.is_nil() {
+        (1usize, false)
+    } else {
+        match count.kind() {
+            ValueKind::Fixnum(n) if n >= 0 => (n as usize, true),
+            _ => {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("natnump"), count],
+                ));
+            }
+        }
     };
 
     let translation = ResolvedTranslationTables::resolve(eval, &coding_name, true);
