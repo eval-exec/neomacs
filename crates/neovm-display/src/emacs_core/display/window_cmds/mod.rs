@@ -9903,7 +9903,14 @@ pub fn builtin_x_create_frame(
                 // GNU `Fx_create_frame` places the new window with
                 // `gui_figure_window_size` (`src/frame.c`).
                 "position",
-                super::frame::move_gui_frame_window(eval, frame_id, left, top).map(|()| Value::NIL),
+                super::frame::move_gui_frame_window(
+                    eval,
+                    frame_id,
+                    left,
+                    top,
+                    super::frame::position::OmittedAxisPolicy::DefaultZero,
+                )
+                .map(|()| Value::NIL),
             ),
         ] {
             if let Err(err) = sync {

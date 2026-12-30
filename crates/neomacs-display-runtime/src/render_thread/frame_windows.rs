@@ -618,6 +618,44 @@ pub(super) enum SurfaceConfigSync {
 }
 
 /// Native window/surface state for a top-level GUI frame.
+/// FIFO queue of in-flight programmatic outer-position targets `(x, y)` in
+/// Emacs pixels.
+///
+/// When an earlier move's native report arrives while a later programmatic move
+/// is still in flight, retiring only up to the matching target preserves the
+/// latest target for subsequent `Keep` single-axis moves; an unrelated report
+/// (such as a user drag) clears all pending targets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct PendingOuterPositionTargets {
+    targets: std::collections::VecDeque<(i32, i32)>,
+}
+
+impl PendingOuterPositionTargets {
+    const MAX_PENDING: usize = 16;
+
+    pub(super) fn push(&mut self, target: (i32, i32)) {
+        if self.targets.back() == Some(&target) {
+            return;
+        }
+        if self.targets.len() >= Self::MAX_PENDING {
+            self.targets.pop_front();
+        }
+        self.targets.push_back(target);
+    }
+
+    pub(super) fn latest(&self) -> Option<(i32, i32)> {
+        self.targets.back().copied()
+    }
+
+    pub(super) fn observe_reported(&mut self, reported: (i32, i32)) {
+        if let Some(idx) = self.targets.iter().position(|&target| target == reported) {
+            self.targets.drain(..=idx);
+        } else {
+            self.targets.clear();
+        }
+    }
+}
+
 pub(crate) struct GuiFrameNativeWindowState {
     pub(super) window_chrome: crate::window_chrome::WindowChromeController,
     pub(super) content_insets: neomacs_display_protocol::ContentInsets,
@@ -641,6 +679,10 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub(super) chrome: WindowChrome,
     /// Last outer top-left position reported to the evaluator (Emacs pixels).
     pub(super) last_reported_outer_position: Option<(i32, i32)>,
+    /// FIFO queue of in-flight programmatic outer-position targets `(x, y)` in
+    /// Emacs pixels so back-to-back single-axis (`Keep`) moves preserve the
+    /// latest target even if an earlier move's report publishes first.
+    pub(super) pending_outer_position_targets: PendingOuterPositionTargets,
     /// Last native fullscreen/maximized state observed from the OS window.
     pub(super) last_reported_fullscreen: Option<WindowFullscreenMode>,
     /// Last native decoration insets (left, top, right, bottom, tool_bar_height)
@@ -659,9 +701,9 @@ pub(crate) struct GuiFrameNativeWindowState {
     /// A far-edge position that was applied before the frame's first redisplay
     /// decided on its tool bar.  GNU attaches the tool bar before it places
     /// the window; here it comes later, grows the window downwards, and the
-    /// window has to be placed again.
+    /// window has to be adjusted to keep the far edge fixed.
     #[cfg(target_os = "macos")]
-    pub(super) placement_before_tool_bar: Option<WindowPlacement>,
+    pub(super) placement_before_tool_bar: Option<super::window_position::PlacementBeforeToolBar>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -745,6 +787,7 @@ impl GuiFrameNativeWindowState {
             return;
         }
         self.last_reported_outer_position = Some((x, y));
+        self.pending_outer_position_targets.observe_reported((x, y));
         comms.send_input(crate::thread_comm::InputEvent::WindowMoved {
             x,
             y,
@@ -1586,6 +1629,24 @@ impl ImeSessionState {
     }
 }
 
+/// Outer-position state for a `Pending` primary window before GPU activation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PendingWindowPlacement {
+    /// Requested by Lisp and not yet applied to any native window.
+    Unapplied(WindowPlacement),
+    /// Already placed during window creation before GPU startup finished.
+    AppliedAtStartup(super::window_position::AppliedStartupFarEdge),
+}
+
+impl PendingWindowPlacement {
+    pub(super) const fn placement(self) -> WindowPlacement {
+        match self {
+            Self::Unapplied(placement) => placement,
+            Self::AppliedAtStartup(applied) => applied.placement,
+        }
+    }
+}
+
 /// Window lifecycle state machine.
 ///
 /// Mirrors GNU Emacs's frame lifecycle: created, mapped (active),
@@ -1603,7 +1664,7 @@ pub(super) enum FrameLifecycle {
         chrome: WindowChrome,
         geometry_hints: Option<GuiFrameGeometryHints>,
         /// Outer position requested before the native window went active.
-        pending_position: Option<WindowPlacement>,
+        pending_position: Option<PendingWindowPlacement>,
     },
     /// Window with a live winit native window and wgpu surface.
     Active {
@@ -3091,7 +3152,7 @@ impl GuiFrameWindowState {
         match &self.lifecycle {
             FrameLifecycle::Pending {
                 pending_position, ..
-            } => *pending_position,
+            } => pending_position.map(PendingWindowPlacement::placement),
             FrameLifecycle::Active { .. } => None,
         }
     }
@@ -3105,13 +3166,40 @@ impl GuiFrameWindowState {
             FrameLifecycle::Pending {
                 pending_position, ..
             } => {
-                let fixed = pending_position.and_then(WindowPlacement::fixed);
+                let fixed = pending_position
+                    .map(PendingWindowPlacement::placement)
+                    .and_then(WindowPlacement::fixed);
                 if fixed.is_some() {
                     *pending_position = None;
                 }
                 fixed
             }
             FrameLifecycle::Active { .. } => None,
+        }
+    }
+
+    /// Record that a `Pending` window's non-fixed placement was already applied
+    /// during window creation, together with the requested coordinate, outer
+    /// size, and post-reveal native outer position.
+    pub(super) fn mark_pending_position_applied_at_startup(
+        &mut self,
+        requested_emacs_position: (i32, i32),
+        placed_outer_size: (u32, u32),
+        placed_outer_position: Option<(i32, i32)>,
+    ) {
+        if let FrameLifecycle::Pending {
+            pending_position: Some(slot),
+            ..
+        } = &mut self.lifecycle
+        {
+            *slot = PendingWindowPlacement::AppliedAtStartup(
+                super::window_position::AppliedStartupFarEdge {
+                    placement: slot.placement(),
+                    requested_emacs_position,
+                    placed_outer_size,
+                    placed_outer_position,
+                },
+            );
         }
     }
 
@@ -3220,11 +3308,13 @@ impl GuiFrameWindowState {
             host.queue_pending_snapshot(snapshot);
             return;
         };
-        // A window that has left the requested place since stays where it is.
-        let placement = native.placement_before_tool_bar.take().filter(|placement| {
-            placement.fixed().is_none()
-                && super::window_position::is_at(native.window.as_ref(), *placement)
-        });
+        // A window that has left the requested place since stays where it is;
+        // refresh the saved geometry to the accepted pre-toolbar position and
+        // outer size so any intervening resize or move-to-resolved is preserved.
+        let before_tool_bar = native
+            .placement_before_tool_bar
+            .take()
+            .and_then(|saved| saved.match_and_refresh(native.window.as_ref()));
         let old_insets = native.content_insets;
         let old_surface = (native.width, native.height);
         let old_content = native.content_size();
@@ -3273,8 +3363,11 @@ impl GuiFrameWindowState {
         if let Some((target_w, target_h)) = target_surface {
             self.reconcile_requested_surface_size(target_w, target_h);
         }
-        if let Some(placement) = placement {
-            self.set_outer_position(placement);
+        if let Some(saved) = before_tool_bar
+            && let FrameLifecycle::Active { native, .. } = &self.lifecycle
+            && let Some((x, y)) = saved.post_tool_bar_position(native.window.as_ref())
+        {
+            self.set_outer_position(WindowPlacement::at(x, y));
             self.sync_programmatic_outer_position(comms, self.render.emacs_frame_id);
         }
         // Re-synchronize chrome/surface state and compare the resulting content
@@ -3703,24 +3796,51 @@ impl GuiFrameWindowState {
     pub(super) fn set_outer_position(&mut self, placement: WindowPlacement) {
         match &mut self.lifecycle {
             FrameLifecycle::Active { native, .. } => {
+                // Validate any saved pre-toolbar placement against the live
+                // window BEFORE moving so a prior user drag is not overwritten
+                // by merging a stale far-edge axis into a single-axis `Keep`.
+                #[cfg(target_os = "macos")]
+                let retained_before_tool_bar = native
+                    .placement_before_tool_bar
+                    .take()
+                    .filter(|_| native.macos_tool_bar.is_none())
+                    .and_then(|prev| prev.match_and_refresh(native.window.as_ref()));
+                // While a previous programmatic move is still in flight on an
+                // async backend, preserve its latest target on any `Keep` axis.
+                let in_flight_current = native.pending_outer_position_targets.latest();
                 // Lisp now holds the position it asked for, or its estimate
                 // of a far-edge offset.  Report where the window really is,
                 // also when that is where it already was.
                 native.last_reported_outer_position = None;
-                #[cfg(target_os = "macos")]
-                {
-                    native.placement_before_tool_bar =
-                        native.macos_tool_bar.is_none().then_some(placement);
-                }
-                let Some((x, y)) =
-                    super::window_position::resolve(native.window.as_ref(), placement)
-                else {
+                let Some((x, y)) = super::window_position::resolve_with_current(
+                    native.window.as_ref(),
+                    placement,
+                    in_flight_current,
+                ) else {
                     tracing::warn!("no display to place the window on: {placement:?}");
                     return;
                 };
+                native.pending_outer_position_targets.push((x, y));
                 native
                     .window
                     .set_outer_position(window_position_from_emacs_pixels(x, y));
+                #[cfg(target_os = "macos")]
+                {
+                    if native.macos_tool_bar.is_none() {
+                        let effective = match retained_before_tool_bar {
+                            Some(prev) => prev.placement.merge(placement),
+                            None => placement,
+                        };
+                        native.placement_before_tool_bar = effective.has_far_edge().then(|| {
+                            super::window_position::PlacementBeforeToolBar::observe(
+                                native.window.as_ref(),
+                                effective,
+                            )
+                        });
+                    } else {
+                        native.placement_before_tool_bar = None;
+                    }
+                }
                 let settled = native.window.outer_position().ok().map(|pos| {
                     super::state::emacs_pixels_from_window_position(
                         pos.x,
@@ -3735,7 +3855,11 @@ impl GuiFrameWindowState {
             FrameLifecycle::Pending {
                 pending_position, ..
             } => {
-                *pending_position = Some(placement);
+                let merged = match *pending_position {
+                    Some(prev) => prev.placement().merge(placement),
+                    None => placement,
+                };
+                *pending_position = Some(PendingWindowPlacement::Unapplied(merged));
             }
         }
     }
@@ -4514,8 +4638,40 @@ impl GuiFrameWindowManager {
             if mouse_hidden && let Some(window) = window_state.window() {
                 window.set_cursor_visible(false);
             }
-            if let Some(placement) = pending_position {
-                window_state.set_outer_position(placement);
+            match pending_position {
+                None => {}
+                Some(PendingWindowPlacement::Unapplied(placement)) => {
+                    window_state.set_outer_position(placement);
+                }
+                Some(PendingWindowPlacement::AppliedAtStartup(applied)) => {
+                    let decision = window_state.window().map(|window| {
+                        super::window_position::activation_decision(window.as_ref(), applied)
+                    });
+                    match decision {
+                        Some(super::window_position::StartupFarEdgeActivation::Reapply) => {
+                            window_state.set_outer_position(applied.placement);
+                        }
+                        Some(super::window_position::StartupFarEdgeActivation::KeepInPlace) =>
+                        {
+                            #[cfg(target_os = "macos")]
+                            if let FrameLifecycle::Active { native, .. } =
+                                &mut window_state.lifecycle
+                                && native.macos_tool_bar.is_none()
+                                && applied.placement.has_far_edge()
+                            {
+                                native.placement_before_tool_bar =
+                                    Some(super::window_position::PlacementBeforeToolBar::observe(
+                                        native.window.as_ref(),
+                                        applied.placement,
+                                    ));
+                            }
+                        }
+                        Some(
+                            super::window_position::StartupFarEdgeActivation::LeaveMovedWindowAlone,
+                        )
+                        | None => {}
+                    }
+                }
             }
             if let Some(focus) = pending_focus
                 && let Some(window) = window_state.window()
@@ -4998,7 +5154,10 @@ impl GuiFrameWindowManager {
             .iter_mut()
             .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
         {
-            pending.position = Some(placement);
+            pending.position = Some(match pending.position {
+                Some(prev) => prev.merge(placement),
+                None => placement,
+            });
             found = true;
         }
         found
@@ -5243,6 +5402,8 @@ impl GuiFrameWindowManager {
                                     scale_factor,
                                     chrome: chrome.clone(),
                                     last_reported_outer_position: None,
+                                    pending_outer_position_targets:
+                                        PendingOuterPositionTargets::default(),
                                     last_reported_fullscreen: None,
                                     last_reported_frame_insets: None,
                                     last_swapchain_background: None,
@@ -5251,7 +5412,7 @@ impl GuiFrameWindowManager {
                                     #[cfg(target_os = "macos")]
                                     macos_tool_bar: None,
                                     #[cfg(target_os = "macos")]
-                                    placement_before_tool_bar: req.position,
+                                    placement_before_tool_bar: None,
                                 },
                                 mouse_hidden_for_typing: false,
                                 ime: ImeSessionState::Disabled,
@@ -5303,6 +5464,17 @@ impl GuiFrameWindowManager {
                             native.window.as_ref(),
                             presentation_policy.post_configure_reveal(req.visibility),
                         );
+                        #[cfg(target_os = "macos")]
+                        if native.macos_tool_bar.is_none()
+                            && let Some(placement) = req.position
+                            && placement.has_far_edge()
+                        {
+                            native.placement_before_tool_bar =
+                                Some(super::window_position::PlacementBeforeToolBar::observe(
+                                    native.window.as_ref(),
+                                    placement,
+                                ));
+                        }
                         if let Some(focus) = req.pending_focus {
                             // Activation requested before the window existed; GNU's
                             // Fx_focus_frame focuses a window that already exists.

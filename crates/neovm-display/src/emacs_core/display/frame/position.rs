@@ -4,7 +4,7 @@
 //! gui_set_frame_parameters. In particular, (+ -10) is NOT the same as -10.
 
 use crate::emacs_core::window_cmds::expect_int;
-use crate::window::{Frame, FrameId, FrameManager};
+use crate::window::{FrameId, FrameManager};
 use neomacs_display_protocol::{WindowEdgeOffset, WindowPlacement};
 use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::value::Value;
@@ -106,23 +106,36 @@ impl FramePositionSpec {
     }
 }
 
-/// What to ask of the native window of a top-level `frame`, or `None` when it
+/// How an omitted axis (`None`) is encoded when placing a top-level native window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OmittedAxisPolicy {
+    /// New frame (`gui_figure_window_size`): an omitted axis defaults to `0`.
+    DefaultZero,
+    /// Existing frame (`gui_set_frame_parameters_1`): an omitted axis leaves
+    /// the native window's current coordinate untouched (`Keep`), avoiding any
+    /// race with in-flight far-edge placement or asynchronous `WindowMoved`
+    /// reports.
+    KeepCurrent,
+}
+
+/// What to ask of the native window of a top-level frame, or `None` when it
 /// should stay where it is.
 ///
-/// GNU's `gui_set_frame_parameters_1` (src/frame.c) takes an edge that was
-/// not given from `f->left_pos` or `f->top_pos`, and `gui_figure_window_size`
-/// starts from zero for a new frame, which is what a new frame holds here.
 /// A proportional edge needs the workarea; it does not move the window yet.
 pub(crate) fn window_placement(
-    frame: &Frame,
     left: Option<FramePositionSpec>,
     top: Option<FramePositionSpec>,
+    omitted: OmittedAxisPolicy,
 ) -> Option<WindowPlacement> {
     if left.is_none() && top.is_none() {
         return None;
     }
-    let edge = |spec: Option<FramePositionSpec>, current: i64| match spec.map(|spec| spec.0) {
-        None => i32::try_from(current).ok().map(WindowEdgeOffset::Near),
+    let default_axis = match omitted {
+        OmittedAxisPolicy::DefaultZero => WindowEdgeOffset::Near(0),
+        OmittedAxisPolicy::KeepCurrent => WindowEdgeOffset::Keep,
+    };
+    let edge = |spec: Option<FramePositionSpec>| match spec.map(|spec| spec.0) {
+        None => Some(default_axis),
         Some(PositionKind::Absolute(offset)) => Some(WindowEdgeOffset::Near(offset)),
         Some(PositionKind::FarEdge(offset)) => {
             i32::try_from(offset).ok().map(WindowEdgeOffset::Far)
@@ -130,8 +143,8 @@ pub(crate) fn window_placement(
         Some(PositionKind::Proportional(_)) => None,
     };
     Some(WindowPlacement {
-        left: edge(left, frame.left_pos)?,
-        top: edge(top, frame.top_pos)?,
+        left: edge(left)?,
+        top: edge(top)?,
     })
 }
 
@@ -169,8 +182,8 @@ pub(crate) fn apply_frame_position(
     // client-drawn external bars.
     let parent_width = parent.map(crate::window::Frame::native_width_px);
     let far_edge = |spec: &FramePositionSpec| matches!(spec.0, PositionKind::FarEdge(_));
-    let display_end = if parent.is_none()
-        && frame.effective_window_system().is_some()
+    let is_top_level_gui = parent.is_none() && frame.effective_window_system().is_some();
+    let display_end = if is_top_level_gui
         && (left.as_ref().is_some_and(far_edge) || top.as_ref().is_some_and(far_edge))
     {
         crate::emacs_core::display::desktop::display_end(
@@ -185,7 +198,7 @@ pub(crate) fn apply_frame_position(
     } else {
         frame.width.saturating_add(insets.horizontal())
     };
-    let left = left.map(|spec| {
+    let resolved_left = left.map(|spec| {
         let extent = parent_width.or(display_end.filter(|_| far_edge(&spec)).map(|end| end.0));
         spec.resolve(extent, own_width)
     });
@@ -195,16 +208,16 @@ pub(crate) fn apply_frame_position(
     } else {
         frame.height.saturating_add(insets.vertical())
     };
-    let top = top.map(|spec| {
+    let resolved_top = top.map(|spec| {
         let extent = parent_height.or(display_end.filter(|_| far_edge(&spec)).map(|end| end.1));
         spec.resolve(extent, own_height)
     });
     let frame = frames
         .get_mut(fid)
         .expect("position target was just resolved");
-    let moved = left.is_some_and(|left| frame.left_pos != left)
-        || top.is_some_and(|top| frame.top_pos != top);
-    frame.record_position(left, top);
+    let moved = resolved_left.is_some_and(|left| frame.left_pos != left)
+        || resolved_top.is_some_and(|top| frame.top_pos != top);
+    frame.record_position(resolved_left, resolved_top);
     moved
 }
 

@@ -302,6 +302,8 @@ impl RenderApp {
                     primary.lifecycle.chrome().clone()
                 },
                 last_reported_outer_position: None,
+                pending_outer_position_targets:
+                    super::frame_windows::PendingOuterPositionTargets::default(),
                 last_reported_fullscreen: None,
                 last_reported_frame_insets: None,
                 last_swapchain_background: None,

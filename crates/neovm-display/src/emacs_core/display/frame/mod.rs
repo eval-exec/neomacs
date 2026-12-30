@@ -17,7 +17,10 @@ use crate::window::DisplayFrameManagerExt;
 use adjust_size::{DeviceSize, SizeUnit, TextSizeChange, adjust_frame_size};
 #[doc(hidden)]
 pub use cycling::{builtin_next_frame, builtin_previous_frame};
-use position::{FrameCoordinateOrigin, FramePositionSpec, apply_frame_position, window_placement};
+use position::{
+    FrameCoordinateOrigin, FramePositionSpec, OmittedAxisPolicy, apply_frame_position,
+    window_placement,
+};
 #[doc(hidden)]
 pub use selection::{builtin_handle_switch_frame, builtin_select_frame};
 
@@ -1218,7 +1221,7 @@ pub fn builtin_set_frame_position(
     if moved {
         mark_frame_geometry_changed(eval, fid);
     }
-    move_gui_frame_window(eval, fid, Some(x), Some(y))?;
+    move_gui_frame_window(eval, fid, Some(x), Some(y), OmittedAxisPolicy::KeepCurrent)?;
     Ok(Value::T)
 }
 
@@ -1230,6 +1233,7 @@ pub(crate) fn move_gui_frame_window(
     fid: FrameId,
     left: Option<FramePositionSpec>,
     top: Option<FramePositionSpec>,
+    omitted: OmittedAxisPolicy,
 ) -> Result<(), Flow> {
     let Some(frame) = eval.frame_manager().get(fid) else {
         return Ok(());
@@ -1237,7 +1241,7 @@ pub(crate) fn move_gui_frame_window(
     if frame.effective_window_system().is_none() || frame.parent_frame.as_frame_id().is_some() {
         return Ok(());
     }
-    let Some(placement) = window_placement(frame, left, top) else {
+    let Some(placement) = window_placement(left, top, omitted) else {
         return Ok(());
     };
     eval.frame_host(
@@ -1306,7 +1310,13 @@ pub fn builtin_set_frame_size_and_position_pixelwise(
         if apply_frame_position(eval.frame_manager_mut(), fid, Some(left), Some(top)) {
             mark_frame_geometry_changed(eval, fid);
         }
-        move_gui_frame_window(eval, fid, Some(left), Some(top))?;
+        move_gui_frame_window(
+            eval,
+            fid,
+            Some(left),
+            Some(top),
+            OmittedAxisPolicy::KeepCurrent,
+        )?;
     } else {
         let frame = eval
             .frame_manager_mut()
@@ -3756,7 +3766,13 @@ fn modify_frame_parameters_rooted(
     }
 
     apply_frame_param_redisplay_effect(eval, fid, pending_redisplay_effect);
-    move_gui_frame_window(eval, fid, requested_left, requested_top)?;
+    move_gui_frame_window(
+        eval,
+        fid,
+        requested_left,
+        requested_top,
+        OmittedAxisPolicy::KeepCurrent,
+    )?;
 
     Ok(Value::NIL)
 }

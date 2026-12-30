@@ -34,3 +34,30 @@ fn extreme_offsets_saturate() {
         i32::MIN
     );
 }
+
+#[test]
+fn keep_preserves_current_coordinate_and_merges_with_prior_far_edge() {
+    let initial = WindowPlacement {
+        left: WindowEdgeOffset::Near(0),
+        top: WindowEdgeOffset::Far(-100),
+    };
+    let partial = WindowPlacement {
+        left: WindowEdgeOffset::Near(120),
+        top: WindowEdgeOffset::Keep,
+    };
+    assert_eq!(partial.fixed(), None);
+    assert!(!partial.has_far_edge());
+    let merged = initial.merge(partial);
+    assert_eq!(
+        merged,
+        WindowPlacement {
+            left: WindowEdgeOffset::Near(120),
+            top: WindowEdgeOffset::Far(-100),
+        }
+    );
+    assert!(merged.has_far_edge());
+    assert_eq!(
+        partial.resolve_with_current((50, 620), (2560, 1440), (317, 176)),
+        (120, 620)
+    );
+}

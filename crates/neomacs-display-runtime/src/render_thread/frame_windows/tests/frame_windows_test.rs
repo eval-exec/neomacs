@@ -2572,7 +2572,7 @@ fn a_position_for_a_pending_primary_window_is_kept_until_it_goes_active() {
     assert!(matches!(
         mgr.get(42).expect("primary").lifecycle,
         FrameLifecycle::Pending {
-            pending_position: Some(position),
+            pending_position: Some(PendingWindowPlacement::Unapplied(position)),
             ..
         } if position == neomacs_display_protocol::WindowPlacement::at(200, 300)
     ));
@@ -2580,7 +2580,7 @@ fn a_position_for_a_pending_primary_window_is_kept_until_it_goes_active() {
     assert!(matches!(
         mgr.get(42).expect("primary").lifecycle,
         FrameLifecycle::Pending {
-            pending_position: Some(position),
+            pending_position: Some(PendingWindowPlacement::Unapplied(position)),
             ..
         } if position == neomacs_display_protocol::WindowPlacement::at(10, 20)
     ));
@@ -2625,6 +2625,71 @@ fn a_far_edge_position_waits_for_the_active_window() {
     // does not consume the offset.
     assert_eq!(window.take_pending_position(), None);
     assert_eq!(window.pending_position(), Some(far));
+
+    // Recording startup far-edge placement marks it AppliedAtStartup so
+    // activation can preserve a user drag while GPU startup was in flight.
+    window.mark_pending_position_applied_at_startup((900, 60), (317, 176), Some((900, 60)));
+    assert!(matches!(
+        window.lifecycle,
+        FrameLifecycle::Pending {
+            pending_position: Some(PendingWindowPlacement::AppliedAtStartup(applied)),
+            ..
+        } if applied.placement == far
+            && applied.requested_emacs_position == (900, 60)
+            && applied.placed_outer_size == (317, 176)
+            && applied.placed_outer_position == Some((900, 60))
+    ));
+
+    // A partial-axis (`Keep`) Lisp move while still Pending merges onto the
+    // existing far-edge axis and marks the merged placement Unapplied.
+    let partial = neomacs_display_protocol::WindowPlacement {
+        left: neomacs_display_protocol::WindowEdgeOffset::Keep,
+        top: neomacs_display_protocol::WindowEdgeOffset::Near(80),
+    };
+    window.set_outer_position(partial);
+    assert!(matches!(
+        window.lifecycle,
+        FrameLifecycle::Pending {
+            pending_position: Some(PendingWindowPlacement::Unapplied(placement)),
+            ..
+        } if placement == neomacs_display_protocol::WindowPlacement {
+            left: neomacs_display_protocol::WindowEdgeOffset::Far(-10),
+            top: neomacs_display_protocol::WindowEdgeOffset::Near(80),
+        }
+    ));
+
+    // A full Lisp move while still Pending overrides both axes as Unapplied.
+    let updated = neomacs_display_protocol::WindowPlacement::at(120, 80);
+    window.set_outer_position(updated);
+    assert!(matches!(
+        window.lifecycle,
+        FrameLifecycle::Pending {
+            pending_position: Some(PendingWindowPlacement::Unapplied(placement)),
+            ..
+        } if placement == updated
+    ));
+}
+
+#[test]
+fn pending_outer_position_targets_retire_earlier_reports_without_dropping_newer_keep_targets() {
+    let mut pending = PendingOuterPositionTargets::default();
+    pending.push((100, 200));
+    pending.push((300, 400));
+    assert_eq!(pending.latest(), Some((300, 400)));
+
+    // Reporting the earlier target A retires A while keeping B as the active
+    // `Keep` target until B itself settles.
+    pending.observe_reported((100, 200));
+    assert_eq!(pending.latest(), Some((300, 400)));
+
+    // Reporting B retires B.
+    pending.observe_reported((300, 400));
+    assert_eq!(pending.latest(), None);
+
+    // An unrelated external/user move clears any stale in-flight target.
+    pending.push((500, 600));
+    pending.observe_reported((700, 800));
+    assert_eq!(pending.latest(), None);
 }
 
 #[test]

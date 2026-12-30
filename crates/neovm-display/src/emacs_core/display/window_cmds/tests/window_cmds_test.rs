@@ -74,20 +74,22 @@ fn gui_frame_position_requests_move_the_native_window() {
          (modify-frame-parameters nil '((left . 0.5) (top . 5)))",
     );
     assert!(results.iter().all(Result::is_ok), "{results:?}");
-    // An edge that was not given keeps the frame's current position.  There
-    // is no monitor snapshot here, so a far-edge offset leaves the frame at
-    // the offset itself until the window reports back.
+    // `modify-frame-parameters` leaves an omitted axis as `Keep` so the native
+    // window owner preserves its live coordinate (including any in-flight
+    // far-edge placement) without racing against asynchronous `WindowMoved`
+    // reports.
+    let keep = WindowEdgeOffset::Keep;
     let near = WindowEdgeOffset::Near;
     let far = WindowEdgeOffset::Far;
     let expected: Vec<_> = [
         (near(0), near(0)),
         (near(120), near(80)),
         (near(10), near(20)),
-        (near(30), near(20)),
-        (near(30), near(50)),
+        (near(30), keep),
+        (keep, near(50)),
         (far(-10), near(40)),
-        (near(-10), near(60)),
-        (far(0), near(60)),
+        (keep, near(60)),
+        (far(0), keep),
         (near(-30), far(-5)),
     ]
     .into_iter()
@@ -95,6 +97,26 @@ fn gui_frame_position_requests_move_the_native_window() {
     .collect();
     // The proportional position needs the workarea and moves nothing.
     assert_eq!(*positions.borrow(), expected);
+
+    // An older `WindowMoved` arriving after a far-edge request still cannot
+    // overwrite that untouched axis when a follow-up single-axis move runs,
+    // because the follow-up emits `Keep` on the untouched axis.
+    positions.borrow_mut().clear();
+    ev.frame_manager_mut()
+        .get_mut(root)
+        .expect("root frame")
+        .record_position(Some(200), Some(620));
+    let results = ev.eval_str_each(
+        "(modify-frame-parameters nil '((left . 140))) \
+         (modify-frame-parameters nil '((top . -100))) \
+         (modify-frame-parameters nil '((left . 180)))",
+    );
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    let expected_partial: Vec<_> = [(near(140), keep), (keep, far(-100)), (near(180), keep)]
+        .into_iter()
+        .map(|(left, top)| (root, WindowPlacement { left, top }))
+        .collect();
+    assert_eq!(*positions.borrow(), expected_partial);
 }
 
 #[test]

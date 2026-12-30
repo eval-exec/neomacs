@@ -3414,7 +3414,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         if self.pending_primary_request_mut(frame_id).is_some()
             && let Some(startup) = self.gui_startup.as_mut()
         {
-            startup.pending_position = Some(placement);
+            startup.pending_position = Some(match startup.pending_position {
+                Some(prev) => prev.merge(placement),
+                None => placement,
+            });
             return Ok(());
         }
         let frame = self.frame_ref_for_gui_frame(frame_id);
