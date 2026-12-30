@@ -9,6 +9,23 @@
 
 use std::collections::HashSet;
 
+use crate::platform::StackEnd;
+
+/// Target X11 `ConfigureWindow` stack mode for `raise-frame` / `lower-frame`
+/// (`src/xterm.c:28697-28764`: `XRaiseWindow` / `XLowerWindow`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum X11StackEndMode {
+    Above,
+    Below,
+}
+
+pub(crate) const fn x11_stack_end_mode(end: StackEnd) -> X11StackEndMode {
+    match end {
+        StackEnd::Front { .. } => X11StackEndMode::Above,
+        StackEnd::Back => X11StackEndMode::Below,
+    }
+}
+
 /// Map an X11 bottom-to-top window list (from EWMH `_NET_CLIENT_LIST_STACKING`
 /// or `XQueryTree`) into topmost-first Emacs frame ids, matching GNU
 /// `x_frame_list_z_order` (`src/xfns.c:7078-7110`).
@@ -39,10 +56,11 @@ mod native {
     use x11rb::rust_connection::{ReplyError, RustConnection};
     use x11rb::wrapper::ConnectionExt as _;
 
-    use super::match_bottom_to_top_windows;
-    use crate::platform::{RestackOutcome, RestackPlacement, StackingOrderQueryResult};
+    use super::{X11StackEndMode, match_bottom_to_top_windows, x11_stack_end_mode};
+    use crate::platform::{RestackOutcome, RestackPlacement, StackEnd, StackingOrderQueryResult};
     use crate::render_thread::frame_windows::GuiFrameWindowManager;
     use crate::render_thread::lifecycle::PlatformMonitorTracker;
+    use crate::render_thread::native_visibility::NativeWindowVisibility;
 
     fn x11_window_id(window: &dyn winit::window::Window) -> Option<X11Window> {
         match window.window_handle().ok()?.as_raw() {
@@ -283,10 +301,75 @@ mod native {
         let _ = conn.sync();
         RestackOutcome::Restacked
     }
+
+    /// Raise or lower a top-level X11 frame window (`src/xterm.c:28697-28764`:
+    /// `XRaiseWindow` / `XLowerWindow`).
+    pub(crate) fn move_to_end(
+        windows: &GuiFrameWindowManager,
+        monitor_tracker: &mut PlatformMonitorTracker,
+        screen: Option<usize>,
+        frame: u64,
+        end: StackEnd,
+    ) -> RestackOutcome {
+        let Some(state) = windows.get(frame) else {
+            return RestackOutcome::MissingWindow;
+        };
+        if matches!(end, StackEnd::Front { .. })
+            && state.visibility != NativeWindowVisibility::Visible
+        {
+            return RestackOutcome::SkippedNotVisible;
+        }
+        let Some(win) = state.window().and_then(|win| x11_window_id(win.as_ref())) else {
+            return RestackOutcome::MissingWindow;
+        };
+        let Some(tracker) = monitor_tracker.x11_tracker_for_x11_window() else {
+            return RestackOutcome::MissingWindow;
+        };
+        let conn = tracker.x11_connection();
+        let root = tracker.root_window(screen);
+        let stack_mode = match x11_stack_end_mode(end) {
+            X11StackEndMode::Above => StackMode::ABOVE,
+            X11StackEndMode::Below => StackMode::BELOW,
+        };
+        let aux = ConfigureWindowAux::new().stack_mode(stack_mode);
+        match conn
+            .configure_window(win, &aux)
+            .map_err(ReplyError::from)
+            .and_then(|cookie| cookie.check())
+        {
+            Ok(()) => {}
+            Err(ReplyError::X11Error(err))
+                if err.error_kind == x11rb::protocol::ErrorKind::Match =>
+            {
+                let event = ConfigureRequestEvent {
+                    response_type: x11rb::protocol::xproto::CONFIGURE_REQUEST_EVENT,
+                    stack_mode,
+                    sequence: 0,
+                    parent: root,
+                    window: win,
+                    sibling: 0,
+                    x: 0,
+                    y: 0,
+                    width: 0,
+                    height: 0,
+                    border_width: 0,
+                    value_mask: ConfigWindow::STACK_MODE,
+                };
+                let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+                let _ = conn.send_event(false, root, mask, event);
+            }
+            Err(err) => {
+                tracing::debug!(frame, ?end, ?err, "X11 ConfigureWindow raise/lower failed");
+            }
+        }
+        let _ = conn.flush();
+        let _ = conn.sync();
+        RestackOutcome::Restacked
+    }
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) use native::{restack, stacking_order};
+pub(crate) use native::{move_to_end, restack, stacking_order};
 
 #[cfg(test)]
 mod tests {
@@ -311,5 +394,18 @@ mod tests {
             match_bottom_to_top_windows(&x11_order, &frames),
             vec![100, 200]
         );
+    }
+
+    #[test]
+    fn x11_stack_end_mode_maps_front_and_back() {
+        assert_eq!(
+            x11_stack_end_mode(StackEnd::Front { focus: true }),
+            X11StackEndMode::Above
+        );
+        assert_eq!(
+            x11_stack_end_mode(StackEnd::Front { focus: false }),
+            X11StackEndMode::Above
+        );
+        assert_eq!(x11_stack_end_mode(StackEnd::Back), X11StackEndMode::Below);
     }
 }

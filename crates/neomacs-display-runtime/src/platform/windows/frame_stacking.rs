@@ -3,7 +3,29 @@
 
 use std::collections::HashSet;
 
-use crate::platform::RestackPlacement;
+use crate::platform::{RestackPlacement, StackEnd};
+
+/// Win32 action for `raise-frame` / `lower-frame` (`src/w32term.c:7392-7462`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Win32StackEndPlan {
+    /// `SetForegroundWindow(hwnd)` + `BringWindowToTop(hwnd)` (with temporary
+    /// foreground-thread input attachment per GNU `src/w32fns.c:5821-5845`) —
+    /// raise and activate (`focus == true`).
+    BringToTop,
+    /// `SetWindowPos(hwnd, HWND_TOP, ..., SWP_NOACTIVATE)` — raise without
+    /// grabbing focus (`no-accept-focus`).
+    RaiseNoActivate,
+    /// `SetWindowPos(hwnd, HWND_BOTTOM, ..., SWP_NOACTIVATE)` — lower to back.
+    LowerToBottom,
+}
+
+pub(crate) const fn compute_win32_stack_end_plan(end: StackEnd) -> Win32StackEndPlan {
+    match end {
+        StackEnd::Front { focus: true } => Win32StackEndPlan::BringToTop,
+        StackEnd::Front { focus: false } => Win32StackEndPlan::RaiseNoActivate,
+        StackEnd::Back => Win32StackEndPlan::LowerToBottom,
+    }
+}
 
 /// Win32 `SetWindowPos` plan preserving GNU `w32_frame_restack`'s invariant
 /// (`src/w32fns.c:9632-9662`): `hwnd2` keeps its Z-position relative to every
@@ -72,14 +94,20 @@ pub(crate) fn match_top_to_bottom_hwnds(
 mod native {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GW_HWNDNEXT, GetTopWindow, GetWindow, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SetWindowPos,
+        BringWindowToTop, GW_HWNDNEXT, GetForegroundWindow, GetTopWindow, GetWindow,
+        GetWindowThreadProcessId, HWND_BOTTOM, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos,
     };
 
-    use super::{Win32RestackPlan, compute_win32_restack_plan, match_top_to_bottom_hwnds};
-    use crate::platform::{RestackOutcome, RestackPlacement, StackingOrderQueryResult};
+    use super::{
+        Win32RestackPlan, Win32StackEndPlan, compute_win32_restack_plan,
+        compute_win32_stack_end_plan, match_top_to_bottom_hwnds,
+    };
+    use crate::platform::{RestackOutcome, RestackPlacement, StackEnd, StackingOrderQueryResult};
     use crate::render_thread::frame_windows::GuiFrameWindowManager;
+    use crate::render_thread::native_visibility::NativeWindowVisibility;
 
     fn win32_hwnd(window: &dyn winit::window::Window) -> Option<isize> {
         match window.window_handle().ok()?.as_raw() {
@@ -176,10 +204,92 @@ mod native {
         }
         RestackOutcome::Restacked
     }
+
+    /// RAII guard for temporarily attaching this thread's input state to the
+    /// current foreground window's thread (`src/w32fns.c:5827-5845`) so
+    /// `SetForegroundWindow` can claim activation from another application and
+    /// is guaranteed to detach on drop.
+    struct ForegroundThreadInputGuard {
+        current_thread: u32,
+        foreground_thread: u32,
+    }
+
+    impl ForegroundThreadInputGuard {
+        fn attach_to_foreground() -> Option<Self> {
+            // SAFETY: Win32 thread/foreground queries take no borrowed buffers
+            // and return 0 / null if there is no foreground window.
+            unsafe {
+                let foreground_window = GetForegroundWindow();
+                if foreground_window.is_null() {
+                    return None;
+                }
+                let current_thread = GetCurrentThreadId();
+                let foreground_thread =
+                    GetWindowThreadProcessId(foreground_window, std::ptr::null_mut());
+                if foreground_thread == 0 || foreground_thread == current_thread {
+                    return None;
+                }
+                if AttachThreadInput(current_thread, foreground_thread, 1) == 0 {
+                    return None;
+                }
+                Some(Self {
+                    current_thread,
+                    foreground_thread,
+                })
+            }
+        }
+    }
+
+    impl Drop for ForegroundThreadInputGuard {
+        fn drop(&mut self) {
+            // SAFETY: `attach_to_foreground` succeeded for this exact thread pair.
+            unsafe {
+                AttachThreadInput(self.current_thread, self.foreground_thread, 0);
+            }
+        }
+    }
+
+    /// Raise or lower a top-level Win32 frame window (`src/w32term.c:7392-7462`).
+    pub(crate) fn move_to_end(
+        windows: &GuiFrameWindowManager,
+        frame: u64,
+        end: StackEnd,
+    ) -> RestackOutcome {
+        let Some(state) = windows.get(frame) else {
+            return RestackOutcome::MissingWindow;
+        };
+        if state.visibility != NativeWindowVisibility::Visible {
+            return RestackOutcome::SkippedNotVisible;
+        }
+        let Some(hwnd_raw) = state.window().and_then(|win| win32_hwnd(win.as_ref())) else {
+            return RestackOutcome::MissingWindow;
+        };
+        let hwnd = hwnd_raw as HWND;
+        let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE;
+        // SAFETY: `hwnd` is a live HWND owned by an active top-level winit
+        // window on the render thread; `SWP_NOSIZE | SWP_NOMOVE` leaves
+        // geometry untouched and only updates Z-order/activation.
+        match compute_win32_stack_end_plan(end) {
+            Win32StackEndPlan::BringToTop => {
+                let _attach_guard = ForegroundThreadInputGuard::attach_to_foreground();
+                unsafe {
+                    SetForegroundWindow(hwnd);
+                    BringWindowToTop(hwnd);
+                }
+            }
+            Win32StackEndPlan::RaiseNoActivate => unsafe {
+                SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, flags);
+            },
+            Win32StackEndPlan::LowerToBottom => unsafe {
+                SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
+            },
+        }
+        RestackOutcome::Restacked
+    }
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) use native::{restack, stacking_order};
+pub(crate) use native::{move_to_end, restack, stacking_order};
 
 #[cfg(test)]
 mod tests {
@@ -218,5 +328,21 @@ mod tests {
         let walk = [900, 100, 800, 200, 300, 100];
         let frames = [(100, 1), (200, 2), (300, 3), (400, 4)];
         assert_eq!(match_top_to_bottom_hwnds(&walk, &frames), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn compute_win32_stack_end_plan_matches_gnu_raise_lower_rules() {
+        assert_eq!(
+            compute_win32_stack_end_plan(StackEnd::Front { focus: true }),
+            Win32StackEndPlan::BringToTop
+        );
+        assert_eq!(
+            compute_win32_stack_end_plan(StackEnd::Front { focus: false }),
+            Win32StackEndPlan::RaiseNoActivate
+        );
+        assert_eq!(
+            compute_win32_stack_end_plan(StackEnd::Back),
+            Win32StackEndPlan::LowerToBottom
+        );
     }
 }

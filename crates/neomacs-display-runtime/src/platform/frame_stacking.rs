@@ -147,10 +147,16 @@ impl FrameStackingQueue {
                 }
                 FrameStackingRequest::Raise { frame, focus } => {
                     let end = StackEnd::Front { focus };
-                    move_window_to_end(backend, windows, frame.raw_id(), end);
-                    // The window may be key already, with the keyboard in one
-                    // of its child frames.
-                    if focus && backend == PlatformWindowBackend::MacOsAppKit {
+                    move_window_to_end(backend, windows, monitor_tracker, frame.raw_id(), end);
+                    // The window may be key/foreground already, with the
+                    // keyboard in one of its child frames.
+                    if focus
+                        && matches!(
+                            backend,
+                            PlatformWindowBackend::MacOsAppKit
+                                | PlatformWindowBackend::WindowsWin32
+                        )
+                    {
                         transitions.extend(windows.focus_or_warn(
                             WindowFocusTarget::TopLevel { frame },
                             WindowFocusActivation::LogicalOnly,
@@ -158,7 +164,13 @@ impl FrameStackingQueue {
                     }
                 }
                 FrameStackingRequest::Lower { frame } => {
-                    move_window_to_end(backend, windows, frame.raw_id(), StackEnd::Back);
+                    move_window_to_end(
+                        backend,
+                        windows,
+                        monitor_tracker,
+                        frame.raw_id(),
+                        StackEnd::Back,
+                    );
                 }
             }
         }
@@ -166,27 +178,69 @@ impl FrameStackingQueue {
     }
 }
 
-/// `raise-frame` and `lower-frame` for a top-level window. Only AppKit is
-/// implemented. The other backends leave the window where it is.
+/// `raise-frame` and `lower-frame` for a top-level window across AppKit, X11,
+/// and Win32. Wayland leaves top-level stacking to the compositor.
 fn move_window_to_end(
     backend: PlatformWindowBackend,
     windows: &GuiFrameWindowManager,
+    monitor_tracker: &mut PlatformMonitorTracker,
     frame: u64,
     end: StackEnd,
 ) {
-    #[cfg(target_os = "macos")]
-    if backend == PlatformWindowBackend::MacOsAppKit
-        && super::macos::frame_stacking::move_to_end(windows, frame, end)
-            == RestackOutcome::MissingWindow
-    {
+    #[cfg(not(target_os = "linux"))]
+    let _ = monitor_tracker;
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    let _ = (windows, frame, end);
+
+    let outcome = match backend {
+        PlatformWindowBackend::MacOsAppKit => {
+            #[cfg(target_os = "macos")]
+            {
+                super::macos::frame_stacking::move_to_end(windows, frame, end)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                RestackOutcome::Unsupported
+            }
+        }
+        PlatformWindowBackend::LinuxX11 { screen } => {
+            #[cfg(target_os = "linux")]
+            {
+                super::linux::x11_stacking::move_to_end(
+                    windows,
+                    monitor_tracker,
+                    screen,
+                    frame,
+                    end,
+                )
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = screen;
+                RestackOutcome::Unsupported
+            }
+        }
+        PlatformWindowBackend::WindowsWin32 => {
+            #[cfg(target_os = "windows")]
+            {
+                super::windows::frame_stacking::move_to_end(windows, frame, end)
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                RestackOutcome::Unsupported
+            }
+        }
+        PlatformWindowBackend::LinuxWayland => RestackOutcome::Unsupported,
+        PlatformWindowBackend::Unavailable => RestackOutcome::MissingWindow,
+    };
+
+    if outcome == RestackOutcome::MissingWindow {
         tracing::warn!(
             frame,
             ?end,
             "cannot raise or lower a frame without a live native window"
         );
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (backend, windows, frame, end);
 }
 
 fn active_stacking_backend(windows: &GuiFrameWindowManager) -> PlatformWindowBackend {
