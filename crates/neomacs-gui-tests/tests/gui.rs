@@ -154,6 +154,8 @@ mod gui_synchronous_bar_resize_oracle;
 mod gui_window_resize_remainder_oracle;
 #[path = "macos_applescript_oracle.rs"]
 mod macos_applescript_oracle;
+#[path = "macos_services_oracle.rs"]
+mod macos_services_oracle;
 #[path = "macos_daemon_gui_oracle.rs"]
 mod macos_daemon_gui_oracle;
 #[path = "macos_delete_keys_oracle.rs"]

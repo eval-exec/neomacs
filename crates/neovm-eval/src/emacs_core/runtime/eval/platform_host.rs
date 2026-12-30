@@ -20,7 +20,7 @@ use crate::host_effect::contracts::NsColorListEntry;
 #[cfg(target_os = "macos")]
 pub use crate::host_effect::platform_host::{
     NsAppleScriptValueRepr, NsAttentionUrgencyRepr, NsDockRequestRepr, NsFilePanelKindRepr,
-    NsFilePanelRequestRepr, NsHideActionRepr, NsPanelKindRepr,
+    NsFilePanelRequestRepr, NsHideActionRepr, NsPanelKindRepr, NsServiceResultRepr,
 };
 pub use crate::host_effect::platform_host::{PlatformHostReply, PlatformHostRequest};
 use neovm_value::error::{Flow, signal};
@@ -105,6 +105,18 @@ pub(crate) fn perform_platform_host(
         PlatformHostRequest::NsRunAppleScript { source } => {
             match host.ns_run_applescript(&source) {
                 Ok(value) => PlatformHostReply::AppleScript(ns_applescript_value_repr(value)),
+                Err(message) => PlatformHostReply::HostError(message),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsPerformService { service, text } => {
+            use neomacs_display_protocol::NsServiceResult;
+            match host.ns_perform_service(&service, text.as_deref()) {
+                Ok(result) => PlatformHostReply::Service(match result {
+                    NsServiceResult::Unavailable => NsServiceResultRepr::Unavailable,
+                    NsServiceResult::Text(text) => NsServiceResultRepr::Text(text),
+                    NsServiceResult::NoText => NsServiceResultRepr::NoText,
+                }),
                 Err(message) => PlatformHostReply::HostError(message),
             }
         }
@@ -565,6 +577,30 @@ impl Context {
                 "error",
                 vec![Value::string(
                     "platform host reply did not match ns_dock request",
+                )],
+            )),
+        }
+    }
+
+    /// Perform a service on the AppKit thread and wait for its result.
+    #[cfg(target_os = "macos")]
+    pub fn platform_ns_perform_service(
+        &mut self,
+        service: String,
+        text: Option<String>,
+    ) -> Result<neomacs_display_protocol::NsServiceResult, Flow> {
+        use neomacs_display_protocol::NsServiceResult;
+        match self.platform_host(PlatformHostRequest::NsPerformService { service, text })? {
+            PlatformHostOutcome::Ran(PlatformHostReply::Service(result)) => Ok(match result {
+                NsServiceResultRepr::Unavailable => NsServiceResult::Unavailable,
+                NsServiceResultRepr::Text(text) => NsServiceResult::Text(text),
+                NsServiceResultRepr::NoText => NsServiceResult::NoText,
+            }),
+            PlatformHostOutcome::NoHost => Ok(NsServiceResult::Unavailable),
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_perform_service request",
                 )],
             )),
         }

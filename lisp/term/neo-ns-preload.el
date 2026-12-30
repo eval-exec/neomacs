@@ -18,8 +18,8 @@
 ;; commands.
 ;;
 ;; Not ported from `ns-win' because Neomacs implements them differently or
-;; not at all: the scroll-bar and `drag-n-drop' bindings, the Services
-;; commands, and `frame-title-format'.
+;; not at all: the scroll-bar and `drag-n-drop' bindings, the services that
+;; Emacs offers to other applications, and `frame-title-format'.
 
 ;;; Code:
 
@@ -63,6 +63,45 @@
 ;; macOS gives a new frame the keyboard, so select it.  Otherwise
 ;; `delete-frame' does not know that it deletes the frame with the keyboard.
 (add-hook 'after-make-frame-functions 'select-frame)
+
+;;;; Services (GNU ns-win.el:220-258).
+
+(declare-function ns-perform-service "nsfns.m" (service send))
+
+(defun ns-define-service (path)
+  (let ((mapping [menu-bar services])
+	(service (mapconcat 'identity path "/"))
+	(name (intern
+               (subst-char-in-string
+                ?\s ?-
+                (mapconcat 'identity (cons "ns-service" path) "-")))))
+    ;; This defines the function.
+    (defalias name
+      (lambda (arg)
+        (interactive "p")
+        (let* ((in-string
+                (cond ((stringp arg) arg)
+                      (mark-active
+                       (buffer-substring (region-beginning) (region-end)))))
+               (out-string (ns-perform-service service in-string)))
+          (cond
+           ((stringp arg) out-string)
+           ((and out-string (or (not in-string)
+                                (not (string= in-string out-string))))
+            (if mark-active (delete-region (region-beginning) (region-end)))
+            (insert out-string)
+            (setq deactivate-mark nil))))))
+    (cond
+     ((lookup-key global-map mapping)
+      (while (cdr path)
+	(setq mapping (vconcat mapping (list (intern (car path)))))
+	(if (not (keymapp (lookup-key global-map mapping)))
+	    (define-key global-map mapping
+	      (cons (car path) (make-sparse-keymap (car path)))))
+	(setq path (cdr path)))
+      (setq mapping (vconcat mapping (list (intern (car path)))))
+      (define-key global-map mapping (cons (car path) name))))
+    name))
 
 ;;;; Carbon port aliases (GNU ns-win.el:208-218, 560-568).
 

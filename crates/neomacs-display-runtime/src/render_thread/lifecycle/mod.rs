@@ -1730,6 +1730,15 @@ fn handle_held_gpu_startup_command(
             crate::platform::macos::applescript::serve(&source, &reply);
             StartupHold::Drained
         }
+        #[cfg(target_os = "macos")]
+        HeldCommandClass::NsPerformService {
+            service,
+            text,
+            reply,
+        } => {
+            crate::render_thread::macos_services::serve(&service, text.as_deref(), &reply);
+            StartupHold::Drained
+        }
         HeldCommandClass::WakePump => StartupHold::Drained,
         HeldCommandClass::Deferred(command) => {
             deferred.push_back(command);

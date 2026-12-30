@@ -1209,6 +1209,15 @@ pub enum NsDockRequestRepr {
     Progress(Option<u64>),
 }
 
+/// Result of `ns-perform-service`, mirrored as plain data.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NsServiceResultRepr {
+    Unavailable,
+    Text(String),
+    NoText,
+}
+
 /// Result of `ns-do-applescript`, mirrored as plain data.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1268,6 +1277,12 @@ pub enum PlatformHostRequest {
     /// `ns-do-applescript`.
     #[cfg(target_os = "macos")]
     NsRunAppleScript { source: String },
+    /// `ns-perform-service`.
+    #[cfg(target_os = "macos")]
+    NsPerformService {
+        service: String,
+        text: Option<String>,
+    },
     /// Top-level frames in stacking order (`frame-list-z-order`,
     /// `ns-frame-list-z-order`, `x-frame-list-z-order`, `w32-frame-list-z-order`).
     FrameStackingOrder,
@@ -1328,6 +1343,9 @@ pub enum PlatformHostReply {
     /// Result of `ns-do-applescript`.
     #[cfg(target_os = "macos")]
     AppleScript(NsAppleScriptValueRepr),
+    /// Result of `ns-perform-service`.
+    #[cfg(target_os = "macos")]
+    Service(NsServiceResultRepr),
     /// Top-level frame ids, topmost first, or `None` when the active platform
     /// backend does not expose global top-level Z-order (e.g. Wayland).
     FrameStackingOrder(Option<Vec<u64>>),

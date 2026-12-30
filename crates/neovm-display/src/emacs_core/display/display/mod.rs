@@ -4294,6 +4294,36 @@ pub(crate) fn builtin_ns_progress_indicator(eval: &mut Context, args: &[Value]) 
     Ok(Value::NIL)
 }
 
+/// `(ns-list-services)`, GNU `src/nsfns.m:2331`: macOS stopped listing them in
+/// 10.6, and the Cocoa build returns nil.
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_list_services(args: &[Value]) -> EvalResult {
+    expect_args("ns-list-services", args, 0)?;
+    Ok(Value::NIL)
+}
+
+/// `(ns-perform-service SERVICE SEND)`, GNU `src/nsfns.m:2356`.
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_perform_service(eval: &mut Context, args: &[Value]) -> EvalResult {
+    use neomacs_display_protocol::NsServiceResult;
+    expect_args("ns-perform-service", args, 2)?;
+    let service = checked_ns_string(args[0])?;
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
+    let send = if args[1].is_nil() {
+        None
+    } else {
+        Some(checked_ns_string(args[1])?)
+    };
+    match eval.platform_ns_perform_service(service, send)? {
+        NsServiceResult::Text(text) => Ok(Value::string(text)),
+        NsServiceResult::NoText => Ok(Value::NIL),
+        NsServiceResult::Unavailable => {
+            Err(signal("quit", vec![Value::string("service not available")]))
+        }
+    }
+}
+
 /// `(ns-do-applescript SCRIPT)`, GNU `src/nsfns.m:2454`.
 #[cfg(target_os = "macos")]
 pub(crate) fn builtin_ns_do_applescript(eval: &mut Context, args: &[Value]) -> EvalResult {

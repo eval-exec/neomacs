@@ -618,6 +618,14 @@ pub enum WindowCommand {
         source: String,
         reply: crossbeam_channel::Sender<Option<neomacs_display_protocol::NsAppleScriptValue>>,
     },
+    /// Perform a macOS service (`ns-perform-service`, GNU
+    /// `src/nsfns.m:2356-2380`).
+    #[cfg(target_os = "macos")]
+    NsPerformService {
+        service: String,
+        text: Option<String>,
+        reply: crossbeam_channel::Sender<neomacs_display_protocol::NsServiceResult>,
+    },
     /// Query or change the stacking order of top-level windows
     /// (`frame-list-z-order` / `frame-restack`, `ns-frame-*`, `x-frame-*`,
     /// `w32-frame-*`).
@@ -1229,6 +1237,14 @@ pub enum HeldCommandClass {
         source: String,
         reply: crossbeam_channel::Sender<Option<neomacs_display_protocol::NsAppleScriptValue>>,
     },
+    /// A service request (`ns-perform-service`). The evaluator blocks on it as
+    /// on [`Self::NsRunAppleScript`].
+    #[cfg(target_os = "macos")]
+    NsPerformService {
+        service: String,
+        text: Option<String>,
+        reply: crossbeam_channel::Sender<neomacs_display_protocol::NsServiceResult>,
+    },
     /// A pump-wakeup sentinel for an active [`MainThreadPump`]; no-op outside a wait.
     WakePump,
     /// Held until the hold ends, payload intact. `RenderApp::process_commands`
@@ -1251,6 +1267,16 @@ impl RenderCommand {
             Self::Window(WindowCommand::NsRunAppleScript { source, reply }) => {
                 HeldCommandClass::NsRunAppleScript { source, reply }
             }
+            #[cfg(target_os = "macos")]
+            Self::Window(WindowCommand::NsPerformService {
+                service,
+                text,
+                reply,
+            }) => HeldCommandClass::NsPerformService {
+                service,
+                text,
+                reply,
+            },
             Self::Window(cmd) => HeldCommandClass::Deferred(Self::Window(cmd)),
             Self::Asset(cmd) => HeldCommandClass::Deferred(Self::Asset(cmd)),
             #[cfg(feature = "neo-term")]

@@ -281,6 +281,15 @@ impl PreparingCommands {
                 crate::platform::macos::applescript::serve(&source, &reply);
                 CommandFlow::Continue(())
             }
+            #[cfg(target_os = "macos")]
+            RenderCommand::Window(WindowCommand::NsPerformService {
+                service,
+                text,
+                reply,
+            }) => {
+                crate::render_thread::macos_services::serve(&service, text.as_deref(), &reply);
+                CommandFlow::Continue(())
+            }
             RenderCommand::Window(WindowCommand::RefreshFrameOpacity)
                 if matches!(
                     self.0.back(),

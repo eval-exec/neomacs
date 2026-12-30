@@ -80,6 +80,7 @@ pub(in super::super) fn on_resumed(app: &mut RenderApp, event_loop: &dyn ActiveE
 pub(in super::super) fn on_clipboard_initialized(app: &mut RenderApp) {
     if let Ok(clipboard) = &app.clipboard {
         app.macos_menu_bar.set_clipboard_sender(clipboard.sender());
+        app.macos_services.install(clipboard.primary_text());
     }
 }
 

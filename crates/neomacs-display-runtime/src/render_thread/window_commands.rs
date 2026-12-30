@@ -278,6 +278,14 @@ impl RenderApp {
             #[cfg(target_os = "macos")]
             WindowCommand::NsDock(request) => self.macos_dock.apply(request),
             #[cfg(target_os = "macos")]
+            WindowCommand::NsPerformService {
+                service,
+                text,
+                reply,
+            } => {
+                crate::render_thread::macos_services::serve(&service, text.as_deref(), &reply);
+            }
+            #[cfg(target_os = "macos")]
             WindowCommand::NsRunAppleScript { source, reply } => {
                 crate::platform::macos::applescript::serve(&source, &reply);
             }

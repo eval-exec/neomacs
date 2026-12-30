@@ -198,6 +198,17 @@ pub enum NsDockRequest {
 /// reason AppleScript gives (`src/nsfns.m:2435-2439, 2508`).
 pub const NS_APPLESCRIPT_ERROR: &str = "AppleScript error 1";
 
+/// Result of `ns-perform-service` (GNU `src/nsfns.m:2356-2380`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NsServiceResult {
+    /// No such service, or it does not take this text.
+    Unavailable,
+    /// The text the service sent back; empty when it sent back nothing.
+    Text(String),
+    /// The service sent back something other than text.
+    NoText,
+}
+
 /// Result of a script run by `ns-do-applescript` (GNU `src/nsfns.m:2384-2441`).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum NsAppleScriptValue {

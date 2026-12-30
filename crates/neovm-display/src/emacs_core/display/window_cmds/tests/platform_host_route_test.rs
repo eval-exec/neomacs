@@ -155,6 +155,19 @@ impl DisplayHost for PlatformRecordingHost {
         self.state.ns_dock.borrow_mut().push(request);
     }
     #[cfg(target_os = "macos")]
+    fn ns_perform_service(
+        &mut self,
+        service: &str,
+        text: Option<&str>,
+    ) -> Result<neomacs_display_protocol::NsServiceResult, String> {
+        use neomacs_display_protocol::NsServiceResult;
+        Ok(match service {
+            "echo" => NsServiceResult::Text(text.unwrap_or_default().to_owned()),
+            "picture" => NsServiceResult::NoText,
+            _ => NsServiceResult::Unavailable,
+        })
+    }
+    #[cfg(target_os = "macos")]
     fn ns_run_applescript(
         &mut self,
         source: &str,
@@ -607,6 +620,27 @@ fn a_workers_applescript_calls_reach_the_host_like_main() {
         *worker_state.ns_scripts.borrow(),
         *main_state.ns_scripts.borrow()
     );
+}
+
+/// `ns-perform-service` gives the service's text, nil for a result that is not
+/// text, and quits when the service is not available (`src/nsfns.m:2356`).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_workers_service_calls_reach_the_host_like_main() {
+    const FORM: &str = r#"(list
+      (ns-perform-service "echo" "caf\u00e9") (ns-perform-service "echo" nil)
+      (ns-perform-service "picture" "x")
+      (condition-case e (ns-perform-service "none" "x") (quit e))
+      (condition-case e (ns-perform-service "echo" 1) (error e)))"#;
+    let (mut main_ev, _) = hosted();
+    let on_main = eval_printed(&mut main_ev, FORM);
+    drop(main_ev);
+    assert_eq!(
+        on_main,
+        "(\"caf\u{e9}\" \"\" nil (quit \"service not available\") (wrong-type-argument stringp 1))"
+    );
+    let (mut worker_ev, _) = hosted();
+    assert_eq!(eval_printed(&mut worker_ev, &on_worker(FORM)), on_main);
 }
 
 /// The host orders top-level frames, and the frame manager their children.

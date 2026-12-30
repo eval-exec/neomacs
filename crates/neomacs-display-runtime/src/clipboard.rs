@@ -301,6 +301,12 @@ impl ClipboardService {
         self.inner.sender()
     }
 
+    /// The text of PRIMARY, for the Services menu.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn primary_text(&self) -> crate::render_thread::macos_services::PrimaryText {
+        self.inner.primary_text()
+    }
+
     /// The foreign-selection reader when Winit owns the devices.
     #[cfg(target_os = "linux")]
     pub(crate) fn wayland_reader(&self) -> Option<std::sync::Arc<WinitWaylandClient>> {
