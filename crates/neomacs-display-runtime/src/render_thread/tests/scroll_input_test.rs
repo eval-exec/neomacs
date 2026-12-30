@@ -411,3 +411,35 @@ fn subpixel_samples_buffer_while_suppressed_ns_momentum_emits_touch_end_then_sup
     );
     assert_eq!(next_momentum, ScrollOutcome::Suppress);
 }
+
+/// GNU `src/nsterm.m:7879-7897`: every click of a mouse wheel scrolls, even
+/// one that macOS reports as a tenth of a line, and nothing is carried over.
+#[test]
+fn ns_wheel_clicks_scroll_whole_lines_like_gnu_nsterm() {
+    let mut input = ScrollInput::default();
+    let mut lines = |acceleration: bool, x: f32, y: f32| {
+        let mut target = target();
+        target.policy = ScrollInputPolicy::ns(1.0, true).with_ns_acceleration(acceleration);
+        input.convert(
+            MouseScrollDelta::LineDelta(x, y),
+            target,
+            TouchPhase::Moved,
+            ScrollSource::Wheel,
+        )
+    };
+    let emit = |x: f32, y: f32| ScrollOutcome::Emit(ScrollDelta::Lines { x, y });
+    for (x, y, accelerated, plain) in [
+        (0.0, 0.1, emit(0.0, 1.0), emit(0.0, 1.0)),
+        (0.0, 0.1, emit(0.0, 1.0), emit(0.0, 1.0)),
+        (0.0, -0.1, emit(0.0, -1.0), emit(0.0, -1.0)),
+        (0.0, 3.4, emit(0.0, 4.0), emit(0.0, 1.0)),
+        (0.0, -7.0, emit(0.0, -7.0), emit(0.0, -1.0)),
+        (-2.5, 0.0, emit(-3.0, 0.0), emit(-1.0, 0.0)),
+        // The vertical axis wins unless it is zero.
+        (5.0, 1.0, emit(0.0, 1.0), emit(0.0, 1.0)),
+        (0.0, 0.0, ScrollOutcome::Buffered, ScrollOutcome::Buffered),
+    ] {
+        assert_eq!(lines(true, x, y), accelerated, "accelerated ({x}, {y})");
+        assert_eq!(lines(false, x, y), plain, "plain ({x}, {y})");
+    }
+}

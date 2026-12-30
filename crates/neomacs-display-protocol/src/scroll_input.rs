@@ -20,6 +20,10 @@ const fn default_use_mwheel_momentum() -> bool {
     true
 }
 
+const fn default_use_mwheel_acceleration() -> bool {
+    true
+}
+
 /// Backend-specific scroll scaling and momentum rules for one published frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "platform", rename_all = "snake_case")]
@@ -38,12 +42,16 @@ pub enum PlatformScrollPolicy {
     /// `ns-scroll-event-delta-factor` scales native pixel deltas, and
     /// `ns-use-mwheel-momentum` controls whether OS momentum-phase events are
     /// forwarded or replaced by a single `touch-end` event for Lisp momentum
-    /// (`pixel-scroll-precision-mode`).
+    /// (`pixel-scroll-precision-mode`). `ns-use-mwheel-acceleration`
+    /// (`src/nsterm.m:7895`) decides whether one click of a mouse wheel may
+    /// scroll more than one line.
     Ns {
         #[serde(default = "default_delta_factor")]
         delta_factor: f64,
         #[serde(default = "default_use_mwheel_momentum")]
         use_mwheel_momentum: bool,
+        #[serde(default = "default_use_mwheel_acceleration")]
+        use_mwheel_acceleration: bool,
     },
 }
 
@@ -79,8 +87,43 @@ impl ScrollInputPolicy {
             platform: PlatformScrollPolicy::Ns {
                 delta_factor,
                 use_mwheel_momentum,
+                use_mwheel_acceleration: true,
             },
         }
+    }
+
+    /// Set `ns-use-mwheel-acceleration` (no effect off the NS backend).
+    #[must_use]
+    pub const fn with_ns_acceleration(mut self, enabled: bool) -> Self {
+        if let PlatformScrollPolicy::Ns {
+            use_mwheel_acceleration,
+            ..
+        } = &mut self.platform
+        {
+            *use_mwheel_acceleration = enabled;
+        }
+        self
+    }
+
+    /// The signed line count GNU NS gives one click of a mouse wheel
+    /// (`src/nsterm.m:7879-7897`), or `None` off the NS backend. The click
+    /// always scrolls, however small the fraction of a line macOS reports.
+    #[must_use]
+    pub fn ns_wheel_lines(self, delta: f64) -> Option<f64> {
+        let PlatformScrollPolicy::Ns {
+            use_mwheel_acceleration,
+            ..
+        } = self.platform
+        else {
+            return None;
+        };
+        Some(if delta == 0.0 {
+            0.0
+        } else if use_mwheel_acceleration {
+            delta.abs().ceil().copysign(delta)
+        } else {
+            1.0_f64.copysign(delta)
+        })
     }
 
     /// Scale factor for X11/XI2 continuous scroll deltas (`1.0` on non-X11).

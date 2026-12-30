@@ -140,7 +140,27 @@ impl ScrollInput {
                 x *= distance;
                 y *= distance;
             }
-            Units::Lines => {}
+            Units::Lines => {
+                // GNU NS scrolls one axis for each click, the vertical one
+                // unless it is zero, and carries no fraction to the next.
+                if let (Some(columns), Some(lines)) = (
+                    target.policy.ns_wheel_lines(x),
+                    target.policy.ns_wheel_lines(y),
+                ) {
+                    self.reset_accumulator();
+                    return match (columns, lines) {
+                        (0.0, 0.0) => ScrollOutcome::Buffered,
+                        (columns, 0.0) => ScrollOutcome::Emit(ScrollDelta::Lines {
+                            x: columns as f32,
+                            y: 0.0,
+                        }),
+                        (_, lines) => ScrollOutcome::Emit(ScrollDelta::Lines {
+                            x: 0.0,
+                            y: lines as f32,
+                        }),
+                    };
+                }
+            }
         }
         if self.context != Some((target, units)) {
             self.reset_accumulator();

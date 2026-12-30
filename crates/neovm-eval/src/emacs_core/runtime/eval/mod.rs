@@ -9444,7 +9444,11 @@ impl Context {
                 let use_mwheel_momentum = self
                     .builtin_var_value_by_name("ns-use-mwheel-momentum")
                     .is_none_or(|value| value.is_truthy());
+                let use_mwheel_acceleration = self
+                    .builtin_var_value_by_name("ns-use-mwheel-acceleration")
+                    .is_none_or(|value| value.is_truthy());
                 ScrollInputPolicy::ns(factor, use_mwheel_momentum)
+                    .with_ns_acceleration(use_mwheel_acceleration)
             }
             PlatformSurface::W32 => ScrollInputPolicy::generic(),
         }
