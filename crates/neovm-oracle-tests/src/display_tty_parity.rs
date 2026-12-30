@@ -123,3 +123,48 @@ fn oracle_make_process_shared_stderr_default_sentinel_ordering_parity() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_composition_width_substring_ctl_arrow_and_live_table() {
+    let form = r#"
+(list
+ ;; 1. Registered Form-B substring retains registered composition width,
+ ;;    while a forged unregistered Form-B ID with mismatched length is ignored.
+ (let ((s (copy-sequence "国a"))
+       (forged (copy-sequence "国")))
+   (compose-string-internal s 0 2 [?a])
+   (put-text-property 0 1 'composition '(-1 2 [97]) forged)
+   (list (string-width s) (string-width (substring s 0 1)) (string-width forged)))
+ ;; 2. Control characters respect ctl-arrow; TAB stays 1 and newline stays 0.
+ (let ((ctl-arrow nil)
+       (s1 (string 1))
+       (sn (string ?\n))
+       (st (string ?\t)))
+   (compose-string-internal s1 0 1)
+   (compose-string-internal sn 0 1)
+   (compose-string-internal st 0 1)
+   (list (string-width s1) (string-width sn) (string-width st)))
+ (let ((ctl-arrow t)
+       (s2 (string 2)))
+   (compose-string-internal s2 0 1)
+   (string-width s2))
+ ;; 3. find-composition-internal registers with live char-width-table.
+ (let ((char-width-table (copy-sequence char-width-table))
+       (s (copy-sequence "国")))
+   (set-char-table-range char-width-table ?国 5)
+   (compose-string-internal s 0 1)
+   (let ((detail (find-composition-internal 0 nil s t)))
+     (list (nth 5 detail) (string-width s))))
+ ;; 4. Buffer current-column registers with live char-width-table and ctl-arrow.
+ (with-temp-buffer
+   (let ((char-width-table (copy-sequence char-width-table)))
+     (set-char-table-range char-width-table ?漢 6)
+     (insert "漢")
+     (compose-region-internal 1 2)
+     (goto-char 2)
+     (let ((col (current-column)))
+       (list col (nth 5 (find-composition-internal 1 nil nil t)))))))
+"#;
+    let expect = expect_test::expect![[r#""OK ((1 1 2) (4 0 1) 2 (5 5) (6 6))""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
