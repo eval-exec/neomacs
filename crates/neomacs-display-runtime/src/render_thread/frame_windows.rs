@@ -1412,11 +1412,30 @@ pub(crate) struct ImePreedit {
     pub cursor_range: Option<(usize, usize)>,
 }
 
+/// Where active IME preedit text is visually rendered.
+///
+/// Native candidate-panel anchoring (`set_ime_cursor_area`) and raw keystroke
+/// suppression during composition always follow [`InputMethodState::has_preedit`],
+/// independent of which renderer draws the preedit glyphs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum ImePreeditPresentation {
+    /// Evaluator + layout engine own inline preedit layout via GNU
+    /// `PREEDIT_TEXT_EVENT` (`x-preedit-text` `before-string` overlay),
+    /// reflowing following text at the insertion point.
+    #[default]
+    InlineLayout,
+    /// Fallback renderer-drawn floating overlay at the cursor target without
+    /// text reflow.
+    #[cfg_attr(not(test), allow(dead_code))]
+    TransientOverlay,
+}
+
 /// Native input-method state, kept separate from renderer-owned overlays.
 /// Its methods are the only way to transition between inactive and preedit.
 #[derive(Default)]
 pub(super) struct InputMethodState {
     preedit: Option<ImePreedit>,
+    presentation: ImePreeditPresentation,
 }
 
 impl InputMethodState {
@@ -1437,8 +1456,35 @@ impl InputMethodState {
         self.preedit = None;
     }
 
+    #[cfg(test)]
     pub(super) fn preedit(&self) -> Option<&ImePreedit> {
         self.preedit.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn presentation(&self) -> ImePreeditPresentation {
+        self.presentation
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_presentation(&mut self, presentation: ImePreeditPresentation) {
+        self.presentation = presentation;
+    }
+
+    /// Preedit text to paint as a renderer-side transient overlay.
+    ///
+    /// Returns `None` under [`ImePreeditPresentation::InlineLayout`] so the
+    /// render pass never double-draws a floating box over the layout engine's
+    /// inline `before-string` preedit.
+    pub(super) fn transient_overlay_preedit(&self) -> Option<&ImePreedit> {
+        match self.presentation {
+            ImePreeditPresentation::InlineLayout => None,
+            ImePreeditPresentation::TransientOverlay => self.preedit.as_ref(),
+        }
+    }
+
+    pub(super) fn draws_transient_overlay(&self) -> bool {
+        self.transient_overlay_preedit().is_some()
     }
 
     pub(super) fn has_preedit(&self) -> bool {
@@ -2385,6 +2431,10 @@ impl GuiFrameRenderState {
 
     pub(super) fn has_ime_preedit(&self) -> bool {
         self.input_method.has_preedit()
+    }
+
+    pub(super) fn draws_transient_preedit_overlay(&self) -> bool {
+        self.input_method.draws_transient_overlay()
     }
 
     pub(super) fn mark_dirty(&mut self) {

@@ -484,6 +484,17 @@ fn every_transport_variant_has_locked_down_semantics() {
         true,
     );
     assert_policy(
+        InputEvent::ImePreedit {
+            text: Some("ben".to_string()),
+            cursor_range: Some((3, 3)),
+            emacs_frame_id: 0,
+        },
+        FrontendEventClass::LispSpecial,
+        PendingPolicy::Filterable("preedit-text"),
+        false,
+        false,
+    );
+    assert_policy(
         InputEvent::PresentedRegion {
             presentation: 1,
             hit: None,

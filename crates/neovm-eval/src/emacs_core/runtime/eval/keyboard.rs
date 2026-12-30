@@ -1985,6 +1985,19 @@ pub enum InputEvent {
     },
     /// Window-manager close request.
     WindowClose { emacs_frame_id: u64 },
+    /// GNU `PREEDIT_TEXT_EVENT` (`src/keyboard.c:4306, 7297-7298`,
+    /// `src/gtkutil.c:6412-6447`): native input-method preedit update.
+    ///
+    /// `read_char` builds `(preedit-text TEXT-OR-NIL)` (putting `'cursor t` on
+    /// the preedit caret character when `cursor_range` is supplied) and runs
+    /// its `special-event-map` binding (`x-preedit-text` in
+    /// `lisp/term/neo-win.el`), which installs a window-local `before-string`
+    /// overlay laid out inline at point so following text reflows.
+    ImePreedit {
+        text: Option<String>,
+        cursor_range: Option<(usize, usize)>,
+        emacs_frame_id: u64,
+    },
     /// A TTY connection was lost, rather than a window being closed.
     /// GNU keyboard.c:8129 deletes the whole terminal with `noelisp`;
     /// graphical display loss has a different backend-specific ordering.
@@ -2621,6 +2634,7 @@ impl InputEvent {
             | Self::SystemFontRenderingChanged { .. }
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
+            | Self::ImePreedit { .. }
             | Self::TtyHangup { .. }
             | Self::DisplayDisconnected
             | Self::ThreadEvent { .. }
@@ -2753,6 +2767,7 @@ impl InputEvent {
             | Self::SystemFontRenderingChanged { .. }
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
+            | Self::ImePreedit { .. }
             | Self::TtyHangup { .. }
             | Self::DisplayDisconnected
             | Self::ThreadEvent { .. }
@@ -2860,6 +2875,7 @@ impl InputEvent {
             | Self::SystemFontRenderingChanged { .. }
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
+            | Self::ImePreedit { .. }
             | Self::TtyHangup { .. }
             | Self::DisplayDisconnected
             | Self::ThreadEvent { .. }
@@ -2907,7 +2923,8 @@ impl InputEvent {
             | Self::WindowIconifyChanged { emacs_frame_id, .. }
             | Self::WindowFrameInsetsChanged { emacs_frame_id, .. }
             | Self::Focus { emacs_frame_id, .. }
-            | Self::WindowClose { emacs_frame_id, .. } => {
+            | Self::WindowClose { emacs_frame_id, .. }
+            | Self::ImePreedit { emacs_frame_id, .. } => {
                 if *emacs_frame_id != 0 {
                     out.push(*emacs_frame_id);
                 }
@@ -3091,6 +3108,7 @@ impl InputEvent {
             | Self::SystemFontRenderingChanged { .. }
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
+            | Self::ImePreedit { .. }
             | Self::TtyHangup { .. }
             | Self::DisplayDisconnected
             // A THREAD_EVENT is an input event, never the quit character.
@@ -7395,6 +7413,50 @@ impl crate::emacs_core::eval::Context {
             InputEvent::WindowClose { emacs_frame_id } => {
                 self.handle_window_close_input_event(emacs_frame_id, idle_policy)?;
                 Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::ImePreedit {
+                text, cursor_range, ..
+            } => {
+                // GNU `PREEDIT_TEXT_EVENT` (`src/keyboard.c:4306, 7297-7298`,
+                // `src/gtkutil.c:6412-6447`): build `(preedit-text TEXT-OR-NIL)`
+                // with `'cursor t` at the IME caret when non-empty, then run
+                // its `special-event-map` binding (`x-preedit-text`).
+                let arg = match text.as_deref() {
+                    Some(text) if !text.is_empty() => {
+                        let string_val = Value::string(text);
+                        let schars = text.chars().count();
+                        if schars > 0
+                            && let Some((start_byte, _)) = cursor_range
+                        {
+                            let cursor_char = text
+                                .char_indices()
+                                .take_while(|&(byte_idx, _)| byte_idx < start_byte)
+                                .count();
+                            let prop_start = cursor_char.min(schars - 1);
+                            let prop_end = (cursor_char + 1).min(schars);
+                            let root_scope = self.save_specpdl_roots();
+                            self.push_specpdl_root(string_val);
+                            let put_res =
+                                neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
+                                    self,
+                                    Value::fixnum(prop_start as i64),
+                                    Value::fixnum(prop_end as i64),
+                                    Value::symbol("cursor"),
+                                    Value::T,
+                                    string_val,
+                                );
+                            self.restore_specpdl_roots(root_scope);
+                            put_res?;
+                        }
+                        string_val
+                    }
+                    _ => Value::NIL,
+                };
+                let event = Value::list(vec![Value::symbol("preedit-text"), arg]);
+                if self.execute_special_event_if_bound(event)? {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::TtyHangup { terminal_id } => {
                 self.delete_input_terminal_noelisp(terminal_id)?;

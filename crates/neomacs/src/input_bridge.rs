@@ -723,6 +723,15 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
         DisplayEvent::WindowClose { emacs_frame_id } => Some(KbInputEvent::WindowClose {
             emacs_frame_id: *emacs_frame_id,
         }),
+        DisplayEvent::ImePreedit {
+            text,
+            cursor_range,
+            emacs_frame_id,
+        } => Some(KbInputEvent::ImePreedit {
+            text: text.clone(),
+            cursor_range: *cursor_range,
+            emacs_frame_id: *emacs_frame_id,
+        }),
         DisplayEvent::DisplayDisconnected => Some(KbInputEvent::DisplayDisconnected),
         DisplayEvent::WindowFocus {
             focused,

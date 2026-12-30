@@ -3230,6 +3230,119 @@ fn recursive_edit_runs_top_level_before_outer_command_loop_reads_input() {
 }
 
 #[test]
+fn ime_preedit_input_event_dispatches_gnu_preedit_text_special_event() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let buf = ev.edit.buffers.create_buffer("*ime-preedit-dispatch*");
+    ev.edit.buffers.set_current(buf);
+    let frame = ev.frame_manager_mut().create_frame("F1", 80, 24, buf);
+    assert!(ev.frame_manager_mut().select_frame(frame));
+    ev.eval_str_each(
+        r#"(progn
+             (insert "ab")
+             (goto-char 2)
+             (setq test-preedit-overlay nil)
+             (setq test-preedit-events nil)
+             (defalias 'command-execute
+               (lambda (cmd &optional _record keys _special)
+                 (funcall cmd (aref keys 0))))
+             (defalias 'test-preedit-handler
+               (lambda (event)
+                 (interactive "e")
+                 (setq test-preedit-events (cons event test-preedit-events))
+                 (if test-preedit-overlay
+                     (progn
+                       (delete-overlay test-preedit-overlay)
+                       (setq test-preedit-overlay nil)))
+                 (if (nth 1 event)
+                     (let ((string (copy-sequence (nth 1 event))))
+                       (put-text-property 0 (length string) 'face '(:underline t) string)
+                       (setq test-preedit-overlay (make-overlay (point) (point)))
+                       (overlay-put test-preedit-overlay 'window (selected-window))
+                       (overlay-put test-preedit-overlay 'before-string string)))))
+             (setq special-event-map (make-sparse-keymap))
+             (define-key special-event-map [preedit-text] #'test-preedit-handler))"#,
+    );
+
+    // 1. Bound [preedit-text] consumes the event in `read-event`, installs the
+    // window-local before-string overlay with `:underline t` and `'cursor t` at
+    // the caret char (GNU `src/gtkutil.c:6425-6430`), and delivers the next key.
+    let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::ImePreedit {
+        text: Some("ben".to_string()),
+        cursor_range: Some((3, 3)),
+        emacs_frame_id: 0,
+    })
+    .expect("queue active preedit");
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+        crate::emacs_core::eval::keyboard::KeyEvent::char('z'),
+    ))
+    .expect("queue follow-up key");
+    let got = ev.eval_str("(read-event)").expect("read-event");
+    assert_eq!(got, Value::fixnum(i64::from('z' as u32)));
+
+    let before_str = ev
+        .eval_str("(overlay-get test-preedit-overlay 'before-string)")
+        .expect("before-string");
+    assert_eq!(before_str.as_utf8_str(), Some("ben"));
+    assert_eq!(
+        ev.eval_str(
+            "(get-text-property 0 'face (overlay-get test-preedit-overlay 'before-string))"
+        )
+        .expect("underline face"),
+        ev.eval_str("'(:underline t)").unwrap()
+    );
+    assert_eq!(
+        ev.eval_str("(list (get-text-property 0 'cursor (overlay-get test-preedit-overlay 'before-string)) (get-text-property 2 'cursor (overlay-get test-preedit-overlay 'before-string)))")
+            .expect("cursor property"),
+        ev.eval_str("'(nil t)").unwrap()
+    );
+    assert_eq!(
+        ev.eval_str("(eq (overlay-get test-preedit-overlay 'window) (selected-window))")
+            .expect("window-local overlay"),
+        Value::T
+    );
+
+    // 2. Clearing preedit sends `(preedit-text nil)` which deletes the overlay.
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::ImePreedit {
+        text: None,
+        cursor_range: None,
+        emacs_frame_id: 0,
+    })
+    .expect("queue clear preedit");
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+        crate::emacs_core::eval::keyboard::KeyEvent::char('q'),
+    ))
+    .expect("queue key after clear");
+    let got2 = ev.eval_str("(read-event)").expect("read-event 2");
+    assert_eq!(got2, Value::fixnum(i64::from('q' as u32)));
+    assert_eq!(
+        ev.eval_str("test-preedit-overlay")
+            .expect("cleared overlay"),
+        Value::NIL
+    );
+
+    // 3. When `[preedit-text]` is unbound, GNU `PREEDIT_TEXT_EVENT` surfaces as
+    // `(preedit-text TEXT)` with `'cursor t` on the multibyte caret char.
+    ev.eval_str("(define-key special-event-map [preedit-text] nil)")
+        .expect("unbind preedit-text");
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::ImePreedit {
+        text: Some("你好".to_string()),
+        cursor_range: Some((3, 3)),
+        emacs_frame_id: 0,
+    })
+    .expect("queue multibyte preedit");
+    drop(tx);
+    let raw = ev.eval_str("(read-event)").expect("raw preedit event");
+    ev.set_variable("test-raw-preedit", raw);
+    assert_eq!(
+        ev.eval_str("(list (car test-raw-preedit) (substring-no-properties (nth 1 test-raw-preedit)) (get-text-property 0 'cursor (nth 1 test-raw-preedit)) (get-text-property 1 'cursor (nth 1 test-raw-preedit)))")
+            .expect("inspect raw preedit"),
+        ev.eval_str("'(preedit-text \"你好\" nil t)").unwrap()
+    );
+}
+
+#[test]
 fn nested_recursive_edit_propagates_top_level_and_runs_unwind_cleanup() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();

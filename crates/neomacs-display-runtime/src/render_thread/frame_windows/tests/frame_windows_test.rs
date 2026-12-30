@@ -4314,6 +4314,52 @@ fn render_ime_preedit_mutations_only_dirty_on_actual_change() {
 }
 
 #[test]
+fn inline_ime_preedit_presentation_suppresses_transient_overlay_while_tracking_session() {
+    let mut window = test_window_state_with_focus(42, true);
+    assert_eq!(
+        window.render.input_method.presentation(),
+        ImePreeditPresentation::InlineLayout
+    );
+
+    assert!(
+        window
+            .render
+            .set_ime_preedit("ben".to_string(), Some((3, 3)))
+    );
+    // Active composition still suppresses raw keystrokes and anchors the OS
+    // candidate panel via `has_ime_preedit()`, while inline layout prevents
+    // double-rendering a floating renderer overlay.
+    assert!(window.render.has_ime_preedit());
+    assert!(!window.render.draws_transient_preedit_overlay());
+    assert!(
+        window
+            .render
+            .input_method
+            .transient_overlay_preedit()
+            .is_none()
+    );
+
+    // Explicit fallback presentation re-enables transient overlay rendering.
+    window
+        .render
+        .input_method
+        .set_presentation(ImePreeditPresentation::TransientOverlay);
+    assert!(window.render.draws_transient_preedit_overlay());
+    assert_eq!(
+        window
+            .render
+            .input_method
+            .transient_overlay_preedit()
+            .map(|p| p.text.as_str()),
+        Some("ben")
+    );
+
+    assert!(window.render.clear_ime_preedit());
+    assert!(!window.render.has_ime_preedit());
+    assert!(!window.render.draws_transient_preedit_overlay());
+}
+
+#[test]
 fn initial_window_presentation_policy_decisions_cover_all_visibilities() {
     // MapAtCreate (Linux/Windows): passes requested visibility at create time,
     // and only miniaturizes post-create when iconified.

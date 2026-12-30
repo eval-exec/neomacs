@@ -600,6 +600,9 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
             special_input(PendingInputPolicy::Filterable("select-window"), true, false)
         }
         InputEvent::WindowClose { .. } => special_input(PendingInputPolicy::Always, true, true),
+        InputEvent::ImePreedit { .. } => {
+            special_input(PendingInputPolicy::Filterable("preedit-text"), false, false)
+        }
     }
 }
 

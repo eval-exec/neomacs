@@ -218,6 +218,17 @@ pub enum InputEvent {
         /// Emacs frame_id of the window being closed
         emacs_frame_id: u64,
     },
+    /// Native input-method preedit update (GNU `PREEDIT_TEXT_EVENT`,
+    /// `src/keyboard.c:4306, 7297-7298`, `src/gtkutil.c:6412-6447`).
+    ///
+    /// `text` is `Some(preedit)` while composing and `None` when composition
+    /// ends (`Commit`, empty `Preedit`, `Disabled`, or focus loss).
+    /// `cursor_range` is winit's UTF-8 byte range into `text`, if provided.
+    ImePreedit {
+        text: Option<String>,
+        cursor_range: Option<(usize, usize)>,
+        emacs_frame_id: u64,
+    },
     /// The native graphical display connection closed (render loop exited,
     /// e.g. Wayland/X11 compositor disconnect).
     ///
@@ -1752,6 +1763,7 @@ impl RenderComms {
             InputEvent::WindowIconifyChanged { .. } => "window-iconify-changed",
             InputEvent::WindowFrameInsetsChanged { .. } => "window-frame-insets-changed",
             InputEvent::WindowClose { .. } => "window-close",
+            InputEvent::ImePreedit { .. } => "ime-preedit",
             InputEvent::DisplayDisconnected => "display-disconnected",
             InputEvent::WindowFocus { .. } => "window-focus",
             InputEvent::MonitorsChanged { .. } => "monitors-changed",

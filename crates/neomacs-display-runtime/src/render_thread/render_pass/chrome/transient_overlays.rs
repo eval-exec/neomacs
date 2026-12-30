@@ -180,7 +180,7 @@ pub(super) fn draw_panels(
     height: u32,
 ) {
     let ime_preedit = frame_ime_preedit_overlay(
-        render.input_method.preedit(),
+        render.input_method.transient_overlay_preedit(),
         render.cursor.target_cloned(),
         render.emacs_frame_id,
         render.compositor.current_frame.as_ref(),
