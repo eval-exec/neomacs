@@ -1941,13 +1941,19 @@ fn oracle_libxml_parse_xml_wellformedness_blanks_and_html_case() {
    (funcall parse-xml "<a> <b></b> </a>")
    (funcall parse-xml "<a><!--c--> </a>")
    (funcall parse-xml "<a> <b> </b> </a>")
+   (funcall parse-xml "<a> <?p?> </a>")
+   (funcall parse-xml "<a> <![CDATA[]]> </a>")
+   (funcall parse-xml "<p>Hello <b>x</b> <i>y</i></p>")
+   (funcall parse-xml "<a>x<!--c--> </a>")
+   (funcall parse-xml "<p><b>x</b> <i>y</i> tail</p>")
+   (funcall parse-xml "<a><![CDATA[x]]> <b/></a>")
    (funcall parse-html "<BR>")
    (funcall parse-html "<DIV CLASS=\"X\"><BR></DIV>")
    (funcall parse-html "<p id=first ID=second>")
    (funcall parse-html "<p ID=first id=second>")
    (funcall parse-html "<p class=a CLASS=b>")))"#;
     let expect = expect_test::expect![[
-        r#""OK (nil nil nil nil nil nil (a nil \" \") (a nil \"\\n\") (a nil (b nil)) (a nil (comment nil \"c\")) (a nil (b nil \" \")) (html nil (body nil (br nil))) (html nil (body nil (div ((class . \"X\")) (br nil)))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((class . \"a\"))))))""#
+        r#""OK (nil nil nil nil nil nil (a nil \" \") (a nil \"\\n\") (a nil (b nil)) (a nil (comment nil \"c\")) (a nil (b nil \" \")) (a nil nil) (a nil \"\") (p nil \"Hello \" (b nil \"x\") \" \" (i nil \"y\")) (a nil \"x\" (comment nil \"c\") \" \") (p nil (b nil \"x\") (i nil \"y\") \" tail\") (a nil \"x\" (b nil)) (html nil (body nil (br nil))) (html nil (body nil (div ((class . \"X\")) (br nil)))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((class . \"a\"))))))""#
     ]];
     assert_oracle_parity_expect(form, expect);
 }

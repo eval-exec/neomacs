@@ -126,52 +126,50 @@ impl NamespaceScopes {
     }
 }
 
-/// Child node accumulated inside an open XML element.
+/// Open XML element frame tracking libxml2 `XML_PARSE_NOBLANKS` (`areBlanks`)
+/// child state.
 ///
-/// Under libxml2's `XML_PARSE_NOBLANKS` (`src/xml.c:226-227`), libxml2 drops
-/// whitespace-only text nodes when the element also has non-blank siblings
-/// (elements, comments, CDATA, or non-blank text), but preserves a blank-only
-/// text node when it is the sole content of an element (e.g. `<a> </a>` ->
-/// `(a nil " ")`).
-enum XmlChild {
-    Node(Value),
-    BlankText(String),
-}
-
+/// Under libxml2 `XML_PARSE_NOBLANKS` (`src/xml.c:226-227` + libxml2
+/// `parser.c:areBlanks`), a whitespace-only character-data run inside an
+/// element is preserved if and only if:
+/// 1. an earlier `XML_TEXT_NODE` (non-blank text or a resolved character/entity
+///    reference — *not* an element, comment, CDATA section, or processing
+///    instruction) has already been seen in this element (mixed-content
+///    whitespace, e.g. `<p>Hello <b>x</b> <i>y</i></p>` and `<a>x<!--c--> </a>`),
+/// 2. OR the blank run is the sole content of the element, immediately
+///    followed by its end tag with no prior child markup (`<a> </a>`).
 struct XmlElementFrame {
     tag: String,
     attrs: Vec<Value>,
-    children: Vec<XmlChild>,
+    children: Vec<Value>,
+    has_text_node: bool,
+    has_any_child: bool,
 }
 
 impl XmlElementFrame {
+    fn new(tag: String, attrs: Vec<Value>) -> Self {
+        Self {
+            tag,
+            attrs,
+            children: Vec::new(),
+            has_text_node: false,
+            has_any_child: false,
+        }
+    }
+
+    fn push_text(&mut self, text: &str) {
+        self.children.push(Value::string(text));
+        self.has_text_node = true;
+        self.has_any_child = true;
+    }
+
+    fn push_non_text_child(&mut self, value: Value) {
+        self.children.push(value);
+        self.has_any_child = true;
+    }
+
     fn into_node(self) -> Value {
-        let has_non_blank = self
-            .children
-            .iter()
-            .any(|child| matches!(child, XmlChild::Node(_)));
-        let children = if has_non_blank {
-            self.children
-                .into_iter()
-                .filter_map(|child| match child {
-                    XmlChild::Node(val) => Some(val),
-                    XmlChild::BlankText(_) => None,
-                })
-                .collect()
-        } else {
-            let mut blank = String::new();
-            for child in self.children {
-                if let XmlChild::BlankText(text) = child {
-                    blank.push_str(&text);
-                }
-            }
-            if blank.is_empty() {
-                Vec::new()
-            } else {
-                vec![Value::string(blank)]
-            }
-        };
-        make_element_node(&self.tag, self.attrs, children)
+        make_element_node(&self.tag, self.attrs, self.children)
     }
 }
 
@@ -204,10 +202,11 @@ impl PendingText {
         self.text.is_empty()
     }
 
-    /// Emit the accumulated run into the current element frame, or reject
-    /// non-blank character data appearing outside the root element (which is
-    /// not well-formed XML and makes libxml2 return `NULL`).
-    fn flush(&mut self, stack: &mut [XmlElementFrame]) -> Option<()> {
+    /// Emit the accumulated run into the current element frame following
+    /// libxml2 `areBlanks()` semantics, or reject non-blank character data
+    /// appearing outside the root element (which is not well-formed XML and
+    /// makes libxml2 return `NULL`).
+    fn flush(&mut self, stack: &mut [XmlElementFrame], at_end_tag: bool) -> Option<()> {
         if self.is_empty() {
             return Some(());
         }
@@ -215,12 +214,8 @@ impl PendingText {
         let saw_reference = std::mem::replace(&mut self.saw_reference, false);
         let is_blank = !saw_reference && is_xml_blank_text(&text);
         if let Some(frame) = stack.last_mut() {
-            if is_blank {
-                frame.children.push(XmlChild::BlankText(text));
-            } else {
-                frame
-                    .children
-                    .push(XmlChild::Node(Value::string(text.as_str())));
+            if !is_blank || frame.has_text_node || (at_end_tag && !frame.has_any_child) {
+                frame.push_text(text.as_str());
             }
             Some(())
         } else if is_blank {
@@ -252,7 +247,7 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(ref e)) => {
-                pending.flush(&mut stack)?;
+                pending.flush(&mut stack, false)?;
                 if stack.is_empty() {
                     root_element_count += 1;
                     if root_element_count > 1 {
@@ -267,14 +262,10 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                 let raw_tag = String::from_utf8_lossy(name.as_ref());
                 let tag = scopes.resolve(raw_tag.as_ref());
                 let attrs = parse_xml_attributes(e.attributes(), &scopes)?;
-                stack.push(XmlElementFrame {
-                    tag,
-                    attrs,
-                    children: Vec::new(),
-                });
+                stack.push(XmlElementFrame::new(tag, attrs));
             }
             Ok(Event::Empty(ref e)) => {
-                pending.flush(&mut stack)?;
+                pending.flush(&mut stack, false)?;
                 if stack.is_empty() {
                     root_element_count += 1;
                     if root_element_count > 1 {
@@ -291,18 +282,18 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                 scopes.frames.pop();
                 let node = make_element_node(&tag, attrs, Vec::new());
                 if let Some(frame) = stack.last_mut() {
-                    frame.children.push(XmlChild::Node(node));
+                    frame.push_non_text_child(node);
                 } else {
                     top_level.push(node);
                 }
             }
             Ok(Event::End(_)) => {
-                pending.flush(&mut stack)?;
+                pending.flush(&mut stack, true)?;
                 scopes.frames.pop();
                 let frame = stack.pop()?;
                 let node = frame.into_node();
                 if let Some(parent) = stack.last_mut() {
-                    parent.children.push(XmlChild::Node(node));
+                    parent.push_non_text_child(node);
                 } else {
                     top_level.push(node);
                 }
@@ -324,19 +315,25 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
             }
             Ok(Event::CData(ref e)) => {
                 // libxml2 keeps a CDATA section as its own
-                // XML_CDATA_SECTION_NODE, which GNU turns into its own string
-                // child (`src/xml.c:158-160`), so it does NOT join the run.
-                pending.flush(&mut stack)?;
+                // XML_CDATA_SECTION_NODE (distinct from XML_TEXT_NODE for
+                // `areBlanks()`), which GNU `make_dom` (`src/xml.c:158-161`)
+                // turns into its own string child (including `""` when empty).
+                pending.flush(&mut stack, false)?;
                 let frame = stack.last_mut()?;
                 let text = String::from_utf8_lossy(e.as_ref());
-                if !text.is_empty() {
-                    frame
-                        .children
-                        .push(XmlChild::Node(Value::string(text.as_ref())));
+                frame.push_non_text_child(Value::string(text.as_ref()));
+            }
+            Ok(Event::PI(_)) => {
+                // Processing instructions are non-text markup for `areBlanks()`
+                // and GNU `make_dom` (`src/xml.c:173-174`) maps `XML_PI_NODE`
+                // inside an element to `Qnil`.
+                pending.flush(&mut stack, false)?;
+                if let Some(frame) = stack.last_mut() {
+                    frame.push_non_text_child(Value::NIL);
                 }
             }
             Ok(Event::Comment(ref e)) => {
-                pending.flush(&mut stack)?;
+                pending.flush(&mut stack, false)?;
                 if discard_comments && stack.is_empty() {
                     continue;
                 }
@@ -347,14 +344,14 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                     Value::string(text.as_ref()),
                 ]);
                 if let Some(frame) = stack.last_mut() {
-                    frame.children.push(XmlChild::Node(node));
+                    frame.push_non_text_child(node);
                 } else {
                     has_top_level_comments = true;
                     top_level.push(node);
                 }
             }
             Ok(Event::Eof) => {
-                pending.flush(&mut stack)?;
+                pending.flush(&mut stack, false)?;
                 break;
             }
             Err(_) => return None,
@@ -1243,9 +1240,6 @@ fn closing_tag_start(text: &str, tag: &str) -> Option<usize> {
 /// directly preserves source order so `<p id=first ID=second>` retains
 /// `(id . "first")`.
 fn convert_tl_attributes(element: &tl::HTMLTag<'_>) -> Vec<Value> {
-    if element.attributes().is_empty() {
-        return Vec::new();
-    }
     // `tl::HTMLTag::raw()` spans the entire subtree; scan only the opening-tag
     // byte prefix before UTF-8 conversion so nested elements stay linear in
     // tag header length rather than re-validating subtree contents.
