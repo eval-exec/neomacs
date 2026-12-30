@@ -2684,6 +2684,21 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     #[cfg(target_os = "macos")]
+    fn ns_select_font(
+        &mut self,
+        font: neomacs_display_protocol::NsFontRequest,
+    ) -> Result<Option<neomacs_display_protocol::NsFontChoice>, String> {
+        let (reply, result) = crossbeam_channel::bounded(1);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsSelectFont { font, reply }),
+            "failed to open the font panel",
+        )?;
+        result
+            .recv()
+            .map_err(|err| format!("failed to receive the selected font: {err}"))
+    }
+
+    #[cfg(target_os = "macos")]
     fn ns_dock(&mut self, request: neomacs_display_protocol::NsDockRequest) {
         if let Err(err) = self.send_render_command(
             RenderCommand::Window(WindowCommand::NsDock(request)),

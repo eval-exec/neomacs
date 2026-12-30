@@ -276,6 +276,8 @@ impl RenderApp {
                 apply_ns_show_panel(panel);
             }
             #[cfg(target_os = "macos")]
+            WindowCommand::NsSelectFont { font, reply } => self.macos_font_panel.open(&font, reply),
+            #[cfg(target_os = "macos")]
             WindowCommand::NsDock(request) => self.macos_dock.apply(request),
             #[cfg(target_os = "macos")]
             WindowCommand::NsPerformService {

@@ -707,6 +707,15 @@ pub trait DisplayHost {
         None
     }
 
+    /// Let the user select a font; `None` when they cancel.
+    #[cfg(target_os = "macos")]
+    fn ns_select_font(
+        &mut self,
+        _font: neomacs_display_protocol::NsFontRequest,
+    ) -> Result<Option<neomacs_display_protocol::NsFontChoice>, String> {
+        Ok(None)
+    }
+
     /// Change the application's Dock icon.
     #[cfg(target_os = "macos")]
     fn ns_dock(&mut self, _request: neomacs_display_protocol::NsDockRequest) {}

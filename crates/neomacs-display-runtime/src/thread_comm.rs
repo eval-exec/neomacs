@@ -607,6 +607,13 @@ pub enum WindowCommand {
     NsShowPanel {
         panel: neomacs_display_protocol::NsPanelKind,
     },
+    /// Let the user select a font (`x-select-font`, GNU `src/nsfns.m:1688`).
+    /// The reply is `None` when the user cancels.
+    #[cfg(target_os = "macos")]
+    NsSelectFont {
+        font: neomacs_display_protocol::NsFontRequest,
+        reply: crossbeam_channel::Sender<Option<neomacs_display_protocol::NsFontChoice>>,
+    },
     /// Change the Dock icon (`ns-badge`, `ns-request-user-attention` and
     /// `ns-progress-indicator`, GNU `src/nsfns.m:3779-3903`).
     #[cfg(target_os = "macos")]

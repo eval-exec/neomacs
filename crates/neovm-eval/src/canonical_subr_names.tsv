@@ -1100,6 +1100,7 @@ ns-hide-emacs	1	1	display	macos
 ns-read-file-name	1	5	display	macos
 ns-popup-color-panel	0	1	display	macos
 ns-show-character-palette	0	0	display	macos
+x-select-font	0	2	display	macos
 ns-badge	1	1	display	macos
 ns-request-user-attention	1	1	display	macos
 ns-progress-indicator	1	1	display	macos

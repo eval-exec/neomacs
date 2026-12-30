@@ -35,6 +35,11 @@ struct PlatformState {
     ns_dock: RefCell<Vec<neomacs_display_protocol::NsDockRequest>>,
     #[cfg(target_os = "macos")]
     ns_scripts: RefCell<Vec<String>>,
+    #[cfg(target_os = "macos")]
+    ns_fonts: RefCell<Vec<neomacs_display_protocol::NsFontRequest>>,
+    /// Answers for `ns_select_font`, last first.
+    #[cfg(target_os = "macos")]
+    ns_font_choices: RefCell<Vec<neomacs_display_protocol::NsFontChoice>>,
     frame_restacks: RefCell<Vec<(u64, u64, bool)>>,
     frame_restack_error: RefCell<Option<String>>,
     /// `raise-frame` and `lower-frame` requests, in order.
@@ -65,6 +70,10 @@ impl PlatformState {
             ns_dock: RefCell::new(Vec::new()),
             #[cfg(target_os = "macos")]
             ns_scripts: RefCell::new(Vec::new()),
+            #[cfg(target_os = "macos")]
+            ns_fonts: RefCell::new(Vec::new()),
+            #[cfg(target_os = "macos")]
+            ns_font_choices: RefCell::new(Vec::new()),
             frame_restacks: RefCell::new(Vec::new()),
             frame_restack_error: RefCell::new(None),
             frame_moves: RefCell::new(Vec::new()),
@@ -149,6 +158,14 @@ impl DisplayHost for PlatformRecordingHost {
     #[cfg(target_os = "macos")]
     fn ns_show_panel(&mut self, panel: neomacs_display_protocol::NsPanelKind) {
         self.state.ns_panels.borrow_mut().push(panel);
+    }
+    #[cfg(target_os = "macos")]
+    fn ns_select_font(
+        &mut self,
+        font: neomacs_display_protocol::NsFontRequest,
+    ) -> Result<Option<neomacs_display_protocol::NsFontChoice>, String> {
+        self.state.ns_fonts.borrow_mut().push(font);
+        Ok(self.state.ns_font_choices.borrow_mut().pop())
     }
     #[cfg(target_os = "macos")]
     fn ns_dock(&mut self, request: neomacs_display_protocol::NsDockRequest) {
@@ -591,6 +608,67 @@ fn a_workers_dock_calls_reach_the_host_like_main() {
     let on_worker_result = eval_printed(&mut worker_ev, &on_worker(NS_DOCK_FORM));
     assert_eq!(on_worker_result, on_main);
     assert_eq!(*worker_state.ns_dock.borrow(), expected_dock);
+}
+
+/// `x-select-font` gives the selected font as a font spec, as GNU
+/// `ns_font_desc_to_font_spec` (`src/nsterm.m:6888`) writes it, and quits when
+/// the user cancels.
+#[cfg(target_os = "macos")]
+#[test]
+fn selecting_a_font_gives_its_spec_or_quits() {
+    use neomacs_display_protocol::NsFontChoice;
+    const FORM: &str = r#"(condition-case e
+      (let ((font (x-select-font)))
+        (mapcar (lambda (key) (font-get font key)) '(:family :size :weight :slant :width)))
+      (quit e))"#;
+    let choice = |weight, slant, width| NsFontChoice {
+        family: Some("Menlo".to_owned()),
+        size: 13.5,
+        weight: Some(weight),
+        slant: Some(slant),
+        width: Some(width),
+        ..NsFontChoice::default()
+    };
+    let (mut ev, state) = hosted();
+    for (font, expected) in [
+        (choice(0.0, 0.0, 0.0), "(Menlo 13.5 normal normal normal)"),
+        (choice(0.4, 0.07, 0.2), "(Menlo 13.5 bold italic expanded)"),
+        (
+            choice(0.24, -0.07, -0.2),
+            "(Menlo 13.5 medium reverse-italic condensed)",
+        ),
+        (
+            choice(-0.24, 0.0, 0.0),
+            "(Menlo 13.5 semi-light normal normal)",
+        ),
+        (choice(-0.4, 0.0, 0.0), "(Menlo 13.5 light normal normal)"),
+        (
+            NsFontChoice {
+                bold: true,
+                italic: true,
+                condensed: true,
+                size: 9.0,
+                ..NsFontChoice::default()
+            },
+            "(nil 9.0 bold italic condensed)",
+        ),
+    ] {
+        state.ns_font_choices.borrow_mut().push(font);
+        assert_eq!(eval_printed(&mut ev, FORM), expected);
+    }
+    assert_eq!(eval_printed(&mut ev, FORM), "(quit)");
+    assert!(state.ns_fonts.borrow().iter().all(|font| font.size > 0.0));
+
+    drop(ev);
+    let (mut worker_ev, worker_state) = hosted();
+    worker_state
+        .ns_font_choices
+        .borrow_mut()
+        .push(choice(0.0, 0.0, 0.0));
+    assert_eq!(
+        eval_printed(&mut worker_ev, &on_worker(FORM)),
+        "(Menlo 13.5 normal normal normal)"
+    );
 }
 
 #[cfg(target_os = "macos")]
