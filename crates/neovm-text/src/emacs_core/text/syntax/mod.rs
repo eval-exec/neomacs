@@ -7580,45 +7580,58 @@ pub fn builtin_parse_partial_sexp_6<H: TextHost>(
             (state.into_value(), stopped_at)
         }
     } else if short_miss {
-        let escape_policy = CommentEndEscapePolicy::for_context(eval);
-        let buf = eval
-            .buffers()
-            .current_buffer()
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let props = SyntaxProperties::for_scan_with_symbols(
-            honor,
-            eval.variables(),
-            eval.buffers(),
-            eval.symbol_mode(),
-        );
-        let props = match props {
-            SyntaxProperties::Honor(resolver)
-                if resolver.supports_presence_coalescing()
-                    && buf.can_ignore_syntax_properties_with_exposed_plists() =>
-            {
-                SyntaxProperties::Ignore
-            }
-            _ => props,
-        };
-        let (from_char, to_char) = clamped_parse_range(buf, from, to);
-        let (state, stopped_at) = match run_parse_loop(
-            buf,
-            &table,
-            Entry::Fresh {
-                from_char,
-                state: initial_state,
+        let (state, stopped_at) = if (to - from) as usize >= pps_propertize::QUIT_POLL_INTERVAL {
+            pps_propertize::parse_partial_sexp_with_quit_polling(
+                eval,
+                from,
+                to,
+                target_depth,
+                stop_before,
+                initial_state,
                 from_oldstate,
-            },
-            to_char,
-            target_depth,
-            stop_before,
-            commentstop,
-            props,
-            escape_policy,
-            &mut Plain,
-        ) {
-            ScanEnd::Finished(finish) => (finish.state, finish.stop),
-            ScanEnd::Paused(_) => unreachable!("a plain scan never pauses"),
+                commentstop,
+            )?
+        } else {
+            let escape_policy = CommentEndEscapePolicy::for_context(eval);
+            let buf = eval
+                .buffers()
+                .current_buffer()
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+            let props = SyntaxProperties::for_scan_with_symbols(
+                honor,
+                eval.variables(),
+                eval.buffers(),
+                eval.symbol_mode(),
+            );
+            let props = match props {
+                SyntaxProperties::Honor(resolver)
+                    if resolver.supports_presence_coalescing()
+                        && buf.can_ignore_syntax_properties_with_exposed_plists() =>
+                {
+                    SyntaxProperties::Ignore
+                }
+                _ => props,
+            };
+            let (from_char, to_char) = clamped_parse_range(buf, from, to);
+            match run_parse_loop(
+                buf,
+                &table,
+                Entry::Fresh {
+                    from_char,
+                    state: initial_state,
+                    from_oldstate,
+                },
+                to_char,
+                target_depth,
+                stop_before,
+                commentstop,
+                props,
+                escape_policy,
+                &mut Plain,
+            ) {
+                ScanEnd::Finished(finish) => (finish.state, finish.stop),
+                ScanEnd::Paused(_) => unreachable!("a plain scan never pauses"),
+            }
         };
         parse_cache::note_short_query();
         (state.into_value(), stopped_at)

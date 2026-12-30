@@ -1345,7 +1345,9 @@ impl ScanMode for Record {
         let at = top.char_pos;
         if at > self.floor {
             if at >= self.grid_next {
-                self.taken.push(top.to_state());
+                if self.taken.len() < MAX_SNAPSHOTS {
+                    self.taken.push(top.to_state());
+                }
                 self.grid_taken = at;
                 self.grid_next = at.saturating_add(self.chunk);
             } else if at >= self.near_from {
@@ -1705,6 +1707,17 @@ pub(super) fn parse_partial_sexp_cached_in_host<H: crate::emacs_core::text_host:
             )
         }
     };
+    let (buf_id_initial, chars_tick_initial, props_tick_initial) = {
+        let buf = eval
+            .buffers()
+            .current_buffer()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        (
+            buf.id(),
+            buf.chars_modified_tick(),
+            buf.props_modified_tick(),
+        )
+    };
     let mut record = Record::with_quit_polling(
         record_from,
         grid_frontier,
@@ -1744,14 +1757,46 @@ pub(super) fn parse_partial_sexp_cached_in_host<H: crate::emacs_core::text_host:
         match end {
             ScanEnd::Paused(at) => {
                 eval.maybe_quit()?;
+                // A `debug-on-quit` session resumed via `continue` can run
+                // arbitrary Lisp that switches buffers, edits text/properties,
+                // or changes the syntax environment. Never publish pre-edit
+                // checkpoints under the stale key, and restart cleanly if the
+                // buffer identity or text/properties changed.
+                let mutated = {
+                    let escape_policy = CommentEndEscapePolicy::for_context(eval);
+                    eval.buffers().current_buffer().is_none_or(|buf| {
+                        let table = SyntaxTable::for_buffer(buf);
+                        let props = scan_props_for_cache(eval, buf, honor);
+                        buf.id() != buf_id_initial
+                            || buf.chars_modified_tick() != chars_tick_initial
+                            || buf.props_modified_tick() != props_tick_initial
+                            || EnvKey::of(buf, &table, props, escape_policy) != key.env
+                    })
+                };
+                if mutated {
+                    return super::pps_propertize::parse_partial_sexp_with_quit_polling(
+                        eval,
+                        from,
+                        to,
+                        target_depth,
+                        stop_before,
+                        start,
+                        from_oldstate,
+                        commentstop,
+                    );
+                }
                 entry = Entry::Resume {
                     at,
                     first_syntax: None,
                 };
             }
             ScanEnd::Finished(finish) => {
-                let result = ExactResult::of(&finish, to_char);
-                if let Some(buf) = eval.buffers().current_buffer() {
+                if let Some(buf) = eval.buffers().current_buffer()
+                    && buf.id() == buf_id_initial
+                    && buf.chars_modified_tick() == chars_tick_initial
+                    && buf.props_modified_tick() == props_tick_initial
+                {
+                    let result = ExactResult::of(&finish, to_char);
                     buf.with_syntax_parse_cache(|cache, _| {
                         cache.store(key, record, Some(result));
                     });
