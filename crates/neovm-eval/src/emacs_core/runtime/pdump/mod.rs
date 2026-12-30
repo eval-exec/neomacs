@@ -199,7 +199,10 @@ use neovm_value::value;
 //   grows by 8 bytes).
 // v66: `DumpBufferText` adds `gap_pos_chars` and `gap_size_bytes` so dumped
 //   buffers preserve GNU `own_text.gpt` and `own_text.gap_size`.
-const FORMAT_VERSION: u32 = 66;
+// v67: `DumpHeapObject::TsCompiledQuery` and `DumpValue::TsCompiledQuery`
+//   serialize compiled tree-sitter queries `(language, source)` like GNU
+//   `dump_treesit_compiled_query` (`src/pdumper.c:2244-2254`).
+const FORMAT_VERSION: u32 = 67;
 
 const FINGERPRINT_PLACEHOLDER: [u8; 32] = *b"NEOMACS_PDUMP_FINGERPRINT_SLOT!!";
 

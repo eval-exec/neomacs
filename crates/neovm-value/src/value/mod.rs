@@ -4926,6 +4926,14 @@ impl TaggedValue {
         mutate::set_record_slot(self, index, value)
     }
 
+    /// Update a private slot of a compiled tree-sitter query
+    /// (`VecLikeType::TsCompiledQuery`), used during pdump load and lazy
+    /// post-load query registration.
+    #[doc(hidden)]
+    pub fn set_treesit_compiled_query_slot(self, index: usize, value: Value) -> bool {
+        mutate::set_treesit_compiled_query_slot(self, index, value)
+    }
+
     /// Get hash table reference.
     ///
     /// Tied to this `Value` place. A later collection does not conflict with

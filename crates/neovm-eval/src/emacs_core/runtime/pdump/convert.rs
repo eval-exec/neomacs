@@ -336,9 +336,7 @@ impl DumpEncoder {
                 panic!("pdump: tree-sitter node objects are not portable")
             }
             ValueKind::Veclike(VecLikeType::TsCompiledQuery) => {
-                // GNU pdumper.c rejects PVEC_TS_COMPILED_QUERY: compiled
-                // queries hold runtime grammar/query handles.
-                panic!("pdump: tree-sitter compiled query objects are not portable")
+                DumpValue::TsCompiledQuery(dump_heap_ref(self.value_to_heap_ref(v)))
             }
             ValueKind::Veclike(VecLikeType::Font) => {
                 panic!("pdump: opened font objects are runtime display resources")
@@ -805,6 +803,7 @@ impl<'a> LoadDecoder<'a> {
             | DumpHeapObject::HashTable(_)
             | DumpHeapObject::Obarray { .. }
             | DumpHeapObject::BoolVector { .. }
+            | DumpHeapObject::TsCompiledQuery { .. }
             | DumpHeapObject::ByteCode(_)
             | DumpHeapObject::Marker(_)
             | DumpHeapObject::Overlay(_)
@@ -1949,6 +1948,7 @@ impl<'a> LoadDecoder<'a> {
             | DumpHeapObject::HashTable(_)
             | DumpHeapObject::Obarray { .. }
             | DumpHeapObject::BoolVector { .. }
+            | DumpHeapObject::TsCompiledQuery { .. }
             | DumpHeapObject::ByteCode(_)
             | DumpHeapObject::Marker(_)
             | DumpHeapObject::Overlay(_)
@@ -2232,6 +2232,12 @@ impl<'a> LoadDecoder<'a> {
                 } else {
                     Value::make_record(vec![Value::NIL; len])
                 }
+            }
+            DumpHeapObject::TsCompiledQuery { .. } => {
+                // GNU `dump_treesit_compiled_query` (`src/pdumper.c:2244-2254`):
+                // restored with cleared compiled handle (`id = 0`) and populated
+                // with `(language, source)` in pass 2.
+                neovm_text::emacs_core::treesit::make_query_value(0, Value::NIL, Value::NIL)
             }
             DumpHeapObject::Marker(marker) => {
                 let data = neovm_value::heap_types::LispMarker::new(
@@ -2848,6 +2854,13 @@ impl<'a> LoadDecoder<'a> {
                     }
                 }
             }
+            DumpHeapObject::TsCompiledQuery { language, source } => {
+                let lang = self.load_value(&language);
+                let src = self.load_value(&source);
+                let _ = neovm_text::emacs_core::treesit::set_query_language_and_source(
+                    value, lang, src,
+                );
+            }
             DumpHeapObject::Marker(marker) => {
                 let _ = value.with_marker_data_mut(|data| {
                     match marker.buffer {
@@ -2936,6 +2949,10 @@ impl<'a> LoadDecoder<'a> {
                 DumpHeapObject::Obarray { buckets, .. } => {
                     stack.extend(buckets);
                 }
+                DumpHeapObject::TsCompiledQuery { language, source } => {
+                    stack.push(language);
+                    stack.push(source);
+                }
                 // No Lisp children.
                 DumpHeapObject::BoolVector { .. } => {}
                 DumpHeapObject::Str { text_props, .. } => {
@@ -2991,6 +3008,7 @@ impl<'a> LoadDecoder<'a> {
             DumpValue::CharTable(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
             DumpValue::SubCharTable(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
             DumpValue::Record(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
+            DumpValue::TsCompiledQuery(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
             DumpValue::HashTable(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
             DumpValue::Obarray(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
             DumpValue::BoolVector(id) => self.heap_ref_to_value(tagged_heap_ref(id)),
@@ -3034,6 +3052,7 @@ impl<'a> LoadDecoder<'a> {
             DumpValue::CharTable(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
             DumpValue::SubCharTable(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
             DumpValue::Record(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
+            DumpValue::TsCompiledQuery(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
             DumpValue::HashTable(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
             DumpValue::Obarray(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
             DumpValue::BoolVector(id) => self.heap_ref_to_value(tagged_heap_ref(&id)),
@@ -3093,6 +3112,7 @@ fn restored_file_object_descriptor_is_discardable(object: &DumpHeapObject) -> bo
         | DumpHeapObject::HashTable(_)
         | DumpHeapObject::Obarray { .. }
         | DumpHeapObject::BoolVector { .. }
+        | DumpHeapObject::TsCompiledQuery { .. }
         | DumpHeapObject::Float(_)
         | DumpHeapObject::ByteCode(_)
         | DumpHeapObject::Marker(_)
@@ -3114,6 +3134,7 @@ fn dump_value_heap_ref(value: &DumpValue) -> Option<TaggedHeapRef> {
         | DumpValue::CharTable(id)
         | DumpValue::SubCharTable(id)
         | DumpValue::Record(id)
+        | DumpValue::TsCompiledQuery(id)
         | DumpValue::HashTable(id)
         | DumpValue::Obarray(id)
         | DumpValue::BoolVector(id)
@@ -3737,7 +3758,13 @@ fn dump_heap_object_from_value(encoder: &mut DumpEncoder, value: Value) -> DumpH
             panic!("pdump: tree-sitter node objects are not portable")
         }
         ValueKind::Veclike(VecLikeType::TsCompiledQuery) => {
-            panic!("pdump: tree-sitter compiled query objects are not portable")
+            let (language, source) =
+                neovm_text::emacs_core::treesit::query_language_and_source(value)
+                    .expect("treesit-compiled-query slots");
+            DumpHeapObject::TsCompiledQuery {
+                language: encoder.dump_value(&language),
+                source: encoder.dump_value(&source),
+            }
         }
         ValueKind::Veclike(VecLikeType::Overlay) => DumpHeapObject::Overlay(dump_overlay(
             encoder,
@@ -7062,6 +7089,7 @@ fn check_coding_value_domains(
         | DumpValue::SubCharTable(_)
         | DumpValue::BoolVector(_)
         | DumpValue::Record(_)
+        | DumpValue::TsCompiledQuery(_)
         | DumpValue::HashTable(_)
         | DumpValue::Obarray(_)
         | DumpValue::Lambda(_)
@@ -7228,6 +7256,12 @@ fn load_coding_value(decoder: &mut LoadDecoder<'_>, value: &DumpValue) -> Result
             loaded.kind(),
             ValueKind::Veclike(VecLikeType::Record | VecLikeType::WindowConfiguration)
         ),
+        DumpValue::TsCompiledQuery(_) => {
+            matches!(
+                loaded.kind(),
+                ValueKind::Veclike(VecLikeType::TsCompiledQuery)
+            )
+        }
         DumpValue::HashTable(_) => {
             matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::HashTable))
         }

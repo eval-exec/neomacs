@@ -1679,6 +1679,31 @@ pub fn make_query_value(id: u64, language_symbol: Value, source: Value) -> Value
     ])
 }
 
+/// Extract `(language, source)` from a compiled tree-sitter query for pdump
+/// serialization (`dump_treesit_compiled_query`, `src/pdumper.c:2244-2254`).
+#[doc(hidden)]
+pub fn query_language_and_source(value: Value) -> Option<(Value, Value)> {
+    let items = value.as_treesit_compiled_query_data()?;
+    Some((
+        items.get(QUERY_SLOT_LANGUAGE)?,
+        items.get(QUERY_SLOT_SOURCE)?,
+    ))
+}
+
+/// Populate `(language, source)` on a pdump-restored compiled query placeholder.
+#[doc(hidden)]
+pub fn set_query_language_and_source(value: Value, language: Value, source: Value) -> bool {
+    value.set_treesit_compiled_query_slot(QUERY_SLOT_LANGUAGE, language)
+        && value.set_treesit_compiled_query_slot(QUERY_SLOT_SOURCE, source)
+}
+
+/// Update the runtime `QueryEntry` id stored on a compiled tree-sitter query
+/// (used when lazily recompiling a query restored from a portable dump).
+#[doc(hidden)]
+pub fn set_query_id(value: Value, id: u64) -> bool {
+    value.set_treesit_compiled_query_slot(QUERY_SLOT_ID, Value::fixnum(id as i64))
+}
+
 #[doc(hidden)]
 pub fn parser_id(value: Value) -> Option<u64> {
     record_id_with_tag(value, TREESIT_PARSER_TAG, PARSER_SLOT_ID)

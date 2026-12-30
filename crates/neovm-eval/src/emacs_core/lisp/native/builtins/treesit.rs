@@ -1026,17 +1026,18 @@ fn ensure_parser_parsed(eval: &mut super::eval::Context, parser_id: u64) -> Resu
 fn ensure_query_compiled(eval: &mut super::eval::Context, query: Value) -> Result<(), Flow> {
     let id = runtime::query_id(query)
         .ok_or_else(|| compiled_query_type_error("treesit-query-compile", query))?;
-    if eval
-        .treesit
-        .query(id)
-        .and_then(|entry| entry.compiled())
-        .is_some()
+    if id != 0
+        && eval
+            .treesit
+            .query(id)
+            .and_then(|entry| entry.compiled())
+            .is_some()
     {
         return Ok(());
     }
 
     let language = query_record_slot(query, QUERY_SLOT_LANGUAGE)?;
-    let _language_sym = parse_symbol_arg("treesit-query-compile", &language, eval.symbol_mode())?;
+    let language_sym = parse_symbol_arg("treesit-query-compile", &language, eval.symbol_mode())?;
     let remapped_sym = resolve_query_language_symbol(eval, language)?;
     let source = query_record_slot(query, QUERY_SLOT_SOURCE)?;
     let source_string = expand_query_value("treesit-query-compile", source, eval.symbol_mode())?;
@@ -1045,9 +1046,21 @@ fn ensure_query_compiled(eval: &mut super::eval::Context, query: Value) -> Resul
         .map_err(|detail| signal_with_data("treesit-load-language-error", detail))?;
     let compiled =
         runtime::EmacsQuery::new(&lang, &source_string).map_err(treesit_query_error_from_query)?;
+    // A query restored from a portable dump or evaluator clone starts with
+    // `id == 0` (matching GNU `dump_treesit_compiled_query` clearing its C
+    // pointers) and acquires a fresh `QueryEntry` here on first compilation.
+    let target_id = if id != 0 && eval.treesit.query(id).is_some() {
+        id
+    } else {
+        let new_id = eval.treesit.insert_query(language_sym);
+        if !runtime::set_query_id(query, new_id) {
+            return Err(compiled_query_type_error("treesit-query-compile", query));
+        }
+        new_id
+    };
     let query_entry = eval
         .treesit
-        .query_mut(id)
+        .query_mut(target_id)
         .ok_or_else(|| compiled_query_type_error("treesit-query-compile", query))?;
     query_entry.set_compiled(Some(compiled));
     Ok(())
@@ -1111,17 +1124,12 @@ fn expand_pattern_value(pattern: Value, mode: SymbolMode) -> Result<String, Flow
     // empty list produced `()`, a node pattern with no type name that
     // matches nothing (issue #416).
     if pattern.is_cons() {
-        let mut pieces = Vec::new();
+        let len = neovm_value::list_scan::proper_list_length_or_signal(pattern)?;
+        let mut pieces = Vec::with_capacity(len);
         let mut cursor = pattern;
         while cursor.is_cons() {
             pieces.push(expand_pattern_value(cursor.cons_car(), mode)?);
             cursor = cursor.cons_cdr();
-        }
-        if !cursor.is_nil() {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("listp"), cursor],
-            ));
         }
         return Ok(format!("({})", pieces.join(" ")));
     }
@@ -1145,58 +1153,6 @@ fn expand_query_value(
         return Ok(pieces.join(" "));
     }
     Err(query_type_error(caller, query))
-}
-
-/// Pure helper matching GNU `Ftreesit_query_expand` (`src/treesit.c:3544-3571`)
-/// for direct unit tests without an evaluator context.
-#[cfg(any(test, feature = "test-support"))]
-fn expand_query_sequence(query: Value, mode: SymbolMode) -> Result<String, Flow> {
-    if query.is_nil() {
-        return Ok(String::new());
-    }
-    if query.is_cons() {
-        let mut pieces = Vec::new();
-        let mut cursor = query;
-        while cursor.is_cons() {
-            pieces.push(expand_pattern_value(cursor.cons_car(), mode)?);
-            cursor = cursor.cons_cdr();
-        }
-        if !cursor.is_nil() {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("listp"), cursor],
-            ));
-        }
-        return Ok(pieces.join(" "));
-    }
-    if let Some(items) = query.as_vector_data() {
-        let mut pieces = Vec::with_capacity(items.len());
-        for item in items {
-            pieces.push(expand_pattern_value(item, mode)?);
-        }
-        return Ok(pieces.join(" "));
-    }
-    if let Some(ls) = query.as_lisp_string() {
-        let mut pieces = Vec::new();
-        if ls.is_multibyte() {
-            let bytes = ls.as_bytes();
-            let mut pos = 0;
-            while pos < bytes.len() {
-                let (ch, len) = neovm_value::emacs_char::string_char(&bytes[pos..]);
-                pieces.push(expand_pattern_value(Value::fixnum(ch.code() as i64), mode)?);
-                pos += len.max(1);
-            }
-        } else {
-            for &b in ls.as_bytes() {
-                pieces.push(expand_pattern_value(Value::fixnum(b as i64), mode)?);
-            }
-        }
-        return Ok(pieces.join(" "));
-    }
-    Err(signal(
-        LispCondition::WrongTypeArgument,
-        vec![Value::symbol("sequencep"), query],
-    ))
 }
 
 /// GNU `treesit_linecol_of_pos` (`src/treesit.c:1080-1176`): compute the line
@@ -4111,16 +4067,6 @@ pub fn builtin_treesit_query_eagerly_compiled_p(
         .and_then(|entry| entry.compiled())
         .is_some();
     Ok(if compiled { Value::T } else { Value::NIL })
-}
-
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_treesit_query_expand(args: &[Value]) -> EvalResult {
-    expect_args("treesit-query-expand", args, 1)?;
-    Ok(Value::string(expand_query_sequence(
-        args[0],
-        SymbolMode::Bare,
-    )?))
 }
 
 #[doc(hidden)]

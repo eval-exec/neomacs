@@ -26,13 +26,16 @@ fn oracle_treesit_missing_grammar_names_the_library() {
     assert_oracle_parity_expect(form, expect);
 }
 
+#[cfg(unix)]
 #[test]
 fn oracle_treesit_missing_grammar_probe_order_matches_gnu() {
     // GNU `treesit_load_language_push_for_each_suffix` (`src/treesit.c:706-744`)
     // prepends with `Fcons`, so within each directory `dynamic-library-suffixes`
-    // is probed in reverse (`""` before `.so` on Linux) and POSIX ABI variants
-    // probe unversioned, `15.0..=13.0`, `.0`, then `.0.0`.
-    let form = r#"(let ((detail (treesit-language-available-p 'r4-probe-order-missing t)))
+    // is probed in reverse (`""` before `.so` when bound to `'(".so" "")`) and
+    // POSIX ABI variants (`#ifndef WINDOWSNT`) probe unversioned, `15.0..=13.0`,
+    // `.0`, then `.0.0`.
+    let form = r#"(let* ((dynamic-library-suffixes '(".so" ""))
+       (detail (treesit-language-available-p 'r4-probe-order-missing t)))
   (list (nth 0 detail)
         (nth 1 detail)
         (file-name-nondirectory (car (split-string (nth 2 detail) ":")))
@@ -77,10 +80,16 @@ fn oracle_treesit_compiled_query_and_query_expand_parity() {
    (condition-case err (treesit-query-expand 'x) (error err))
    (condition-case err (treesit-query-expand 1) (error err))
    (condition-case err (treesit-query-expand '(a . b)) (error err))
-   (condition-case err (treesit-pattern-expand '(a . b)) (error err))))"#;
+   (condition-case err (treesit-pattern-expand '(a . b)) (error err))
+   (let ((p (list 'identifier)))
+     (setcdr p p)
+     (list
+      (car (condition-case err (treesit-pattern-expand p) (error err)))
+      (car (condition-case err (treesit-query-expand p) (error err)))
+      (car (condition-case err (treesit-query-expand (list p)) (error err)))))))"#;
 
     let expect = expect_test::expect![[
-        r##""OK (\"#<treesit-compiled-query>\" \"#<treesit-compiled-query>\" treesit-compiled-query treesit-compiled-query nil nil nil t nil t nil (wrong-type-argument sequencep #<treesit-compiled-query>) \"40 41\" \"\" \"x\" \". ? * + #eq? #eq? #match? #match? #pred? #pred?\" \"\\\"x\\\"\" (wrong-type-argument sequencep 120) (wrong-type-argument sequencep x) (wrong-type-argument sequencep 1) (wrong-type-argument listp b) (wrong-type-argument listp b))""##
+        r##""OK (\"#<treesit-compiled-query>\" \"#<treesit-compiled-query>\" treesit-compiled-query treesit-compiled-query nil nil nil t nil t nil (wrong-type-argument sequencep #<treesit-compiled-query>) \"40 41\" \"\" \"x\" \". ? * + #eq? #eq? #match? #match? #pred? #pred?\" \"\\\"x\\\"\" (wrong-type-argument sequencep 120) (wrong-type-argument sequencep x) (wrong-type-argument sequencep 1) (wrong-type-argument listp b) (wrong-type-argument listp b) (circular-list circular-list circular-list))""##
     ]];
     assert_oracle_parity_expect(form, expect);
 }
