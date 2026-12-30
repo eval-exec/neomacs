@@ -4144,7 +4144,13 @@ fn x_popup_menu_old_fashioned_list_decodes_panes_and_values() {
                   ("Other Item" . (nested value))))"#,
         )
         .expect("menu literal");
-    let resolved = crate::emacs_core::menu::resolve_popup(&mut eval, menu, false, true).unwrap();
+    let resolved = crate::emacs_core::menu::resolve_popup(
+        &mut eval,
+        menu,
+        crate::emacs_core::menu::MenuSurface::Toolkit,
+        true,
+    )
+    .unwrap();
     let rows: Vec<_> = resolved
         .entries()
         .iter()
@@ -4154,17 +4160,23 @@ fn x_popup_menu_old_fashioned_list_decodes_panes_and_values() {
     assert_eq!(rows[0].0, "Repro Title");
     assert!(matches!(
         rows[0].1,
-        neomacs_display_protocol::menu::MenuItemKind::Label
+        neomacs_display_protocol::menu::MenuItemKind::Label {
+            availability: neomacs_display_protocol::menu::MenuAvailability::Disabled,
+        }
     ));
     assert_eq!(rows[1].0, "Pane");
     assert!(matches!(
         rows[1].1,
-        neomacs_display_protocol::menu::MenuItemKind::Label
+        neomacs_display_protocol::menu::MenuItemKind::Label {
+            availability: neomacs_display_protocol::menu::MenuAvailability::Disabled,
+        }
     ));
     assert_eq!(rows[2].0, "plain line");
     assert!(matches!(
         rows[2].1,
-        neomacs_display_protocol::menu::MenuItemKind::Label
+        neomacs_display_protocol::menu::MenuItemKind::Label {
+            availability: neomacs_display_protocol::menu::MenuAvailability::Disabled,
+        }
     ));
     assert_eq!(rows[3].0, "Choose Item");
     assert!(matches!(
@@ -4173,7 +4185,9 @@ fn x_popup_menu_old_fashioned_list_decodes_panes_and_values() {
     ));
     assert!(matches!(
         rows[4].1,
-        neomacs_display_protocol::menu::MenuItemKind::Separator
+        neomacs_display_protocol::menu::MenuItemKind::Separator {
+            availability: neomacs_display_protocol::menu::MenuAvailability::Enabled,
+        }
     ));
     assert_eq!(rows[5].0, "Other Item");
     let print = neovm_eval::emacs_core::print::print_value;
@@ -4208,7 +4222,13 @@ fn x_popup_menu_keymap_list_decodes_one_pane_per_keymap() {
                  (list context other))"#,
         )
         .expect("keymap list");
-    let resolved = crate::emacs_core::menu::resolve_popup(&mut eval, menu, false, true).unwrap();
+    let resolved = crate::emacs_core::menu::resolve_popup(
+        &mut eval,
+        menu,
+        crate::emacs_core::menu::MenuSurface::Toolkit,
+        true,
+    )
+    .unwrap();
     let labels: Vec<_> = resolved
         .entries()
         .iter()
@@ -4233,7 +4253,13 @@ fn x_popup_menu_keymap_list_decodes_one_pane_per_keymap() {
 
     // `get_keymap (XCAR (tem), 1, 0)` signals on a non-keymap element.
     let bad = eval.eval_str("(list (make-sparse-keymap) 42)").unwrap();
-    let error = crate::emacs_core::menu::resolve_popup(&mut eval, bad, false, true).kinded();
+    let error = crate::emacs_core::menu::resolve_popup(
+        &mut eval,
+        bad,
+        crate::emacs_core::menu::MenuSurface::Toolkit,
+        true,
+    )
+    .kinded();
     match error {
         Err(FlowKind::Signal(signal)) => {
             assert_eq!(signal.symbol_name(), "wrong-type-argument");
@@ -4286,12 +4312,23 @@ fn x_popup_menu_keymap_pane_title_is_suppressed_for_tty_and_menu_bar() {
                  map)"#,
         )
         .expect("keymap");
-    let with_title = crate::emacs_core::menu::resolve_popup(&mut eval, menu, true, true).unwrap();
+    let with_title = crate::emacs_core::menu::resolve_popup(
+        &mut eval,
+        menu,
+        crate::emacs_core::menu::MenuSurface::Terminal,
+        true,
+    )
+    .unwrap();
     assert_eq!(with_title.entries()[0].label, "Context");
     assert_eq!(with_title.entries()[1].label, "Choose");
 
-    let without_title =
-        crate::emacs_core::menu::resolve_popup(&mut eval, menu, true, false).unwrap();
+    let without_title = crate::emacs_core::menu::resolve_popup(
+        &mut eval,
+        menu,
+        crate::emacs_core::menu::MenuSurface::Terminal,
+        false,
+    )
+    .unwrap();
     assert_eq!(without_title.entries().len(), 1);
     assert_eq!(without_title.entries()[0].label, "Choose");
     assert_eq!(
@@ -6961,7 +6998,13 @@ fn old_style_menu_help_keeps_the_real_submenu_definition() {
         definition,
         neovm_value::tagged::SymbolMode::Bare,
     );
-    let resolved = crate::emacs_core::menu::resolve_popup(&mut eval, menu, true, true).unwrap();
+    let resolved = crate::emacs_core::menu::resolve_popup(
+        &mut eval,
+        menu,
+        crate::emacs_core::menu::MenuSurface::Terminal,
+        true,
+    )
+    .unwrap();
     let entry = &resolved.entries()[0];
 
     assert_eq!(entry.help.as_deref(), Some("Open child choices"));

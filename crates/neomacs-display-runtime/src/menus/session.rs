@@ -365,8 +365,8 @@ impl MenuSession {
             | MenuItemKind::Submenu {
                 availability: MenuAvailability::Disabled,
             }
-            | MenuItemKind::Label
-            | MenuItemKind::Separator => None,
+            | MenuItemKind::Label { .. }
+            | MenuItemKind::Separator { .. } => None,
         }
     }
 }

@@ -35,6 +35,8 @@ use neovm_value::intern::intern;
 use neovm_value::tagged::SymbolMode;
 use neovm_value::value::{Value, eq_value_swp};
 
+use super::MenuSurface;
+use super::labels::PaneLabels;
 use super::{MenuRoots, resolve, resolve_popup};
 
 /// One top-level menu-bar pane collected with GNU `menu_bar_items` semantics
@@ -536,8 +538,14 @@ fn collect_top_level_panes(
             let Ok(Some(resolve::ParsedMenuItem {
                 entry,
                 child: child_map,
-                ..
-            })) = resolve::parse(ctx, def, 0, false, roots)
+            })) = resolve::parse(
+                ctx,
+                def,
+                0,
+                &mut PaneLabels::new(MenuSurface::Toolkit, 0),
+                &mut [],
+                roots,
+            )
             else {
                 continue;
             };
@@ -627,7 +635,7 @@ fn resolve_top_level_pane_items(
         } else {
             roots.keep(Value::list(pane.child_maps))
         };
-        let Ok(resolved) = resolve_popup(ctx, menu_arg, false, false) else {
+        let Ok(resolved) = resolve_popup(ctx, menu_arg, MenuSurface::Toolkit, false) else {
             return Vec::new();
         };
         let mut cursor = 0;
@@ -692,7 +700,7 @@ pub(crate) fn build_items_from_resolved(
         let idx = *cursor;
         *cursor += 1;
         match entry.kind {
-            MenuItemKind::Separator => {
+            MenuItemKind::Separator { .. } => {
                 out.push(NativeMenuBarItem {
                     id: 0,
                     label: String::new(),
@@ -703,7 +711,7 @@ pub(crate) fn build_items_from_resolved(
                     kind: NativeMenuBarItemKind::Separator,
                 });
             }
-            MenuItemKind::Label => {
+            MenuItemKind::Label { .. } => {
                 out.push(NativeMenuBarItem {
                     id: 0,
                     label: entry.label.clone(),
@@ -941,7 +949,9 @@ mod tests {
                 depth: 0,
             },
             PopupMenuEntry {
-                kind: MenuItemKind::Separator,
+                kind: MenuItemKind::Separator {
+                    availability: MenuAvailability::Enabled,
+                },
                 help: None,
                 label: String::new(),
                 shortcut: String::new(),

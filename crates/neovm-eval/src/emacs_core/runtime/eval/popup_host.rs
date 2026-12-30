@@ -24,8 +24,8 @@ use neomacs_display_protocol::PopupPlacement;
 use neomacs_display_protocol::face::Face;
 use neomacs_display_protocol::font::ResolvedFont;
 use neomacs_display_protocol::menu::{
-    MenuAvailability, MenuBarRequestId, MenuCheckState, MenuIndicator, MenuItemKind, MenuToken,
-    PopupMenuItem,
+    MenuAvailability, MenuBarRequestId, MenuCheckState, MenuIndicator, MenuItemKind, MenuPaint,
+    MenuToken, PopupMenuItem,
 };
 use neomacs_display_protocol::tooltip::{
     MenuTooltips, TooltipGeneration, TooltipLimits, TooltipRequest, TooltipTextRun,
@@ -200,8 +200,12 @@ enum MenuItemKindWire {
     Submenu {
         availability: MenuAvailabilityWire,
     },
-    Label,
-    Separator,
+    Label {
+        availability: MenuAvailabilityWire,
+    },
+    Separator {
+        availability: MenuAvailabilityWire,
+    },
 }
 
 impl MenuItemKindWire {
@@ -217,8 +221,12 @@ impl MenuItemKindWire {
             MenuItemKind::Submenu { availability } => Self::Submenu {
                 availability: MenuAvailabilityWire::from_value(availability),
             },
-            MenuItemKind::Label => Self::Label,
-            MenuItemKind::Separator => Self::Separator,
+            MenuItemKind::Label { availability } => Self::Label {
+                availability: MenuAvailabilityWire::from_value(availability),
+            },
+            MenuItemKind::Separator { availability } => Self::Separator {
+                availability: MenuAvailabilityWire::from_value(availability),
+            },
         }
     }
 
@@ -234,8 +242,12 @@ impl MenuItemKindWire {
             Self::Submenu { availability } => MenuItemKind::Submenu {
                 availability: availability.into_value(),
             },
-            Self::Label => MenuItemKind::Label,
-            Self::Separator => MenuItemKind::Separator,
+            Self::Label { availability } => MenuItemKind::Label {
+                availability: availability.into_value(),
+            },
+            Self::Separator { availability } => MenuItemKind::Separator {
+                availability: availability.into_value(),
+            },
         }
     }
 }
@@ -399,6 +411,7 @@ pub struct PopupMenuRequestWire {
     token_revision: u64,
     frame_id: u64,
     placement: PopupPlacement,
+    paint: MenuPaint,
     title: Option<String>,
     entries: Vec<PopupMenuItemWire>,
     first_item: usize,
@@ -414,6 +427,7 @@ impl PopupMenuRequestWire {
             token_revision: menu.token.revision,
             frame_id: menu.frame_id.0,
             placement: menu.placement,
+            paint: menu.paint,
             title: menu.title,
             entries: menu
                 .entries
@@ -439,6 +453,7 @@ impl PopupMenuRequestWire {
             },
             frame_id: FrameId(self.frame_id),
             placement: self.placement,
+            paint: self.paint,
             title: self.title,
             entries: self
                 .entries

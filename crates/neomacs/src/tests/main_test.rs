@@ -4446,6 +4446,7 @@ fn primary_display_host_popup_menu_routes_primary_and_secondary_frames() {
                 placement: neomacs_display_protocol::PopupPlacement::at(
                     neomacs_display_protocol::Point::new(10.0, 20.0),
                 ),
+                paint: neomacs_display_protocol::menu::MenuPaint::Toolkit,
                 title: Some("File".to_string()),
                 entries: vec![entry.clone()],
                 first_item: 0,

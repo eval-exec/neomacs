@@ -3,8 +3,10 @@
 use neovm_display_identity::FrameId;
 
 mod item;
+mod terminal;
 mod text;
 pub use item::{MenuAvailability, MenuItemKind};
+pub use terminal::{MenuPaint, TerminalMenuFaces, TerminalMenuHighlight};
 pub use text::{MeasuredMenu, MenuItemText, MenuPanelRole, MenuTextLayout, MenuTextRun};
 
 /// Correlates a native heading intent with the evaluator's menu response.

@@ -136,9 +136,12 @@ impl DisplayHost for TtyPopupDisplayHost {
     }
 
     fn show_popup_menu(&mut self, menu: PopupMenuRequest) -> Result<(), String> {
-        use neomacs_display_protocol::menu::MenuItemKind;
+        use super::tty_output::{MenuCursor, MenuRow};
+        use neomacs_display_protocol::menu::{MenuItemKind, MenuPaint, TerminalMenuHighlight};
 
-        let mut stdout = io::stdout();
+        let MenuPaint::Terminal(faces) = menu.paint else {
+            return Err("a terminal cannot show a window system's menu".to_owned());
+        };
         let origin = menu
             .placement
             .preferred_origin(neomacs_display_protocol::Size::ZERO);
@@ -148,7 +151,7 @@ impl DisplayHost for TtyPopupDisplayHost {
         // item: a menu-bar drop-down marks its heading on the menu-bar row
         // ("Help >") and starts its items on the row below.
         let first_row = (origin.y.max(0.0) as usize).max(1);
-        let first_col = (origin.x.max(0.0) as usize).max(1);
+        let col = (origin.x.max(0.0) as usize).max(1) - 1;
         let visible_rows = self
             .popup_menu_visible_rows(origin.x, origin.y, menu.entries.len())
             .unwrap_or(menu.entries.len())
@@ -156,35 +159,33 @@ impl DisplayHost for TtyPopupDisplayHost {
         // The pane is as wide as its widest item, shown or not.
         let name_width = neomacs_display_protocol::menu::tty_name_width(&menu.entries);
         let menu_width = neomacs_display_protocol::menu::tty_pane_width(&menu.entries);
-        let entries = menu
-            .entries
-            .iter()
-            .enumerate()
-            .skip(menu.first_item)
-            .take(visible_rows);
 
         // GNU `display_tty_menu_item` (src/xdisp.c:27947-28025) writes one
         // leading space, the padded item, and pads the row to the pane width.
-        let write_row =
-            |row: usize, content: &str, width: usize, inverse: bool| -> Result<(), String> {
-                super::tty_output::popup_line(
-                    row,
-                    first_col - 1,
-                    &format!(" {content:<width$}"),
-                    inverse,
-                )
-                .map_err(|err| format!("failed to render TTY popup menu: {err}"))
-            };
+        let pad = |content: &str, width: usize| format!(" {content:<width$}");
 
-        // GNU draws the menu title with `tty-menu-selected-face` always
-        // (src/term.c:3564-3567); it is one pane name wide, not pane-wide.
+        let mut rows = Vec::with_capacity(visible_rows + 1);
+        // The title is one pane name wide, not pane-wide.
         if let Some(title) = menu.title.as_deref() {
-            write_row(first_row - 1, title, title.chars().count() + 1, true)?;
+            rows.push(MenuRow {
+                row: first_row - 1,
+                text: pad(title, title.chars().count() + 1),
+                attrs: faces.title(),
+            });
         }
-        for (row, (idx, entry)) in entries.enumerate() {
-            let selected = Some(idx) == menu.selected;
+        let mut cursor = MenuCursor::Hidden;
+        let entries = menu.entries.iter().enumerate();
+        for (row, (index, entry)) in
+            (first_row..).zip(entries.skip(menu.first_item).take(visible_rows))
+        {
+            let highlight = if Some(index) == menu.selected {
+                cursor = MenuCursor::HiddenAt { row, col };
+                TerminalMenuHighlight::Pointed
+            } else {
+                TerminalMenuHighlight::Plain
+            };
             let content = match entry.kind {
-                MenuItemKind::Separator => {
+                MenuItemKind::Separator { .. } => {
                     let glyph = match entry.label.as_str() {
                         "--space" => ' ',
                         "--double-line" => '=',
@@ -193,18 +194,16 @@ impl DisplayHost for TtyPopupDisplayHost {
                     std::iter::repeat_n(glyph, menu_width).collect()
                 }
                 _ if entry.shortcut.is_empty() => entry.label.clone(),
-                _ => format!(
-                    "{:<name_width$}  {}",
-                    entry.label,
-                    entry.shortcut,
-                    name_width = name_width
-                ),
+                _ => format!("{:<name_width$}  {}", entry.label, entry.shortcut),
             };
-            write_row(first_row + row, &content, menu_width + 1, selected)?;
+            rows.push(MenuRow {
+                row,
+                text: pad(&content, menu_width + 1),
+                attrs: faces.item(entry.kind.availability(), highlight),
+            });
         }
-        stdout
-            .flush()
-            .map_err(|err| format!("failed to flush TTY popup menu: {err}"))
+        super::tty_output::draw_menu(col, &rows, cursor)
+            .map_err(|err| format!("failed to render TTY popup menu: {err}"))
     }
 
     fn popup_menu_visible_rows(&self, _x: f32, y: f32, entry_count: usize) -> Option<usize> {

@@ -14,6 +14,7 @@ pub(crate) mod height;
 pub mod realization;
 
 use crate::emacs_core::xfaces::realization::XfacesRealizationInternalExt;
+pub(crate) use crate::emacs_core::xfaces::realization::terminal_menu_faces;
 use crate::face::{LFACE_VECTOR_SIZE, LFaceAttr};
 use crate::window::DisplayFrameExt;
 #[cfg(test)]

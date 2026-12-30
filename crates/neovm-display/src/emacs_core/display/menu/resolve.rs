@@ -1,5 +1,6 @@
 //! GNU menu-item interpretation and dynamic property evaluation.
-use super::{MenuRoots, separators, shortcuts};
+use super::labels::PaneLabels;
+use super::{MenuRoots, shortcuts};
 use neomacs_display_protocol::menu::{
     MenuAvailability, MenuCheckState, MenuIndicator, MenuItemKind,
 };
@@ -16,15 +17,16 @@ pub(super) struct ParsedMenuItem {
     pub(super) entry: PopupMenuEntry,
     /// The keymap of a submenu.
     pub(super) child: Option<Value>,
-    /// GNU `ITEM_PROPERTY_ENABLE`. A label and a separator have it too.
-    pub(super) availability: MenuAvailability,
 }
 
+/// Parse one item of a pane. `labels` composes the pane's names, and `items`
+/// are the entries before this one.
 pub(super) fn parse(
     ctx: &mut Context,
     def: Value,
     depth: u32,
-    is_tty: bool,
+    labels: &mut PaneLabels,
+    items: &mut [PopupMenuEntry],
     roots: &MenuRoots,
 ) -> Result<Option<ParsedMenuItem>, Flow> {
     let symbol_mode = ctx.symbol_mode();
@@ -136,10 +138,9 @@ pub(super) fn parse(
     } else {
         property(ctx, name)?
     };
-    let Some(mut label) = name.as_runtime_string_owned() else {
+    let Some(name) = name.as_runtime_string_owned() else {
         return Ok(None);
     };
-    let separator = separators::is_separator(&label);
     if let Some(filter) = filter {
         let call = Value::list(vec![
             Value::symbol("funcall"),
@@ -157,12 +158,14 @@ pub(super) fn parse(
     } else {
         String::new()
     };
-    let indicator = if !command.is_nil()
-        && !separator
-        && child.is_none()
-        && let Some((kind, form)) = button
-    {
-        let selected = property(ctx, form)?;
+    let button = if let Some((kind, form)) = button {
+        // GNU `parse_menu_item` evaluates the state of a command's button
+        // only. For other items the form itself counts.
+        let selected = if command.is_nil() || child.is_some() {
+            form
+        } else {
+            property(ctx, form)?
+        };
         let state = if selected.is_nil() {
             MenuCheckState::Off
         } else {
@@ -175,19 +178,18 @@ pub(super) fn parse(
     } else {
         MenuIndicator::None
     };
-    if is_tty && child.is_some() {
-        label.push_str(" >");
-    }
+    let label = labels.compose(name, button, child.is_some(), items);
+    let separator = labels.is_separator(&label, &shortcut);
     let kind = if separator {
-        MenuItemKind::Separator
+        MenuItemKind::Separator { availability }
     } else if child.is_some() {
         MenuItemKind::Submenu { availability }
     } else if command.is_nil() {
-        MenuItemKind::Label
+        MenuItemKind::Label { availability }
     } else {
         MenuItemKind::Command {
             availability,
-            indicator,
+            indicator: button,
         }
     };
     Ok(Some(ParsedMenuItem {
@@ -199,7 +201,6 @@ pub(super) fn parse(
             depth,
         },
         child: child.filter(|_| !separator),
-        availability,
     }))
 }
 

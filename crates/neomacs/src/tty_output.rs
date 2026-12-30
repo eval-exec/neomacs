@@ -6,7 +6,7 @@ use neomacs_display_runtime::backend::tty::rif::painter::{
     CellOutput, TtyPainter, encode_cells_with,
 };
 use neomacs_display_runtime::backend::tty::rif::{
-    PendingPhysicalClear, TerminalCursorShape, TtyCell, TtyRif,
+    CellAttrs, PendingPhysicalClear, TerminalCursorShape, TtyCell, TtyRif,
 };
 use std::io::{self, Write};
 
@@ -61,6 +61,17 @@ impl Write for Output {
         Ok(())
     }
 }
+fn menu_cells(text: &str, attrs: CellAttrs) -> Vec<TtyCell> {
+    text.chars()
+        .map(|ch| {
+            let mut cell = TtyCell::default();
+            cell.set_ch(ch);
+            cell.set_attrs(attrs);
+            cell
+        })
+        .collect()
+}
+
 fn encode_cells(output: &mut Output, cells: &[TtyCell], caps: &TtyAttributeCapabilities) {
     encode_cells_with(cells, caps, |part| match part {
         CellOutput::Control(bytes) => output.control(bytes, 1),
@@ -338,6 +349,29 @@ impl Capabilities {
         }
     }
 
+    /// What draws a menu on a terminal of `width` by `height` cells.
+    #[cfg(not(windows))]
+    fn menu(
+        &self,
+        col: usize,
+        rows: &[MenuRow],
+        cursor: MenuCursor,
+        width: usize,
+        height: usize,
+    ) -> io::Result<Output> {
+        let mut output = Output::default();
+        self.append(&mut output, "vi");
+        for MenuRow { row, text, attrs } in rows {
+            self.goto(&mut output, *row, col, width, height)?;
+            encode_cells(&mut output, &menu_cells(text, *attrs), &self.attributes);
+            self.reset_modes(&mut output);
+        }
+        if let MenuCursor::HiddenAt { row, col } = cursor {
+            self.goto(&mut output, row, col, width, height)?;
+        }
+        Ok(output)
+    }
+
     pub(crate) fn enter(&self, height: usize) -> Output {
         self.enter_with(height, &[])
     }
@@ -589,35 +623,36 @@ pub(crate) fn ring_bell(style: BellStyle) -> io::Result<()> {
     }
 }
 
-/// Write one TTY popup row.  `inverse` selects GNU's selected-menu face;
-/// ordinary items are drawn with the normal face.
-pub(crate) fn popup_line(row: usize, col: usize, text: &str, inverse: bool) -> io::Result<()> {
+/// One row of a menu.
+#[derive(Debug)]
+pub(crate) struct MenuRow {
+    pub(crate) row: usize,
+    pub(crate) text: String,
+    pub(crate) attrs: CellAttrs,
+}
+
+/// Where the cursor is while a menu is up. GNU `tty_menu_activate` hides it,
+/// but `update_frame_with_menu` (src/dispnew.c) still puts it on the active
+/// item, for screen readers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuCursor {
+    Hidden,
+    HiddenAt { row: usize, col: usize },
+}
+
+/// Draw a menu whose left column is `col`. The next redisplay after the menu
+/// repaints the screen and shows the cursor again.
+pub(crate) fn draw_menu(col: usize, rows: &[MenuRow], cursor: MenuCursor) -> io::Result<()> {
     #[cfg(windows)]
     {
-        windows::popup_line(row, col, text, inverse)
+        windows::draw_menu(col, rows, cursor)
     }
     #[cfg(not(windows))]
     {
         let caps = primary().map_err(io::Error::other)?;
         let (width, height) = super::tty_init::query_terminal_size_cells().unwrap_or((80, 24));
-        let mut bytes = Output::default();
-        caps.goto(&mut bytes, row, col, width as usize, height as usize)?;
-        let cells: Vec<_> = text
-            .chars()
-            .map(|ch| {
-                let mut cell = TtyCell::default();
-                cell.set_ch(ch);
-                cell.set_attrs(neomacs_display_runtime::backend::tty::rif::CellAttrs {
-                    inverse,
-                    ..Default::default()
-                });
-                cell
-            })
-            .collect();
-        encode_cells(&mut bytes, &cells, &caps.attributes);
-        caps.reset_modes(&mut bytes);
-        let mut stdout = io::stdout();
-        bytes.write_to(&mut stdout, caps)
+        caps.menu(col, rows, cursor, width as usize, height as usize)?
+            .write_to(&mut io::stdout(), caps)
     }
 }
 
