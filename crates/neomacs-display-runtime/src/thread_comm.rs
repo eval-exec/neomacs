@@ -529,12 +529,12 @@ pub enum WindowCommand {
         bg_g: f32,
         bg_b: f32,
     },
-    /// Change the mouse pointer cursor shape (arrow, hand, ibeam, etc.)
-    SetMouseCursor { cursor_type: i32 },
-    /// Warp (move) the mouse pointer to given pixel position
-    WarpMouse { x: i32, y: i32 },
-    /// Set the window title
-    SetWindowTitle { title: String },
+    /// Change the mouse pointer cursor shape (arrow, hand, ibeam, etc.) for a
+    /// specific GUI frame window.
+    SetMouseCursor { frame: FrameRef, cursor_type: i32 },
+    /// Warp (move) the mouse pointer to given pixel position within a specific
+    /// GUI frame window.
+    WarpMouse { frame: FrameRef, x: i32, y: i32 },
     /// Set the title for a specific GUI frame window.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
     SetFrameWindowTitle { frame: FrameRef, title: String },
@@ -628,8 +628,6 @@ pub enum WindowCommand {
         frame: FrameRef,
         placement: neomacs_display_protocol::WindowPlacement,
     },
-    /// Request window inner size change
-    SetWindowSize { width: u32, height: u32 },
     /// Request resizing a specific GUI frame window.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
     ResizeWindow {
@@ -645,8 +643,6 @@ pub enum WindowCommand {
         frame: FrameRef,
         geometry_hints: GuiFrameGeometryHints,
     },
-    /// Set window decorations (title bar, borders)
-    SetWindowDecorated { decorated: bool },
     /// Set the native window appearance (`ns-appearance` frame parameter).
     /// `frame.raw_id() == 0` also targets the adopted primary window.
     SetFrameAppearance {
@@ -678,11 +674,12 @@ pub enum WindowCommand {
     /// Destroy an OS window for a top-level Emacs frame
     DestroyWindow { frame: FrameRef },
     /// Mark a child frame visible again.
-    ShowChildFrame { frame_id: u64 },
+    ShowChildFrame { frame: FrameRef },
     /// Remove a child frame (sent when frame is deleted, unparented, or hidden)
-    RemoveChildFrame { frame_id: u64 },
-    /// Request window attention (urgency hint / taskbar flash)
-    RequestAttention { urgent: bool },
+    RemoveChildFrame { frame: FrameRef },
+    /// Request window attention (urgency hint / taskbar flash) for a specific
+    /// GUI frame window.
+    RequestAttention { frame: FrameRef, urgent: bool },
     /// Ring the bell for a frame (GNU `ring_bell_hook`).
     RingBell {
         frame: FrameRef,

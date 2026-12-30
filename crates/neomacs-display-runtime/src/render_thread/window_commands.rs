@@ -121,10 +121,10 @@ impl RenderApp {
                     primary.set_mouse_hidden_for_typing(!visible);
                 }
             }
-            WindowCommand::SetMouseCursor { cursor_type } => {
+            WindowCommand::SetMouseCursor { frame, cursor_type } => {
                 if let Some(window) = self
                     .frame_windows
-                    .primary_window()
+                    .get(frame.raw_id())
                     .and_then(|ws| ws.window())
                 {
                     if cursor_type == 0 {
@@ -148,27 +148,14 @@ impl RenderApp {
                     }
                 }
             }
-            WindowCommand::WarpMouse { x, y } => {
+            WindowCommand::WarpMouse { frame, x, y } => {
                 if let Some(window) = self
                     .frame_windows
-                    .primary_window()
+                    .get(frame.raw_id())
                     .and_then(|ws| ws.window())
                 {
                     let pos = PhysicalPosition::new(x as f64, y as f64);
                     let _ = window.set_cursor_position(pos.into());
-                }
-            }
-            WindowCommand::SetWindowTitle { title } => {
-                self.frame_windows
-                    .primary_window_mut()
-                    .expect("primary window state")
-                    .chrome_mut()
-                    .title = title.clone();
-                if let Some(primary_state) = self.frame_windows.primary_window_mut() {
-                    primary_state.set_title(title);
-                    if !primary_state.chrome().decorations_enabled {
-                        primary_state.render.mark_dirty();
-                    }
                 }
             }
             WindowCommand::SetFrameWindowTitle { frame, title } => {
@@ -324,15 +311,6 @@ impl RenderApp {
                     );
                 }
             }
-            WindowCommand::SetWindowSize { width, height } => {
-                tracing::debug!("WindowCommand::SetWindowSize {}x{}", width, height);
-                if let Some(primary_state) = self.frame_windows.primary_window_mut() {
-                    let outcome = primary_state.request_inner_size(width, height, None);
-                    let target_fid = primary_state.render.emacs_frame_id;
-                    primary_state.sync_programmatic_outer_position(&self.comms, target_fid);
-                    self.complete_resize_request(outcome);
-                }
-            }
             WindowCommand::ResizeWindow {
                 frame,
                 width,
@@ -382,25 +360,6 @@ impl RenderApp {
                     );
                 }
             }
-            WindowCommand::SetWindowDecorated { decorated } => {
-                self.frame_windows
-                    .primary_window_mut()
-                    .expect("primary window state")
-                    .chrome_mut()
-                    .decorations_enabled = decorated;
-                self.frame_windows.set_top_level_decorations(decorated);
-                #[cfg(target_os = "macos")]
-                self.frame_windows
-                    .sync_all_macos_tool_bar_decorations_and_publish(&self.comms, decorated);
-                #[cfg(not(target_os = "macos"))]
-                {
-                    let comms = &self.comms;
-                    self.frame_windows.for_each_top_level_window_mut(|window| {
-                        let target_fid = window.render.emacs_frame_id;
-                        window.synchronize_window_chrome_and_publish(comms, target_fid);
-                    });
-                }
-            }
             WindowCommand::SetFrameAppearance { frame, appearance } => {
                 let emacs_frame_id = frame.raw_id();
                 if !self
@@ -426,10 +385,10 @@ impl RenderApp {
                     );
                 }
             }
-            WindowCommand::RequestAttention { urgent } => {
+            WindowCommand::RequestAttention { frame, urgent } => {
                 if let Some(window) = self
                     .frame_windows
-                    .primary_window()
+                    .get(frame.raw_id())
                     .and_then(|ws| ws.window())
                 {
                     let attention = if urgent {
@@ -622,7 +581,8 @@ impl RenderApp {
                     adopted_os_focused,
                 );
             }
-            WindowCommand::ShowChildFrame { frame_id } => {
+            WindowCommand::ShowChildFrame { frame } => {
+                let frame_id = frame.raw_id();
                 tracing::info!(
                     frame_id,
                     "child_frame_lifecycle: render_thread_show_command"
@@ -630,7 +590,8 @@ impl RenderApp {
                 self.frame_windows
                     .show_child_frame_in_top_level_windows(frame_id);
             }
-            WindowCommand::RemoveChildFrame { frame_id } => {
+            WindowCommand::RemoveChildFrame { frame } => {
+                let frame_id = frame.raw_id();
                 tracing::info!(
                     frame_id,
                     "child_frame_lifecycle: render_thread_remove_command"

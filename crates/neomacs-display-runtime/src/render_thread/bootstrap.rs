@@ -341,9 +341,6 @@ impl RenderApp {
                     RenderCommand::Window(WindowCommand::ResizeWindow { frame, .. })
                         if *frame == FrameRef::Primary
                             || (emacs_frame_id != 0 && frame.raw_id() == emacs_frame_id)
-                ) || matches!(
-                    command,
-                    RenderCommand::Window(WindowCommand::SetWindowSize { .. })
                 )
             }) {
                 QueuedPrimaryResize::Queued

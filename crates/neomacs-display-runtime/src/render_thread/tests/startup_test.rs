@@ -26,14 +26,15 @@ fn preparation_preserves_ordered_commands_and_observes_shutdown() {
     let mut commands = PreparingCommands::default();
     for title in ["first", "second"] {
         sender
-            .send(RenderCommand::Window(WindowCommand::SetWindowTitle {
+            .send(RenderCommand::Window(WindowCommand::SetFrameWindowTitle {
+                frame: crate::thread_comm::FrameRef::Primary,
                 title: title.into(),
             }))
             .unwrap();
     }
     assert!(commands.drain(&receiver).is_continue());
     for expected in ["first", "second"] {
-        let Some(RenderCommand::Window(WindowCommand::SetWindowTitle { title })) =
+        let Some(RenderCommand::Window(WindowCommand::SetFrameWindowTitle { title, .. })) =
             commands.0.pop_front()
         else {
             panic!("ordered title update")

@@ -3551,9 +3551,15 @@ impl GuiFrameWindowState {
             FrameLifecycle::Active { native, .. } => {
                 native.chrome.title = title.clone();
                 native.window.set_title(&title);
+                if !native.chrome.decorations_enabled {
+                    self.render.mark_dirty();
+                }
             }
             FrameLifecycle::Pending { chrome, .. } => {
                 chrome.title = title;
+                if !chrome.decorations_enabled {
+                    self.render.mark_dirty();
+                }
             }
         }
     }
@@ -4458,19 +4464,6 @@ impl GuiFrameWindowManager {
             );
         } else {
             self.macos_tool_bar.queue_pending_snapshot(snapshot);
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn sync_all_macos_tool_bar_decorations_and_publish(
-        &mut self,
-        comms: &crate::thread_comm::RenderComms,
-        decorated: bool,
-    ) {
-        for window in self.windows.values_mut() {
-            let target_fid = window.render.emacs_frame_id;
-            window.sync_macos_tool_bar_decorations(&mut self.macos_tool_bar, decorated);
-            window.synchronize_window_chrome_and_publish(comms, target_fid);
         }
     }
 
@@ -5852,13 +5845,6 @@ impl GuiFrameWindowManager {
         self.for_each_top_level_window_mut(|window_state| {
             window_state.render.overlays.fps.enabled = enabled;
             window_state.render.compositor.dirty = true;
-        });
-    }
-
-    pub(super) fn set_top_level_decorations(&mut self, decorated: bool) {
-        self.chrome_defaults.decorations_enabled = decorated;
-        self.for_each_top_level_window_mut(|window_state| {
-            window_state.set_decorations(decorated);
         });
     }
 

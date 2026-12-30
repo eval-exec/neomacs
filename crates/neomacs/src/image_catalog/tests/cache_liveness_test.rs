@@ -257,7 +257,8 @@ fn owned_cache_policy_fixture() {
                 .pending_invalidations
                 .borrow_mut()
                 .push_back(QueuedRenderWork {
-                    command: RenderCommand::Window(WindowCommand::SetWindowTitle {
+                    command: RenderCommand::Window(WindowCommand::SetFrameWindowTitle {
+                        frame: neomacs_display_runtime::thread_comm::FrameRef::Primary,
                         title: "existing-lookup-drain-witness".to_owned(),
                     }),
                     resolution: None,
@@ -268,8 +269,10 @@ fn owned_cache_policy_fixture() {
             let queue_empty = catalog.pending_invalidations.borrow().is_empty();
             let witness = matches!(
                 receiver.try_recv(),
-                Ok(RenderCommand::Window(WindowCommand::SetWindowTitle { title }))
-                    if title == "existing-lookup-drain-witness"
+                Ok(RenderCommand::Window(WindowCommand::SetFrameWindowTitle {
+                    frame: neomacs_display_runtime::thread_comm::FrameRef::Primary,
+                    title,
+                })) if title == "existing-lookup-drain-witness"
             );
             fs::write(
                 result.parent().unwrap().join("lookup-progress.json"),

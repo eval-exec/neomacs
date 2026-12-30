@@ -192,7 +192,7 @@ pub(crate) fn apply_frame_position(
     } else {
         None
     };
-    let insets = frame.native_frame_insets;
+    let insets = frame.effective_native_frame_insets();
     let own_width = if parent.is_some() {
         frame.native_width_px()
     } else {

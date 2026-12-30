@@ -321,7 +321,10 @@ fn frame_geometry_and_edges_include_native_titlebar_insets() {
         let frame = ctx.frame_manager_mut().get_mut(frame_id).expect("frame");
         frame.left_pos = 180;
         frame.top_pos = 140;
-        frame.native_frame_insets = crate::window::NativeFrameInsets::new(0, 32, 0, 0);
+        assert!(
+            frame
+                .apply_host_native_frame_insets(crate::window::NativeFrameInsets::new(0, 32, 0, 0))
+        );
     }
     assert_eq!(
         answer(&mut ctx, "(assq 'title-bar-size (neomacs-frame-geometry))"),
@@ -507,8 +510,12 @@ fn macos_native_tool_bar_geometry_and_edges_match_gnu_ns() {
             .parameters
             .insert(Value::symbol("tool-bar-lines"), Value::fixnum(1));
         frame.sync_bar_heights_from_parameters();
-        frame.native_frame_insets = neovm_value::display_vocab::NativeFrameInsets::new(0, 52, 0, 0)
-            .with_tool_bar_height(20);
+        assert!(
+            frame.apply_host_native_frame_insets(
+                neovm_value::display_vocab::NativeFrameInsets::new(0, 52, 0, 0)
+                    .with_tool_bar_height(20),
+            )
+        );
     }
     let frame = ctx.frame_manager().get(frame_id).expect("frame");
     assert_eq!(
@@ -553,7 +560,9 @@ fn macos_native_tool_bar_geometry_and_edges_match_gnu_ns() {
         frame
             .parameters
             .insert(Value::symbol("tool-bar-lines"), Value::fixnum(0));
-        frame.native_frame_insets = neovm_value::display_vocab::NativeFrameInsets::new(0, 32, 0, 0);
+        assert!(frame.apply_host_native_frame_insets(
+            neovm_value::display_vocab::NativeFrameInsets::new(0, 32, 0, 0)
+        ));
     }
     assert_eq!(
         answer(

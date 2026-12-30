@@ -2139,7 +2139,8 @@ impl PrimaryWindowDisplayHost {
             };
             if !preparing {
                 self.send_render_command(
-                    RenderCommand::Window(WindowCommand::SetWindowTitle {
+                    RenderCommand::Window(WindowCommand::SetFrameWindowTitle {
+                        frame: FrameRef::Primary,
                         title: title_string.clone(),
                     }),
                     "failed to update primary window title",
@@ -2540,7 +2541,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         // An abandoned raw constructor has not queued commands for a window
         // that a later constructor might otherwise inherit.
         for command in [
-            WindowCommand::SetWindowTitle {
+            WindowCommand::SetFrameWindowTitle {
+                frame: FrameRef::Primary,
                 title: request.title.as_utf8_str().unwrap_or("Neomacs").to_owned(),
             },
             WindowCommand::SetFrameGeometryHints {
@@ -3059,7 +3061,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         );
         self.send_render_command_with_policy(
             RenderCommand::Window(WindowCommand::RemoveChildFrame {
-                frame_id: frame_id.0,
+                frame: FrameRef::Frame(frame_id.0),
             }),
             "failed to remove GUI child frame",
             DisconnectedRenderPolicy::Ignore,
@@ -3076,7 +3078,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         );
         self.send_render_command(
             RenderCommand::Window(WindowCommand::ShowChildFrame {
-                frame_id: frame_id.0,
+                frame: FrameRef::Frame(frame_id.0),
             }),
             "failed to show GUI child frame",
         )
