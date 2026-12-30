@@ -2628,16 +2628,20 @@ fn a_far_edge_position_waits_for_the_active_window() {
 
     // Recording startup far-edge placement marks it AppliedAtStartup so
     // activation can preserve a user drag while GPU startup was in flight.
-    window.mark_pending_position_applied_at_startup((900, 60), (317, 176), Some((900, 60)));
+    window.mark_pending_position_applied_at_startup(
+        EmacsPosition::new(900, 60),
+        EmacsSize::new(317, 176),
+        Some(EmacsPosition::new(900, 60)),
+    );
     assert!(matches!(
         window.lifecycle,
         FrameLifecycle::Pending {
             pending_position: Some(PendingWindowPlacement::AppliedAtStartup(applied)),
             ..
         } if applied.placement == far
-            && applied.requested_emacs_position == (900, 60)
-            && applied.placed_outer_size == (317, 176)
-            && applied.placed_outer_position == Some((900, 60))
+            && applied.requested_emacs_position == EmacsPosition::new(900, 60)
+            && applied.placed_outer_size == EmacsSize::new(317, 176)
+            && applied.placed_emacs_position == Some(EmacsPosition::new(900, 60))
     ));
 
     // A partial-axis (`Keep`) Lisp move while still Pending merges onto the
@@ -2673,22 +2677,22 @@ fn a_far_edge_position_waits_for_the_active_window() {
 #[test]
 fn pending_outer_position_targets_retire_earlier_reports_without_dropping_newer_keep_targets() {
     let mut pending = PendingOuterPositionTargets::default();
-    pending.push((100, 200));
-    pending.push((300, 400));
-    assert_eq!(pending.latest(), Some((300, 400)));
+    pending.push(EmacsPosition::new(100, 200));
+    pending.push(EmacsPosition::new(300, 400));
+    assert_eq!(pending.latest(), Some(EmacsPosition::new(300, 400)));
 
     // Reporting the earlier target A retires A while keeping B as the active
     // `Keep` target until B itself settles.
-    pending.observe_reported((100, 200));
-    assert_eq!(pending.latest(), Some((300, 400)));
+    pending.observe_reported(EmacsPosition::new(100, 200));
+    assert_eq!(pending.latest(), Some(EmacsPosition::new(300, 400)));
 
     // Reporting B retires B.
-    pending.observe_reported((300, 400));
+    pending.observe_reported(EmacsPosition::new(300, 400));
     assert_eq!(pending.latest(), None);
 
     // An unrelated external/user move clears any stale in-flight target.
-    pending.push((500, 600));
-    pending.observe_reported((700, 800));
+    pending.push(EmacsPosition::new(500, 600));
+    pending.observe_reported(EmacsPosition::new(700, 800));
     assert_eq!(pending.latest(), None);
 }
 
@@ -3575,7 +3579,7 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
     );
     // Idle external / user drag fires move-frame-functions.
     assert_eq!(
-        mac.action_for_moved_event_at((200, 120), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(200, 120), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
     assert_eq!(
@@ -3596,7 +3600,7 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     );
     assert_eq!(
-        mac.action_for_moved_event_at((0, 31), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(0, 31), t0),
         MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert_eq!(
@@ -3610,7 +3614,7 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     ));
     assert_eq!(
-        mac.action_for_moved_event_at((0, 31), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(0, 31), t0),
         MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert!(mac.on_observed_fullscreen_at(
@@ -3619,7 +3623,7 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     ));
     assert_eq!(
-        mac.action_for_moved_event_at((240, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(240, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
@@ -3631,7 +3635,7 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     );
     assert_eq!(
-        mac.action_for_moved_event_at((0, 0), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(0, 0), t0),
         MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert!(!mac.on_observed_fullscreen_at(
@@ -3640,7 +3644,7 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     ));
     assert_eq!(
-        mac.action_for_moved_event_at((0, 0), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(0, 0), t0),
         MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert!(mac.on_observed_fullscreen_at(
@@ -3649,7 +3653,7 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     ));
     assert_eq!(
-        mac.action_for_moved_event_at((240, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(240, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
@@ -3660,7 +3664,7 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     );
     assert_eq!(
-        mac.action_for_moved_event_at((180, 31), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(180, 31), t0),
         MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert!(mac.on_observed_fullscreen_at(
@@ -3669,7 +3673,7 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     ));
     assert_eq!(
-        mac.action_for_moved_event_at((240, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(240, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
@@ -3680,7 +3684,7 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     );
     assert_eq!(
-        mac.action_for_moved_event_at((240, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(240, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
@@ -3699,9 +3703,13 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         WindowFullscreenMode::None,
         t0,
     );
-    x11.on_programmatic_position_request_at((180, 0), Some((180, 31)), t0);
+    x11.on_programmatic_position_request_at(
+        EmacsPosition::new(180, 0),
+        Some(EmacsPosition::new(180, 31)),
+        t0,
+    );
     assert_eq!(
-        x11.action_for_moved_event_at((180, 0), t0),
+        x11.action_for_moved_event_at(EmacsPosition::new(180, 0), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
     assert_eq!(
@@ -3719,67 +3727,98 @@ fn programmatic_move_gate_drops_stale_clamped_position_and_preserves_user_drags(
 
     // 1. Clamped macOS move (`set-frame-position nil 180 0` -> AppKit clamps
     //    to `(180, 31)` while queueing both `Moved(180, 0)` and `Moved(180, 31)`).
-    mac.on_programmatic_position_request_at((180, 0), Some((180, 31)), t0);
+    mac.on_programmatic_position_request_at(
+        EmacsPosition::new(180, 0),
+        Some(EmacsPosition::new(180, 31)),
+        t0,
+    );
     assert_eq!(
-        mac.action_for_moved_event_at((180, 0), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(180, 0), t0),
         MovedEventAction::DropStaleIntermediate
     );
     assert_eq!(
-        mac.action_for_moved_event_at((180, 31), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(180, 31), t0),
         MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     // Gate cleared after settled position -> subsequent user drag dispatches.
     assert_eq!(
-        mac.action_for_moved_event_at((300, 200), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(300, 200), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // 2. Unclamped programmatic move suppresses its own echo, then clears.
-    mac.on_programmatic_position_request_at((180, 140), Some((180, 140)), t0);
+    mac.on_programmatic_position_request_at(
+        EmacsPosition::new(180, 140),
+        Some(EmacsPosition::new(180, 140)),
+        t0,
+    );
     assert_eq!(
-        mac.action_for_moved_event_at((180, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(180, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert_eq!(
-        mac.action_for_moved_event_at((180, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(180, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // 3. Immediate external user drag to a different coordinate clears the gate
     //    and dispatches immediately without waiting for timeout.
-    mac.on_programmatic_position_request_at((180, 140), Some((180, 140)), t0);
+    mac.on_programmatic_position_request_at(
+        EmacsPosition::new(180, 140),
+        Some(EmacsPosition::new(180, 140)),
+        t0,
+    );
     assert_eq!(
-        mac.action_for_moved_event_at((420, 260), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(420, 260), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // 4. Stale pending position expires after the settle budget.
-    mac.on_programmatic_position_request_at((180, 0), Some((180, 31)), t0);
+    mac.on_programmatic_position_request_at(
+        EmacsPosition::new(180, 0),
+        Some(EmacsPosition::new(180, 31)),
+        t0,
+    );
     assert_eq!(
-        mac.action_for_moved_event_at((180, 0), t0 + PROGRAMMATIC_MOVE_SETTLE_TIMEOUT),
+        mac.action_for_moved_event_at(
+            EmacsPosition::new(180, 0),
+            t0 + PROGRAMMATIC_MOVE_SETTLE_TIMEOUT,
+        ),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // 5. Back-to-back programmatic moves queued before AppKit drains events
     //    consume in FIFO order, including clamped moves and skipped no-ops.
-    mac.on_programmatic_position_request_at((120, 120), Some((120, 120)), t0); // skipped no-op
-    mac.on_programmatic_position_request_at((180, 140), Some((180, 140)), t0);
-    mac.on_programmatic_position_request_at((180, 0), Some((180, 31)), t0);
+    mac.on_programmatic_position_request_at(
+        EmacsPosition::new(120, 120),
+        Some(EmacsPosition::new(120, 120)),
+        t0,
+    ); // skipped no-op
+    mac.on_programmatic_position_request_at(
+        EmacsPosition::new(180, 140),
+        Some(EmacsPosition::new(180, 140)),
+        t0,
+    );
+    mac.on_programmatic_position_request_at(
+        EmacsPosition::new(180, 0),
+        Some(EmacsPosition::new(180, 31)),
+        t0,
+    );
     assert_eq!(
-        mac.action_for_moved_event_at((180, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(180, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert_eq!(
-        mac.action_for_moved_event_at((180, 0), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(180, 0), t0),
         MovedEventAction::DropStaleIntermediate
     );
     assert_eq!(
-        mac.action_for_moved_event_at((180, 31), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(180, 31), t0),
         MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     // Queue is now empty -> subsequent user drag dispatches.
     assert_eq!(
-        mac.action_for_moved_event_at((500, 300), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(500, 300), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
@@ -3788,21 +3827,25 @@ fn programmatic_move_gate_drops_stale_clamped_position_and_preserves_user_drags(
     //    AppKit `Moved` events arrive (no premature front eviction).
     for i in 0..24 {
         let x = 100 + i * 10;
-        mac.on_programmatic_position_request_at((x, 0), Some((x, 31)), t0);
+        mac.on_programmatic_position_request_at(
+            EmacsPosition::new(x, 0),
+            Some(EmacsPosition::new(x, 31)),
+            t0,
+        );
     }
     for i in 0..24 {
         let x = 100 + i * 10;
         assert_eq!(
-            mac.action_for_moved_event_at((x, 0), t0),
+            mac.action_for_moved_event_at(EmacsPosition::new(x, 0), t0),
             MovedEventAction::DropStaleIntermediate
         );
         assert_eq!(
-            mac.action_for_moved_event_at((x, 31), t0),
+            mac.action_for_moved_event_at(EmacsPosition::new(x, 31), t0),
             MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
         );
     }
     assert_eq!(
-        mac.action_for_moved_event_at((640, 360), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(640, 360), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 }
@@ -3827,7 +3870,7 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     ));
     assert_eq!(
-        mac.action_for_moved_event_at((240, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(240, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
@@ -3844,7 +3887,7 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     ));
     assert_eq!(
-        mac.action_for_moved_event_at((240, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(240, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
@@ -3856,12 +3899,12 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     );
     assert_eq!(
-        mac.action_for_moved_event_at((0, 31), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(0, 31), t0),
         MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     let after_timeout = t0 + PROGRAMMATIC_FULLSCREEN_SETTLE_TIMEOUT;
     assert_eq!(
-        mac.action_for_moved_event_at((0, 31), after_timeout),
+        mac.action_for_moved_event_at(EmacsPosition::new(0, 31), after_timeout),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
@@ -3878,7 +3921,7 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     );
     assert_eq!(
-        mac.action_for_moved_event_at((240, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(240, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
@@ -3900,7 +3943,7 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     ));
     assert_eq!(
-        mac.action_for_moved_event_at((240, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(240, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
@@ -3916,7 +3959,7 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     );
     assert_eq!(
-        mac.action_for_moved_event_at((240, 140), t0),
+        mac.action_for_moved_event_at(EmacsPosition::new(240, 140), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 }

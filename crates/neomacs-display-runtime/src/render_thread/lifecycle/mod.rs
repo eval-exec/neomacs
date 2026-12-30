@@ -7,8 +7,7 @@ use super::RenderApp;
 use super::frame_windows::{FrameLifecycle, NativeTextInputPolicy, apply_option_key_policy};
 use super::geometry_hints::apply_window_geometry_hints;
 use super::state::{
-    RenderGpuContext, effective_window_scale_factor, window_position_from_emacs_pixels,
-    window_size_from_emacs_pixels,
+    EmacsPosition, RenderGpuContext, effective_window_scale_factor, window_size_from_emacs_pixels,
 };
 use crate::thread_comm::InputEvent;
 use neomacs_display_protocol::WindowPlacement;
@@ -304,7 +303,7 @@ impl RenderApp {
                 .with_decorations(decorations_enabled)
                 .with_transparent(true);
             let attrs = match pending_position.and_then(WindowPlacement::fixed) {
-                Some((x, y)) => attrs.with_position(window_position_from_emacs_pixels(x, y)),
+                Some((x, y)) => attrs.with_position(EmacsPosition::new(x, y).to_winit_position()),
                 None => attrs,
             };
             let attrs = crate::window_chrome::WindowChromeController::prepare(
@@ -348,7 +347,7 @@ impl RenderApp {
                     // its position is on another one.
                     #[cfg(target_os = "macos")]
                     if let Some((x, y)) = pending_position.and_then(WindowPlacement::fixed) {
-                        window.set_outer_position(window_position_from_emacs_pixels(x, y));
+                        window.set_outer_position(EmacsPosition::new(x, y).to_winit_position());
                     }
                     NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
                     apply_option_key_policy(window.as_ref(), self.frame_windows.option_as_alt);
@@ -460,12 +459,11 @@ impl RenderApp {
                         // Observe the outer position AFTER reveal so macOS
                         // `orderFront:` workarea/Dock clamping is part of the
                         // startup baseline rather than looking like a user drag.
-                        let placed_outer_position =
-                            window.outer_position().ok().map(|p| (p.x, p.y));
+                        let placed_emacs_position = EmacsPosition::observe_live(window.as_ref());
                         primary.mark_pending_position_applied_at_startup(
                             requested_emacs_position,
                             placed_outer_size,
-                            placed_outer_position,
+                            placed_emacs_position,
                         );
                     }
                     let primary_sched_id = self.frame_windows.primary_event_frame_id();

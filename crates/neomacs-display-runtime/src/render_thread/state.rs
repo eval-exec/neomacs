@@ -772,41 +772,108 @@ pub(super) fn window_size_from_emacs_pixels(width: u32, height: u32) -> Size {
     }
 }
 
-/// Outer-window position in the same units as `window_size_from_emacs_pixels`.
-pub(super) fn window_position_from_emacs_pixels(x: i32, y: i32) -> Position {
-    if backend_uses_winit_logical_pixels() {
-        Position::Logical(LogicalPosition::new(f64::from(x), f64::from(y)))
-    } else {
-        Position::Physical(PhysicalPosition::new(x, y))
+/// Outer or display position in Emacs display pixels. Units follow
+/// `backend_uses_winit_logical_pixels`: AppKit points on macOS, winit logical
+/// pixels on Windows and Wayland, and physical pixels on X11.
+///
+/// Keeping Emacs display coordinates distinct from raw
+/// `winit::dpi::PhysicalPosition<i32>` makes mixing physical and Emacs pixels
+/// (for example across a macOS cross-scale display move) a compile-time error
+/// rather than a silent scaling bug.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct EmacsPosition {
+    pub(super) x: i32,
+    pub(super) y: i32,
+}
+
+impl EmacsPosition {
+    pub(super) const fn new(x: i32, y: i32) -> Self {
+        Self { x, y }
+    }
+
+    pub(super) const fn into_tuple(self) -> (i32, i32) {
+        (self.x, self.y)
+    }
+
+    /// Convert a winit physical outer-window position back to Emacs display
+    /// pixels, matching [`Self::to_winit_position`] and
+    /// `monitor_rect_in_display_pixels` (macOS points on AppKit, physical
+    /// pixels on X11).
+    pub(super) fn from_physical(pos: PhysicalPosition<i32>, scale_factor: f64) -> Self {
+        Self::from_physical_for_logical_mode(pos, scale_factor, backend_uses_winit_logical_pixels())
+    }
+
+    pub(super) fn from_physical_for_logical_mode(
+        pos: PhysicalPosition<i32>,
+        scale_factor: f64,
+        uses_logical_pixels: bool,
+    ) -> Self {
+        if uses_logical_pixels && scale_factor.is_finite() && scale_factor > 0.0 {
+            Self::new(
+                (f64::from(pos.x) / scale_factor).round() as i32,
+                (f64::from(pos.y) / scale_factor).round() as i32,
+            )
+        } else {
+            Self::new(pos.x, pos.y)
+        }
+    }
+
+    /// Observe a native window's outer position using its live scale factor.
+    pub(super) fn observe_live(window: &dyn winit::window::Window) -> Option<Self> {
+        let pos = window.outer_position().ok()?;
+        let scale = effective_window_scale_factor(window.scale_factor());
+        Some(Self::from_physical(pos, scale))
+    }
+
+    /// Observe a native window's outer position using the host backend's scale
+    /// policy: AppKit changes a window's scale as soon as it moves onto another
+    /// screen while `cached_scale` follows with the resize event, so macOS
+    /// reads the window's live scale while other backends use `cached_scale`.
+    pub(super) fn observe_for_backend(
+        window: &dyn winit::window::Window,
+        cached_scale: f64,
+    ) -> Option<Self> {
+        if cfg!(target_os = "macos") {
+            Self::observe_live(window)
+        } else {
+            let pos = window.outer_position().ok()?;
+            Some(Self::from_physical(pos, cached_scale))
+        }
+    }
+
+    /// Outer-window position in the same units as `window_size_from_emacs_pixels`.
+    pub(super) fn to_winit_position(self) -> Position {
+        if backend_uses_winit_logical_pixels() {
+            Position::Logical(LogicalPosition::new(f64::from(self.x), f64::from(self.y)))
+        } else {
+            Position::Physical(PhysicalPosition::new(self.x, self.y))
+        }
     }
 }
 
-/// Convert a winit physical outer-window position back to Emacs display
-/// pixels, matching `window_position_from_emacs_pixels` and
-/// `monitor_rect_in_display_pixels` (macOS points on AppKit, physical pixels
-/// on X11).
-pub(super) fn emacs_pixels_from_window_position(x: i32, y: i32, scale_factor: f64) -> (i32, i32) {
-    emacs_pixels_from_window_position_for_logical_mode(
-        x,
-        y,
-        scale_factor,
-        backend_uses_winit_logical_pixels(),
-    )
+/// Outer window size in Emacs display pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct EmacsSize {
+    pub(super) width: u32,
+    pub(super) height: u32,
 }
 
-pub(super) fn emacs_pixels_from_window_position_for_logical_mode(
-    x: i32,
-    y: i32,
-    scale_factor: f64,
-    uses_logical_pixels: bool,
-) -> (i32, i32) {
-    if uses_logical_pixels && scale_factor.is_finite() && scale_factor > 0.0 {
-        (
-            (f64::from(x) / scale_factor).round() as i32,
-            (f64::from(y) / scale_factor).round() as i32,
-        )
-    } else {
-        (x, y)
+impl EmacsSize {
+    pub(super) const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+
+    pub(super) const fn into_tuple(self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Observe a native window's outer size in Emacs pixels using its live
+    /// scale factor.
+    pub(super) fn observe_live_outer(window: &dyn winit::window::Window) -> Self {
+        let scale = effective_window_scale_factor(window.scale_factor());
+        let outer = window.outer_size();
+        let (width, height) = emacs_pixels_from_window_size(outer.width, outer.height, scale);
+        Self::new(width, height)
     }
 }
 

@@ -158,20 +158,29 @@ fn window_position_conversion_matches_logical_and_physical_backends() {
     // AppKit (logical pixel mode) divides physical winit coordinates by scale_factor,
     // including negative coordinates on a secondary display left of primary.
     assert_eq!(
-        emacs_pixels_from_window_position_for_logical_mode(500, 380, 2.0, true),
-        (250, 190)
+        EmacsPosition::from_physical_for_logical_mode(PhysicalPosition::new(500, 380), 2.0, true),
+        EmacsPosition::new(250, 190)
     );
     assert_eq!(
-        emacs_pixels_from_window_position_for_logical_mode(-2880, 240, 2.0, true),
-        (-1440, 120)
+        EmacsPosition::from_physical_for_logical_mode(PhysicalPosition::new(-2880, 240), 2.0, true),
+        EmacsPosition::new(-1440, 120)
+    );
+    // Cross-scale screen change on macOS: same Emacs point at 1.0x vs 2.0x physical pixels.
+    assert_eq!(
+        EmacsPosition::from_physical_for_logical_mode(PhysicalPosition::new(-1440, 120), 1.0, true),
+        EmacsPosition::from_physical_for_logical_mode(PhysicalPosition::new(-2880, 240), 2.0, true),
     );
     // X11 (physical pixel mode) preserves coordinates unchanged regardless of scale.
     assert_eq!(
-        emacs_pixels_from_window_position_for_logical_mode(500, 380, 2.0, false),
-        (500, 380)
+        EmacsPosition::from_physical_for_logical_mode(PhysicalPosition::new(500, 380), 2.0, false),
+        EmacsPosition::new(500, 380)
     );
     assert_eq!(
-        emacs_pixels_from_window_position_for_logical_mode(-1920, 120, 2.0, false),
-        (-1920, 120)
+        EmacsPosition::from_physical_for_logical_mode(
+            PhysicalPosition::new(-1920, 120),
+            2.0,
+            false
+        ),
+        EmacsPosition::new(-1920, 120)
     );
 }

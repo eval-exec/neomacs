@@ -22,10 +22,10 @@ pub(crate) use super::frame_compositor::{FrameCompositor, RetainedCursorCell, Re
 use super::frame_sched::RenderWork;
 use super::geometry_hints::apply_window_geometry_hints;
 use super::state::{
-    FpsCounter, GuiChromeInteractionState, IdleDimState, ImeCursorArea, PendingPointerDamage,
-    PointerAppearanceState, PresentedInteractionKey, PresentedPointerHit, PresentedPressCapture,
-    TypingSpeedState, WindowChrome, effective_window_scale_factor,
-    window_position_from_emacs_pixels, window_size_from_emacs_pixels,
+    EmacsPosition, EmacsSize, FpsCounter, GuiChromeInteractionState, IdleDimState, ImeCursorArea,
+    PendingPointerDamage, PointerAppearanceState, PresentedInteractionKey, PresentedPointerHit,
+    PresentedPressCapture, TypingSpeedState, WindowChrome, effective_window_scale_factor,
+    window_size_from_emacs_pixels,
 };
 #[cfg(feature = "neo-term")]
 use super::terminal_expansion::TerminalExpansion;
@@ -311,11 +311,11 @@ struct PendingFullscreenTransition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PendingProgrammaticMove {
     /// Logical Emacs outer position requested by `SetWindowPosition`.
-    requested: (i32, i32),
+    requested: EmacsPosition,
     /// Logical Emacs outer position observed on the native window immediately
     /// after issuing `set_outer_position` (e.g. `(180, 31)` after AppKit
     /// clamps `(180, 0)` below the macOS menu bar), if readable.
-    settled: Option<(i32, i32)>,
+    settled: Option<EmacsPosition>,
     armed_at: std::time::Instant,
 }
 
@@ -413,8 +413,8 @@ impl ProgrammaticMoveGate {
 
     pub(super) fn on_programmatic_position_request(
         &mut self,
-        requested: (i32, i32),
-        settled: Option<(i32, i32)>,
+        requested: EmacsPosition,
+        settled: Option<EmacsPosition>,
     ) {
         self.on_programmatic_position_request_at(
             requested,
@@ -425,8 +425,8 @@ impl ProgrammaticMoveGate {
 
     pub(super) fn on_programmatic_position_request_at(
         &mut self,
-        requested: (i32, i32),
-        settled: Option<(i32, i32)>,
+        requested: EmacsPosition,
+        settled: Option<EmacsPosition>,
         now: std::time::Instant,
     ) {
         if !self.suppresses_programmatic() {
@@ -517,7 +517,7 @@ impl ProgrammaticMoveGate {
         false
     }
 
-    pub(super) fn action_for_moved_event(&mut self, position: (i32, i32)) -> MovedEventAction {
+    pub(super) fn action_for_moved_event(&mut self, position: EmacsPosition) -> MovedEventAction {
         self.action_for_moved_event_at(
             position,
             neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
@@ -526,7 +526,7 @@ impl ProgrammaticMoveGate {
 
     pub(super) fn action_for_moved_event_at(
         &mut self,
-        position: (i32, i32),
+        position: EmacsPosition,
         now: std::time::Instant,
     ) -> MovedEventAction {
         match self.policy {
@@ -627,13 +627,13 @@ pub(super) enum SurfaceConfigSync {
 /// (such as a user drag) clears all pending targets.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct PendingOuterPositionTargets {
-    targets: std::collections::VecDeque<(i32, i32)>,
+    targets: std::collections::VecDeque<EmacsPosition>,
 }
 
 impl PendingOuterPositionTargets {
     const MAX_PENDING: usize = 16;
 
-    pub(super) fn push(&mut self, target: (i32, i32)) {
+    pub(super) fn push(&mut self, target: EmacsPosition) {
         if self.targets.back() == Some(&target) {
             return;
         }
@@ -643,11 +643,11 @@ impl PendingOuterPositionTargets {
         self.targets.push_back(target);
     }
 
-    pub(super) fn latest(&self) -> Option<(i32, i32)> {
+    pub(super) fn latest(&self) -> Option<EmacsPosition> {
         self.targets.back().copied()
     }
 
-    pub(super) fn observe_reported(&mut self, reported: (i32, i32)) {
+    pub(super) fn observe_reported(&mut self, reported: EmacsPosition) {
         if let Some(idx) = self.targets.iter().position(|&target| target == reported) {
             self.targets.drain(..=idx);
         } else {
@@ -678,7 +678,7 @@ pub(crate) struct GuiFrameNativeWindowState {
     /// Borderless native-window chrome state for this frame window.
     pub(super) chrome: WindowChrome,
     /// Last outer top-left position reported to the evaluator (Emacs pixels).
-    pub(super) last_reported_outer_position: Option<(i32, i32)>,
+    pub(super) last_reported_outer_position: Option<EmacsPosition>,
     /// FIFO queue of in-flight programmatic outer-position targets `(x, y)` in
     /// Emacs pixels so back-to-back single-axis (`Keep`) moves preserve the
     /// latest target even if an earlier move's report publishes first.
@@ -774,17 +774,18 @@ impl GuiFrameNativeWindowState {
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
-        (x, y): (i32, i32),
+        position: EmacsPosition,
         notify: crate::thread_comm::WindowMoveNotify,
     ) {
-        if self.last_reported_outer_position == Some((x, y)) {
+        if self.last_reported_outer_position == Some(position) {
             return;
         }
-        self.last_reported_outer_position = Some((x, y));
-        self.pending_outer_position_targets.observe_reported((x, y));
+        self.last_reported_outer_position = Some(position);
+        self.pending_outer_position_targets
+            .observe_reported(position);
         comms.send_input(crate::thread_comm::InputEvent::WindowMoved {
-            x,
-            y,
+            x: position.x,
+            y: position.y,
             emacs_frame_id,
             notify,
         });
@@ -794,8 +795,7 @@ impl GuiFrameNativeWindowState {
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
-        physical_x: i32,
-        physical_y: i32,
+        physical: PhysicalPosition<i32>,
     ) {
         // An AppKit move is queued with the scale the window had when it moved.
         // Where the window is now does not depend on that.
@@ -804,17 +804,12 @@ impl GuiFrameNativeWindowState {
         } else {
             None
         };
-        let (x, y) = live.unwrap_or_else(|| {
-            super::state::emacs_pixels_from_window_position(
-                physical_x,
-                physical_y,
-                self.scale_factor,
-            )
-        });
-        match self.move_gate.action_for_moved_event((x, y)) {
+        let position =
+            live.unwrap_or_else(|| EmacsPosition::from_physical(physical, self.scale_factor));
+        match self.move_gate.action_for_moved_event(position) {
             MovedEventAction::DropStaleIntermediate => {}
             MovedEventAction::Publish(notify) => {
-                self.publish_moved_position_with_notify(comms, emacs_frame_id, (x, y), notify);
+                self.publish_moved_position_with_notify(comms, emacs_frame_id, position, notify);
             }
         }
     }
@@ -833,18 +828,10 @@ impl GuiFrameNativeWindowState {
     /// Where the window is, in Emacs pixels.
     ///
     /// AppKit changes a window's scale as soon as it is on another screen, and
-    /// winit converts with that scale.  `scale_factor` follows with the resize
+    /// winit converts with that scale. `scale_factor` follows with the resize
     /// event, so it can still be the one of the screen the window left.
-    pub(super) fn emacs_outer_position(&self) -> Option<(i32, i32)> {
-        let position = self.window.outer_position().ok()?;
-        let scale = if cfg!(target_os = "macos") {
-            effective_window_scale_factor(self.window.scale_factor())
-        } else {
-            self.scale_factor
-        };
-        Some(super::state::emacs_pixels_from_window_position(
-            position.x, position.y, scale,
-        ))
+    pub(super) fn emacs_outer_position(&self) -> Option<EmacsPosition> {
+        EmacsPosition::observe_for_backend(self.window.as_ref(), self.scale_factor)
     }
 
     pub(super) fn observe_and_publish_initial_outer_position(
@@ -3194,12 +3181,12 @@ impl GuiFrameWindowState {
 
     /// Record that a `Pending` window's non-fixed placement was already applied
     /// during window creation, together with the requested coordinate, outer
-    /// size, and post-reveal native outer position.
+    /// size, and post-reveal outer position in Emacs pixels.
     pub(super) fn mark_pending_position_applied_at_startup(
         &mut self,
-        requested_emacs_position: (i32, i32),
-        placed_outer_size: (u32, u32),
-        placed_outer_position: Option<(i32, i32)>,
+        requested_emacs_position: EmacsPosition,
+        placed_outer_size: EmacsSize,
+        placed_emacs_position: Option<EmacsPosition>,
     ) {
         if let FrameLifecycle::Pending {
             pending_position: Some(slot),
@@ -3211,7 +3198,7 @@ impl GuiFrameWindowState {
                     placement: slot.placement(),
                     requested_emacs_position,
                     placed_outer_size,
-                    placed_outer_position,
+                    placed_emacs_position,
                 },
             );
         }
@@ -3379,9 +3366,9 @@ impl GuiFrameWindowState {
         }
         if let Some(saved) = before_tool_bar
             && let FrameLifecycle::Active { native, .. } = &self.lifecycle
-            && let Some((x, y)) = saved.post_tool_bar_position(native.window.as_ref())
+            && let Some(position) = saved.post_tool_bar_position(native.window.as_ref())
         {
-            self.set_outer_position(WindowPlacement::at(x, y));
+            self.set_outer_position(WindowPlacement::at(position.x, position.y));
             self.sync_programmatic_outer_position(comms, self.render.emacs_frame_id);
         }
         // Re-synchronize chrome/surface state and compare the resulting content
@@ -3609,11 +3596,10 @@ impl GuiFrameWindowState {
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
-        physical_x: i32,
-        physical_y: i32,
+        physical: PhysicalPosition<i32>,
     ) {
         if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
-            native.publish_moved_position(comms, emacs_frame_id, physical_x, physical_y);
+            native.publish_moved_position(comms, emacs_frame_id, physical);
         }
     }
 
@@ -3826,7 +3812,7 @@ impl GuiFrameWindowState {
                 // of a far-edge offset.  Report where the window really is,
                 // also when that is where it already was.
                 native.last_reported_outer_position = None;
-                let Some((x, y)) = super::window_position::resolve_with_current(
+                let Some(position) = super::window_position::resolve_with_current(
                     native.window.as_ref(),
                     placement,
                     in_flight_current,
@@ -3834,10 +3820,10 @@ impl GuiFrameWindowState {
                     tracing::warn!("no display to place the window on: {placement:?}");
                     return;
                 };
-                native.pending_outer_position_targets.push((x, y));
+                native.pending_outer_position_targets.push(position);
                 native
                     .window
-                    .set_outer_position(window_position_from_emacs_pixels(x, y));
+                    .set_outer_position(position.to_winit_position());
                 #[cfg(target_os = "macos")]
                 {
                     if native.macos_tool_bar.is_none() {
@@ -3858,7 +3844,7 @@ impl GuiFrameWindowState {
                 let settled = native.emacs_outer_position();
                 native
                     .move_gate
-                    .on_programmatic_position_request((x, y), settled);
+                    .on_programmatic_position_request(position, settled);
             }
             FrameLifecycle::Pending {
                 pending_position, ..
@@ -3944,7 +3930,7 @@ impl GuiFrameWindowState {
     ) {
         let old_content = self.content_size();
         #[cfg(target_os = "macos")]
-        let old_position = self.outer_position();
+        let old_position = self.emacs_outer_position();
         self.set_decorations(decorated);
         #[cfg(target_os = "macos")]
         self.sync_macos_tool_bar_decorations(tool_bar_host, decorated);
@@ -3967,18 +3953,20 @@ impl GuiFrameWindowState {
         // AppKit keeps the top edge of a visible window, but not of a hidden one.
         #[cfg(target_os = "macos")]
         if let Some(position) = old_position
-            && self.outer_position() != Some(position)
+            && self.emacs_outer_position() != Some(position)
             && let FrameLifecycle::Active { native, .. } = &self.lifecycle
         {
-            native.window.set_outer_position(position.into());
+            native
+                .window
+                .set_outer_position(position.to_winit_position());
         }
         self.publish_content_size_since(old_content, comms);
     }
 
     #[cfg(target_os = "macos")]
-    fn outer_position(&self) -> Option<winit::dpi::PhysicalPosition<i32>> {
+    fn emacs_outer_position(&self) -> Option<EmacsPosition> {
         match &self.lifecycle {
-            FrameLifecycle::Active { native, .. } => native.window.outer_position().ok(),
+            FrameLifecycle::Active { native, .. } => native.emacs_outer_position(),
             FrameLifecycle::Pending { .. } => None,
         }
     }
@@ -5236,7 +5224,7 @@ impl GuiFrameWindowManager {
                 .with_decorations(req.decorated);
             // Place the window where Lisp asked before it first appears.
             let attrs = match req.position.and_then(WindowPlacement::fixed) {
-                Some((x, y)) => attrs.with_position(window_position_from_emacs_pixels(x, y)),
+                Some((x, y)) => attrs.with_position(EmacsPosition::new(x, y).to_winit_position()),
                 None => attrs,
             };
             let attrs = crate::window_chrome::WindowChromeController::prepare(
@@ -5260,7 +5248,7 @@ impl GuiFrameWindowManager {
                     // to come first: the scale and the size depend on the screen.
                     #[cfg(target_os = "macos")]
                     if let Some((x, y)) = req.position.and_then(WindowPlacement::fixed) {
-                        window.set_outer_position(window_position_from_emacs_pixels(x, y));
+                        window.set_outer_position(EmacsPosition::new(x, y).to_winit_position());
                     }
                     window_icon.apply(
                         req.emacs_frame_id,
