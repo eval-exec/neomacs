@@ -100,7 +100,8 @@ impl FontEntityQuery {
     }
 
     pub fn with_file(mut self, file: impl Into<String>) -> Self {
-        self.file = non_empty_query_text(file.into());
+        let file = file.into();
+        self.file = (!file.is_empty()).then_some(file);
         self
     }
 

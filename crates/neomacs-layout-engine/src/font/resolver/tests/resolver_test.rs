@@ -231,6 +231,27 @@ fn resolve_entity_filters_by_file_and_foundry_before_tie_breaking() {
     ))
     .with_file("/fixture/missing.ttf");
     assert!(resolver.resolve_entity(&missing_file).is_none());
+
+    // Exact file paths with significant whitespace must match verbatim.
+    let mut spaced = candidate("Fixture Sans", 400, FontSlant::Normal, 0);
+    replace_file_identity(
+        &mut spaced,
+        ResolvedFontIdentity::from_file("/fixture/spaced.ttf ", 0, None),
+    );
+    let spaced_resolver = FontResolver::new(Box::new(CandidateBackend {
+        candidates: vec![spaced],
+    }));
+    let by_spaced = FontEntityQuery::new(Some(
+        FontFamilyName::new("Fixture Sans").expect("fixture family"),
+    ))
+    .with_file("/fixture/spaced.ttf ");
+    let matched = spaced_resolver
+        .resolve_entity(&by_spaced)
+        .expect("matching spaced file path");
+    assert_eq!(
+        matched.matched.identity.file_path.as_deref(),
+        Some("/fixture/spaced.ttf ")
+    );
 }
 
 #[test]
