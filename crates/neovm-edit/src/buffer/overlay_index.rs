@@ -1193,16 +1193,18 @@ impl OverlayIndexCore {
     }
 }
 
-/// Run `edit` on `core` and advance `generation` before releasing the write
-/// guard, keeping every core mutation and its generation bump in one critical
-/// section.
+/// Run `edit` on `core` and advance `generation` (mirroring into the lock-free
+/// atomic generation with `Release` ordering) before releasing the write guard,
+/// keeping every core mutation and its generation bump in one critical section.
 fn write_core_lock<R>(
     core_lock: &RwLock<OverlayIndexCore>,
+    generation_atomic: &std::sync::atomic::AtomicU64,
     edit: impl FnOnce(&mut OverlayIndexCore) -> R,
 ) -> R {
     let mut core = core_lock.write();
     let result = edit(&mut core);
     core.bump_generation();
+    generation_atomic.store(core.generation, std::sync::atomic::Ordering::Release);
     result
 }
 
@@ -1325,9 +1327,21 @@ fn publish_endpoints_for(
 pub(super) struct LiveOverlayIndex {
     intervals: Arc<RwLock<IntervalBPlusTree>>,
     core: Arc<RwLock<OverlayIndexCore>>,
+    /// Lock-free mirror of `core.generation`, updated with `Release` inside
+    /// `write_core_lock` so fresh-check readers avoid acquiring `core.read()`.
+    generation: Arc<std::sync::atomic::AtomicU64>,
     #[cfg(test)]
     cold_intervals_probe: Arc<ColdIntervalsLockProbe>,
     stamp: u64,
+    /// Snapshot of `OverlayIndex::is_empty()` at `stamp` so `is_empty` is
+    /// lock-free while `generation == stamp`.
+    is_empty: bool,
+    /// Snapshot of `OverlayIndex`'s direct-property-key bloom/inline cache at
+    /// `stamp` so `may_contain_property` is lock-free when `<= 8` distinct keys
+    /// are attached (valid while `generation == stamp`).
+    direct_property_key_bloom: u64,
+    direct_property_keys_inline: [usize; DIRECT_PROPERTY_KEYS_INLINE_CAP],
+    direct_property_keys_inline_len: u8,
 }
 
 impl LiveOverlayIndex {
@@ -1335,20 +1349,20 @@ impl LiveOverlayIndex {
         self.stamp
     }
 
+    #[inline]
     pub(super) fn is_stale(&self, stale: &Cell<bool>) -> bool {
         if stale.get() {
             return true;
         }
-        if self.core.read().generation != self.stamp {
+        if self.generation.load(std::sync::atomic::Ordering::Acquire) != self.stamp {
             stale.set(true);
             return true;
         }
         false
     }
 
-    /// Acquire `intervals.read()` and verify `core.generation == self.stamp`
-    /// while holding it (strict `intervals -> core` lock order). Returns `None`
-    /// and latches `stale` on any mismatch.
+    /// Acquire `intervals.read()` and verify `generation == self.stamp`
+    /// while holding it. Returns `None` and latches `stale` on any mismatch.
     #[inline]
     fn lock_intervals_if_fresh<'a>(
         &'a self,
@@ -1357,33 +1371,47 @@ impl LiveOverlayIndex {
         if stale.get() {
             return None;
         }
+        if self.generation.load(std::sync::atomic::Ordering::Acquire) != self.stamp {
+            stale.set(true);
+            return None;
+        }
         #[cfg(test)]
         self.cold_intervals_probe.record_intervals_read(&self.core);
         let intervals = self.intervals.read();
-        if self.core.read().generation != self.stamp {
+        if self.generation.load(std::sync::atomic::Ordering::Acquire) != self.stamp {
             stale.set(true);
             return None;
         }
         Some(intervals)
     }
 
+    #[inline]
     pub(super) fn is_empty(&self, stale: &Cell<bool>) -> bool {
-        let Some(intervals) = self.lock_intervals_if_fresh(stale) else {
+        if self.is_stale(stale) {
             return true;
-        };
-        intervals.is_empty()
+        }
+        self.is_empty
     }
 
+    #[inline]
     pub(super) fn may_contain_property(&self, property: Value, stale: &Cell<bool>) -> bool {
-        if stale.get() {
+        if self.is_stale(stale) {
             return false;
+        }
+        let bits = property.bits();
+        if (self.direct_property_key_bloom & direct_property_key_bloom_bit(bits)) == 0 {
+            return false;
+        }
+        let len = self.direct_property_keys_inline_len as usize;
+        if len <= DIRECT_PROPERTY_KEYS_INLINE_CAP {
+            return self.direct_property_keys_inline[..len].contains(&bits);
         }
         let core = self.core.read();
         if core.generation != self.stamp {
             stale.set(true);
             return false;
         }
-        core.direct_property_keys.contains_key(&property.bits())
+        core.direct_property_keys.contains_key(&bits)
     }
 
     pub(super) fn contains(&self, overlay: Value, stale: &Cell<bool>) -> bool {
@@ -1711,6 +1739,7 @@ pub(crate) struct OverlayIndex {
     /// `intervals`; this field stores only identity and tree shape.
     gnu_order: GnuOverlayOrder<OverlayIdentity>,
     core: Arc<RwLock<OverlayIndexCore>>,
+    generation: Arc<std::sync::atomic::AtomicU64>,
     #[cfg(test)]
     cold_intervals_probe: Arc<ColdIntervalsLockProbe>,
     /// Lock-free owner-side cache of `core.direct_property_keys` so the
@@ -1809,6 +1838,7 @@ impl OverlayIndex {
                 property_masks: FxHashMap::default(),
                 generation: 0,
             })),
+            generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             #[cfg(test)]
             cold_intervals_probe: Arc::new(ColdIntervalsLockProbe::default()),
             direct_property_key_bloom: 0,
@@ -1848,24 +1878,29 @@ impl OverlayIndex {
     /// Capture a live, generation-stamped read handle onto this index's shared
     /// `intervals` and `core` without copying overlays.
     pub(super) fn live_handle(&self) -> LiveOverlayIndex {
-        let stamp = self.core.read().generation;
+        let stamp = self.generation.load(std::sync::atomic::Ordering::Acquire);
         LiveOverlayIndex {
             intervals: Arc::clone(&self.intervals),
             core: Arc::clone(&self.core),
+            generation: Arc::clone(&self.generation),
             #[cfg(test)]
             cold_intervals_probe: Arc::clone(&self.cold_intervals_probe),
             stamp,
+            is_empty: self.is_empty(),
+            direct_property_key_bloom: self.direct_property_key_bloom,
+            direct_property_keys_inline: self.direct_property_keys_inline,
+            direct_property_keys_inline_len: self.direct_property_keys_inline_len,
         }
     }
 
     /// Monotonic stamp of index writes. A no-op remap does not advance it.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn generation(&self) -> u64 {
-        self.core.read().generation
+        self.generation.load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn write_core<R>(&mut self, edit: impl FnOnce(&mut OverlayIndexCore) -> R) -> R {
-        write_core_lock(&self.core, edit)
+        write_core_lock(&self.core, &self.generation, edit)
     }
 
     pub(super) fn bump_generation(&mut self) {
@@ -2129,7 +2164,7 @@ impl OverlayIndex {
                     .expect("indexed overlay disappeared during end-only move");
                 debug_assert_eq!(previous, old_range);
                 // Lock order: `intervals` is already held before acquiring `core`.
-                write_core_lock(&self.core, |core| {
+                write_core_lock(&self.core, &self.generation, |core| {
                     if let Some(endpoints) = core.endpoints.get_mut() {
                         let property_mask = *core
                             .property_masks
@@ -2217,7 +2252,7 @@ impl OverlayIndex {
                     "relocated overlay retained a GNU order node"
                 );
                 // Lock order: `intervals` is already held before acquiring `core`.
-                write_core_lock(&self.core, |core| {
+                write_core_lock(&self.core, &self.generation, |core| {
                     if let Some(endpoints) = core.endpoints.get_mut() {
                         let property_mask = *core
                             .property_masks

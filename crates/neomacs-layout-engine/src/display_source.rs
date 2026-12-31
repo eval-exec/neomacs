@@ -147,11 +147,14 @@ impl<'a> DisplaySourceContext<'a> {
         base: RenderFaceRef,
         sources: &OrderedFaceSources,
     ) -> RenderFaceRef {
+        let Some(resolver) = self.face_resolver.as_mut() else {
+            return base;
+        };
+        if let Some(cached) = resolver.try_cached_face_sources(base, sources) {
+            return cached;
+        }
         crate::cursor_source_dependencies::observe_face_collections(sources.values(), || {
-            self.face_resolver
-                .as_mut()
-                .map(|resolver| resolver.resolve_face_sources(base, sources))
-                .unwrap_or(base)
+            resolver.resolve_face_sources(base, sources)
         })
     }
 
@@ -520,6 +523,17 @@ pub(crate) trait DisplayItemFaceResolver {
         _lisp_face_id: LispFaceId,
     ) -> RenderFaceRef {
         base
+    }
+
+    /// Fast pre-observation lookup for already-cached face stacks whose
+    /// [`CollectionReads`] certificate is still valid and can be merged into
+    /// any active cursor-source capture without opening a nested read scope.
+    fn try_cached_face_sources(
+        &mut self,
+        _base: RenderFaceRef,
+        _sources: &OrderedFaceSources,
+    ) -> Option<RenderFaceRef> {
+        None
     }
 
     fn resolve_face_sources(

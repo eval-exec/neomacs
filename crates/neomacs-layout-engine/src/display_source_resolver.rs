@@ -277,22 +277,65 @@ impl<'a> DisplaySourceResolveParams<'a> {
 
 const MAX_OBSERVED_FACE_LOOKUPS: usize = 256;
 
+/// Compact `Copy` key for a cached multi-source face stack (2–4 overlay/text
+/// face values on top of `base_face_id`), avoiding heap allocation per lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct MultiFaceCacheKey {
+    base_face_id: FaceId,
+    len: u8,
+    bits: [usize; 4],
+}
+
+impl MultiFaceCacheKey {
+    #[inline]
+    fn from_sources(
+        base_face_id: FaceId,
+        sources: &OrderedFaceSources,
+    ) -> Option<(Self, [Value; 4])> {
+        let mut bits = [0usize; 4];
+        let mut values = [Value::NIL; 4];
+        let mut len = 0usize;
+        for value in sources.values() {
+            if len >= 4 {
+                return None;
+            }
+            bits[len] = value.bits();
+            values[len] = value;
+            len += 1;
+        }
+        Some((
+            Self {
+                base_face_id,
+                len: len as u8,
+                bits,
+            },
+            values,
+        ))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DisplaySourceResolveState {
     face_cache: HashMap<DisplayFaceCacheKey, FaceId>,
-    charset_face_cache: HashMap<(FaceId, Option<neovm_core::emacs_core::SymId>), FaceId>,
-    observed_face_lookups: HashMap<(FaceId, usize), ObservedFaceLookup>,
+    charset_face_cache:
+        rustc_hash::FxHashMap<(FaceId, Option<neovm_core::emacs_core::SymId>), FaceId>,
+    observed_face_lookups: rustc_hash::FxHashMap<(FaceId, usize), ObservedFaceLookup>,
+    /// Pointer-keyed cache for multi-source overlay+text-property face stacks
+    /// (up to 4 sources), verified by `CollectionReads` so repeated overlay
+    /// combinations reuse their resolved `FaceId` without re-walking plists.
+    observed_multi_face_lookups: rustc_hash::FxHashMap<MultiFaceCacheKey, ObservedFaceLookup>,
     #[cfg(test)]
     structural_face_lookups: usize,
     #[cfg(test)]
     nested_face_captures: usize,
-    height_face_cache: HashMap<DisplayHeightFaceKey, FaceId>,
-    resolved_faces: HashMap<FaceId, ResolvedFace>,
+    height_face_cache: rustc_hash::FxHashMap<DisplayHeightFaceKey, FaceId>,
+    resolved_faces: rustc_hash::FxHashMap<FaceId, ResolvedFace>,
 }
 
 struct ObservedFaceLookup {
     face_id: FaceId,
     reads: neovm_core::tagged::collection_reads::CollectionReads,
+    merged_capture_id: std::cell::Cell<u64>,
 }
 
 impl DisplaySourceResolveState {
@@ -369,8 +412,14 @@ impl DisplaySourceResolveState {
             if self.observed_face_lookups.len() >= MAX_OBSERVED_FACE_LOOKUPS {
                 self.observed_face_lookups.clear();
             }
-            self.observed_face_lookups
-                .insert(lookup_key, ObservedFaceLookup { face_id, reads });
+            self.observed_face_lookups.insert(
+                lookup_key,
+                ObservedFaceLookup {
+                    face_id,
+                    reads,
+                    merged_capture_id: std::cell::Cell::new(0),
+                },
+            );
         }
         entry.map(|(_, id)| RenderFaceRef::FaceId(id))
     }
@@ -396,6 +445,84 @@ impl DisplaySourceResolveState {
         }
         self.face_cache.insert(key, face_id);
         self.remember_face(face_id, resolved);
+    }
+
+    fn try_cached_face_sources(
+        &mut self,
+        base_face_id: FaceId,
+        sources: &OrderedFaceSources,
+    ) -> Option<RenderFaceRef> {
+        if sources.is_empty() {
+            return None;
+        }
+        if let Some(value) = sources.single_value() {
+            if !value.is_heap_object() {
+                return self
+                    .face_cache
+                    .get(&DisplayFaceCacheKey {
+                        base_face_id,
+                        face_value: value,
+                    })
+                    .copied()
+                    .map(RenderFaceRef::FaceId);
+            }
+            let lookup_key = (base_face_id, value.bits());
+            if let Some(cached) = self.observed_face_lookups.get(&lookup_key) {
+                if cached.reads.unchanged_and_observe() {
+                    if crate::cursor_source_dependencies::try_record_cached_face_reads(
+                        &cached.merged_capture_id,
+                        &[value],
+                        &cached.reads,
+                    ) {
+                        return Some(RenderFaceRef::FaceId(cached.face_id));
+                    }
+                    return None;
+                }
+                self.observed_face_lookups.remove(&lookup_key);
+            }
+            return None;
+        }
+        let (lookup_key, values) = MultiFaceCacheKey::from_sources(base_face_id, sources)?;
+        if let Some(cached) = self.observed_multi_face_lookups.get(&lookup_key) {
+            if cached.reads.unchanged_and_observe() {
+                if crate::cursor_source_dependencies::try_record_cached_face_reads(
+                    &cached.merged_capture_id,
+                    &values[..lookup_key.len as usize],
+                    &cached.reads,
+                ) {
+                    return Some(RenderFaceRef::FaceId(cached.face_id));
+                }
+                return None;
+            }
+            self.observed_multi_face_lookups.remove(&lookup_key);
+        }
+        None
+    }
+
+    fn cache_multi_face_sources(
+        &mut self,
+        base_face_id: FaceId,
+        sources: &OrderedFaceSources,
+        face_id: FaceId,
+        reads: neovm_core::tagged::collection_reads::CollectionReads,
+    ) {
+        if !crate::cursor_source_dependencies::has_active_capture() {
+            return;
+        }
+        let Some((lookup_key, _)) = MultiFaceCacheKey::from_sources(base_face_id, sources) else {
+            return;
+        };
+        if self.observed_multi_face_lookups.len() >= MAX_OBSERVED_FACE_LOOKUPS {
+            self.observed_multi_face_lookups.clear();
+        }
+        self.observed_multi_face_lookups.insert(
+            lookup_key,
+            ObservedFaceLookup {
+                face_id,
+                reads,
+                merged_capture_id: std::cell::Cell::new(0),
+            },
+        );
     }
 
     fn resolved_face_for<'a>(
@@ -1320,17 +1447,29 @@ fn resolve_source_face_sources(
         return cached;
     }
     let base_resolved = state.resolved_face_for(base, face_basis.base_face());
-    let Some(mut resolved) = resolve(&base_resolved, sources) else {
+    let (resolved_opt, multi_reads) = if single.is_none() {
+        let (res, reads) = neovm_core::tagged::collection_reads::capture_for_memo(
+            neovm_core::tagged::collection_reads::ReleasableMemoKind::Layout,
+            || resolve(base_resolved, sources),
+        );
+        (res, reads)
+    } else {
+        (resolve(base_resolved, sources), None)
+    };
+    let Some(mut resolved) = resolved_opt else {
         return base;
     };
     face_basis.realize(&mut resolved);
 
-    if same_resolved_face(&resolved, &base_resolved) {
+    if same_resolved_face(&resolved, base_resolved) {
         let base_resolved = base_resolved.clone();
         if let Some(value) = single {
             state.cache_face(base_face_id, value, base_face_id, &base_resolved);
         } else {
             state.remember_face(base_face_id, &base_resolved);
+            if let Some(reads) = multi_reads {
+                state.cache_multi_face_sources(base_face_id, sources, base_face_id, reads);
+            }
         }
         return RenderFaceRef::FaceId(base_face_id);
     }
@@ -1340,6 +1479,9 @@ fn resolve_source_face_sources(
         state.cache_face(base_face_id, value, face_id, &resolved);
     } else {
         state.remember_face(face_id, &resolved);
+        if let Some(reads) = multi_reads {
+            state.cache_multi_face_sources(base_face_id, sources, face_id, reads);
+        }
     }
     pending_faces.push(PendingDisplaySourceFace::new(face_id, resolved));
     RenderFaceRef::FaceId(face_id)
@@ -1386,6 +1528,16 @@ impl DisplayItemFaceResolver for DisplaySourcePropertyResolver<'_> {
             base,
             lisp_face_id,
         )
+    }
+
+    fn try_cached_face_sources(
+        &mut self,
+        base: RenderFaceRef,
+        sources: &OrderedFaceSources,
+    ) -> Option<RenderFaceRef> {
+        let face_basis = self.params.face_basis();
+        let base_face_id = render_face_ref_id(base, face_basis.base_face_id());
+        self.state.try_cached_face_sources(base_face_id, sources)
     }
 
     fn resolve_face_sources(

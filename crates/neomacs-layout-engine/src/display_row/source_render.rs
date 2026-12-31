@@ -15,7 +15,7 @@ use crate::display_mock_frame::protocol_color_to_pixel;
 use crate::display_origin::DisplayOrigin;
 use crate::display_property::DisplayReplacementProperty;
 use crate::display_row::append_context::{
-    DisplayRowAppendFrame, DisplayRowAppendSourceRenderRequest,
+    DisplayRowAppendFrame, DisplayRowAppendKind, DisplayRowAppendSourceRenderRequest,
 };
 use crate::display_row::builder::{
     DisplayRowGlyphCheckpoint, DisplayRowPosition, DisplayRowVerticalMetrics,
@@ -1902,6 +1902,178 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         }
     }
 
+    /// Direct single-item append for a plain printable-ASCII `TextRun` onto a
+    /// logical-cell (terminal) frame when `face_id` is already published in
+    /// `face_ids`.
+    ///
+    /// Returns `None` if any precondition fails (non-ASCII, GUI/concrete fonts,
+    /// unpublished face, box run, pointer appearance, layout overrides, or
+    /// non-natural render policy), letting the caller fall through to the
+    /// general `DisplayRowRenderer` pipeline.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_render_direct_terminal_ascii_text_run<P: DisplayRowRenderPolicy>(
+        &mut self,
+        face_ids: &mut FrameFaceAttempt,
+        frame: &DisplayRowAppendFrame,
+        base_face: &ResolvedFace,
+        face_id: FaceId,
+        item: &DisplayItem,
+        position: DisplayRowPosition,
+        kind: DisplayRowAppendKind,
+        start_policy: crate::display_row::builder::DisplayRowAppendStartPolicy,
+        render_policy: &P,
+    ) -> Option<Option<crate::display_row::builder::DisplayRowAppendProgress>> {
+        if self.measurement_mode != DisplayRowMeasurementMode::LogicalCells
+            || self.font_metrics.is_some()
+            || kind != DisplayRowAppendKind::SourceText
+            || start_policy
+                != crate::display_row::builder::DisplayRowAppendStartPolicy::SourcePosition
+            || position.is_hscrolled_source()
+            || !render_policy.allows_direct_natural_append()
+            || item.min_width.is_some()
+            || item.pointer_appearance.is_some()
+            || item.layout != crate::display_item::DisplayItemLayout::default()
+            || item.box_run_membership != neomacs_display_protocol::face::BoxRunMembership::Unboxed
+            || item.box_vertical_edges != neomacs_display_protocol::face::BoxVerticalEdges::Neither
+        {
+            return None;
+        }
+        let crate::display_item::DisplayItemKind::TextRun(run) = &item.kind else {
+            return None;
+        };
+        if !matches!(
+            run.composition,
+            crate::display_item::DisplayTextComposition::Independent
+        ) {
+            return None;
+        }
+        let item_face_id = match item.face {
+            RenderFaceRef::Inherit => face_id,
+            RenderFaceRef::FaceId(id) if id == face_id => face_id,
+            RenderFaceRef::FaceId(_) => return None,
+        };
+        let geometry = frame.geometry();
+        let fallback_char_w = frame.source_text_char_width();
+        let mut face_metrics =
+            crate::display_row::face_state::DisplayRowFaceMetrics::from_resolved(base_face);
+        // Mirror `DisplayRowFaceRealizer::ensure_face_metrics` when no
+        // `FontMetricsService` is attached so metric enrichment is never skipped
+        // on a face's first publication in the attempt.
+        face_metrics.normalize_char_width(fallback_char_w);
+        if face_metrics.ascent_px() <= 0.0 {
+            face_metrics.set_ascent_px(geometry.ascent().max(1.0));
+        }
+        if face_metrics.descent_px_f32() <= 0.0 && geometry.height() > face_metrics.ascent_px() {
+            face_metrics.set_descent_px((geometry.height() - face_metrics.ascent_px()).max(0.0));
+        }
+        if !face_ids.is_resolved_face_already_published_subsumed(
+            item_face_id,
+            base_face,
+            face_metrics,
+        ) {
+            return None;
+        }
+        if !run
+            .text
+            .as_bytes()
+            .iter()
+            .all(|&b| (0x20..0x7f).contains(&b))
+        {
+            return None;
+        }
+
+        let char_width = face_metrics.char_width_px(fallback_char_w).max(1.0);
+        let row_ascent = if geometry.height() < face_metrics.line_height_px() {
+            geometry.ascent().max(0.0).min(geometry.height().max(0.0))
+        } else {
+            face_metrics
+                .ascent_px()
+                .max(geometry.ascent())
+                .min(geometry.height().max(1.0))
+        };
+        let max_x_px = frame.source_text_max_x();
+        let omit_glyphs = self.content_kind.omits_glyph_rows();
+        let output = frame.text_row_output(kind);
+
+        struct DirectTerminalAsciiMutation<'a> {
+            y_px: f32,
+            height_px: f32,
+            ascent_px: f32,
+            char_width_px: f32,
+            position: DisplayRowPosition,
+            max_x_px: f32,
+            span: &'a SourceSpan,
+            face_id: FaceId,
+            text: &'a str,
+            omit_glyphs: bool,
+        }
+
+        impl DisplayCurrentRowMutation for DirectTerminalAsciiMutation<'_> {
+            type Output = Option<(
+                crate::display_row::builder::DisplayRowAppendStatus,
+                DisplayRowPosition,
+                crate::display_row::builder::DisplayRowWriteMetrics,
+                Vec<crate::display_row::builder::DisplayRowGlyphSlot>,
+            )>;
+
+            fn apply(self, row: &mut GlyphRow) -> Self::Output {
+                crate::display_row::builder::append_direct_terminal_printable_ascii_to_text_row(
+                    row,
+                    self.y_px,
+                    self.height_px,
+                    self.ascent_px,
+                    self.char_width_px,
+                    self.position,
+                    self.max_x_px,
+                    self.span,
+                    self.face_id,
+                    self.text,
+                    self.omit_glyphs,
+                )
+            }
+        }
+
+        let Some(row_result) = self
+            .output_render
+            .output
+            .current_row_output()
+            .apply_current_row_mutation(DirectTerminalAsciiMutation {
+                y_px: geometry.y(),
+                height_px: geometry.height(),
+                ascent_px: row_ascent,
+                char_width_px: char_width,
+                position,
+                max_x_px,
+                span: &item.span,
+                face_id: item_face_id,
+                text: &run.text,
+                omit_glyphs,
+            })
+        else {
+            return Some(None);
+        };
+        let (status, end_position, metrics, mut source_slots) = row_result?;
+        face_ids.reserve_after(item_face_id);
+        self.output_render
+            .output_emitter
+            .project_hscrolled_source_slots(output, &mut source_slots);
+        self.output_render.output_emitter.emit_source_slot_spans(
+            self.output_render.evaluator,
+            output,
+            &source_slots,
+            end_position,
+        );
+        Some(Some(
+            crate::display_row::builder::DisplayRowAppendProgress::new(
+                position,
+                end_position,
+                metrics,
+                status,
+                source_slots,
+            ),
+        ))
+    }
+
     pub(crate) fn render_display_item_source_into_current_text_row_and_emit<
         S: DisplayItemSource,
         P: DisplayRowRenderPolicy,
@@ -2363,6 +2535,40 @@ impl<'a> TextRowSourceMeasureState<'a> {
 
     pub(crate) fn current_cluster_tail(&self) -> Option<(char, bool)> {
         self.row_output.cluster_tail()
+    }
+
+    /// Fast width-only probe for an independent printable ASCII scalar on
+    /// terminal (`LogicalCells`) frames without a `FontMetricsService`.
+    ///
+    /// Mirrors [`DisplayRowGlyphMeasurer::fixed_terminal_cell_advances`] for a
+    /// 1-column printable ASCII character while preserving the no-current-row
+    /// fallback contract, avoiding a throwaway `FrameFaceArena`, `GlyphRow`,
+    /// `DisplayRowFace`, and `Face` allocation per measured character.
+    #[inline]
+    pub(crate) fn measure_independent_terminal_ascii_width(
+        &self,
+        base_face: &ResolvedFace,
+        char_width: f32,
+    ) -> Option<Option<f32>> {
+        if self.measurement_mode != DisplayRowMeasurementMode::LogicalCells
+            || self.font_metrics.is_some()
+        {
+            return None;
+        }
+        if self.row_output.current_row_vertical_metrics().is_none() {
+            return Some(None);
+        }
+        let face_width =
+            crate::display_row::face_state::DisplayRowFaceMetrics::from_resolved(base_face)
+                .char_width_px(char_width);
+        let fallback = char_width.max(1.0);
+        Some(Some(
+            crate::glyph_advance::resolve_integer_glyph_advance_px(
+                None,
+                fallback.max(face_width),
+                face_width,
+            ),
+        ))
     }
 
     /// Width-only probe for an independent scalar at the source iterator's

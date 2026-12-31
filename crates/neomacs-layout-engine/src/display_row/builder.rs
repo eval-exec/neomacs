@@ -675,7 +675,16 @@ pub(crate) struct TabGridPixel(i64);
 impl TabGridPixel {
     const ZERO: Self = Self(0);
 
+    #[inline]
     fn from_renderer_px(px: f32) -> Self {
+        if px.is_finite() && px.abs() < 8_388_608.0 {
+            let rounded = if px >= 0.0 {
+                crate::glyph_advance::round_non_negative_px(px)
+            } else {
+                -crate::glyph_advance::round_non_negative_px(-px)
+            };
+            return Self(rounded as i64);
+        }
         Self(px.round() as i64)
     }
 
@@ -5449,6 +5458,153 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             render_face_ref_id(self.layout.base_face, FaceId::new(0)),
         )
     }
+}
+
+/// Direct single-item append for a plain printable-ASCII `TextRun` onto a
+/// logical-cell (terminal) `GlyphRow` when the item's face is already
+/// published in the frame face arena.
+///
+/// Mirrors `DisplayRowLayout::apply_to_row` + `push_printable_ascii_text_item_fast`
+/// for `GlyphArea::Text` / `DisplayRowOverflowPolicy::RejectOverflowingGlyph`
+/// without constructing `DisplayRowFace`, `PixelCalcContext`,
+/// `DisplayRowSourceState`, or `DisplayRowProgressWriter`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_direct_terminal_printable_ascii_to_text_row(
+    row: &mut GlyphRow,
+    y_px: f32,
+    height_px: f32,
+    ascent_px: f32,
+    char_width_px: f32,
+    position: DisplayRowPosition,
+    max_x_px: f32,
+    span: &SourceSpan,
+    face_id: FaceId,
+    text: &str,
+    omit_glyphs: bool,
+) -> Option<(
+    DisplayRowAppendStatus,
+    DisplayRowPosition,
+    DisplayRowWriteMetrics,
+    Vec<DisplayRowGlyphSlot>,
+)> {
+    let ascii_text = PrintableAsciiStr::try_new(text)?;
+    let char_w = char_width_px.max(1.0);
+    let adv = crate::glyph_advance::resolve_integer_glyph_advance_px(None, char_w, char_w);
+    let glyph_w = if adv.is_finite() && adv > 0.0 {
+        adv
+    } else {
+        0.0
+    };
+    let written_px = if glyph_w > 0.0 { glyph_w } else { char_w };
+
+    // Mirror `DisplayRowLayout::apply_to_row` for `GlyphRowRole::Text`.
+    row.enabled = true;
+    row.role = GlyphRowRole::Text;
+    row.mode_line = false;
+    row.pixel_y = y_px;
+    if height_px <= 0.0 {
+        if !display_row_has_glyphs(row) {
+            row.height_px = 0.0;
+            row.ascent_px = 0.0;
+        }
+    } else if text_row_extent_is_frame_seed(row) {
+        let row_height = height_px.max(1.0);
+        let row_ascent = ascent_px.max(0.0).min(row_height);
+        if !display_row_has_glyphs(row) {
+            row.height_px = row_height;
+            row.ascent_px = row_ascent;
+        } else {
+            DisplayRowVerticalMetrics::new(row_height, row_ascent).include_in_row(row);
+        }
+    }
+
+    let area_index = GlyphArea::Text.index();
+    let max_fit = ((max_x_px - position.x_px()).max(0.0) / written_px).ceil() as usize;
+    let reserve_hint = text.len().min(max_fit.saturating_add(1));
+    let mut slots = Vec::with_capacity(reserve_hint);
+    if !omit_glyphs && reserve_hint > 0 {
+        row.glyphs[area_index].reserve(reserve_hint);
+    }
+
+    let cursor_geometry = PrintableAsciiCursorGeometry::compute(face_id, glyph_w, 0.0, 0.0);
+    let source_mapping = DisplayTextSourceMapping::NaturalText;
+    let mut resolved_source_mapping: Option<ResolvedDisplayTextSourceMapping> = None;
+    let mut status = DisplayRowAppendStatus::Complete;
+    let mut cur_x = position.x_px();
+    let mut cur_col = position.col();
+    let mut total_px = 0.0f32;
+    let mut emitted = 0usize;
+
+    for (char_offset, byte) in ascii_text.bytes().enumerate() {
+        if adv > 0.0 && cur_x + adv > max_x_px {
+            status = DisplayRowAppendStatus::Clipped;
+            break;
+        }
+        if !omit_glyphs {
+            let mapping =
+                *resolved_source_mapping.get_or_insert_with(|| source_mapping.resolve(span, row));
+            let mut glyph = Glyph::char_with_provenance(
+                byte.as_char(),
+                face_id,
+                mapping.provenance(char_offset),
+            );
+            glyph.pixel_width = glyph_w;
+            glyph.pixel_height = 0.0;
+            glyph.pixel_ascent = 0.0;
+            row.glyphs[area_index].push(glyph);
+            slots.push(DisplayRowGlyphSlot::printable_ascii(
+                source_mapping.slot_source(&span.start, char_offset, char_offset),
+                cur_x,
+                cur_col,
+                written_px,
+                emitted,
+                cursor_geometry,
+                None,
+            ));
+        } else {
+            slots.push(
+                DisplayRowGlyphSlot::with_pointer_appearance(
+                    source_mapping.slot_source(&span.start, char_offset, char_offset),
+                    cur_x,
+                    cur_col,
+                    written_px,
+                    1,
+                    None,
+                )
+                .with_text_glyph_offset(emitted),
+            );
+        }
+        cur_x += written_px;
+        cur_col += 1;
+        total_px += written_px;
+        emitted += 1;
+    }
+
+    if emitted > 0 {
+        if let DisplaySourcePosition::Buffer { char_pos, .. } = span.start {
+            merge_display_row_buffer_source_bounds(
+                row,
+                char_pos.get(),
+                char_pos.get().saturating_add(emitted),
+            );
+        }
+        row.displays_text = true;
+        if omit_glyphs {
+            row.omitted_visible_extents.record_fallback(0.0);
+        }
+    }
+    let mut end_position = position;
+    if emitted > 0 {
+        end_position.x_px = cur_x;
+        end_position.col = cur_col;
+        end_position.tab_end = DisplayTabEnd::TabStop;
+    }
+    Some((
+        status,
+        end_position,
+        DisplayRowWriteMetrics::new(total_px, emitted),
+        slots,
+    ))
 }
 
 #[cfg(test)]

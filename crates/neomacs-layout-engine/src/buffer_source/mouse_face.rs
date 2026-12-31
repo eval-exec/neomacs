@@ -216,6 +216,13 @@ impl<'a, B: LayoutBufferView + ?Sized> MouseFaceRuns<'a, B> {
         self.property.may_exist_at(self.buffer, bytepos)
     }
 
+    /// True when a text property or `default-text-properties` can supply
+    /// `mouse-face` without any covering overlay.
+    #[inline]
+    pub(super) fn text_property_may_exist(&self) -> bool {
+        self.property.text_props_may_carry() || self.property.has_default()
+    }
+
     pub(super) fn resolve(
         &mut self,
         bytepos: EmacsBytePos,

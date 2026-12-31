@@ -22,7 +22,7 @@ use crate::neovm_bridge::{
 };
 use crate::unicode::{EmacsTextSlice, EmacsTextStorage, decode_emacs_char};
 use neomacs_display_protocol::face::BoxVerticalEdges;
-use neovm_core::buffer::{BufferId, CharLen, CharPos0, EmacsBytePos, EmacsByteRange};
+use neovm_core::buffer::{BufferId, CharLen, CharPos0, EmacsByteLen, EmacsBytePos, EmacsByteRange};
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::emacs_char::EmacsChar;
 use neovm_core::emacs_core::intern::WellKnown;
@@ -150,6 +150,112 @@ impl NonEmptyRunEnd {
     }
 }
 
+/// Cached overlay boundary & emptiness span within the immutable buffer view.
+///
+/// Within `(anchor_byte, end_byte)` strictly, NO overlay starts or ends, so no
+/// `before-string` / `after-string` can be anchored there and the set of
+/// covering overlays cannot change. Once a point query at `empty_from_byte`
+/// (`anchor_byte <= empty_from_byte < end_byte`) proves zero overlays cover it,
+/// `EmptyCovering` certifies that EVERY position in `[empty_from_byte, end_byte)`
+/// has zero covering overlays.
+#[derive(Clone, Copy, Debug)]
+enum OverlaySpanCache {
+    BoundaryOnly {
+        anchor_byte: EmacsBytePos,
+        end_byte: EmacsBytePos,
+        end_char: CharPos0,
+    },
+    EmptyCovering {
+        anchor_byte: EmacsBytePos,
+        empty_from_byte: EmacsBytePos,
+        end_byte: EmacsBytePos,
+        end_char: CharPos0,
+    },
+}
+
+impl OverlaySpanCache {
+    #[inline]
+    fn boundary_for(self, byte: EmacsBytePos, char_pos: CharPos0) -> Option<CharPos0> {
+        let (anchor_byte, end_byte, end_char) = match self {
+            Self::BoundaryOnly {
+                anchor_byte,
+                end_byte,
+                end_char,
+            }
+            | Self::EmptyCovering {
+                anchor_byte,
+                end_byte,
+                end_char,
+                ..
+            } => (anchor_byte, end_byte, end_char),
+        };
+        (anchor_byte <= byte && byte < end_byte && char_pos < end_char).then_some(end_char)
+    }
+
+    /// True when `byte` lies strictly between two adjacent overlay endpoints
+    /// (`anchor_byte < byte < end_byte`), proving no overlay starts or ends at
+    /// `byte` (so no `before-string` / `after-string` can be anchored there).
+    #[inline]
+    fn has_no_overlay_endpoints_at(self, byte: EmacsBytePos) -> bool {
+        let (anchor_byte, end_byte) = match self {
+            Self::BoundaryOnly {
+                anchor_byte,
+                end_byte,
+                ..
+            }
+            | Self::EmptyCovering {
+                anchor_byte,
+                end_byte,
+                ..
+            } => (anchor_byte, end_byte),
+        };
+        anchor_byte < byte && byte < end_byte
+    }
+
+    /// True when zero overlays cover `byte`.
+    #[inline]
+    fn has_no_covering_overlays_at(self, byte: EmacsBytePos) -> bool {
+        matches!(
+            self,
+            Self::EmptyCovering {
+                empty_from_byte,
+                end_byte,
+                ..
+            } if empty_from_byte <= byte && byte < end_byte
+        )
+    }
+
+    /// Promote a `BoundaryOnly` span to `EmptyCovering` once a point query at
+    /// `byte` observes zero covering overlays.
+    #[inline]
+    fn mark_empty_at(self, byte: EmacsBytePos) -> Self {
+        match self {
+            Self::BoundaryOnly {
+                anchor_byte,
+                end_byte,
+                end_char,
+            } if anchor_byte <= byte && byte < end_byte => Self::EmptyCovering {
+                anchor_byte,
+                empty_from_byte: byte,
+                end_byte,
+                end_char,
+            },
+            Self::EmptyCovering {
+                anchor_byte,
+                empty_from_byte,
+                end_byte,
+                end_char,
+            } if anchor_byte <= byte && byte < empty_from_byte => Self::EmptyCovering {
+                anchor_byte,
+                empty_from_byte: byte,
+                end_byte,
+                end_char,
+            },
+            other => other,
+        }
+    }
+}
+
 pub(crate) struct BufferTextSourceCursor<'a, B: LayoutBufferView + ?Sized> {
     buffer_id: BufferId,
     buffer: &'a B,
@@ -221,17 +327,17 @@ pub(crate) struct BufferTextSourceCursor<'a, B: LayoutBufferView + ?Sized> {
     /// not part of the overflowing buffer character.
     overlay_strings_produced_at: Option<CharPos0>,
     base_face: RenderFaceRef,
+    has_display_table: bool,
     tty_glyphless_char_display: crate::neovm_bridge::TtyGlyphlessCharDisplay,
     replacement_strings: LispStringSourceStack,
     mouse_faces: MouseFaceRuns<'a, B>,
     /// Stop position within this immutable view. Valid only for queries in
     /// [start, end): wrap rewinds and replacement lookahead may query elsewhere.
     property_boundary_run: Cell<Option<(CharPos0, CharPos0)>>,
-    /// Cached next overlay endpoint boundary `(query_byte, next_overlay_char)`
-    /// kept separately from `property_boundary_run` so frequent text-property
-    /// face changes (e.g. 2-char graph lanes) do not re-walk the buffer overlay
-    /// B+ tree while staying inside the same overlay-free span.
-    overlay_boundary_run: Cell<Option<(EmacsBytePos, CharPos0)>>,
+    /// Cached overlay endpoint boundary & empty-covering span so frequent
+    /// text-property face/display/mouse-face/string checks skip repeated
+    /// overlay B+ tree walks inside overlay-free spans.
+    overlay_boundary_run: Cell<Option<OverlaySpanCache>>,
     #[cfg(test)]
     property_boundary_queries: Cell<usize>,
     #[cfg(test)]
@@ -295,6 +401,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         let end = end.min(accessible_end).max(start);
         let start_byte = buffer.layout_char_pos_to_emacs_byte_pos(start);
         let end_byte = buffer.layout_char_pos_to_emacs_byte_pos(end);
+        let has_display_table = crate::neovm_bridge::active_buffer_display_table(buffer).is_some();
         let tty_glyphless_char_display =
             crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer);
         Self {
@@ -311,6 +418,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             char_granularity_end: None,
             overlay_strings_produced_at: None,
             base_face,
+            has_display_table,
             tty_glyphless_char_display,
             replacement_strings: LispStringSourceStack::empty(1, string_roots)
                 .with_tty_glyphless_char_display(tty_glyphless_char_display)
@@ -397,7 +505,17 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
     /// at the same position, which is why this runs ahead of every other handler
     /// in [`next_cursor_item`](Self::next_cursor_item).
     fn overlay_strings_at(&self, char_pos: CharPos0) -> Option<Vec<OverlayDisplayString>> {
-        if self.buffer.layout_overlays().is_empty() {
+        let overlays = self.buffer.layout_overlays();
+        if overlays.is_empty() {
+            return None;
+        }
+        let bytepos = self.byte_pos(char_pos);
+        if self
+            .overlay_boundary_run
+            .get()
+            .is_some_and(|span| span.has_no_overlay_endpoints_at(bytepos))
+        {
+            overlays.note_query_at_emacs_byte_pos(bytepos.saturating_sub_len(EmacsByteLen::new(1)));
             return None;
         }
         let strings = RustTextPropAccess::new_for_optional_window(self.buffer, self.window_id)
@@ -633,12 +751,39 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         #[cfg(test)]
         self.text_slice_queries
             .set(self.text_slice_queries.get() + 1);
-        let mut bytes = Vec::new();
-        self.buffer.layout_copy_emacs_byte_range_to(
-            EmacsByteRange::new(self.byte_pos(start), self.byte_pos(end)),
-            &mut bytes,
-        );
-        let mut text = String::new();
+        let start_byte = self.byte_pos(start);
+        let end_byte = self.byte_pos(end);
+        let byte_len = end_byte.get().saturating_sub(start_byte.get());
+        let char_len = end.get().saturating_sub(start.get());
+        // Pure-ASCII multibyte slice: every byte is `< 0x80` (1 byte = 1 char),
+        // so chunks copy directly into `String` without an intermediate `Vec<u8>`
+        // or per-character `decode_emacs_char` loop.
+        if byte_len == char_len && self.buffer.layout_is_multibyte() {
+            let mut text = String::with_capacity(byte_len);
+            let mut all_ascii = true;
+            let _: Result<(), std::convert::Infallible> =
+                self.buffer.layout_try_for_each_emacs_byte_range_chunk(
+                    EmacsByteRange::new(start_byte, end_byte),
+                    |chunk| {
+                        if all_ascii && chunk.is_ascii() {
+                            // SAFETY: `chunk.is_ascii()` guarantees valid UTF-8.
+                            text.push_str(
+                                std::str::from_utf8(chunk).expect("ASCII chunk is valid UTF-8"),
+                            );
+                        } else {
+                            all_ascii = false;
+                        }
+                        Ok(())
+                    },
+                );
+            if all_ascii {
+                return text;
+            }
+        }
+        let mut bytes = Vec::with_capacity(byte_len);
+        self.buffer
+            .layout_copy_emacs_byte_range_to(EmacsByteRange::new(start_byte, end_byte), &mut bytes);
+        let mut text = String::with_capacity(bytes.len());
         let mut offset = 0usize;
         while offset < bytes.len() {
             let Some((character, len)) = decode_emacs_char(
@@ -704,24 +849,36 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             .layout_next_text_prop_boundary_after_emacs_byte_pos(byte)
             .map(|byte_pos| self.buffer.layout_emacs_byte_pos_to_char_pos(byte_pos))
             .unwrap_or(self.end);
-        let overlay_change = if let Some((cached_start_byte, cached_end_char)) =
-            self.overlay_boundary_run.get()
-            && cached_start_byte <= byte
-            && char_pos < cached_end_char
+        let overlay_change = if let Some(cached_end_char) = self
+            .overlay_boundary_run
+            .get()
+            .and_then(|span| span.boundary_for(byte, char_pos))
         {
             cached_end_char
         } else {
             #[cfg(test)]
             self.overlay_boundary_queries
                 .set(self.overlay_boundary_queries.get() + 1);
-            let next_overlay = self
+            let (next_overlay_byte, next_overlay) = match self
                 .buffer
                 .layout_overlays()
                 .next_boundary_after_emacs_byte_pos(byte)
-                .map(|byte_pos| self.buffer.layout_emacs_byte_pos_to_char_pos(byte_pos))
-                .unwrap_or(self.end)
-                .min(self.end);
-            self.overlay_boundary_run.set(Some((byte, next_overlay)));
+            {
+                Some(byte_pos) => {
+                    let char_end = self
+                        .buffer
+                        .layout_emacs_byte_pos_to_char_pos(byte_pos)
+                        .min(self.end);
+                    (byte_pos, char_end)
+                }
+                None => (self.buffer.layout_point_max_emacs_byte_pos(), self.end),
+            };
+            self.overlay_boundary_run
+                .set(Some(OverlaySpanCache::BoundaryOnly {
+                    anchor_byte: byte,
+                    end_byte: next_overlay_byte,
+                    end_char: next_overlay,
+                }));
             next_overlay
         };
         let end = prop_change.min(overlay_change).min(self.end);
@@ -754,11 +911,25 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         &self,
         char_pos: CharPos0,
     ) -> Option<crate::neovm_bridge::CharPropertySource> {
-        self.display_property.overlay_or_text_source_at(
-            self.buffer,
-            self.byte_pos(char_pos),
-            self.window_id,
-        )
+        let bytepos = self.byte_pos(char_pos);
+        if self
+            .overlay_boundary_run
+            .get()
+            .is_some_and(|span| span.has_no_covering_overlays_at(bytepos))
+        {
+            self.buffer
+                .layout_overlays()
+                .note_query_at_emacs_byte_pos(bytepos);
+            return self
+                .display_property
+                .text_value_at(self.buffer, bytepos)
+                .map(|value| crate::neovm_bridge::CharPropertySource {
+                    value,
+                    overlay: None,
+                });
+        }
+        self.display_property
+            .overlay_or_text_source_at(self.buffer, bytepos, self.window_id)
     }
 
     fn display_replacement_source(
@@ -807,10 +978,27 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         // Overlay faces come from the shared ascending-priority collector.
         // Preserve the complete logical source stack so the resolver merges
         // every lface attribute before realizing inverse-video once.
-        let sources = self
-            .face_property
-            .overlay_faces_at(self.buffer, bytepos, self.window_id)
-            .into_sources(text_face);
+        let sources = if self
+            .overlay_boundary_run
+            .get()
+            .is_some_and(|span| span.has_no_covering_overlays_at(bytepos))
+        {
+            self.buffer
+                .layout_overlays()
+                .note_query_at_emacs_byte_pos(bytepos);
+            crate::neovm_bridge::OrderedFaceSources::from_text_and_overlays(text_face, Vec::new())
+        } else {
+            let overlay_faces =
+                self.face_property
+                    .overlay_faces_at(self.buffer, bytepos, self.window_id);
+            if overlay_faces.is_absent()
+                && let Some(span) = self.overlay_boundary_run.get()
+            {
+                self.overlay_boundary_run
+                    .set(Some(span.mark_empty_at(bytepos)));
+            }
+            overlay_faces.into_sources(text_face)
+        };
         let face = context.resolve_face_sources(self.base_face, &sources);
         let charset_prop = if self.charset_property.may_exist_at(self.buffer, bytepos) {
             self.charset_property
@@ -927,6 +1115,17 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         stable_until: CharPos0,
     ) -> Option<ResolvedMouseFace> {
         let bytepos = self.byte_pos(char_pos);
+        if !self.mouse_faces.text_property_may_exist()
+            && self
+                .overlay_boundary_run
+                .get()
+                .is_some_and(|span| span.has_no_covering_overlays_at(bytepos))
+        {
+            self.buffer
+                .layout_overlays()
+                .note_query_at_emacs_byte_pos(bytepos);
+            return None;
+        }
         let stable = MouseFaceStableRun::starting_at(bytepos, self.byte_pos(stable_until));
         self.mouse_faces.resolve(bytepos, stable)
     }
@@ -972,6 +1171,47 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             .layout_next_automatic_composition_start(start, limit)
             .unwrap_or(limit);
         let mut end = start;
+        if !self.has_display_table
+            && self.tty_glyphless_char_display.has_no_ascii_entries()
+            && start < limit
+        {
+            let max_chars = limit.get() - start.get();
+            let start_byte = self.byte_pos(start);
+            let max_byte = EmacsBytePos::new(
+                start_byte
+                    .get()
+                    .saturating_add(max_chars)
+                    .min(self.buffer.layout_point_max_emacs_byte_pos().get()),
+            );
+            let mut ascii_chars = 0usize;
+            let mut hit_non_ascii = false;
+            let _: Result<(), ()> = self.buffer.layout_try_for_each_emacs_byte_range_chunk(
+                EmacsByteRange::new(start_byte, max_byte),
+                |chunk| {
+                    for &byte in chunk {
+                        if (0x20..0x7f).contains(&byte) || byte == b'\t' {
+                            ascii_chars += 1;
+                            if ascii_chars == max_chars {
+                                return Err(());
+                            }
+                        } else {
+                            hit_non_ascii = byte >= 0x80;
+                            return Err(());
+                        }
+                    }
+                    Ok(())
+                },
+            );
+            if ascii_chars > 0 {
+                end = start.add_len(CharLen::new(ascii_chars));
+                let end_byte = EmacsBytePos::new(start_byte.get() + ascii_chars);
+                self.decoded_byte_positions
+                    .set([(start, start_byte), (end, end_byte)]);
+            }
+            if !hit_non_ascii || end >= limit {
+                return NonEmptyRunEnd::past(start, end, limit);
+            }
+        }
         while end < limit {
             let Some(ch) = self.char_at(end) else {
                 break;
@@ -985,7 +1225,9 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             // A char that the active display table remaps to a glyph vector must
             // break the plain text run so it is emitted as its own item (GNU
             // `DISP_CHAR_VECTOR` is consulted per character in the producer).
-            if crate::neovm_bridge::buffer_display_table_glyph_vector_p(self.buffer, ch) {
+            if self.has_display_table
+                && crate::neovm_bridge::buffer_display_table_glyph_vector_p(self.buffer, ch)
+            {
                 break;
             }
             if self.tty_glyphless_char_display.method_for(ch).is_some() {

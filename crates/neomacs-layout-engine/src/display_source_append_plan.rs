@@ -9,7 +9,12 @@ use neomacs_display_protocol::types::FaceId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NaturalDisplayRowAppendRenderPolicy;
 
-impl DisplayRowRenderPolicy for NaturalDisplayRowAppendRenderPolicy {}
+impl DisplayRowRenderPolicy for NaturalDisplayRowAppendRenderPolicy {
+    #[inline]
+    fn allows_direct_natural_append(&self) -> bool {
+        true
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ResolvedSourceAdvanceRenderPolicy {
@@ -82,6 +87,11 @@ impl DisplayRowRenderPolicy for DisplaySourceAppendRenderPolicy {
             Self::Natural(policy) => policy.measurement_for(item, face_id, font_metrics),
             Self::Resolved(policy) => policy.measurement_for(item, face_id, font_metrics),
         }
+    }
+
+    #[inline]
+    fn allows_direct_natural_append(&self) -> bool {
+        matches!(self, Self::Natural(_))
     }
 }
 
