@@ -138,6 +138,92 @@ impl ShownRows {
             .map(|row| &**row)
             .filter(|row| row.enabled)
     }
+
+    /// The enabled chrome row matching `role` (`ModeLine`, `HeaderLine`, or
+    /// `TabLine`), if layout populated one in this snapshot's glyph matrix.
+    pub(crate) fn chrome_row(
+        &self,
+        role: neomacs_display_protocol::frame_glyphs::GlyphRowRole,
+    ) -> Option<&GlyphRow> {
+        self.rows
+            .iter()
+            .map(|row| &**row)
+            .find(|row| row.enabled && row.role == role)
+    }
+
+    /// GNU `mode_line_string` glyph walk (`src/dispnew.c:6464-6498`): returns
+    /// `(col, dx, width, height)` for `window_x` in a chrome row.
+    ///
+    /// Reads each displayed glyph's actual advance and height from the laid-out
+    /// [`GlyphRow`] instead of assuming fixed-width cells, so variable-pitch
+    /// faces, stretch spaces, wide characters, and terminal cells all match
+    /// GNU's current-matrix lookup.
+    pub(crate) fn chrome_glyph_metrics(
+        &self,
+        row: &GlyphRow,
+        window_x: i64,
+        row_height: i64,
+    ) -> (i64, i64, i64, i64) {
+        let mut x = window_x as f32;
+        let mut col = 0i64;
+        let mut glyphs = row.glyphs[GlyphArea::Text.index()]
+            .iter()
+            .filter(|glyph| !glyph.padding);
+        let under = glyphs.find(|glyph| {
+            let advance = glyph.materialized_pixel_advance(self.column_width);
+            let found = x < advance;
+            if !found {
+                x -= advance;
+                col += self.elements_in(advance);
+            }
+            found
+        });
+        match under {
+            Some(_) if self.units == TextGeometryUnits::TerminalCells => {
+                let cells = if x >= 0.0 {
+                    (x / self.column_width) as i64
+                } else {
+                    0
+                };
+                x -= cells as f32 * self.column_width;
+                (col + cells, px(x), px(self.column_width), 0)
+            }
+            Some(glyph) => {
+                // Neomacs compresses the trailing face fill of a chrome row
+                // (`RowTrailingFaceFill`) into a single `Stretch` glyph with
+                // `GlyphProvenance::LineEnd`, whereas GNU `display_mode_line`
+                // appends repeated `column_width` fill glyphs. Split that
+                // trailing fill back into cell-sized steps so clicks in the
+                // fill area match GNU's `mode_line_string` column, offset, and
+                // width.
+                let height = if glyph.pixel_height > 0.0 {
+                    px(glyph.pixel_height)
+                } else {
+                    row_height
+                };
+                if matches!(
+                    glyph.glyph_type,
+                    neomacs_display_protocol::glyph_matrix::GlyphType::Stretch { .. }
+                ) && matches!(glyph.provenance, GlyphProvenance::LineEnd)
+                {
+                    let fill_cells = if x >= 0.0 {
+                        (x / self.column_width) as i64
+                    } else {
+                        0
+                    };
+                    let dx = px(x - fill_cells as f32 * self.column_width);
+                    (col + fill_cells, dx, px(self.column_width), height)
+                } else {
+                    let width = px(glyph.materialized_pixel_advance(self.column_width));
+                    (col, px(x), width, height)
+                }
+            }
+            None => {
+                let extra = (x / self.column_width) as i64;
+                (col + extra, px(x), 0, row_height)
+            }
+        }
+    }
 }
 
 /// Which display element a click between two of them means:
