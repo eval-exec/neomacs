@@ -111,8 +111,10 @@ fn prepared_draw_and_retirement_are_tied_to_submission() {
         draw.bind_to_pass(pass, group);
     }
     let _ = witness_bind;
-    let _: fn(&mut crate::VideoSystem, crate::VideoCommandEncoder) -> wgpu::SubmissionIndex =
-        crate::VideoSystem::submit_command_encoder;
+    let _: fn(
+        &mut crate::VideoSystem,
+        crate::VideoCommandEncoder,
+    ) -> Option<wgpu::SubmissionIndex> = crate::VideoSystem::submit_command_encoder;
     let _: fn(&mut crate::VideoSystem, crate::VideoCommandEncoder) =
         crate::VideoSystem::discard_command_encoder;
 }
@@ -309,6 +311,7 @@ fn submit_buffer_with_retirements_handles_render_pass_plus_raw_vulkan_release() 
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let target_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -324,6 +327,7 @@ fn submit_buffer_with_retirements_handles_render_pass_plus_raw_vulkan_release() 
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let target_view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
 

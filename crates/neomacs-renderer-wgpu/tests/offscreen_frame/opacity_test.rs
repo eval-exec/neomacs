@@ -318,6 +318,7 @@ fn native_inset_clear_matches_completed_content_opacity() {
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = target.create_view(&Default::default());
         let atlas = WgpuGlyphAtlas::new(renderer.device());
@@ -368,7 +369,7 @@ fn native_inset_clear_matches_completed_content_opacity() {
                     inset.iter().zip(center).all(|(a, b)| a.abs_diff(b) <= 1),
                     "native inset and content must share storage convention: {format:?}/{alpha}: {inset:?} != {center:?}"
                 );
-                let straight = if format.is_srgb() {
+                let straight = if format.has_srgb_suffix() {
                     background.linear_to_srgb()
                 } else {
                     background

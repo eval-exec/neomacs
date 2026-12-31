@@ -51,6 +51,7 @@ fn target(renderer: &WgpuRenderer) -> wgpu::Texture {
         format: wgpu::TextureFormat::Bgra8UnormSrgb,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 fn draw_root(
@@ -1181,6 +1182,7 @@ fn production_child_resize_applies_complete_picture_opacity_once() {
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = target.create_view(&Default::default());
         let style = ChildFrameStyle {

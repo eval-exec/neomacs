@@ -317,7 +317,9 @@ fn read_timestamp_sample(
         }) {
             Ok(_) => WaitProgress::Ready(()),
             Err(wgpu::PollError::Timeout) => WaitProgress::Pending,
-            Err(wgpu::PollError::WrongSubmissionIndex(_, _)) => WaitProgress::Failed,
+            Err(wgpu::PollError::WrongSubmissionIndex(_, _) | wgpu::PollError::CantWait) => {
+                WaitProgress::Failed
+            }
         }
     });
     let mapped = submitted.and_then(|()| {

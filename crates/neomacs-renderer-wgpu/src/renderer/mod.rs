@@ -641,7 +641,7 @@ impl WgpuRenderer {
                 caps.formats
                     .iter()
                     .copied()
-                    .find(|f| f.is_srgb())
+                    .find(|f| f.has_srgb_suffix())
                     .unwrap_or(caps.formats[0])
             })
             .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
@@ -998,7 +998,7 @@ impl WgpuRenderer {
     pub(super) fn submit_command_buffers<I: IntoIterator<Item = wgpu::CommandBuffer>>(
         &self,
         command_buffers: I,
-    ) -> wgpu::SubmissionIndex {
+    ) -> Option<wgpu::SubmissionIndex> {
         self.queue_submits
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.queue.submit(command_buffers)

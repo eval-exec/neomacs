@@ -164,6 +164,7 @@ fn run_compute_less_gl_draw_and_readback() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let mut scene = Scene::new(4.0, 4.0);
     scene.background = Color::RED;

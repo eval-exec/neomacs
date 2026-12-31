@@ -482,6 +482,7 @@ impl VideoChannelTargets {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             self.targets.insert(
@@ -910,7 +911,7 @@ impl VideoCache {
         &mut self,
         encoder: FrameCommandEncoder,
         queue: &wgpu::Queue,
-    ) -> wgpu::SubmissionIndex {
+    ) -> Option<wgpu::SubmissionIndex> {
         match encoder {
             FrameCommandEncoder::Video(encoder) => self
                 .system

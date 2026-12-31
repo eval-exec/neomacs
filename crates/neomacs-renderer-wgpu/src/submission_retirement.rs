@@ -69,11 +69,42 @@ impl<S: Send + 'static> SubmissionRetirementQueue<S> {
     }
 }
 
-impl SubmissionRetirementQueue<wgpu::SubmissionIndex> {
+/// Queue fence to wait on before releasing retired GPU resources.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RetirementFence<S = wgpu::SubmissionIndex> {
+    /// Wait until this specific queue submission completes.
+    Submission(S),
+    /// Wait until the most recent submission at poll time completes.
+    ///
+    /// Used when `Queue::submit` with an empty iterator returns `None`
+    /// (nothing new was submitted, so there is no new `SubmissionIndex`,
+    /// yet earlier GPU work may still be in flight). Polling the device
+    /// with `submission_index: None` lets the retirement worker make
+    /// independent progress without waiting for a later `submit` or `poll`.
+    LatestSubmitted,
+}
+
+impl<S> RetirementFence<S> {
+    pub(crate) fn from_submission(submission: Option<S>) -> Self {
+        match submission {
+            Some(index) => Self::Submission(index),
+            None => Self::LatestSubmitted,
+        }
+    }
+
+    pub(crate) fn into_submission_index(self) -> Option<S> {
+        match self {
+            Self::Submission(index) => Some(index),
+            Self::LatestSubmitted => None,
+        }
+    }
+}
+
+impl SubmissionRetirementQueue<RetirementFence<wgpu::SubmissionIndex>> {
     pub(crate) fn for_device(device: wgpu::Device) -> Self {
-        Self::with_waiter(move |submission| {
+        Self::with_waiter(move |fence| {
             if let Err(error) = device.poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: fence.into_submission_index(),
                 timeout: None,
             }) {
                 tracing::warn!(?error, "failed while retiring a WebView GPU submission");

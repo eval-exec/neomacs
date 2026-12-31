@@ -99,6 +99,7 @@ fn timestamp_query_submission_retires_into_a_video_sample() {
         memory_hints: Default::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         trace: wgpu::Trace::Off,
+        default_queue: Default::default(),
     })) else {
         eprintln!("skipping: timestamp-query device request failed");
         return;
@@ -116,6 +117,7 @@ fn timestamp_query_submission_retires_into_a_video_sample() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let mut timer = GpuFrameTimer::with_requested(&device, &queue, true);
@@ -142,7 +144,9 @@ fn timestamp_query_submission_retires_into_a_video_sample() {
         });
     }
     pending.resolve(&mut encoder);
-    let submission = queue.submit([encoder.finish()]);
+    let submission = queue
+        .submit([encoder.finish()])
+        .expect("non-empty command buffer submission returns SubmissionIndex");
     timer.submit(pending, submission, vec![VideoId::new(7)]);
 
     let deadline = Instant::now() + Duration::from_secs(3);

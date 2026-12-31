@@ -32,6 +32,7 @@ fn repeated_menu_and_compact_heading_draws_warn_once_per_failed_label() {
         memory_hints: Default::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         trace: wgpu::Trace::Off,
+        default_queue: Default::default(),
     }))
     .expect("menu draw regression device");
     let device = Arc::new(device);
@@ -53,6 +54,7 @@ fn repeated_menu_and_compact_heading_draws_warn_once_per_failed_label() {
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     let band = FrameRect::new(0.0, 0.0, 128.0, 32.0).unwrap();

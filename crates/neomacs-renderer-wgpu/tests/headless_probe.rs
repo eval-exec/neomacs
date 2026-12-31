@@ -32,6 +32,7 @@ fn offscreen_clear_readback() {
         memory_hints: Default::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         trace: wgpu::Trace::Off,
+        default_queue: Default::default(),
     }))
     .expect("device");
 
@@ -49,6 +50,7 @@ fn offscreen_clear_readback() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     let mut enc = device.create_command_encoder(&Default::default());

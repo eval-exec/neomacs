@@ -94,6 +94,7 @@ pub async fn request_renderer_device(
         memory_hints: Default::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         trace: wgpu::Trace::Off,
+        default_queue: Default::default(),
     };
 
     std::cfg_select! {

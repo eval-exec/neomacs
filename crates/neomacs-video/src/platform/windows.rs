@@ -1268,6 +1268,7 @@ impl WindowsFrameCapture {
                 },
                 1,
                 1,
+                None,
             )
         };
         let texture = unsafe {
@@ -1286,8 +1287,10 @@ impl WindowsFrameCapture {
                     format: wgpu_format,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 },
                 wgpu::TextureUses::RESOURCE,
+                true,
             )
         };
         let sampled = match format {

@@ -44,7 +44,7 @@ impl WgpuRenderer {
             .caches
             .video
             .submit_command_encoder(encoder, &self.queue);
-        if let Some(timing) = timing {
+        if let (Some(timing), Some(submission)) = (timing, submission) {
             self.gpu_frame_timer
                 .submit(timing, submission, video_ids.clone());
         }
