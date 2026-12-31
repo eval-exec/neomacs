@@ -267,12 +267,10 @@ pub(in crate::engine) fn measure_retained_rows(
     snapshot.logical_cursor_dimensions = None;
     snapshot.phys_cursor = None;
     snapshot.chrome_strings = Default::default();
-    snapshot.display_strings = original.display_strings.filter_map_glyphs(|mut glyph| {
-        if glyph.row < first_row.row || glyph.row > last_row.row {
-            return None;
-        }
-        glyph.row += dr;
-        Some(glyph)
+    snapshot.display_strings = original.display_strings.map_rows(|row| {
+        (first_row.row..=last_row.row)
+            .contains(&row)
+            .then_some(row + dr)
     });
     snapshot.regions_materialized = true;
     snapshot.layout_freshness = Some(current.clone());

@@ -1990,10 +1990,25 @@ pub struct PresentedDisplayStringGlyph {
     pub charpos: u32,
 }
 
+/// The Lisp string behind one string source of a row's margins.
+///
+/// The row's own glyphs say where the margin shows the string and which
+/// character each of them is, as GNU's `marginal_area_string`
+/// (src/dispnew.c) reads them. This adds the object, so nothing has to follow
+/// a margin glyph that moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentedMarginString {
+    pub row: i64,
+    pub source: neomacs_display_protocol::glyph_matrix::GlyphStringSourceId,
+    pub string_index: u32,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct PresentedWindowDisplayStringsInner {
     pub(crate) strings: Box<[neovm_value::tagged::transport::SharedRoot]>,
     pub(crate) glyphs: Box<[PresentedDisplayStringGlyph]>,
+    /// Sorted by row and source.
+    pub(crate) margins: Box<[PresentedMarginString]>,
 }
 
 /// Immutable rooted `'display` string objects and sparse glyph-to-string
@@ -5793,46 +5808,67 @@ impl PresentedWindowDisplayStrings {
     /// canonical across full, worker, and incremental paths.
     pub fn new(
         strings: Vec<neovm_value::tagged::transport::SharedRoot>,
-        mut glyphs: Vec<PresentedDisplayStringGlyph>,
+        glyphs: Vec<PresentedDisplayStringGlyph>,
     ) -> Self {
-        if strings.is_empty() || glyphs.is_empty() {
+        Self::with_margins(strings, glyphs, Vec::new())
+    }
+
+    /// [`Self::new`], with the strings that the margins show.
+    pub fn with_margins(
+        strings: Vec<neovm_value::tagged::transport::SharedRoot>,
+        mut glyphs: Vec<PresentedDisplayStringGlyph>,
+        mut margins: Vec<PresentedMarginString>,
+    ) -> Self {
+        if strings.is_empty() || (glyphs.is_empty() && margins.is_empty()) {
             return Self::default();
         }
         glyphs.sort_by_key(|glyph| (glyph.row, glyph.x, glyph.col, glyph.buffer_pos));
+        margins.sort_by_key(|margin| (margin.row, margin.source.index()));
+        // A row that was taken back to a checkpoint numbers its sources again
+        // from there, so the last string of a source is the one shown.
+        margins.dedup_by(|later, kept| {
+            let same = (later.row, later.source) == (kept.row, kept.source);
+            if same {
+                *kept = *later;
+            }
+            same
+        });
         let mut remap = vec![u32::MAX; strings.len()];
         let mut compact_strings: Vec<neovm_value::tagged::transport::SharedRoot> = Vec::new();
-        glyphs.retain_mut(|glyph| {
-            let old = glyph.string_index as usize;
-            if old >= strings.len() {
-                return false;
-            }
-            let mapped = if remap[old] == u32::MAX {
-                let candidate = &strings[old];
+        let mut compacted = |old: u32| -> Option<u32> {
+            let old = old as usize;
+            let candidate = strings.get(old)?;
+            if remap[old] == u32::MAX {
                 let existing = compact_strings
                     .iter()
                     .position(|root| root.is_same_object(candidate));
-                let next = match existing {
+                remap[old] = match existing {
                     Some(idx) => idx as u32,
                     None => {
-                        let idx = compact_strings.len() as u32;
                         compact_strings.push(candidate.clone());
-                        idx
+                        (compact_strings.len() - 1) as u32
                     }
                 };
-                remap[old] = next;
-                next
-            } else {
-                remap[old]
-            };
-            glyph.string_index = mapped;
-            true
+            }
+            Some(remap[old])
+        };
+        glyphs.retain_mut(|glyph| {
+            compacted(glyph.string_index)
+                .map(|index| glyph.string_index = index)
+                .is_some()
         });
-        if glyphs.is_empty() || compact_strings.is_empty() {
+        margins.retain_mut(|margin| {
+            compacted(margin.string_index)
+                .map(|index| margin.string_index = index)
+                .is_some()
+        });
+        if compact_strings.is_empty() {
             return Self::default();
         }
         Self(Some(Arc::new(PresentedWindowDisplayStringsInner {
             strings: compact_strings.into_boxed_slice(),
             glyphs: glyphs.into_boxed_slice(),
+            margins: margins.into_boxed_slice(),
         })))
     }
 
@@ -5874,6 +5910,29 @@ impl PresentedWindowDisplayStrings {
         self.0.as_deref().map_or(&[], |inner| &inner.glyphs)
     }
 
+    #[inline]
+    pub fn margins(&self) -> &[PresentedMarginString] {
+        self.0.as_deref().map_or(&[], |inner| &inner.margins)
+    }
+
+    /// The string that ROW's string source SOURCE is in a margin.
+    pub fn margin_string(
+        &self,
+        row: i64,
+        source: neomacs_display_protocol::glyph_matrix::GlyphStringSourceId,
+    ) -> Option<&neovm_value::tagged::transport::SharedRoot> {
+        let inner = self.0.as_deref()?;
+        let found = inner
+            .margins
+            .binary_search_by_key(&(row, source.index()), |margin| {
+                (margin.row, margin.source.index())
+            })
+            .ok()?;
+        inner
+            .strings
+            .get(usize::try_from(inner.margins[found].string_index).ok()?)
+    }
+
     /// Look up the `(SharedRoot, charpos)` pair for a resolved text-area
     /// display point coordinate.
     pub fn lookup(
@@ -5898,18 +5957,96 @@ impl PresentedWindowDisplayStrings {
 
     /// Retain and transform glyphs (for example across scroll row remapping or
     /// buffer-position shifts), automatically compacting unreferenced strings.
-    pub fn filter_map_glyphs(
+    ///
+    /// ROW says where a row went, or `None` when it is gone.
+    pub fn map_rows(&self, row: impl FnMut(i64) -> Option<i64>) -> Self {
+        self.map_rows_and_positions(row, |pos| pos)
+    }
+
+    /// [`Self::map_rows`] for rows whose buffer text moved too: POSITION says
+    /// where a buffer position went.
+    pub fn map_rows_and_positions(
         &self,
-        mut f: impl FnMut(PresentedDisplayStringGlyph) -> Option<PresentedDisplayStringGlyph>,
+        mut row: impl FnMut(i64) -> Option<i64>,
+        mut position: impl FnMut(LispCharPos1) -> LispCharPos1,
     ) -> Self {
         let Some(inner) = self.0.as_deref() else {
             return Self::default();
         };
-        let glyphs: Vec<_> = inner.glyphs.iter().copied().filter_map(&mut f).collect();
-        if glyphs.is_empty() {
+        let glyphs: Vec<_> = inner
+            .glyphs
+            .iter()
+            .filter_map(|glyph| {
+                Some(PresentedDisplayStringGlyph {
+                    row: row(glyph.row)?,
+                    buffer_pos: position(glyph.buffer_pos),
+                    ..*glyph
+                })
+            })
+            .collect();
+        let margins: Vec<_> = inner
+            .margins
+            .iter()
+            .filter_map(|margin| {
+                Some(PresentedMarginString {
+                    row: row(margin.row)?,
+                    ..*margin
+                })
+            })
+            .collect();
+        if glyphs.is_empty() && margins.is_empty() {
             return Self::default();
         }
-        Self::new(inner.strings.to_vec(), glyphs)
+        Self::with_margins(inner.strings.to_vec(), glyphs, margins)
+    }
+
+    /// The strings of rows taken from several collections: each part is a
+    /// collection, one of its rows, and the row that one becomes.
+    pub fn spliced(parts: &[(&Self, i64, i64)]) -> Self {
+        let mut strings: Vec<neovm_value::tagged::transport::SharedRoot> = Vec::new();
+        let mut glyphs = Vec::new();
+        let mut margins = Vec::new();
+        let mut bases: Vec<(*const PresentedWindowDisplayStringsInner, u32)> = Vec::new();
+        for &(source, from, to) in parts {
+            let Some(inner) = source.0.as_ref() else {
+                continue;
+            };
+            let key = Arc::as_ptr(inner);
+            let base = match bases.iter().find(|(seen, _)| *seen == key) {
+                Some(&(_, base)) => base,
+                None => {
+                    let Ok(base) = u32::try_from(strings.len()) else {
+                        continue;
+                    };
+                    strings.extend(inner.strings.iter().cloned());
+                    bases.push((key, base));
+                    base
+                }
+            };
+            let first = inner.glyphs.partition_point(|glyph| glyph.row < from);
+            glyphs.extend(
+                inner.glyphs[first..]
+                    .iter()
+                    .take_while(|glyph| glyph.row == from)
+                    .map(|glyph| PresentedDisplayStringGlyph {
+                        row: to,
+                        string_index: glyph.string_index.saturating_add(base),
+                        ..*glyph
+                    }),
+            );
+            let first = inner.margins.partition_point(|margin| margin.row < from);
+            margins.extend(
+                inner.margins[first..]
+                    .iter()
+                    .take_while(|margin| margin.row == from)
+                    .map(|margin| PresentedMarginString {
+                        row: to,
+                        string_index: margin.string_index.saturating_add(base),
+                        ..*margin
+                    }),
+            );
+        }
+        Self::with_margins(strings, glyphs, margins)
     }
 
     /// Combine two immutable collections (for example a reused prefix and a
@@ -5932,7 +6069,12 @@ impl PresentedWindowDisplayStrings {
                     glyph.string_index = glyph.string_index.saturating_add(base);
                     glyph
                 }));
-                Self::new(strings, glyphs)
+                let mut margins = left.margins.to_vec();
+                margins.extend(right.margins.iter().map(|margin| PresentedMarginString {
+                    string_index: margin.string_index.saturating_add(base),
+                    ..*margin
+                }));
+                Self::with_margins(strings, glyphs, margins)
             }
         }
     }
@@ -5945,6 +6087,7 @@ impl PartialEq for PresentedWindowDisplayStrings {
             (Some(left), Some(right)) => {
                 Arc::ptr_eq(left, right)
                     || (left.glyphs == right.glyphs
+                        && left.margins == right.margins
                         && left.strings.len() == right.strings.len()
                         && left.strings.iter().zip(&right.strings).all(|(a, b)| {
                             a.is_same_object(b)
@@ -6438,12 +6581,11 @@ impl WindowDisplaySnapshot {
                     }
                     None => None,
                 };
-                let next_display_strings = display_strings.filter_map_glyphs(|mut glyph| {
-                    if !plan.row_range.contains(&glyph.row) {
-                        return None;
-                    }
-                    glyph.row = glyph.row.checked_add(plan.row_delta)?;
-                    Some(glyph)
+                let next_display_strings = display_strings.map_rows(|row| {
+                    plan.row_range
+                        .contains(&row)
+                        .then(|| row.checked_add(plan.row_delta))
+                        .flatten()
                 });
                 (next_points, next_point_rows, next_display_strings)
             } else {

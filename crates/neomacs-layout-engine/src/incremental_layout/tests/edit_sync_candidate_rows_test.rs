@@ -670,6 +670,55 @@ fn backward_scroll_plan_carries_display_string_glyphs_of_reused_rows() {
     );
 }
 
+/// A margin string belongs to a row's string source: it goes where the row
+/// goes, and the last one that a source was given is the one shown.
+#[test]
+fn margin_strings_follow_their_rows() {
+    use neomacs_display_protocol::glyph_matrix::GlyphStringSourceId;
+    use neovm_core::window::{PresentedMarginString, PresentedWindowDisplayStrings};
+
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let values = [
+        neovm_core::emacs_core::Value::string("OLD"),
+        neovm_core::emacs_core::Value::string("NEW"),
+    ];
+    // SAFETY: the values belong to `eval`'s mutator and are used only here.
+    let shared = unsafe { eval.share_values(&values) }.expect("share strings");
+    let source = |index| GlyphStringSourceId::from_index(index).unwrap();
+    let margin = |row, index, string_index| PresentedMarginString {
+        row,
+        source: source(index),
+        string_index,
+    };
+    let strings = PresentedWindowDisplayStrings::with_margins(
+        shared,
+        Vec::new(),
+        vec![margin(2, 0, 0), margin(1, 1, 0), margin(1, 1, 1)],
+    );
+    let shown = |strings: &PresentedWindowDisplayStrings, row, index| {
+        strings
+            .margin_string(row, source(index))
+            .map(|root| eval.materialize(root).unwrap().value().bits())
+    };
+    assert_eq!(shown(&strings, 1, 1), Some(values[1].bits()));
+    assert_eq!(shown(&strings, 2, 0), Some(values[0].bits()));
+    assert_eq!(shown(&strings, 1, 0), None);
+
+    let moved = strings.map_rows(|row| (row == 2).then_some(5));
+    assert_eq!(shown(&moved, 5, 0), Some(values[0].bits()));
+    assert_eq!(moved.margins().len(), 1);
+    assert_eq!(moved.strings().len(), 1, "an unused string is let go");
+
+    let merged = moved.merge(&strings);
+    assert_eq!(shown(&merged, 5, 0), Some(values[0].bits()));
+    assert_eq!(shown(&merged, 1, 1), Some(values[1].bits()));
+
+    let spliced = PresentedWindowDisplayStrings::spliced(&[(&strings, 1, 7), (&moved, 5, 8)]);
+    assert_eq!(shown(&spliced, 7, 1), Some(values[1].bits()));
+    assert_eq!(shown(&spliced, 8, 0), Some(values[0].bits()));
+    assert_eq!(spliced.margins().len(), 2);
+}
+
 /// Native retained rows with independent buffer provenance and complete
 /// snapshot streams. No live producer authorization is constructed here.
 fn prepared_suffix_fixture() -> RetainedWindowMatrix {
