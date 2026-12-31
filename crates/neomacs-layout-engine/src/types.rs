@@ -767,7 +767,7 @@ pub struct FrameParams {
     pub overline_margin: OverlineMargin,
 }
 
-/// GNU `overline-margin` clamped to `[0, 1_000_000]` GNU device pixels
+/// GNU `overline-margin` clamped to `[0, 1_000_000]` GNU pixels
 /// (`src/xdisp.c:33716, 39121-39125`).
 ///
 /// Intentionally does not implement `Default`: every layout constructor that
@@ -777,19 +777,20 @@ pub struct FrameParams {
 ///
 /// Matches [`neomacs_display_protocol::face::BoxLineWidth::logical_geometry`]:
 /// GNU adds `overline_margin` and `box_horizontal_line_width` in the same
-/// frame-pixel coordinate space (`src/xdisp.c:33711-33716`), so dividing by
-/// `device_scale` keeps both additive terms consistent on HiDPI surfaces.
+/// frame-pixel coordinate space (`src/xdisp.c:33711-33716`), so converting both
+/// with one [`neomacs_display_protocol::GnuPixelUnit`] keeps the two additive
+/// terms consistent on HiDPI surfaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OverlineMargin {
-    device_px: u32,
+    gnu_px: u32,
 }
 
 impl OverlineMargin {
-    /// GNU default `overline-margin` value (`2` device pixels, `src/xdisp.c:39121-39125`).
-    pub const GNU_DEFAULT: Self = Self { device_px: 2 };
+    /// GNU default `overline-margin` value (`2` pixels, `src/xdisp.c:39121-39125`).
+    pub const GNU_DEFAULT: Self = Self { gnu_px: 2 };
 
     /// Zero margin (used for advance-only measurers or explicit zero tests).
-    pub const ZERO: Self = Self { device_px: 0 };
+    pub const ZERO: Self = Self { gnu_px: 0 };
 
     /// Upper clamp for GNU `overline-margin` (`clip_to_bounds (0, overline_margin, 1000000)`).
     pub const MAX_GNU_VALUE: i64 = 1_000_000;
@@ -798,21 +799,21 @@ impl OverlineMargin {
     #[must_use]
     pub fn from_gnu(raw: i64) -> Self {
         Self {
-            device_px: raw.clamp(0, Self::MAX_GNU_VALUE) as u32,
+            gnu_px: raw.clamp(0, Self::MAX_GNU_VALUE) as u32,
         }
     }
 
-    /// Raw clamped GNU device-pixel magnitude.
+    /// Raw clamped GNU pixel magnitude.
     #[must_use]
     pub const fn gnu_value(self) -> u32 {
-        self.device_px
+        self.gnu_px
     }
 
-    /// Convert GNU device pixels into Neomacs logical layout pixels for
-    /// `device_scale`, matching `BoxLineWidth::logical_geometry`.
+    /// Convert GNU pixels into Neomacs logical layout pixels, matching
+    /// `BoxLineWidth::logical_geometry`.
     #[must_use]
-    pub fn logical_px(self, device_scale: neomacs_display_protocol::DeviceScale) -> f32 {
-        self.device_px as f32 / device_scale.get()
+    pub fn logical_px(self, unit: neomacs_display_protocol::GnuPixelUnit) -> f32 {
+        unit.to_logical_px(self.gnu_px)
     }
 }
 

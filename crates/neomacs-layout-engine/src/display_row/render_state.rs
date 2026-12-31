@@ -13,10 +13,12 @@ use crate::display_row::hscroll_clip::DisplayRowGlyphlessAdvance;
 use crate::display_source::PushedLispString;
 use crate::frame_face_arena::RealizedFrameFace;
 use crate::glyph_row_writer;
+use neomacs_display_protocol::face::{BoxRunMembership, BoxVerticalEdges};
 #[cfg(test)]
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::glyph_matrix::{
-    GlyphArea, GlyphProvenance, GlyphRow, GlyphStringId, GlyphStringSource, GlyphStringSourceId,
+    Glyph, GlyphArea, GlyphProvenance, GlyphRow, GlyphStringId, GlyphStringSource,
+    GlyphStringSourceId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -232,6 +234,43 @@ impl RenderedDisplayRow {
 
     pub(crate) fn faces(&self) -> &[RealizedFrameFace] {
         &self.faces
+    }
+
+    fn last_text_glyph(&self) -> Option<&Glyph> {
+        self.row.glyphs[GlyphArea::Text.index()]
+            .iter()
+            .rev()
+            .find(|glyph| !glyph.padding)
+    }
+
+    /// The vertical box lines of a fill behind the text of this row: always
+    /// the right one, and the left one unless the box of the text goes on
+    /// into the fill.
+    pub(crate) fn trailing_fill_box_edges(
+        &self,
+        fill_membership: BoxRunMembership,
+    ) -> BoxVerticalEdges {
+        let text_runs_on = self.last_text_glyph().is_some_and(|glyph| {
+            glyph.box_vertical_edges.membership().is_boxed()
+                && !glyph.box_vertical_edges.owns_right()
+        });
+        BoxVerticalEdges::from_ownership(!text_runs_on, true).with_membership(fill_membership)
+    }
+
+    /// GNU `display_mode_line` (src/xdisp.c:28299-28318) sets
+    /// `right_box_line_p` on the last glyph of the row, whatever it shows, and
+    /// widens it by the room that is left for the line.
+    pub(crate) fn end_box_run_at_last_glyph(&mut self, room_px: f32) {
+        if let Some(glyph) = self.row.glyphs[GlyphArea::Text.index()]
+            .iter_mut()
+            .rev()
+            .find(|glyph| !glyph.padding)
+        {
+            glyph.box_vertical_edges =
+                BoxVerticalEdges::from_ownership(glyph.box_vertical_edges.owns_left(), true);
+            glyph.pixel_width += room_px;
+            self.progress.end_x += room_px;
+        }
     }
 
     /// Complete a rendered row with an exact synthetic trailing fill and keep

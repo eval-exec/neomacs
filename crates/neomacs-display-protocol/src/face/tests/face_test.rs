@@ -1,4 +1,5 @@
 use super::*;
+use crate::geometry::DeviceScale;
 
 #[test]
 fn arena_id_does_not_declare_a_dynamic_faces_default_space_identity() {
@@ -44,13 +45,14 @@ fn tty_space_identity_preserves_unknown_legacy_wire_values() {
 
 #[test]
 fn box_line_width_preserves_gnu_inside_and_outside_semantics() {
-    let scale = DeviceScale::new(2.0).unwrap();
+    let scale = GnuPixelUnit::DevicePixel(DeviceScale::new(2.0).unwrap());
     let inside = BoxLineWidth::from_gnu(-2);
     assert!(inside.is_visible());
     assert!(!inside.expands_row_height());
     let inside_geometry = inside.logical_geometry(scale);
     assert_eq!(inside_geometry.paint_thickness().get(), 1.0);
     assert_eq!(inside_geometry.row_expansion_per_edge().get(), 0.0);
+    assert_eq!(inside_geometry.advance_expansion_per_edge().get(), 1.0);
 
     let outside = BoxLineWidth::from_gnu(2);
     assert!(outside.is_visible());
@@ -70,11 +72,33 @@ fn box_line_width_preserves_gnu_inside_and_outside_semantics() {
     assert_eq!(pair_geometry.horizontal_paint_thickness().get(), 1.0);
     assert_eq!(pair_geometry.vertical_paint_thickness().get(), 2.0);
     assert_eq!(pair_geometry.row_expansion_per_edge().get(), 0.0);
+    assert_eq!(pair_geometry.advance_expansion_per_edge().get(), 2.0);
+
+    // Only a negative VWIDTH draws the vertical lines over the text.
+    let over_text = BoxLineWidth::from_gnu_pair(-4, 2).logical_geometry(scale);
+    assert_eq!(over_text.vertical_paint_thickness().get(), 2.0);
+    assert_eq!(over_text.advance_expansion_per_edge().get(), 0.0);
+    assert_eq!(over_text.row_expansion_per_edge().get(), 1.0);
+}
+
+#[test]
+fn only_the_left_line_moves_the_content_of_its_cell() {
+    let lines = BoxLineWidth::from_gnu(3).logical_geometry(GnuPixelUnit::LogicalPixel);
+    for (edges, inset) in [
+        (BoxVerticalEdges::Unboxed, 0.0),
+        (BoxVerticalEdges::Neither, 0.0),
+        (BoxVerticalEdges::Right, 0.0),
+        (BoxVerticalEdges::Left, 3.0),
+        (BoxVerticalEdges::Both, 3.0),
+    ] {
+        assert_eq!(lines.content_inset(edges), inset, "{edges:?}");
+    }
 }
 
 #[test]
 fn default_box_width_stays_one_device_pixel_at_fractional_scale() {
-    let geometry = BoxLineWidth::from_gnu(1).logical_geometry(DeviceScale::new(1.5).unwrap());
+    let geometry = BoxLineWidth::from_gnu(1)
+        .logical_geometry(GnuPixelUnit::DevicePixel(DeviceScale::new(1.5).unwrap()));
 
     assert!((geometry.paint_thickness().get() - 0.666_666_7).abs() < 1.0e-6);
     assert!((geometry.row_expansion_per_edge().get() - 0.666_666_7).abs() < 1.0e-6);

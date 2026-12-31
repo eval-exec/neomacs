@@ -6,7 +6,7 @@ pub(crate) use pointer::{
 use crate::buffer_source::producer::frame::ReplacementCoveredSpan;
 use crate::display_property::DisplayPropertyClassification;
 use crate::display_source_overflow::DisplayXwidgetOverflowAction;
-use neomacs_display_protocol::face::{BoxRunMembership, BoxVerticalEdges};
+use neomacs_display_protocol::face::{BoxLineGeometry, BoxRunMembership, BoxVerticalEdges};
 use neomacs_display_protocol::glyph_matrix::TerminalComposition;
 use neomacs_display_protocol::types::FaceId;
 use neomacs_display_protocol::{
@@ -269,6 +269,17 @@ impl DisplayStringBoxBoundaries {
     pub(crate) const fn string_base() -> Self {
         Self {
             before: DisplayStringBoxBoundary::StringBase,
+            after: DisplayStringBoxBoundary::StringBase,
+        }
+    }
+
+    /// The string of a mode line, header line, tab line or tab bar. A box
+    /// starts with its first glyph. GNU then fills the rest of the row with
+    /// the face of the row (`display_mode_line`, src/xdisp.c:28289-28318), so
+    /// a box of that face does not end with the string.
+    pub(crate) const fn before_row_filler() -> Self {
+        Self {
+            before: DisplayStringBoxBoundary::Unboxed,
             after: DisplayStringBoxBoundary::StringBase,
         }
     }
@@ -1360,7 +1371,8 @@ pub(crate) struct DisplayMediaReplacement {
     pub(crate) width: f32,
     pub(crate) height: f32,
     pub(crate) ascent: f32,
-    positive_box_line_width: f32,
+    /// The box of the face around the media, when it has one.
+    box_lines: Option<BoxLineGeometry>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1543,7 +1555,7 @@ impl DisplayMediaReplacement {
             width: display_replacement_dimension(image.width) + 2.0 * horizontal_margin,
             height: display_replacement_dimension(image.height) + 2.0 * vertical_margin,
             ascent: display_replacement_ascent(image.ascent) + vertical_margin,
-            positive_box_line_width: 0.0,
+            box_lines: None,
         }
     }
 
@@ -1551,21 +1563,19 @@ impl DisplayMediaReplacement {
     /// content.  Fold that inset into the durable image placement now, while
     /// the realized face is available, so layout advance and renderer replay
     /// cannot disagree or paint the border over the outer image pixels.
-    pub(crate) fn with_positive_box_line_width(mut self, per_edge: f32) -> Self {
-        if !per_edge.is_finite() || per_edge <= 0.0 {
-            return self;
-        }
-        self.positive_box_line_width = per_edge;
+    pub(crate) fn with_box_lines(mut self, lines: BoxLineGeometry) -> Self {
+        self.box_lines = Some(lines);
         self
     }
 
     /// Apply the deferred positive box inset only at image boundaries which
     /// GNU's current slice and affine source terminals actually own.
-    pub(crate) fn apply_positive_box_expansion(mut self, edges: BoxVerticalEdges) -> Self {
-        let per_edge = self.positive_box_line_width;
-        if per_edge <= 0.0 {
+    pub(crate) fn apply_box_expansion(mut self, edges: BoxVerticalEdges) -> Self {
+        let Some(lines) = self.box_lines else {
             return self;
-        }
+        };
+        let beside = lines.advance_expansion_per_edge().get();
+        let above = lines.row_expansion_per_edge().get();
         if let DisplayMediaReplacementKind::Image {
             source_rect,
             margin_left,
@@ -1582,21 +1592,21 @@ impl DisplayMediaReplacement {
             let top = source_rect.y() <= EDGE_EPSILON;
             let bottom = source_rect.y() + source_rect.height() >= 1.0 - EDGE_EPSILON;
             if left {
-                *margin_left += per_edge;
-                self.width += per_edge;
+                *margin_left += beside;
+                self.width += beside;
             }
             if right {
-                *margin_right += per_edge;
-                self.width += per_edge;
+                *margin_right += beside;
+                self.width += beside;
             }
             if top {
-                *margin_top += per_edge;
-                self.height += per_edge;
-                self.ascent += per_edge;
+                *margin_top += above;
+                self.height += above;
+                self.ascent += above;
             }
             if bottom {
-                *margin_bottom += per_edge;
-                self.height += per_edge;
+                *margin_bottom += above;
+                self.height += above;
             }
         }
         self
@@ -1608,7 +1618,7 @@ impl DisplayMediaReplacement {
             width: 0.0,
             height: 0.0,
             ascent: 0.0,
-            positive_box_line_width: 0.0,
+            box_lines: None,
         }
     }
 
@@ -1621,7 +1631,7 @@ impl DisplayMediaReplacement {
             width: display_replacement_dimension(video.width),
             height: display_replacement_dimension(video.height),
             ascent: display_replacement_ascent(video.height),
-            positive_box_line_width: 0.0,
+            box_lines: None,
         }
     }
 
@@ -1638,7 +1648,7 @@ impl DisplayMediaReplacement {
             width,
             height,
             ascent: display_replacement_ascent(xwidget.height),
-            positive_box_line_width: 0.0,
+            box_lines: None,
         }
     }
 
@@ -1672,7 +1682,7 @@ impl DisplayMediaReplacement {
             width: display_replacement_dimension(surface.width),
             height: display_replacement_dimension(surface.height),
             ascent: display_replacement_ascent(surface.height),
-            positive_box_line_width: 0.0,
+            box_lines: None,
         }
     }
 }

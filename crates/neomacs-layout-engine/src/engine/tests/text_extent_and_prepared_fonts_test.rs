@@ -287,10 +287,8 @@ fn direct_text_extent_matches_canonical_bit_for_bit_1182() {
         if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
             frame.device_scale_factor = 2.0;
         }
-        eval.buffer_manager_mut()
-            .get_mut(buf_id)
-            .expect("buffer")
-            .set_buffer_local("overline-margin", Value::fixnum(1));
+        eval.eval_str("(progn (make-local-variable 'overline-margin) (setq overline-margin 1))")
+            .expect("buffer-local overline-margin");
         {
             let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
             buf.put_text_property(

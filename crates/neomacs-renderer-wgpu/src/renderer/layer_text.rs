@@ -390,6 +390,7 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                 face_id,
                 row_role,
                 clip_rect,
+                box_vertical_edges,
                 ..
             } = glyph
             {
@@ -400,6 +401,13 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                 {
                     continue;
                 }
+
+                let text_x = *x
+                    + super::box_tessellation::boxed_text_inset(
+                        faces.get(face_id),
+                        *box_vertical_edges,
+                        self.params.device_scale,
+                    );
 
                 // Resolve the face-derived attributes that used to be
                 // inlined on the glyph. Glyphs arrive in face-runs, so a
@@ -450,7 +458,7 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                     } else {
                         0.0
                     };
-                    let phys_x = (*x) * sf;
+                    let phys_x = text_x * sf;
                     let baseline_y = *baseline + y_offset;
                     let phys_y = baseline_y * sf;
                     let (x_int, y_int, x_bin, y_bin) =

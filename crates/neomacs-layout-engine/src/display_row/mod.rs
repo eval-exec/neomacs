@@ -438,11 +438,12 @@ impl DisplayRowLispStringSourceSession {
         request: DisplayRowLispStringSourceSessionRequest,
         root_scope: StringSourceRootScope,
     ) -> Option<Self> {
-        let source = LispStringSourceCursor::new(
+        let source = LispStringSourceCursor::new_with_box_boundaries(
             request.source_id.raw(),
             request.value,
             RenderFaceRef::FaceId(request.base_face_id),
             LispStringSourceOrigin::Normal,
+            crate::display_item::DisplayStringBoxBoundaries::before_row_filler(),
             root_scope,
         )?
         .with_tty_glyphless_char_display(request.tty_glyphless_char_display)

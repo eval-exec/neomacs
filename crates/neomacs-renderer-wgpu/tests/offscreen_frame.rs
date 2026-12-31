@@ -251,6 +251,12 @@ fn boxed_stretch_frame(scale: f32, face_id: FaceId) -> FrameGlyphBuffer {
     frame
 }
 
+/// One device row on X and Windows, one point on macOS.
+fn one_gnu_pixel_in_device_rows(scale: f32) -> usize {
+    let unit = neomacs_display_protocol::GnuPixelUnit::on_host(DeviceScale::new(scale).unwrap());
+    (unit.to_logical_px(1) * scale) as usize
+}
+
 fn top_box_edge_green_rows(buf: &[u8]) -> usize {
     let physical_x = 30;
     let physical_top = 16;
@@ -263,7 +269,7 @@ fn top_box_edge_green_rows(buf: &[u8]) -> usize {
 }
 
 #[test]
-fn gnu_box_line_width_is_one_device_pixel_at_two_x_scale() {
+fn gnu_box_line_width_is_one_gnu_pixel_at_two_x_scale() {
     let Some(mut h) = try_harness() else {
         eprintln!("SKIP: no GPU adapter");
         return;
@@ -287,13 +293,13 @@ fn gnu_box_line_width_is_one_device_pixel_at_two_x_scale() {
 
     assert_eq!(
         top_box_edge_green_rows(&buf),
-        1,
-        "GNU :box line-width 1 must paint exactly one device-pixel row"
+        one_gnu_pixel_in_device_rows(scale),
+        "GNU :box line-width 1 must paint exactly one GNU pixel"
     );
 }
 
 #[test]
-fn child_frame_box_line_width_is_one_device_pixel_at_two_x_scale() {
+fn child_frame_box_line_width_is_one_gnu_pixel_at_two_x_scale() {
     let Some(mut h) = try_harness() else {
         eprintln!("SKIP: no GPU adapter");
         return;
@@ -324,8 +330,8 @@ fn child_frame_box_line_width_is_one_device_pixel_at_two_x_scale() {
 
     assert_eq!(
         top_box_edge_green_rows(&buf),
-        1,
-        "child-frame rendering must preserve GNU device-pixel box widths"
+        one_gnu_pixel_in_device_rows(scale),
+        "child-frame rendering must preserve GNU box widths"
     );
 }
 

@@ -1,6 +1,6 @@
 //! Face (text styling) types.
 
-use crate::geometry::{DeviceScale, LogicalPixels};
+use crate::geometry::{GnuPixelUnit, LogicalPixels};
 use crate::types::{Color, FaceId};
 use bitflags::bitflags;
 use num_enum::{IntoPrimitive, TryFromPrimitive};
@@ -348,15 +348,16 @@ pub struct BoxLineWidth {
 
 /// Logical geometry derived from a GNU `:box :line-width` for one surface.
 ///
-/// GNU stores box widths as device pixels, while Neomacs layout and WGPU
-/// vertices use logical pixels. Keeping the conversion behind this type makes
-/// it impossible for those consumers to use the raw GNU magnitude without
-/// naming the device scale that gives it meaning.
+/// GNU stores box widths in the pixels of its window system, while Neomacs
+/// layout and WGPU vertices use logical pixels. Keeping the conversion behind
+/// this type makes it impossible for those consumers to use the raw GNU
+/// magnitude without naming the [`GnuPixelUnit`] that gives it meaning.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoxLineGeometry {
     paint_thickness: LogicalPixels,
     vertical_paint_thickness: LogicalPixels,
     row_expansion_per_edge: LogicalPixels,
+    advance_expansion_per_edge: LogicalPixels,
 }
 
 impl BoxLineGeometry {
@@ -378,6 +379,23 @@ impl BoxLineGeometry {
     #[must_use]
     pub const fn row_expansion_per_edge(self) -> LogicalPixels {
         self.row_expansion_per_edge
+    }
+
+    /// What each vertical line adds to the advance of the glyph that has it.
+    #[must_use]
+    pub const fn advance_expansion_per_edge(self) -> LogicalPixels {
+        self.advance_expansion_per_edge
+    }
+
+    /// How far to the right of its cell the content of a glyph with these
+    /// edges starts, so that the left line does not cover it.
+    #[must_use]
+    pub fn content_inset(self, edges: BoxVerticalEdges) -> f32 {
+        if edges.owns_left() {
+            self.advance_expansion_per_edge.get()
+        } else {
+            0.0
+        }
     }
 }
 
@@ -416,13 +434,25 @@ impl BoxLineWidth {
         self.horizontal > 0
     }
 
-    /// Resolve this GNU device-pixel width pair into logical layout/render geometry.
+    /// GNU `IT_APPLY_FACE_BOX`: a positive vertical width widens the first and
+    /// the last glyph of a boxed run. A negative `:line-width` integer has a
+    /// positive vertical width; only a negative VWIDTH of a pair does not.
+    pub const fn expands_advance(self) -> bool {
+        self.vertical > 0
+    }
+
+    /// Resolve this GNU width pair into logical layout/render geometry.
     #[must_use]
-    pub fn logical_geometry(self, device_scale: DeviceScale) -> BoxLineGeometry {
-        let paint_thickness = self.horizontal.unsigned_abs() as f32 / device_scale.get();
-        let vertical_paint_thickness = self.vertical.unsigned_abs() as f32 / device_scale.get();
+    pub fn logical_geometry(self, unit: GnuPixelUnit) -> BoxLineGeometry {
+        let paint_thickness = unit.to_logical_px(self.horizontal.unsigned_abs());
+        let vertical_paint_thickness = unit.to_logical_px(self.vertical.unsigned_abs());
         let row_expansion_per_edge = if self.expands_row_height() {
             paint_thickness
+        } else {
+            0.0
+        };
+        let advance_expansion_per_edge = if self.expands_advance() {
+            vertical_paint_thickness
         } else {
             0.0
         };
@@ -433,6 +463,8 @@ impl BoxLineWidth {
                 .expect("a finite vertical box width divided by a valid scale stays finite"),
             row_expansion_per_edge: LogicalPixels::new(row_expansion_per_edge)
                 .expect("box row expansion is finite"),
+            advance_expansion_per_edge: LogicalPixels::new(advance_expansion_per_edge)
+                .expect("box advance expansion is finite"),
         }
     }
 }
