@@ -4779,11 +4779,13 @@ fn discover_workspace_member_manifests(
     Ok(manifests.into_iter().collect())
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct MetaDep {
     name: String,
     rename: Option<String>,
     kind: Option<String>,
+    target: Option<String>,
+    path: Option<PathBuf>,
     optional: bool,
     uses_default_features: bool,
     features: Vec<String>,
@@ -4799,7 +4801,7 @@ impl MetaDep {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct MetaPackage {
     name: String,
     manifest_path: PathBuf,
@@ -4896,6 +4898,24 @@ fn parse_cargo_metadata(
                     ));
                 }
             };
+            let target = match dep_val.get("target") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(serde_json::Value::String(s)) => Some(s.clone()),
+                Some(_) => {
+                    return Err(format!(
+                        "package `{name}` dep `{dep_name}` has non-string `target`"
+                    ));
+                }
+            };
+            let path = match dep_val.get("path") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(serde_json::Value::String(s)) => Some(normalize_lexical_path(Path::new(s))),
+                Some(_) => {
+                    return Err(format!(
+                        "package `{name}` dep `{dep_name}` has non-string `path`"
+                    ));
+                }
+            };
             let optional = dep_val
                 .get("optional")
                 .and_then(serde_json::Value::as_bool)
@@ -4927,6 +4947,8 @@ fn parse_cargo_metadata(
                 name: dep_name,
                 rename,
                 kind,
+                target,
+                path,
                 optional,
                 uses_default_features,
                 features: dep_features,
@@ -5028,48 +5050,425 @@ fn parse_cargo_metadata(
     Ok((packages, workspace_members, resolve_deps))
 }
 
-fn resolve_non_dev_dep_targets(
-    pkg_id: &str,
-    pkg_name: &str,
-    dep: &MetaDep,
-    packages: &BTreeMap<String, MetaPackage>,
-    resolve_deps: &BTreeMap<String, Vec<MetaResolveDep>>,
-) -> Result<Vec<String>, String> {
-    let expected_extern = dep.dep_key().replace('-', "_");
-    let Some(rdeps) = resolve_deps.get(pkg_id) else {
-        return Err(format!(
-            "package `{pkg_name}` (`{pkg_id}`) is missing from `resolve.nodes`"
-        ));
-    };
-    let exact: Vec<String> = rdeps
-        .iter()
-        .filter(|rd| {
-            rd.has_non_dev_kind
-                && rd.extern_name == expected_extern
-                && packages.get(&rd.pkg_id).is_some_and(|p| p.name == dep.name)
-        })
-        .map(|rd| rd.pkg_id.clone())
-        .collect();
-    if !exact.is_empty() {
-        return Ok(exact);
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MetadataPlatformScope {
+    /// Unfiltered `cargo metadata` — every non-dev dependency must resolve.
+    AllTargets,
+    /// `cargo metadata --filter-platform <NEOVM_HOST_TRIPLE>` — Cargo only
+    /// resolves dependencies active on the host target so `--offline` never
+    /// attempts to download foreign-platform registry crates (such as
+    /// `wgpu-core-deps-apple` on Linux). Unconditional dependencies
+    /// (`target: null`) still fail closed; foreign-target local `path`
+    /// dependencies and `[patch.*]` local path overrides are loaded from disk
+    /// into the reachability graph so excluded local helpers are audited
+    /// across all platforms even on a different host OS.
+    HostFiltered { workspace_root: Option<PathBuf> },
+}
+
+impl MetadataPlatformScope {
+    fn is_host_filtered(&self) -> bool {
+        matches!(self, Self::HostFiltered { .. })
     }
-    if dep.rename.is_none() {
-        let by_name: Vec<String> = rdeps
+
+    fn workspace_root(&self) -> Option<&Path> {
+        match self {
+            Self::AllTargets => None,
+            Self::HostFiltered { workspace_root } => workspace_root.as_deref(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct WorkspaceDepSpec {
+    package_name: Option<String>,
+    path: Option<PathBuf>,
+    uses_default_features: bool,
+    features: Vec<String>,
+}
+
+struct WorkspaceLocalIndex {
+    workspace_deps: BTreeMap<String, WorkspaceDepSpec>,
+    local_path_patches: BTreeMap<String, Vec<PathBuf>>,
+}
+
+impl WorkspaceLocalIndex {
+    fn load(workspace_root: &Path) -> Result<Self, String> {
+        let root_manifest = workspace_root.join("Cargo.toml");
+        let text = std::fs::read_to_string(&root_manifest)
+            .map_err(|err| format!("read {}: {err}", root_manifest.display()))?;
+        let table: toml::Table = toml::from_str(&text)
+            .map_err(|err| format!("parse {}: {err}", root_manifest.display()))?;
+
+        let mut workspace_deps = BTreeMap::new();
+        if let Some(ws_deps) = table
+            .get("workspace")
+            .and_then(toml::Value::as_table)
+            .and_then(|ws| ws.get("dependencies"))
+            .and_then(toml::Value::as_table)
+        {
+            for (dep_key, spec) in ws_deps {
+                let mut package_name = None;
+                let mut path = None;
+                let mut uses_default_features = true;
+                let mut features = Vec::new();
+                if let Some(tbl) = spec.as_table() {
+                    if let Some(pkg) = tbl.get("package").and_then(toml::Value::as_str) {
+                        package_name = Some(pkg.to_string());
+                    }
+                    if let Some(p) = tbl.get("path").and_then(toml::Value::as_str) {
+                        path = Some(normalize_lexical_path(&workspace_root.join(p)));
+                    }
+                    if let Some(df) = tbl
+                        .get("default-features")
+                        .or_else(|| tbl.get("default_features"))
+                        .and_then(toml::Value::as_bool)
+                    {
+                        uses_default_features = df;
+                    }
+                    if let Some(arr) = tbl.get("features").and_then(toml::Value::as_array) {
+                        for item in arr {
+                            if let Some(f) = item.as_str() {
+                                features.push(f.to_string());
+                            }
+                        }
+                    }
+                }
+                workspace_deps.insert(
+                    dep_key.clone(),
+                    WorkspaceDepSpec {
+                        package_name,
+                        path,
+                        uses_default_features,
+                        features,
+                    },
+                );
+            }
+        }
+
+        let mut local_path_patches: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        if let Some(patch_tbl) = table.get("patch").and_then(toml::Value::as_table) {
+            for (_source, entries) in patch_tbl {
+                let Some(entries_tbl) = entries.as_table() else {
+                    continue;
+                };
+                for (entry_key, spec) in entries_tbl {
+                    let Some(spec_tbl) = spec.as_table() else {
+                        continue;
+                    };
+                    let Some(p) = spec_tbl.get("path").and_then(toml::Value::as_str) else {
+                        continue;
+                    };
+                    let target_name = spec_tbl
+                        .get("package")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(entry_key.as_str())
+                        .to_string();
+                    local_path_patches
+                        .entry(target_name)
+                        .or_default()
+                        .push(normalize_lexical_path(&workspace_root.join(p)));
+                }
+            }
+        }
+
+        Ok(Self {
+            workspace_deps,
+            local_path_patches,
+        })
+    }
+}
+
+fn parse_toml_dep_table_entries(
+    manifest_dir: &Path,
+    deps_tbl: &toml::Table,
+    kind: Option<&str>,
+    target: Option<&str>,
+    ws_index: Option<&WorkspaceLocalIndex>,
+    out: &mut Vec<MetaDep>,
+) {
+    for (dep_key, spec) in deps_tbl {
+        let mut name = dep_key.clone();
+        let mut rename = None;
+        let mut path = None;
+        let mut optional = false;
+        let mut uses_default_features = true;
+        let mut features = Vec::new();
+
+        if let Some(tbl) = spec.as_table() {
+            let is_workspace = tbl
+                .get("workspace")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false);
+            if is_workspace
+                && let Some(ws_dep) = ws_index.and_then(|idx| idx.workspace_deps.get(dep_key))
+            {
+                if let Some(pkg) = &ws_dep.package_name {
+                    name = pkg.clone();
+                    if pkg != dep_key {
+                        rename = Some(dep_key.clone());
+                    }
+                }
+                path = ws_dep.path.clone();
+                uses_default_features = ws_dep.uses_default_features;
+                features.extend(ws_dep.features.iter().cloned());
+            }
+            if let Some(pkg) = tbl.get("package").and_then(toml::Value::as_str) {
+                name = pkg.to_string();
+                if pkg != dep_key {
+                    rename = Some(dep_key.clone());
+                } else {
+                    rename = None;
+                }
+            }
+            if let Some(p) = tbl.get("path").and_then(toml::Value::as_str) {
+                path = Some(normalize_lexical_path(&manifest_dir.join(p)));
+            }
+            if let Some(opt) = tbl.get("optional").and_then(toml::Value::as_bool) {
+                optional = opt;
+            }
+            if let Some(df) = tbl
+                .get("default-features")
+                .or_else(|| tbl.get("default_features"))
+                .and_then(toml::Value::as_bool)
+            {
+                uses_default_features = df;
+            }
+            if let Some(arr) = tbl.get("features").and_then(toml::Value::as_array) {
+                for item in arr {
+                    if let Some(f) = item.as_str() {
+                        features.push(f.to_string());
+                    }
+                }
+            }
+        }
+
+        out.push(MetaDep {
+            name,
+            rename,
+            kind: kind.map(str::to_string),
+            target: target.map(str::to_string),
+            path,
+            optional,
+            uses_default_features,
+            features,
+        });
+    }
+}
+
+fn load_local_manifest_as_meta_package(
+    manifest_path: &Path,
+    ws_index: Option<&WorkspaceLocalIndex>,
+) -> Result<MetaPackage, String> {
+    let norm_manifest = normalize_lexical_path(manifest_path);
+    let manifest_dir = norm_manifest.parent().ok_or_else(|| {
+        format!(
+            "manifest {} has no parent directory",
+            norm_manifest.display()
+        )
+    })?;
+    let text = std::fs::read_to_string(&norm_manifest)
+        .map_err(|err| format!("read {}: {err}", norm_manifest.display()))?;
+    let table: toml::Table =
+        toml::from_str(&text).map_err(|err| format!("parse {}: {err}", norm_manifest.display()))?;
+    let name = table
+        .get("package")
+        .and_then(toml::Value::as_table)
+        .and_then(|pkg| pkg.get("name"))
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| format!("{}: missing `[package].name`", norm_manifest.display()))?
+        .to_string();
+
+    let mut features = BTreeMap::new();
+    if let Some(feat_tbl) = table.get("features").and_then(toml::Value::as_table) {
+        for (feat_name, acts_val) in feat_tbl {
+            let acts = acts_val
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(toml::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            features.insert(feat_name.clone(), acts);
+        }
+    }
+
+    let mut dependencies = Vec::new();
+    if let Some(deps_tbl) = table.get("dependencies").and_then(toml::Value::as_table) {
+        parse_toml_dep_table_entries(
+            manifest_dir,
+            deps_tbl,
+            None,
+            None,
+            ws_index,
+            &mut dependencies,
+        );
+    }
+    for build_key in ["build-dependencies", "build_dependencies"] {
+        if let Some(deps_tbl) = table.get(build_key).and_then(toml::Value::as_table) {
+            parse_toml_dep_table_entries(
+                manifest_dir,
+                deps_tbl,
+                Some("build"),
+                None,
+                ws_index,
+                &mut dependencies,
+            );
+        }
+    }
+    if let Some(target_tbl) = table.get("target").and_then(toml::Value::as_table) {
+        for (cfg_expr, target_val) in target_tbl {
+            let Some(t_tbl) = target_val.as_table() else {
+                continue;
+            };
+            if let Some(deps_tbl) = t_tbl.get("dependencies").and_then(toml::Value::as_table) {
+                parse_toml_dep_table_entries(
+                    manifest_dir,
+                    deps_tbl,
+                    None,
+                    Some(cfg_expr.as_str()),
+                    ws_index,
+                    &mut dependencies,
+                );
+            }
+            for build_key in ["build-dependencies", "build_dependencies"] {
+                if let Some(deps_tbl) = t_tbl.get(build_key).and_then(toml::Value::as_table) {
+                    parse_toml_dep_table_entries(
+                        manifest_dir,
+                        deps_tbl,
+                        Some("build"),
+                        Some(cfg_expr.as_str()),
+                        ws_index,
+                        &mut dependencies,
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(MetaPackage {
+        name,
+        manifest_path: norm_manifest,
+        features,
+        dependencies,
+    })
+}
+
+const LOCAL_SYNTHETIC_PKG_PREFIX: &str = "local-path:";
+
+struct MetadataGraph {
+    packages: BTreeMap<String, MetaPackage>,
+    resolve_deps: BTreeMap<String, Vec<MetaResolveDep>>,
+    manifest_path_to_pkg_id: BTreeMap<PathBuf, String>,
+    ws_index: Option<WorkspaceLocalIndex>,
+}
+
+impl MetadataGraph {
+    fn new(
+        packages: BTreeMap<String, MetaPackage>,
+        resolve_deps: BTreeMap<String, Vec<MetaResolveDep>>,
+        ws_index: Option<WorkspaceLocalIndex>,
+    ) -> Self {
+        let mut manifest_path_to_pkg_id = BTreeMap::new();
+        for (pid, pkg) in &packages {
+            manifest_path_to_pkg_id.insert(normalize_lexical_path(&pkg.manifest_path), pid.clone());
+        }
+        Self {
+            packages,
+            resolve_deps,
+            manifest_path_to_pkg_id,
+            ws_index,
+        }
+    }
+
+    fn load_or_lookup_local_dir(&mut self, dir: &Path) -> Result<String, String> {
+        let manifest_path = normalize_lexical_path(&dir.join("Cargo.toml"));
+        if let Some(existing) = self.manifest_path_to_pkg_id.get(&manifest_path) {
+            return Ok(existing.clone());
+        }
+        let pkg = load_local_manifest_as_meta_package(&manifest_path, self.ws_index.as_ref())?;
+        let pid = format!("{LOCAL_SYNTHETIC_PKG_PREFIX}{}", manifest_path.display());
+        self.manifest_path_to_pkg_id
+            .insert(manifest_path, pid.clone());
+        self.packages.insert(pid.clone(), pkg);
+        self.resolve_deps.insert(pid.clone(), Vec::new());
+        Ok(pid)
+    }
+
+    fn resolve_local_candidate_dirs(&self, dep: &MetaDep) -> Vec<PathBuf> {
+        if let Some(p) = &dep.path {
+            return vec![p.clone()];
+        }
+        self.ws_index
+            .as_ref()
+            .and_then(|idx| idx.local_path_patches.get(&dep.name))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn resolve_non_dev_dep_targets(
+        &mut self,
+        pkg_id: &str,
+        pkg_name: &str,
+        dep: &MetaDep,
+        platform_scope: &MetadataPlatformScope,
+    ) -> Result<Vec<String>, String> {
+        let expected_extern = dep.dep_key().replace('-', "_");
+        let Some(rdeps) = self.resolve_deps.get(pkg_id) else {
+            return Err(format!(
+                "package `{pkg_name}` (`{pkg_id}`) is missing from `resolve.nodes`"
+            ));
+        };
+        let matches_dep = |p: &MetaPackage| {
+            p.name == dep.name
+                && dep.path.as_ref().is_none_or(|dir| {
+                    normalize_lexical_path(&p.manifest_path)
+                        == normalize_lexical_path(&dir.join("Cargo.toml"))
+                })
+        };
+        let exact: Vec<String> = rdeps
             .iter()
             .filter(|rd| {
-                rd.has_non_dev_kind && packages.get(&rd.pkg_id).is_some_and(|p| p.name == dep.name)
+                rd.has_non_dev_kind
+                    && rd.extern_name == expected_extern
+                    && self.packages.get(&rd.pkg_id).is_some_and(matches_dep)
             })
             .map(|rd| rd.pkg_id.clone())
             .collect();
-        if !by_name.is_empty() {
-            return Ok(by_name);
+        if !exact.is_empty() {
+            return Ok(exact);
         }
+        if dep.rename.is_none() {
+            let by_name: Vec<String> = rdeps
+                .iter()
+                .filter(|rd| {
+                    rd.has_non_dev_kind && self.packages.get(&rd.pkg_id).is_some_and(matches_dep)
+                })
+                .map(|rd| rd.pkg_id.clone())
+                .collect();
+            if !by_name.is_empty() {
+                return Ok(by_name);
+            }
+        }
+        let is_synthetic_local = pkg_id.starts_with(LOCAL_SYNTHETIC_PKG_PREFIX);
+        if platform_scope.is_host_filtered() && (dep.target.is_some() || is_synthetic_local) {
+            let local_dirs = self.resolve_local_candidate_dirs(dep);
+            if !local_dirs.is_empty() {
+                let mut resolved = Vec::with_capacity(local_dirs.len());
+                for dir in local_dirs {
+                    resolved.push(self.load_or_lookup_local_dir(&dir)?);
+                }
+                return Ok(resolved);
+            }
+            return Ok(Vec::new());
+        }
+        Err(format!(
+            "enabled non-dev dependency `{}` (key `{}`) of `{pkg_name}` did not resolve to any non-dev target in `resolve.nodes`",
+            dep.name,
+            dep.dep_key()
+        ))
     }
-    Err(format!(
-        "enabled non-dev dependency `{}` (key `{}`) of `{pkg_name}` did not resolve to any non-dev target in `resolve.nodes`",
-        dep.name,
-        dep.dep_key()
-    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5146,15 +5545,21 @@ fn audit_cargo_metadata_prod_test_support_reachability(
     metadata: &serde_json::Value,
     excluded_crates: &[&str],
     seed_mode: MetadataSeedMode,
+    platform_scope: &MetadataPlatformScope,
 ) -> Result<(), Vec<String>> {
     let (packages, workspace_members, resolve_deps) =
         parse_cargo_metadata(metadata).map_err(|err| vec![err])?;
+    let ws_index = match platform_scope.workspace_root() {
+        Some(root) => Some(WorkspaceLocalIndex::load(root).map_err(|err| vec![err])?),
+        None => None,
+    };
+    let mut graph = MetadataGraph::new(packages, resolve_deps, ws_index);
 
     let mut state = ReachabilityState::default();
     let mut resolution_errors: BTreeSet<String> = BTreeSet::new();
 
     for pid in &workspace_members {
-        let Some(pkg) = packages.get(pid) else {
+        let Some(pkg) = graph.packages.get(pid) else {
             return Err(vec![format!(
                 "workspace member `{pid}` missing from `packages`"
             )]);
@@ -5199,7 +5604,7 @@ fn audit_cargo_metadata_prod_test_support_reachability(
         changed = false;
         let current_pkgs: Vec<String> = state.active_pkgs.iter().cloned().collect();
         for pid in current_pkgs {
-            let Some(pkg) = packages.get(&pid) else {
+            let Some(pkg) = graph.packages.get(&pid).cloned() else {
                 resolution_errors
                     .insert(format!("active package `{pid}` is missing from `packages`"));
                 continue;
@@ -5219,13 +5624,14 @@ fn audit_cargo_metadata_prod_test_support_reachability(
                     continue;
                 }
                 let kind_label = dep.kind.as_deref().unwrap_or("normal");
-                match resolve_non_dev_dep_targets(&pid, &pkg.name, dep, &packages, &resolve_deps) {
+                match graph.resolve_non_dev_dep_targets(&pid, &pkg.name, dep, platform_scope) {
                     Ok(target_ids) => {
                         for target_id in target_ids {
                             state.reached_via_edge.insert(target_id.clone());
                             changed |= state.add_pkg(&target_id);
                             if dep.uses_default_features
-                                && packages
+                                && graph
+                                    .packages
                                     .get(&target_id)
                                     .is_some_and(|q| q.features.contains_key("default"))
                             {
@@ -5304,12 +5710,11 @@ fn audit_cargo_metadata_prod_test_support_reachability(
                             ));
                         }
                         for dep in matching_deps {
-                            match resolve_non_dev_dep_targets(
+                            match graph.resolve_non_dev_dep_targets(
                                 &pid,
                                 &pkg.name,
                                 dep,
-                                &packages,
-                                &resolve_deps,
+                                platform_scope,
                             ) {
                                 Ok(target_ids) => {
                                     for target_id in target_ids {
@@ -5358,13 +5763,7 @@ fn audit_cargo_metadata_prod_test_support_reachability(
                     if !dep_enabled {
                         continue;
                     }
-                    match resolve_non_dev_dep_targets(
-                        &pid,
-                        &pkg.name,
-                        dep,
-                        &packages,
-                        &resolve_deps,
-                    ) {
+                    match graph.resolve_non_dev_dep_targets(&pid, &pkg.name, dep, platform_scope) {
                         Ok(target_ids) => {
                             for target_id in target_ids {
                                 state.reached_via_edge.insert(target_id.clone());
@@ -5392,10 +5791,12 @@ fn audit_cargo_metadata_prod_test_support_reachability(
     // Non-tautological sanity floor: `neovm-eval` must be reached by traversing
     // at least one resolved normal/build dependency edge, not merely seeded as a
     // workspace member.
-    let eval_reached_via_edge = state
-        .reached_via_edge
-        .iter()
-        .any(|pid| packages.get(pid).is_some_and(|p| p.name == "neovm-eval"));
+    let eval_reached_via_edge = state.reached_via_edge.iter().any(|pid| {
+        graph
+            .packages
+            .get(pid)
+            .is_some_and(|p| p.name == "neovm-eval")
+    });
     if !eval_reached_via_edge {
         violations.push(
             "sanity floor failed: `neovm-eval` was not reached via any traversed production dependency edge"
@@ -5404,7 +5805,7 @@ fn audit_cargo_metadata_prod_test_support_reachability(
     }
 
     for pid in &workspace_members {
-        let pkg = &packages[pid];
+        let pkg = &graph.packages[pid];
         if state
             .active_features
             .get(pid)
@@ -5429,11 +5830,18 @@ fn audit_cargo_metadata_prod_test_support_reachability(
     }
 }
 
-fn run_cargo_metadata_json(workspace_root: &Path, all_features: bool) -> serde_json::Value {
+fn run_cargo_metadata_json(
+    workspace_root: &Path,
+    all_features: bool,
+    platform_scope: &MetadataPlatformScope,
+) -> serde_json::Value {
     let cargo_bin = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut cmd = Command::new(&cargo_bin);
     cmd.current_dir(workspace_root)
         .args(["metadata", "--format-version", "1", "--offline"]);
+    if platform_scope.is_host_filtered() {
+        cmd.args(["--filter-platform", env!("NEOVM_HOST_TRIPLE")]);
+    }
     if all_features {
         cmd.arg("--all-features");
     }
@@ -5442,7 +5850,12 @@ fn run_cargo_metadata_json(workspace_root: &Path, all_features: bool) -> serde_j
         .unwrap_or_else(|err| panic!("failed to run `cargo metadata`: {err}"));
     assert!(
         output.status.success(),
-        "`cargo metadata --format-version 1 --offline{}` failed in {} (status {:?}):\n{}",
+        "`cargo metadata --format-version 1 --offline{}{}` failed in {} (status {:?}):\n{}",
+        if platform_scope.is_host_filtered() {
+            concat!(" --filter-platform ", env!("NEOVM_HOST_TRIPLE"))
+        } else {
+            ""
+        },
         if all_features { " --all-features" } else { "" },
         workspace_root.display(),
         output.status,
@@ -5527,9 +5940,12 @@ fn no_production_crate_dependencies_enable_neovm_eval_test_support() {
         }
     }
 
-    // Layer 2a: Default-features metadata pass + `[workspace].members` parity check.
-    let default_metadata = run_cargo_metadata_json(repo_root, false);
-    let all_features_metadata = run_cargo_metadata_json(repo_root, true);
+    // Layer 2a: Host-filtered offline metadata pass + `[workspace].members` parity check.
+    let host_scope = MetadataPlatformScope::HostFiltered {
+        workspace_root: Some(repo_root.to_path_buf()),
+    };
+    let default_metadata = run_cargo_metadata_json(repo_root, false, &host_scope);
+    let all_features_metadata = run_cargo_metadata_json(repo_root, true, &host_scope);
 
     let discovered_paths: BTreeSet<PathBuf> = member_manifests
         .iter()
@@ -5563,6 +5979,7 @@ fn no_production_crate_dependencies_enable_neovm_eval_test_support() {
         &default_metadata,
         EXCLUDED_WORKSPACE_CRATES,
         MetadataSeedMode::DefaultOnly,
+        &host_scope,
     ) {
         panic!(
             "resolved Cargo default normal/build graph violated production test-support guard:\n  - {}",
@@ -5574,6 +5991,7 @@ fn no_production_crate_dependencies_enable_neovm_eval_test_support() {
         &all_features_metadata,
         EXCLUDED_WORKSPACE_CRATES,
         MetadataSeedMode::AllProductionFeatures,
+        &host_scope,
     ) {
         panic!(
             "resolved Cargo --all-features normal/build graph violated production test-support guard:\n  - {}",
@@ -5959,10 +6377,14 @@ fn assert_real_cargo_reachability_rejected(
     expected_substrings: &[&str],
 ) {
     let ws = build_temp_workspace(files);
-    let metadata = run_cargo_metadata_json(ws.path(), all_features);
-    let Err(violations) =
-        audit_cargo_metadata_prod_test_support_reachability(&metadata, excluded_crates, seed_mode)
-    else {
+    let scope = MetadataPlatformScope::AllTargets;
+    let metadata = run_cargo_metadata_json(ws.path(), all_features, &scope);
+    let Err(violations) = audit_cargo_metadata_prod_test_support_reachability(
+        &metadata,
+        excluded_crates,
+        seed_mode,
+        &scope,
+    ) else {
         panic!(
             "{label}: expected real cargo metadata ({seed_mode:?}, all_features={all_features}) reachability audit to fail"
         );
@@ -5982,12 +6404,14 @@ fn assert_real_cargo_reachability_allowed(
     excluded_crates: &[&str],
 ) {
     let ws = build_temp_workspace(files);
-    let default_meta = run_cargo_metadata_json(ws.path(), false);
-    let all_meta = run_cargo_metadata_json(ws.path(), true);
+    let scope = MetadataPlatformScope::AllTargets;
+    let default_meta = run_cargo_metadata_json(ws.path(), false, &scope);
+    let all_meta = run_cargo_metadata_json(ws.path(), true, &scope);
     let default_res = audit_cargo_metadata_prod_test_support_reachability(
         &default_meta,
         excluded_crates,
         MetadataSeedMode::DefaultOnly,
+        &scope,
     );
     assert!(
         default_res.is_ok(),
@@ -5997,6 +6421,7 @@ fn assert_real_cargo_reachability_allowed(
         &all_meta,
         excluded_crates,
         MetadataSeedMode::AllProductionFeatures,
+        &scope,
     );
     assert!(
         all_res.is_ok(),
@@ -6133,10 +6558,90 @@ neovm-eval = { path = "../neovm-eval", features = ["test-support"] }
     );
 
     // 3. Reviewer bypass #2 — Optional `[target.'cfg(target_os = "windows")'.dependencies]`
-    //    path dep on a `[workspace].exclude` crate (must be caught even on Linux).
+    //    path dep on a `[workspace].exclude` crate (must be caught even on Linux,
+    //    under BOTH `AllTargets` and `HostFiltered`).
+    let excluded_win_helper_ws: &[(&str, &str)] = &[
+        (
+            "Cargo.toml",
+            r#"
+[workspace]
+resolver = "2"
+members = ["prod", "neovm-eval"]
+exclude = ["excluded-win-helper"]
+"#,
+        ),
+        (
+            "prod/Cargo.toml",
+            r#"
+[package]
+name = "prod"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+neovm-eval = { path = "../neovm-eval" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+excluded-win-helper = { path = "../excluded-win-helper", optional = true }
+
+[features]
+win-helper = ["dep:excluded-win-helper"]
+"#,
+        ),
+        ("prod/src/lib.rs", ""),
+        (
+            "excluded-win-helper/Cargo.toml",
+            r#"
+[package]
+name = "excluded-win-helper"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+neovm-eval = { path = "../neovm-eval", features = ["test-support"] }
+"#,
+        ),
+        ("excluded-win-helper/src/lib.rs", ""),
+        ("neovm-eval/Cargo.toml", EVAL_TOML),
+        ("neovm-eval/src/lib.rs", ""),
+    ];
     assert_real_cargo_reachability_rejected(
         "optional target-cfg [workspace].exclude dep enabling neovm-eval/test-support",
-        &[
+        excluded_win_helper_ws,
+        &[],
+        true,
+        MetadataSeedMode::AllProductionFeatures,
+        &["neovm-eval", "test-support", "excluded-win-helper"],
+    );
+    {
+        let ws = build_temp_workspace(excluded_win_helper_ws);
+        let host_scope = MetadataPlatformScope::HostFiltered {
+            workspace_root: Some(ws.path().to_path_buf()),
+        };
+        let host_meta = run_cargo_metadata_json(ws.path(), true, &host_scope);
+        let Err(violations) = audit_cargo_metadata_prod_test_support_reachability(
+            &host_meta,
+            &[],
+            MetadataSeedMode::AllProductionFeatures,
+            &host_scope,
+        ) else {
+            panic!(
+                "HostFiltered audit must still catch foreign-target [workspace].exclude helper enabling neovm-eval/test-support"
+            );
+        };
+        let joined = violations.join("\n");
+        for substr in ["neovm-eval", "test-support", "excluded-win-helper"] {
+            assert!(
+                joined.contains(substr),
+                "HostFiltered expected `{substr}` in:\n{joined}"
+            );
+        }
+    }
+    // Positive control under HostFiltered: foreign-target excluded helper with
+    // `default-features = false` suppressing `default = ["neovm-eval/test-support"]`
+    // must pass cleanly on any host OS.
+    {
+        let ws = build_temp_workspace(&[
             (
                 "Cargo.toml",
                 r#"
@@ -6158,10 +6663,7 @@ edition = "2024"
 neovm-eval = { path = "../neovm-eval" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-excluded-win-helper = { path = "../excluded-win-helper", optional = true }
-
-[features]
-win-helper = ["dep:excluded-win-helper"]
+excluded-win-helper = { path = "../excluded-win-helper", default-features = false }
 "#,
             ),
             ("prod/src/lib.rs", ""),
@@ -6174,18 +6676,31 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-neovm-eval = { path = "../neovm-eval", features = ["test-support"] }
+neovm-eval = { path = "../neovm-eval" }
+
+[features]
+default = ["neovm-eval/test-support"]
 "#,
             ),
             ("excluded-win-helper/src/lib.rs", ""),
             ("neovm-eval/Cargo.toml", EVAL_TOML),
             ("neovm-eval/src/lib.rs", ""),
-        ],
-        &[],
-        true,
-        MetadataSeedMode::AllProductionFeatures,
-        &["neovm-eval", "test-support", "excluded-win-helper"],
-    );
+        ]);
+        let host_scope = MetadataPlatformScope::HostFiltered {
+            workspace_root: Some(ws.path().to_path_buf()),
+        };
+        let host_meta = run_cargo_metadata_json(ws.path(), true, &host_scope);
+        let res = audit_cargo_metadata_prod_test_support_reachability(
+            &host_meta,
+            &[],
+            MetadataSeedMode::AllProductionFeatures,
+            &host_scope,
+        );
+        assert!(
+            res.is_ok(),
+            "HostFiltered positive control with default-features = false must pass, got: {res:?}"
+        );
+    }
 
     // 4. Reviewer bypass #3 — Optional `[patch.crates-io]` target whose local
     //    manifest enables `neovm-eval/test-support` (100% offline).
@@ -6705,5 +7220,145 @@ test-support = []
         parse_cargo_metadata(&dangling_resolve_pkg)
             .unwrap_err()
             .contains("references unknown package `ghost#0.1`")
+    );
+
+    // 3. HostFiltered skips foreign-platform target-gated deps absent from
+    //    `resolve.nodes`, while still failing closed on unconditional deps
+    //    and while AllTargets fails closed on both.
+    let foreign_target_meta = serde_json::json!({
+        "workspace_members": ["prod#0.1", "neovm-eval#0.1"],
+        "packages": [
+            {
+                "id": "prod#0.1",
+                "name": "prod",
+                "manifest_path": "/p/prod/Cargo.toml",
+                "features": {},
+                "dependencies": [
+                    {
+                        "name": "neovm-eval",
+                        "rename": null,
+                        "kind": null,
+                        "target": null,
+                        "optional": false,
+                        "uses_default_features": true,
+                        "features": []
+                    },
+                    {
+                        "name": "foreign-only",
+                        "rename": null,
+                        "kind": null,
+                        "target": "cfg(target_os = \"nonexistent\")",
+                        "optional": false,
+                        "uses_default_features": true,
+                        "features": []
+                    }
+                ]
+            },
+            {
+                "id": "neovm-eval#0.1",
+                "name": "neovm-eval",
+                "manifest_path": "/p/neovm-eval/Cargo.toml",
+                "features": { "test-support": [] },
+                "dependencies": []
+            }
+        ],
+        "resolve": {
+            "nodes": [
+                {
+                    "id": "prod#0.1",
+                    "deps": [{ "name": "neovm_eval", "pkg": "neovm-eval#0.1", "dep_kinds": [{ "kind": null }] }]
+                },
+                {
+                    "id": "neovm-eval#0.1",
+                    "deps": []
+                }
+            ]
+        }
+    });
+    let host_scope = MetadataPlatformScope::HostFiltered {
+        workspace_root: None,
+    };
+    let all_targets_scope = MetadataPlatformScope::AllTargets;
+    assert!(
+        audit_cargo_metadata_prod_test_support_reachability(
+            &foreign_target_meta,
+            &[],
+            MetadataSeedMode::DefaultOnly,
+            &host_scope,
+        )
+        .is_ok()
+    );
+    assert!(
+        audit_cargo_metadata_prod_test_support_reachability(
+            &foreign_target_meta,
+            &[],
+            MetadataSeedMode::DefaultOnly,
+            &all_targets_scope,
+        )
+        .unwrap_err()
+        .join("\n")
+        .contains("foreign-only")
+    );
+
+    let missing_unconditional_meta = serde_json::json!({
+        "workspace_members": ["prod#0.1", "neovm-eval#0.1"],
+        "packages": [
+            {
+                "id": "prod#0.1",
+                "name": "prod",
+                "manifest_path": "/p/prod/Cargo.toml",
+                "features": {},
+                "dependencies": [
+                    {
+                        "name": "neovm-eval",
+                        "rename": null,
+                        "kind": null,
+                        "target": null,
+                        "optional": false,
+                        "uses_default_features": true,
+                        "features": []
+                    },
+                    {
+                        "name": "missing-unconditional",
+                        "rename": null,
+                        "kind": null,
+                        "target": null,
+                        "optional": false,
+                        "uses_default_features": true,
+                        "features": []
+                    }
+                ]
+            },
+            {
+                "id": "neovm-eval#0.1",
+                "name": "neovm-eval",
+                "manifest_path": "/p/neovm-eval/Cargo.toml",
+                "features": { "test-support": [] },
+                "dependencies": []
+            }
+        ],
+        "resolve": {
+            "nodes": [
+                {
+                    "id": "prod#0.1",
+                    "deps": [{ "name": "neovm_eval", "pkg": "neovm-eval#0.1", "dep_kinds": [{ "kind": null }] }]
+                },
+                {
+                    "id": "neovm-eval#0.1",
+                    "deps": []
+                }
+            ]
+        }
+    });
+    assert!(
+        audit_cargo_metadata_prod_test_support_reachability(
+            &missing_unconditional_meta,
+            &[],
+            MetadataSeedMode::DefaultOnly,
+            &host_scope,
+        )
+        .unwrap_err()
+        .join("\n")
+        .contains("missing-unconditional")
     );
 }
