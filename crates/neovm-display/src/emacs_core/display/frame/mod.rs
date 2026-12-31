@@ -3582,13 +3582,22 @@ fn modify_frame_parameters_rooted(
             }
         }
     }
-    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-        if frame_uses_window_system_pixels(frame) || !frame.displays_chrome {
+    let chrome_height_changed = if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+        let is_gui = frame_uses_window_system_pixels(frame);
+        let before = (frame.reserved_tool_bar_height(), frame.tab_bar_height);
+        if is_gui || !frame.displays_chrome {
             frame.sync_tab_bar_height_from_parameters();
             frame.sync_bar_heights_from_parameters();
         } else if sync_other_non_window_bars {
             frame.sync_bar_heights_from_parameters();
         }
+        let after = (frame.reserved_tool_bar_height(), frame.tab_bar_height);
+        is_gui && before != after
+    } else {
+        false
+    };
+    if chrome_height_changed {
+        eval.note_gui_chrome_height_changed();
     }
 
     let mut requested_width =

@@ -184,6 +184,11 @@ fn precise_scroll_is_a_lisp_wheel_command_with_pixel_payload() {
     let frame = eval
         .frame_manager_mut()
         .create_frame("precise-wheel", 800, 600, buffer);
+    // With `mwheel-coalesce-scroll-events' nil (as under
+    // `pixel-scroll-precision-mode'), sub-line deltas emit immediately with
+    // `line-count' nil and the raw pixel delta payload.
+    eval.eval_str("(setq mwheel-coalesce-scroll-events nil)")
+        .unwrap();
     let event = eval
         .handle_read_char_input_event(
             InputEvent::PixelScroll {
@@ -203,6 +208,10 @@ fn precise_scroll_is_a_lisp_wheel_command_with_pixel_payload() {
     assert_eq!(parts.len(), 5, "GNU wheel event with pixel delta payload");
     assert_eq!(parts[0].as_bare_symbol_name(), Some("wheel-down"));
     assert_eq!(parts[2].as_fixnum(), Some(1));
+    assert!(
+        parts[3].is_nil(),
+        "uncoalesced pixel scroll sets line-count nil"
+    );
     assert_eq!(parts[4].cons_car().as_float(), Some(1.5));
     assert_eq!(parts[4].cons_cdr().as_float(), Some(-4.25));
 }
@@ -540,7 +549,7 @@ fn mouse_wheel_and_pixel_scroll_events_use_canonical_modifier_prefixes() {
             .handle_read_char_input_event(
                 InputEvent::PixelScroll {
                     delta_x: 0.0,
-                    delta_y: -12.0,
+                    delta_y: -20.0,
                     x: 20.0,
                     y: 30.0,
                     modifiers,
@@ -3972,7 +3981,7 @@ fn mouse_act(
         },
         MouseAct::TouchpadUp => InputEvent::PixelScroll {
             delta_x: 0.0,
-            delta_y: 1.0,
+            delta_y: 20.0,
             x: 22.0,
             y,
             modifiers,
@@ -4102,8 +4111,152 @@ fn a_wheel_that_turns_fast_counts_up() {
                 (30, Press(22.0))
             ]
         ),
-        ["down-mouse-1", "wheel-up", "wheel-up", "down-mouse-1"]
+        [
+            "down-mouse-1",
+            "wheel-up",
+            "double-wheel-up",
+            "down-mouse-1"
+        ]
     );
+}
+
+#[test]
+fn mwheel_coalesce_scroll_events_accumulates_sub_line_touchpad_steps() {
+    let (mut eval, frame_id, _window) = frame_with_a_divider();
+    let start = observe_platform_now();
+    // Default `mwheel-coalesce-scroll-events' is t; frame line height is 16px.
+    let step = |eval: &mut Context, ms: u64, dy: f32| {
+        eval.handle_read_char_input_event(
+            InputEvent::PixelScroll {
+                delta_x: 0.0,
+                delta_y: dy,
+                x: 22.0,
+                y: 22.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+                time: start.plus(std::time::Duration::from_millis(ms)),
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .unwrap()
+    };
+    assert!(step(&mut eval, 0, -6.0).is_none());
+    assert!(step(&mut eval, 10, -6.0).is_none());
+    let first = step(&mut eval, 20, -6.0).expect("crossing 16px emits wheel-down");
+    let first_parts = neovm_value::value::list_to_vec(&first).unwrap();
+    assert_eq!(first_parts[0].as_bare_symbol_name(), Some("wheel-down"));
+    assert_eq!(first_parts[2].as_fixnum(), Some(1));
+    assert_eq!(first_parts[3].as_fixnum(), Some(1));
+    // Residual -2px + -14px = -16px crosses the next line within double-click-time.
+    let second = step(&mut eval, 30, -14.0).expect("second line emits double-wheel-down");
+    let second_parts = neovm_value::value::list_to_vec(&second).unwrap();
+    assert_eq!(
+        second_parts[0].as_bare_symbol_name(),
+        Some("double-wheel-down")
+    );
+    assert_eq!(second_parts[2].as_fixnum(), Some(2));
+    assert_eq!(second_parts[3].as_fixnum(), Some(1));
+}
+
+#[test]
+fn chrome_height_change_suppresses_mouse_drag_and_movement() {
+    let (mut eval, frame_id, _window) = frame_with_a_divider();
+    eval.eval_str("(setq track-mouse t)").unwrap();
+    let start = observe_platform_now();
+
+    // Press at y=22, then a GUI chrome bar resizes (GNU `ignore_mouse_drag_p`).
+    let down = mouse_act(
+        &mut eval,
+        frame_id,
+        MouseAct::Press(22.0),
+        Modifiers::none(),
+        start,
+    );
+    assert_eq!(crate::emacs_core::print_value(&down[0]), "down-mouse-1");
+    eval.note_gui_chrome_height_changed();
+
+    // Movement while suppressed is ignored even with `track-mouse` non-nil.
+    let moved = eval
+        .handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 22.0,
+                y: 80.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+                time: start.plus(std::time::Duration::from_millis(10)),
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .unwrap();
+    assert!(
+        moved.is_none(),
+        "mouse motion must be suppressed after chrome resize"
+    );
+
+    // Release far away produces `mouse-1` (click), NOT `drag-mouse-1`.
+    let up = mouse_act(
+        &mut eval,
+        frame_id,
+        MouseAct::Release(100.0),
+        Modifiers::none(),
+        start.plus(std::time::Duration::from_millis(20)),
+    );
+    assert_eq!(crate::emacs_core::print_value(&up[0]), "mouse-1");
+
+    // Next press+move+release behaves normally again and produces `drag-mouse-1`.
+    let _ = mouse_act(
+        &mut eval,
+        frame_id,
+        MouseAct::Press(22.0),
+        Modifiers::none(),
+        start.plus(std::time::Duration::from_millis(600)),
+    );
+    let drag = mouse_act(
+        &mut eval,
+        frame_id,
+        MouseAct::Release(100.0),
+        Modifiers::none(),
+        start.plus(std::time::Duration::from_millis(620)),
+    );
+    assert_eq!(crate::emacs_core::print_value(&drag[0]), "drag-mouse-1");
+}
+
+#[test]
+fn chrome_drag_suppression_persists_across_start_over_and_hides_pending_mouse_move() {
+    let (mut eval, frame_id, _window) = frame_with_a_divider();
+    eval.eval_str("(setq track-mouse t)").unwrap();
+    let start = observe_platform_now();
+
+    eval.note_gui_chrome_height_changed();
+    // A Lisp `read-key-sequence` with nil `continue-echo` (`StartOver`) must
+    // NOT clear `ignore_mouse_drag_p` mid-command.
+    eval.begin_key_sequence_read(neovm_value::system_vocab::input::KeySequenceRecording::StartOver);
+    assert!(
+        !eval.effective_track_mouse_enabled(),
+        "StartOver must preserve drag suppression"
+    );
+
+    // A queued MouseMove while drag-suppressed must NOT count as pending input.
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(InputEvent::MouseMove {
+            x: 22.0,
+            y: 80.0,
+            modifiers: Modifiers::none(),
+            target_frame_id: frame_id.0,
+            time: start,
+        });
+    assert!(
+        !eval.has_pending_command_input_for_query(),
+        "suppressed MouseMove must not report pending command input"
+    );
+
+    // The top-level `command_loop_1` iteration boundary clears suppression,
+    // making tracked MouseMove visible again.
+    eval.reset_gui_chrome_drag_suppression();
+    assert!(eval.effective_track_mouse_enabled());
+    assert!(eval.has_pending_command_input_for_query());
 }
 
 #[test]

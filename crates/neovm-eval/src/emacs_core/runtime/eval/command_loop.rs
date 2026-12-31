@@ -4817,6 +4817,14 @@ impl Context {
             .is_truthy()
     }
 
+    /// Effective GNU `track-mouse` motion-tracking condition
+    /// (`src/keyboard.c:1296`): `track-mouse` is non-nil and
+    /// `ignore_mouse_drag_p` is not suppressing motion after a GUI bar resize.
+    #[doc(hidden)]
+    pub fn effective_track_mouse_enabled(&self) -> bool {
+        self.track_mouse_enabled() && !self.command_loop.keyboard.kboard.mouse.is_drag_suppressed()
+    }
+
     #[doc(hidden)]
     pub fn should_ignore_while_no_input_symbol(&self, ignore_symbol: &str) -> bool {
         // GNU DEFVAR_LISP `while-no-input-ignore-events`, read per queried
@@ -4839,7 +4847,7 @@ impl Context {
             .keyboard
             .has_pending_command_input_for_query(
                 filter,
-                self.track_mouse_enabled(),
+                self.effective_track_mouse_enabled(),
                 |symbol| self.should_ignore_while_no_input_symbol(symbol),
                 self.symbol_mode(),
             )
@@ -4856,7 +4864,7 @@ impl Context {
     pub fn has_frontend_input(&self, query: super::frontend_events::FrontendInputQuery) -> bool {
         self.command_loop.keyboard.pending_input_events.has_input(
             query,
-            self.track_mouse_enabled(),
+            self.effective_track_mouse_enabled(),
             |symbol| self.should_ignore_while_no_input_symbol(symbol),
         )
     }

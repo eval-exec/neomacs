@@ -129,9 +129,18 @@ impl ChromeChange {
         fid: FrameId,
         previous: Option<ChromeResizeTarget>,
     ) -> Result<Option<ChromeResizeTarget>, Flow> {
-        if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+        let chrome_height_changed = if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+            let is_gui = super::frame_uses_window_system_pixels(frame);
+            let before = (frame.reserved_tool_bar_height(), frame.tab_bar_height);
             frame.sync_bar_heights_from_parameters();
             frame.sync_tab_bar_height_from_parameters();
+            let after = (frame.reserved_tool_bar_height(), frame.tab_bar_height);
+            is_gui && before != after
+        } else {
+            false
+        };
+        if chrome_height_changed {
+            eval.note_gui_chrome_height_changed();
         }
         // GNU adjust_frame_size obtains both minima before evaluating the
         // inhibition predicate. These calls can invoke Lisp and change policy.
