@@ -1328,8 +1328,12 @@ pub(crate) struct DisplayRowColumnCount(usize);
 
 impl DisplayRowColumnCount {
     pub(crate) fn from_text_area(row: &GlyphRow, char_width_px: f32) -> Self {
+        Self::of_glyphs(&row.glyphs[GlyphArea::Text.index()], char_width_px)
+    }
+
+    fn of_glyphs(glyphs: &[Glyph], char_width_px: f32) -> Self {
         Self(
-            row.glyphs[GlyphArea::Text.index()]
+            glyphs
                 .iter()
                 .map(|glyph| glyph_column_width(glyph, char_width_px))
                 .sum(),
@@ -1365,8 +1369,20 @@ pub(crate) fn trim_display_row_text_to_columns(
     target: usize,
     char_width_px: f32,
 ) -> TrimmedTextRow {
-    let mut text_cols = DisplayRowColumnCount::from_text_area(row, char_width_px).get();
-    let text_area = &mut row.glyphs[GlyphArea::Text.index()];
+    trim_glyphs_to_columns(
+        &mut row.glyphs[GlyphArea::Text.index()],
+        target,
+        char_width_px,
+    )
+}
+
+/// Cut the glyphs of one area at their end until they fit `target` columns.
+pub(crate) fn trim_glyphs_to_columns(
+    text_area: &mut Vec<Glyph>,
+    target: usize,
+    char_width_px: f32,
+) -> TrimmedTextRow {
+    let mut text_cols = DisplayRowColumnCount::of_glyphs(text_area, char_width_px).get();
     let mut popped_wide = false;
     while text_cols > target {
         let Some(glyph) = text_area.pop() else {

@@ -1302,7 +1302,7 @@ impl TtyRif {
                 let anchor = WindowRowAnchor::new(
                     state,
                     entry,
-                    glyph_row.role,
+                    glyph_row,
                     WindowMatrixRowIndex(row_idx),
                     TerminalGridRow(origin_row),
                 );
@@ -3030,13 +3030,13 @@ const _: () = {
 /// Vertical placement borrowed from one immutable frame and window entry.
 ///
 /// The rasterizer and painter keys use this single projection. Keeping the
-/// source borrows and role with its result prevents horizontal placement from
+/// source borrows with its result prevents horizontal placement from
 /// accidentally using a different source. Nothing is retained between frames.
 #[derive(Clone, Copy, Debug)]
 struct WindowRowAnchor<'frame> {
     state: &'frame FrameDisplayState,
     entry: &'frame WindowMatrixEntry,
-    role: GlyphRowRole,
+    glyph_row: &'frame GlyphRow,
     row_bounds: Rect,
     grid_row: TerminalGridRow,
 }
@@ -3046,12 +3046,12 @@ impl<'frame> WindowRowAnchor<'frame> {
     fn new(
         state: &'frame FrameDisplayState,
         entry: &'frame WindowMatrixEntry,
-        role: GlyphRowRole,
+        glyph_row: &'frame GlyphRow,
         row: WindowMatrixRowIndex,
         origin: TerminalGridRow,
     ) -> Self {
         let char_h = state.char_height.max(1.0);
-        let row_bounds = entry.row_pixel_bounds(role);
+        let row_bounds = entry.row_pixel_bounds(glyph_row.role);
         let row_base = origin.get() + (row_bounds.y / char_h).round().max(0.0) as i64;
         // VPOS is a matrix index on a terminal. GUI pixel_y/height_px must
         // neither stretch nor skip terminal rows.
@@ -3059,7 +3059,7 @@ impl<'frame> WindowRowAnchor<'frame> {
         Self {
             state,
             entry,
-            role,
+            glyph_row,
             row_bounds,
             grid_row,
         }
@@ -3089,7 +3089,7 @@ impl WindowRowPlacement {
         // offset past left margin columns, chrome rows are not.
         let area_layout = anchor
             .state
-            .glyph_row_area_layout(anchor.entry, anchor.role);
+            .glyph_row_area_layout(anchor.entry, anchor.glyph_row);
         let row_col = TerminalGridColumn(
             origin_col.get() + (anchor.row_bounds.x / char_w).round().max(0.0) as i64,
         );

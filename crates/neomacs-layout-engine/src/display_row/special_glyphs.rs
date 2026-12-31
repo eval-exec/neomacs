@@ -7,7 +7,7 @@ use crate::display_item::{
 };
 use crate::display_row::builder::{
     DisplayRowColumnCount, DisplayRowPosition, pop_display_row_truncation_mark,
-    trim_display_row_text_to_columns,
+    trim_display_row_text_to_columns, trim_glyphs_to_columns,
 };
 use crate::display_row::geometry::{DisplayRowFlagKind, DisplayRowFlags};
 use crate::display_row::source_state::DisplayRowSourceState;
@@ -17,7 +17,9 @@ use crate::display_text_output_install::install_output_resolved_face;
 use crate::neovm_bridge::ResolvedFace;
 use crate::output::builder::DisplayOutputBuilder;
 use crate::output::row_request::{DisplayWindowRowMutation, DisplayWindowRowsMutation};
-use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphProvenance, GlyphRow, GlyphType};
+use neomacs_display_protocol::glyph_matrix::{
+    Glyph, GlyphArea, GlyphProvenance, GlyphRow, GlyphType,
+};
 use neomacs_display_protocol::types::FaceId;
 
 const RIGHT_EDGE_MARKER_SOURCE_ID: u64 = 0x7265_6467;
@@ -41,11 +43,61 @@ pub(crate) struct TextWindowRightEdgeMarkers<'a> {
     pub(crate) graphical_fringe_widths: Option<(f32, f32)>,
 }
 
+/// The margins of a terminal window whose rows end in a border.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WindowMarginColumns {
+    pub(crate) left: usize,
+    pub(crate) right: usize,
+}
+
+/// What a row has before the border of its window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ColumnsBeforeBorder {
+    text: usize,
+    right_margin: usize,
+}
+
+impl WindowMarginColumns {
+    pub(crate) fn of_window(params: &crate::types::WindowParams) -> Self {
+        let columns = |columns: i64| usize::try_from(columns).unwrap_or(0);
+        Self {
+            left: columns(params.left_margin_columns),
+            right: columns(params.right_margin_columns),
+        }
+    }
+
+    /// The columns of a row with ROLE in a window whose text area, with the
+    /// border, is TEXT_COLS wide.
+    ///
+    /// The text gives up a column for the border, and a right margin keeps all
+    /// of its own. A mode line and its like go over the margins
+    /// (GNU `adjust_glyph_matrix`, src/dispnew.c).
+    fn before_border(
+        self,
+        role: neomacs_display_protocol::frame_glyphs::GlyphRowRole,
+        text_cols: usize,
+    ) -> ColumnsBeforeBorder {
+        let text = text_cols.saturating_sub(1);
+        if role.is_chrome() {
+            ColumnsBeforeBorder {
+                text: self.left + text + self.right,
+                right_margin: 0,
+            }
+        } else {
+            ColumnsBeforeBorder {
+                text,
+                right_margin: self.right,
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TextWindowRightBorder {
     pub(crate) ch: char,
     pub(crate) face_id: FaceId,
     pub(crate) char_width: f32,
+    pub(crate) margins: WindowMarginColumns,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,6 +105,7 @@ pub(crate) struct TextWindowTerminalRightBorder {
     pub(crate) ch: char,
     pub(crate) face_name: &'static str,
     pub(crate) char_width: f32,
+    pub(crate) margins: WindowMarginColumns,
 }
 
 impl TextWindowRightEdgeMarkerColumn {
@@ -775,23 +828,24 @@ fn pad_row_to_right_border(
 
 fn install_right_border_from_source_request(
     row: &mut GlyphRow,
-    target_col: usize,
     request: TextWindowRightBorder,
     border_face: &ResolvedFace,
     padding_face: &EffectiveWindowDefaultFace,
     matrix_cols: usize,
     render_services: &mut ChromeRowRenderServices<'_, '_>,
 ) {
-    let Some(target_col) = prepare_special_glyph_row(row, matrix_cols, target_col) else {
+    if matrix_cols == 0 {
         return;
-    };
-    // Clear any border glyph a previous redisplay pass left in the right margin
-    // before re-installing. This install is only reached for the TTY terminal
-    // right border (`reserve_terminal_right_border_col`), whose sole right-margin
-    // glyph is that border. Without this, a row reused by the cursor-only /
-    // scroll / edit fast paths already carries a `|` here and re-running the
-    // install would append a duplicate border glyph.
-    row.glyphs[GlyphArea::RightMargin.index()].clear();
+    }
+    let columns = request.margins.before_border(row.role, matrix_cols);
+    let target_col = columns.text;
+    // The text and the border after it.
+    let row_cols = target_col + 1;
+    row.enabled = true;
+    // A row that redisplay reuses (cursor-only, scroll and edit paths) still has
+    // the border of the last pass. The strings in the margin stay.
+    let margin = &mut row.glyphs[GlyphArea::RightMargin.index()];
+    margin.retain(|glyph| !matches!(glyph.provenance, GlyphProvenance::Mark));
     let prior_displays_text = row.displays_text;
     // The text of a right-to-left row reaches the border by itself. Its blanks
     // are left of the text, where the frame writer puts them.
@@ -803,10 +857,11 @@ fn install_right_border_from_source_request(
             target_col,
             request,
             padding_face,
-            matrix_cols,
+            row_cols,
             render_services,
         )
     };
+    fill_right_margin_to_border(row, columns.right_margin, request, padding_face);
     render_right_border_text(
         row,
         render_services,
@@ -816,12 +871,37 @@ fn install_right_border_from_source_request(
             face_id: request.face_id,
             base_face: border_face,
             char_width: request.char_width,
-            matrix_cols,
+            matrix_cols: row_cols,
             source_offset,
             start_col: target_col,
         },
     );
     row.displays_text = prior_displays_text;
+}
+
+/// Make the right margin end just before the border: cut what would lie under
+/// it and put blanks in the cells that nothing is shown in.
+fn fill_right_margin_to_border(
+    row: &mut GlyphRow,
+    columns: usize,
+    request: TextWindowRightBorder,
+    padding_face: &EffectiveWindowDefaultFace,
+) {
+    let margin = &mut row.glyphs[GlyphArea::RightMargin.index()];
+    let shown = trim_glyphs_to_columns(margin, columns, request.char_width)
+        .text_cols
+        .get();
+    let blanks = columns.saturating_sub(shown);
+    if blanks > 0 {
+        margin.push(
+            Glyph::stretch(
+                u16::try_from(blanks).unwrap_or(u16::MAX),
+                padding_face.face_id(),
+            )
+            .with_provenance(GlyphProvenance::LineEnd)
+            .with_pixel_width(blanks as f32 * request.char_width),
+        );
+    }
 }
 
 /// The blanks up to the border are the fill of the line, not text: GNU's
@@ -846,7 +926,6 @@ impl DisplayWindowRowsMutation for TextWindowRightBorderRowsMutation<'_, '_, '_>
     fn apply(&mut self, row: &mut GlyphRow, matrix_cols: usize) {
         install_right_border_from_source_request(
             row,
-            matrix_cols.saturating_sub(1),
             self.request,
             self.border_face,
             self.padding_face,
@@ -939,6 +1018,7 @@ pub(crate) fn install_text_window_terminal_right_border(
             ch: request.ch,
             face_id: border_face_id,
             char_width: request.char_width,
+            margins: request.margins,
         },
         &border_face,
         effective_default_face,

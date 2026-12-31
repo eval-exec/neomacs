@@ -8000,7 +8000,11 @@ fn buffer_text_window_terminal_right_border_request_installs_face_and_border() {
         &mut face_ids,
     );
     let mut font_metrics = None;
-    let face_id = TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
+    let face_id = TextWindowTerminalRightBorderRequest::new(
+        8.0,
+        crate::display_row::special_glyphs::WindowMarginColumns::default(),
+    )
+    .install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
             FrameFonts::of_optional(&mut font_metrics),
@@ -8046,7 +8050,11 @@ fn terminal_right_border_decoration_preserves_the_rows_semantic_role() {
         &mut face_ids,
     );
     let mut font_metrics = None;
-    TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
+    TextWindowTerminalRightBorderRequest::new(
+        8.0,
+        crate::display_row::special_glyphs::WindowMarginColumns::default(),
+    )
+    .install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
             FrameFonts::of_optional(&mut font_metrics),
@@ -8101,7 +8109,11 @@ fn terminal_right_border_face_id_comes_from_the_shared_frame_allocator() {
     // allocator, exactly as a propertized buffer-text run would.
     let content_face_id = face_ids.reserve_dynamic_face();
     let mut font_metrics = None;
-    let border_face_id = TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
+    let border_face_id = TextWindowTerminalRightBorderRequest::new(
+        8.0,
+        crate::display_row::special_glyphs::WindowMarginColumns::default(),
+    )
+    .install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
             FrameFonts::of_optional(&mut font_metrics),
@@ -8155,7 +8167,11 @@ fn buffer_text_window_terminal_right_border_request_pads_blank_rows_and_preserve
         &mut face_ids,
     );
     let mut font_metrics = None;
-    let face_id = TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
+    let face_id = TextWindowTerminalRightBorderRequest::new(
+        8.0,
+        crate::display_row::special_glyphs::WindowMarginColumns::default(),
+    )
+    .install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
             FrameFonts::of_optional(&mut font_metrics),
@@ -8272,6 +8288,7 @@ fn terminal_right_border_padding_uses_the_effective_window_default_face() {
             ch: '|',
             face_id: border_face_id,
             char_width: 8.0,
+            margins: crate::display_row::special_glyphs::WindowMarginColumns::default(),
         },
         &border_face,
         &effective_default_face,

@@ -56,7 +56,7 @@
                     (append (number-sequence 0 14) '(30)
                             (number-sequence (- width 14) (1- width))
                             (list (- (nth 0 outside) left) -1
-                                  width (1+ width)
+                                  width (1+ width) (+ width 2) (+ width 3)
                                   (- (nth 2 outside) left 1)))))
           (posn-grid-emit name x y
                           (posn-grid-plain
@@ -118,13 +118,12 @@
            (list '(margin left-margin)
                  (concat "a" (propertize "bc" 'face 'bold)
                          (propertize "X" 'display "in") "d")))
-          ;; The border of a window beside another one takes the place of the
-          ;; strings in its right margin, which is a different subject.
-          (when (window-full-width-p)
-            (put-text-property 3 4 'display '((margin right-margin) "R漢"))
-            (overlay-put
-             (make-overlay 12 12) 'before-string
-             (propertize " " 'display '((margin right-margin) "OV"))))))
+          (put-text-property 3 4 'display '((margin right-margin) "R漢"))
+          (put-text-property 11 12 'display
+                             '((margin right-margin) "long string"))
+          (overlay-put
+           (make-overlay 14 14) 'before-string
+           (propertize " " 'display '((margin right-margin) "OV")))))
     ("header"
      . ,(lambda ()
           (setq header-line-format "HEAD")
