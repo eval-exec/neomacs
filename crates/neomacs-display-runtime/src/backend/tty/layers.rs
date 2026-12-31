@@ -126,17 +126,10 @@ impl TtyOverlayPlane {
     }
 
     /// Composite this plane onto `grid`, preserving wide-character boundary
-    /// invariants and cell metadata whenever a cell overwrites an existing
-    /// cell.
+    /// invariants and cell metadata across each row span.
     pub fn composite_onto(&self, grid: &mut TtyGrid) {
         for span in &self.rows {
-            for (offset, cell) in span.cells.iter().enumerate() {
-                let col = span.col + offset;
-                if span.row >= grid.height || col >= grid.width {
-                    break;
-                }
-                grid.write_cell(span.row, col, cell);
-            }
+            grid.write_overlay_span(span.row, span.col, &span.cells);
         }
     }
 }
@@ -152,7 +145,7 @@ fn menu_row_to_overlay_row(row: &TerminalMenuRow) -> TtyOverlayRow {
         let advance = if extenders.is_some() {
             TerminalAdvance::TerminalResolved
         } else {
-            TerminalAdvance::OneColumn
+            TerminalAdvance::for_scalar(glyph.base, false)
         };
         cells.push(TtyCell::new(TtyCellValue {
             ch: glyph.base,

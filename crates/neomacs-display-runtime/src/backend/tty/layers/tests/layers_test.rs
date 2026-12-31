@@ -463,3 +463,77 @@ fn child_frame_layer_composites_under_tooltip_and_menu_and_restores_root() {
         }
     );
 }
+
+#[test]
+fn unmarked_unicode_menu_label_keeps_terminal_resolved_advance() {
+    let mut rif = screen("abcdefgh", 2);
+    rif.set_menu_overlay(&picture(&[(0, 1, "·A")], (0, 1)));
+    assert_eq!(
+        rif.desired.cells[1].terminal_advance(),
+        TerminalAdvance::TerminalResolved,
+        "non-ASCII unmarked menu glyph must preserve TerminalResolved advance"
+    );
+    assert_eq!(
+        rif.desired.cells[2].terminal_advance(),
+        TerminalAdvance::OneColumn,
+        "ASCII menu glyph keeps OneColumn advance"
+    );
+}
+
+#[test]
+fn child_wide_glyph_over_offset_root_wide_glyph_is_not_erased() {
+    let mut rif = TtyRif::new(6, 1);
+    // Root has a wide glyph at cols 1..=2 (`a字bcd` -> a at 0, 字 at 1, pad at 2, b at 3).
+    rif.desired.set(0, 0, 'a', CellAttrs::default(), false);
+    rif.desired.set(0, 1, '字', CellAttrs::default(), false);
+    rif.desired.set(0, 2, ' ', CellAttrs::default(), true);
+    rif.desired.set(0, 3, 'b', CellAttrs::default(), false);
+    rif.desired.set(0, 4, 'c', CellAttrs::default(), false);
+    rif.desired.set(0, 5, 'd', CellAttrs::default(), false);
+
+    // Undecorated child places `[漢, pad, X]` at cols 0..=2 overlapping root `[字, pad]` at 1..=2.
+    let child_plane = TtyOverlayPlane::child_frame(
+        vec![TtyOverlayRow {
+            row: 0,
+            col: 0,
+            cells: vec![
+                TtyCell::new(TtyCellValue {
+                    ch: '漢',
+                    attrs: CellAttrs::default(),
+                    blank_erase: BlankErase::Explicit,
+                    materialization: CellMaterialization::Written,
+                    padding: false,
+                    extenders: None,
+                    terminal_advance: TerminalAdvance::TerminalResolved,
+                }),
+                TtyCell::new(TtyCellValue {
+                    ch: ' ',
+                    attrs: CellAttrs::default(),
+                    blank_erase: BlankErase::Explicit,
+                    materialization: CellMaterialization::Written,
+                    padding: true,
+                    extenders: None,
+                    terminal_advance: TerminalAdvance::OneColumn,
+                }),
+                TtyCell::new(TtyCellValue {
+                    ch: 'X',
+                    attrs: CellAttrs::default(),
+                    blank_erase: BlankErase::Explicit,
+                    materialization: CellMaterialization::Written,
+                    padding: false,
+                    extenders: None,
+                    terminal_advance: TerminalAdvance::OneColumn,
+                }),
+            ],
+        }],
+        None,
+    );
+    child_plane.composite_onto(&mut rif.desired);
+
+    assert_eq!(rif.desired.cells[0].ch(), '漢');
+    assert!(!rif.desired.cells[0].padding());
+    assert!(rif.desired.cells[1].padding());
+    assert_eq!(rif.desired.cells[2].ch(), 'X');
+    assert!(!rif.desired.cells[2].padding());
+    assert_eq!(rif.desired.cells[3].ch(), 'b');
+}

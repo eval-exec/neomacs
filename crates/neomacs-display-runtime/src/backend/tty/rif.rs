@@ -371,20 +371,31 @@ impl TtyGrid {
         }
     }
 
-    /// Copy a fully populated [`TtyCell`] from a composited overlay plane into
-    /// `(row, col)`, preserving wide-character boundary neutralization and all
-    /// cell metadata (`blank_erase`, `extenders`, `terminal_advance`).
-    pub(super) fn write_cell(&mut self, row: usize, col: usize, cell: &TtyCell) {
-        if row < self.height && col < self.width {
-            if let Some(written) = self.row_written.get_mut(row) {
-                *written = true;
-            }
-            if !cell.padding() {
-                self.neutralize_overwrite(row, col);
-            }
+    /// Copy a contiguous overlay span (`cells`) into `(row, col..col + len)`,
+    /// neutralizing any root wide-character pairs straddling the left or right
+    /// edges of the span BEFORE writing the overlay cells. Doing boundary
+    /// neutralization up front prevents stale destination padding inside the
+    /// span from clobbering the overlay's own newly written wide glyphs.
+    pub(super) fn write_overlay_span(&mut self, row: usize, col: usize, cells: &[TtyCell]) {
+        if row >= self.height || col >= self.width || cells.is_empty() {
+            return;
+        }
+        let len = cells.len().min(self.width - col);
+        if len == 0 {
+            return;
+        }
+        if let Some(written) = self.row_written.get_mut(row) {
+            *written = true;
+        }
+        self.neutralize_overwrite(row, col);
+        if len > 1 {
+            self.neutralize_overwrite(row, col + len - 1);
+        }
+        let row_start = row * self.width + col;
+        for (offset, cell) in cells[..len].iter().enumerate() {
             let mut copied = cell.clone();
             copied.set_materialization(CellMaterialization::Written);
-            self.cells[row * self.width + col] = copied;
+            self.cells[row_start + offset] = copied;
         }
     }
 
@@ -526,9 +537,12 @@ pub struct TtyRif {
     pending_physical_clear: PendingPhysicalClear,
     /// P3.5 stage-B knobs and what they remember between frames.
     damage: damage::DamageState,
-    /// Layered transient overlays (tooltips, popup menus) composited over the
-    /// base frame matrix before the single terminal writer runs.
+    /// Layered overlays (`ChildFrame < Tooltip < Menu`) composited over the
+    /// root frame matrix before the single terminal writer runs.
     overlays: layers::TtyOverlayStack,
+    /// Reused scratch grid for rasterizing [`layers::TtyOverlayLayer::ChildFrame`]
+    /// planes without allocating a terminal-sized grid on every redisplay.
+    child_scratch: Option<TtyGrid>,
 }
 
 /// Physical terminal obligation owned by one RIF and observed by its output
@@ -982,6 +996,7 @@ impl TtyRif {
             pending_physical_clear: PendingPhysicalClear::None,
             damage: damage::DamageState::from_knobs(),
             overlays: layers::TtyOverlayStack::default(),
+            child_scratch: None,
         }
     }
 
@@ -1019,6 +1034,7 @@ impl TtyRif {
         self.current = TtyGrid::new(width, height);
         self.desired = TtyGrid::new(width, height);
         self.overlays.clear_base();
+        self.child_scratch = None;
         self.force_full_render = true;
         self.damage.forget_terminal();
         self.damage.forget_painters();
@@ -1198,8 +1214,19 @@ impl TtyRif {
             (top, bottom_excl, left, right_excl)
         };
 
-        let saved_desired =
-            std::mem::replace(&mut self.desired, TtyGrid::new(grid_width, grid_height));
+        let mut scratch = self
+            .child_scratch
+            .take()
+            .filter(|grid| grid.width == grid_width && grid.height == grid_height)
+            .unwrap_or_else(|| TtyGrid::new(grid_width, grid_height));
+        let blank_cell = TtyCell::default();
+        for row in min_row..max_row_excl {
+            let start = row * grid_width + min_col;
+            let end = row * grid_width + max_col_excl;
+            scratch.cells[start..end].fill(blank_cell.clone());
+        }
+
+        let saved_desired = std::mem::replace(&mut self.desired, scratch);
         let saved_cursor = std::mem::replace(&mut self.cursor, TerminalCursorState::Hidden);
         self.draw_child_border(child, origin_col, origin_row);
         self.rasterize_state_at(child, origin_col, origin_row, true);
@@ -1217,6 +1244,7 @@ impl TtyRif {
                 cells: scratch.cells[start..end].to_vec(),
             });
         }
+        self.child_scratch = Some(scratch);
         layers::TtyOverlayPlane::child_frame(rows, child_cursor)
     }
 
