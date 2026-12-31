@@ -3170,3 +3170,85 @@ fn utf16_signature_is_only_consumed_once_across_stream_chunks() {
     );
     assert_eq!(state.surrogate, None);
 }
+
+#[test]
+fn iso2022_encode_respects_charset_text_property_and_dos_eol() {
+    crate::test_utils::init_test_tracing();
+    use crate::emacs_core::charset::reset_charset_registry;
+    use crate::emacs_core::coding::{Iso2022Spec, IsoFlag, PreferredCharsetRuns};
+    use neovm_value::heap_types::LispString;
+    use neovm_value::intern::intern;
+    use neovm_value::tagged::SymbolMode;
+    use neovm_value::value::positions::{CharPos0, CharRange};
+    use neovm_value::value::text_props::TextPropertyTable;
+
+    let _reset = CharsetReset;
+    reset_charset_registry();
+    // Define two overlapping ISO-2022 charsets covering U+00E9 (233):
+    // `pref-first` (higher default priority, ESC , A) and `pref-second`
+    // (lower default priority, ESC $ A, selected only via `charset` property).
+    define_offset_charset("pref-first", 1, &[32, 127], b'A', 160, None);
+    define_offset_charset("pref-second", 1, &[33, 126], b'Z', 160, None);
+    let pref_second = intern("pref-second");
+    let spec = Iso2022Spec {
+        initial: [Some(intern("ascii")), None, None, None],
+        request: vec![],
+        reg_usage: (0, 0),
+        safe_charsets: None,
+        full_support: true,
+        flags: enumflags2::BitFlags::from_flag(IsoFlag::SevenBits)
+            | IsoFlag::Designation
+            | IsoFlag::AsciiAtEol
+            | IsoFlag::AsciiAtCntl,
+    };
+
+    // Propertize `a\né\nb` with `(charset pref-second)` and verify DOS EOL
+    // remapping preserves the preferred charset on `é` (index 2 -> 3).
+    let mut table = TextPropertyTable::new();
+    table.put_property_in_char_range(
+        CharRange::new(CharPos0::new(0), CharPos0::new(5)),
+        Value::symbol("charset"),
+        Value::from_sym_id(pref_second),
+    );
+    let source = LispString::from_utf8("a\n\u{00E9}\nb").with_text_properties(table);
+    let runs = PreferredCharsetRuns::from_source(&source, SymbolMode::Bare);
+    assert!(!runs.is_empty());
+
+    let expanded =
+        expand_source_eol_policy(&source, crate::emacs_core::coding::ResolvedEol::Dos).unwrap();
+    let remapped = runs.remap_dos_eol(&source);
+    let mut state = CodingEncoderState::default();
+    let bytes = encode_via_iso2022_with_default(
+        &expanded,
+        &spec,
+        &[intern("iso-2022")],
+        EncodingBoundary::CompleteText,
+        &mut state,
+        None,
+        &remapped,
+    );
+    // `define_offset_charset` maps `pref-second` (min 33, offset 160) so U+00E9
+    // encodes as `(233 - 160) + 33 = 106 ('j')` under ESC ( Z, whereas the
+    // default `pref-first` (min 32, offset 160) encodes as `105 ('i')` under ESC , A.
+    assert_eq!(bytes, b"a\r\n\x1b(Zj\x1b(B\r\nb");
+
+    // Without `IsoFlag::Designation`, the `charset` text property is ignored
+    // (GNU `src/coding.c:5750-5751`).
+    let no_desig_spec = Iso2022Spec {
+        flags: enumflags2::BitFlags::from_flag(IsoFlag::SevenBits)
+            | IsoFlag::AsciiAtEol
+            | IsoFlag::AsciiAtCntl,
+        ..spec
+    };
+    let mut state_no_desig = CodingEncoderState::default();
+    let bytes_no_desig = encode_via_iso2022_with_default(
+        &expanded,
+        &no_desig_spec,
+        &[intern("iso-2022")],
+        EncodingBoundary::CompleteText,
+        &mut state_no_desig,
+        None,
+        &remapped,
+    );
+    assert_eq!(bytes_no_desig, b"a\r\n\x1b,Ai\x1b(B\r\nb");
+}

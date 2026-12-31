@@ -4873,7 +4873,8 @@ impl ResolvedTranslationTables {
     }
 
     /// Translate source text for encoding while applying GNU `consume_chars`
-    /// EOL expansion (`src/coding.c:7665-7728`).
+    /// EOL expansion (`src/coding.c:7665-7728`), and remap `preferred_charsets`
+    /// into the output character indices (`src/coding.c:7659-7725`).
     ///
     /// Note GNU's exact EOL-vs-translation interaction:
     /// - DOS (`Qdos`): when `c == '\n'`, GNU emits an UNTRANSLATED `'\r'` and
@@ -4888,17 +4889,23 @@ impl ResolvedTranslationTables {
         source: &LispString,
         eol: ResolvedEol,
         mode: SymbolMode,
-    ) -> LispString {
+        preferred_charsets: Option<&PreferredCharsetRuns>,
+    ) -> (LispString, PreferredCharsetRuns) {
         let bytes = source.as_bytes();
         let multibyte = source.is_multibyte();
         let mut chars = Vec::with_capacity(bytes.len());
+        let mut src_positions = Vec::with_capacity(bytes.len());
         let mut pos = 0usize;
+        let mut char_idx = 0usize;
         while pos < bytes.len() {
             let rest = &bytes[pos..];
+            let prop_pos = if multibyte { char_idx } else { pos };
             if multibyte || neovm_value::emacs_char::multibyte_length(rest, true).is_some() {
                 let (c, len) = neovm_value::emacs_char::string_char(rest);
                 chars.push(c.code());
+                src_positions.push(prop_pos);
                 pos += len;
+                char_idx += 1;
             } else {
                 let b = bytes[pos];
                 let code = if b < 0x80 {
@@ -4907,23 +4914,35 @@ impl ResolvedTranslationTables {
                     neovm_value::emacs_char::unibyte_to_char(b)
                 };
                 chars.push(code);
+                src_positions.push(prop_pos);
                 pos += 1;
+                char_idx += 1;
             }
         }
 
+        let mut pref_cursor = preferred_charsets
+            .filter(|runs| !runs.is_empty())
+            .map(PreferredCharsetRuns::cursor);
+        let mut out_preferred = PreferredCharsetRuns::default();
         let mut out = Vec::with_capacity(bytes.len());
+        let mut out_chars = 0usize;
         let mut buf = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
-        let mut push_char = |code: u32, out: &mut Vec<u8>| {
+        let mut push_char = |code: u32, out: &mut Vec<u8>, out_chars: &mut usize| {
             let n = neovm_value::emacs_char::char_string(code, &mut buf);
             out.extend_from_slice(&buf[..n]);
+            *out_chars += 1;
         };
         let mut idx = 0usize;
         while idx < chars.len() {
+            let out_start = out_chars;
+            let active_preferred = pref_cursor
+                .as_mut()
+                .and_then(|cursor| cursor.at(src_positions[idx]));
             let mut c = chars[idx];
             if c == u32::from(b'\n') {
                 match eol {
                     ResolvedEol::Dos => {
-                        push_char(u32::from(b'\r'), &mut out);
+                        push_char(u32::from(b'\r'), &mut out, &mut out_chars);
                     }
                     ResolvedEol::Mac => {
                         c = u32::from(b'\r');
@@ -4933,7 +4952,7 @@ impl ResolvedTranslationTables {
             }
             let (c, trans) = self.lookup_step(c, mode);
             if trans.is_nil() {
-                push_char(c, &mut out);
+                push_char(c, &mut out, &mut out_chars);
                 idx += 1;
             } else {
                 let lookahead_end = (idx + self.max_lookup).min(chars.len());
@@ -4944,12 +4963,12 @@ impl ResolvedTranslationTables {
                 };
                 match Self::match_translation(trans, c, lookahead) {
                     TranslationMatch::Single(tc, from_n) => {
-                        push_char(tc, &mut out);
+                        push_char(tc, &mut out, &mut out_chars);
                         idx += from_n;
                     }
                     TranslationMatch::Multiple(tcs, from_n) => {
                         for tc in tcs {
-                            push_char(tc, &mut out);
+                            push_char(tc, &mut out, &mut out_chars);
                         }
                         idx += from_n;
                     }
@@ -4961,8 +4980,144 @@ impl ResolvedTranslationTables {
                     }
                 }
             }
+            if let Some(charset) = active_preferred {
+                out_preferred.push_run(out_start, out_chars, charset);
+            }
         }
-        LispString::from_emacs_bytes(out)
+        (LispString::from_emacs_bytes(out), out_preferred)
+    }
+}
+
+/// One maximal source-position span `[start, end)` carrying a validated
+/// `charset` text-property preference for ISO-2022 encoding
+/// (`handle_charset_annotation`, `src/coding.c:7585-7603`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PreferredCharsetRun {
+    start: usize,
+    end: usize,
+    /// Physical charset identity resolved via `charset::resolve_charset_identity`.
+    charset: SymId,
+}
+
+/// Ordered, non-overlapping `charset` text-property runs extracted from an
+/// encoding source. Empty when the source carries no valid `charset` property
+/// (zero allocation on the common path).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PreferredCharsetRuns {
+    runs: Vec<PreferredCharsetRun>,
+}
+
+/// Monotonic O(1)-amortized lookup cursor over [`PreferredCharsetRuns`].
+pub(crate) struct PreferredCharsetCursor<'a> {
+    runs: &'a [PreferredCharsetRun],
+    index: usize,
+}
+
+impl PreferredCharsetCursor<'_> {
+    /// Return the preferred physical charset identity at `pos`, advancing the
+    /// cursor monotonically.
+    #[inline]
+    pub(crate) fn at(&mut self, pos: usize) -> Option<SymId> {
+        while let Some(run) = self.runs.get(self.index) {
+            if pos < run.start {
+                return None;
+            }
+            if pos < run.end {
+                return Some(run.charset);
+            }
+            self.index += 1;
+        }
+        None
+    }
+}
+
+impl PreferredCharsetRuns {
+    /// Extract validated `charset` text-property runs from `source`.
+    pub(crate) fn from_source(source: &LispString, symbol_mode: SymbolMode) -> Self {
+        let intervals = source.intervals();
+        if intervals.is_empty() {
+            return Self::default();
+        }
+        let charset_key = Value::symbol("charset");
+        let mut out = Self::default();
+        intervals.for_each_interval_from_char_pos(
+            neovm_value::value::positions::CharPos0::new(0),
+            |start, end, plist| {
+                if let Some(val) = plist.get_eq(charset_key)
+                    && let Some(sym) = val.as_symbol_id(symbol_mode)
+                    && let Some(identity) =
+                        crate::emacs_core::charset::resolve_charset_identity(sym)
+                {
+                    out.push_run(start.get(), end.get(), identity);
+                }
+                true
+            },
+        );
+        out
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.runs.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn push_run(&mut self, start: usize, end: usize, charset: SymId) {
+        if start >= end {
+            return;
+        }
+        if let Some(last) = self.runs.last_mut()
+            && last.end == start
+            && last.charset == charset
+        {
+            last.end = end;
+        } else {
+            self.runs.push(PreferredCharsetRun {
+                start,
+                end,
+                charset,
+            });
+        }
+    }
+
+    #[inline]
+    pub(crate) fn cursor(&self) -> PreferredCharsetCursor<'_> {
+        PreferredCharsetCursor {
+            runs: &self.runs,
+            index: 0,
+        }
+    }
+
+    /// Remap run boundaries after DOS EOL expansion (`\n` -> `\r\n`) on `source`.
+    /// Each `\n` in `source` expands to two characters (`\r`, `\n`), shifting
+    /// subsequent positions right by 1 while keeping the same preferred charset.
+    pub(crate) fn remap_dos_eol(&self, source: &LispString) -> Self {
+        let Some(last_end) = self.runs.last().map(|run| run.end) else {
+            return Self::default();
+        };
+        let bytes = source.as_bytes();
+        let multibyte = source.is_multibyte();
+        let mut cursor = self.cursor();
+        let mut out = Self::default();
+        let mut byte_pos = 0usize;
+        let mut src_pos = 0usize;
+        let mut dst_pos = 0usize;
+        while byte_pos < bytes.len() && src_pos < last_end {
+            let b = bytes[byte_pos];
+            let step = if !multibyte || b < 0x80 {
+                1
+            } else {
+                neovm_value::emacs_char::string_char(&bytes[byte_pos..]).1
+            };
+            let dst_len = if b == b'\n' { 2 } else { 1 };
+            if let Some(charset) = cursor.at(src_pos) {
+                out.push_run(dst_pos, dst_pos + dst_len, charset);
+            }
+            byte_pos += step;
+            src_pos += 1;
+            dst_pos += dst_len;
+        }
+        out
     }
 }
 

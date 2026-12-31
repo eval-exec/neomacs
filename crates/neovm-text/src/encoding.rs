@@ -4309,17 +4309,24 @@ fn encode_via_hz(
 struct CodingSourceCodepoints<'a> {
     bytes: &'a [u8],
     pos: usize,
+    char_idx: usize,
     multibyte: bool,
 }
 
-impl Iterator for CodingSourceCodepoints<'_> {
-    type Item = u32;
-
-    fn next(&mut self) -> Option<Self::Item> {
+impl CodingSourceCodepoints<'_> {
+    /// Advance and return `(property_pos, codepoint)`, where `property_pos` is
+    /// the character index for multibyte strings and the byte offset for
+    /// unibyte strings (matching GNU `consume_chars`, `src/coding.c:7665-7680`).
+    fn next_with_pos(&mut self) -> Option<(usize, u32)> {
         let source = self.bytes.get(self.pos..)?;
         if source.is_empty() {
             return None;
         }
+        let prop_pos = if self.multibyte {
+            self.char_idx
+        } else {
+            self.pos
+        };
         let (code, len) = if self.multibyte
             || neovm_value::emacs_char::multibyte_length(source, true).is_some()
         {
@@ -4329,7 +4336,16 @@ impl Iterator for CodingSourceCodepoints<'_> {
             (neovm_value::emacs_char::unibyte_to_char(source[0]), 1)
         };
         self.pos += len;
-        Some(code)
+        self.char_idx += 1;
+        Some((prop_pos, code))
+    }
+}
+
+impl Iterator for CodingSourceCodepoints<'_> {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_with_pos().map(|(_, code)| code)
     }
 }
 
@@ -4337,6 +4353,7 @@ fn coding_source_codepoints(s: &neovm_value::heap_types::LispString) -> CodingSo
     CodingSourceCodepoints {
         bytes: s.as_bytes(),
         pos: 0,
+        char_idx: 0,
         multibyte: s.is_multibyte(),
     }
 }
@@ -5152,7 +5169,18 @@ fn encode_via_iso2022(
     boundary: EncodingBoundary,
     state: &mut CodingEncoderState,
 ) -> Vec<u8> {
-    encode_via_iso2022_with_default(s, spec, charset_list, boundary, state, None)
+    let preferred = if spec
+        .flags
+        .contains(crate::emacs_core::coding::IsoFlag::Designation)
+    {
+        crate::emacs_core::coding::PreferredCharsetRuns::from_source(
+            s,
+            neovm_value::tagged::SymbolMode::Bare,
+        )
+    } else {
+        crate::emacs_core::coding::PreferredCharsetRuns::default()
+    };
+    encode_via_iso2022_with_default(s, spec, charset_list, boundary, state, None, &preferred)
 }
 
 fn encode_via_iso2022_with_default(
@@ -5162,10 +5190,12 @@ fn encode_via_iso2022_with_default(
     boundary: EncodingBoundary,
     state: &mut CodingEncoderState,
     default_char: Option<u32>,
+    preferred_charsets: &crate::emacs_core::coding::PreferredCharsetRuns,
 ) -> Vec<u8> {
     use crate::emacs_core::charset::{
         charset_encode_char, charset_encode_char_physical, charset_iso2022_designation,
         charset_iso2022_designation_physical, iso2022_encode_candidates_among,
+        resolve_charset_identity,
     };
     use crate::emacs_core::coding::IsoFlag;
     let seven = spec.flags.contains(IsoFlag::SevenBits);
@@ -5174,6 +5204,7 @@ fn encode_via_iso2022_with_default(
     let reset_eol = spec.flags.contains(IsoFlag::AsciiAtEol);
     let reset_cntl = spec.flags.contains(IsoFlag::AsciiAtCntl);
     let use_roman = spec.flags.contains(IsoFlag::UseRoman);
+    let annotate_charset = spec.flags.contains(IsoFlag::Designation);
     let ascii = intern("ascii");
     let designate_at_bol = spec.flags.contains(IsoFlag::DesignateAtBol);
     // The symbol `iso-2022` and a charset of that name share one symbol id.
@@ -5216,8 +5247,47 @@ fn encode_via_iso2022_with_default(
         }
     };
 
+    let try_encode_with = |cs: SymId, c: u32| -> Option<(SymId, i64, i64, bool)> {
+        // FULL_SUPPORT walks `Viso_2022_charset_list` by id. That list
+        // holds table slots, so an alias of the public name does not
+        // retarget the encoder. A concrete `:charset-list` is public
+        // names and still resolves once.
+        let desig_of = if full_support {
+            charset_iso2022_designation_physical(cs)
+        } else {
+            charset_iso2022_designation(cs)
+        };
+        let encoded = if full_support {
+            charset_encode_char_physical(cs, i64::from(c))
+        } else {
+            charset_encode_char(cs, i64::from(c))
+        };
+        match (desig_of, encoded) {
+            (Some((_, dim, c96)), Some(code)) => Some((cs, code, dim, c96)),
+            _ => None,
+        }
+    };
+
+    // Match GNU `encode_coding_iso_2022` (`src/coding.c:4436-4442`):
+    // `preferred_charset_id` is honored only when it belongs to this coding
+    // system's `charset_list`.
+    let resolve_preferred_candidate = |preferred_identity: SymId| -> Option<SymId> {
+        if full_support {
+            let allowed_by_snapshot = spec
+                .safe_charsets
+                .as_ref()
+                .is_none_or(|safe| safe.contains(&preferred_identity));
+            allowed_by_snapshot.then_some(preferred_identity)
+        } else {
+            candidates
+                .iter()
+                .copied()
+                .find(|&cs| resolve_charset_identity(cs) == Some(preferred_identity))
+        }
+    };
+
     let dc = default_char.unwrap_or(0x20);
-    let try_classify = |c: u32| -> Option<(SymId, i64, i64, bool)> {
+    let try_classify = |c: u32, preferred: Option<SymId>| -> Option<(SymId, i64, i64, bool)> {
         if c < 0x80 {
             // The use-roman flag (japanese-iso-7bit-1978-irv / old-jis) maps
             // ASCII through latin-jisx0201 — the G0 initial designation — so the
@@ -5229,6 +5299,14 @@ fn encode_via_iso2022_with_default(
                 Some((ascii, i64::from(c), 1, false))
             }
         } else {
+            // GNU `encode_coding_iso_2022` (`src/coding.c:4493-4505`): try the
+            // active `charset` text-property preference first if it is in
+            // `charset_list`, then fall back to scanning `charset_list`.
+            if let Some(pref_cs) = preferred.and_then(resolve_preferred_candidate)
+                && let Some(hit) = try_encode_with(pref_cs, c)
+            {
+                return Some(hit);
+            }
             // Iterate the coding's charset list in order (GNU char_charset
             // over `:charset-list`): the first charset that can represent the
             // character wins. The list order is what distinguishes, e.g.,
@@ -5236,38 +5314,30 @@ fn encode_via_iso2022_with_default(
             // (-1978 first). For FULL_SUPPORT codings `candidates` is the broad
             // id-ordered set (with -1978 already dropped).
             for &cs in &candidates {
-                // FULL_SUPPORT walks `Viso_2022_charset_list` by id. That list
-                // holds table slots, so an alias of the public name does not
-                // retarget the encoder. A concrete `:charset-list` is public
-                // names and still resolves once.
-                let desig_of = if full_support {
-                    charset_iso2022_designation_physical(cs)
-                } else {
-                    charset_iso2022_designation(cs)
-                };
-                let encoded = if full_support {
-                    charset_encode_char_physical(cs, i64::from(c))
-                } else {
-                    charset_encode_char(cs, i64::from(c))
-                };
-                if let (Some((_, dim, c96)), Some(code)) = (desig_of, encoded) {
-                    return Some((cs, code, dim, c96));
+                if let Some(hit) = try_encode_with(cs, c) {
+                    return Some(hit);
                 }
             }
             None
         }
     };
-    let classify = |c: u32| -> (SymId, i64, i64, bool) {
-        try_classify(c)
-            .or_else(|| try_classify(dc))
+    let classify = |c: u32, preferred: Option<SymId>| -> (SymId, i64, i64, bool) {
+        try_classify(c, preferred)
+            .or_else(|| try_classify(dc, None))
             .unwrap_or((ascii, 0x20, 1, false))
     };
 
-    let chars: Vec<u32> = coding_source_codepoints(s).collect();
+    let mut positioned_iter = coding_source_codepoints(s);
+    let mut chars: Vec<(usize, u32)> = Vec::new();
+    while let Some(pair) = positioned_iter.next_with_pos() {
+        chars.push(pair);
+    }
+    let mut preferred_cursor =
+        (annotate_charset && !preferred_charsets.is_empty()).then(|| preferred_charsets.cursor());
     let mut at_bol = true;
     let mut index = 0;
     while index < chars.len() {
-        let c = chars[index];
+        let (prop_pos, c) = chars[index];
         index += 1;
         if at_bol && designate_at_bol {
             // coding.c:4312-4360 writes designations before the line. The
@@ -5277,13 +5347,13 @@ fn encode_via_iso2022_with_default(
             // multi-register lookahead split is not attested.
             if let Some(graphic) = chars[index - 1..]
                 .iter()
-                .copied()
+                .map(|&(_, ch)| ch)
                 .take_while(|ch| *ch != 0x0A)
                 .find(|ch| {
                     !(*ch < 0x20 || *ch == 0x7F || neovm_value::emacs_char::char_byte8_p(*ch))
                 })
             {
-                let (charset, _, _, chars_96) = classify(graphic);
+                let (charset, _, _, chars_96) = classify(graphic, None);
                 let reg = desig
                     .iter()
                     .position(|&d| d == Some(charset))
@@ -5318,7 +5388,10 @@ fn encode_via_iso2022_with_default(
             out.push(neovm_value::emacs_char::char_to_byte8(c));
             continue;
         }
-        let (charset, code, dim, chars_96) = classify(c);
+        let preferred = preferred_cursor
+            .as_mut()
+            .and_then(|cursor| cursor.at(prop_pos));
+        let (charset, code, dim, chars_96) = classify(c, preferred);
         // Register the charset is designated to: an existing designation, else
         // the reg-usage rule for its set size (GNU `setup_iso_safe_charsets`).
         let reg = desig
@@ -7749,9 +7822,25 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
     // Mac's `\n -> \r` translated) and `:encode-translation-table` /
     // `standard-translation-table-for-encode` runs into the source every codec
     // then reads.
+    let mut preferred_charsets = crate::emacs_core::coding::PreferredCharsetRuns::default();
     if encode {
+        // GNU `setup_coding_system` (`src/coding.c:5750-5751`) enables
+        // `CODING_ANNOTATE_CHARSET_MASK` only for ISO-2022 coding systems with
+        // `CODING_ISO_FLAG_DESIGNATION`. Extract `charset` text-property runs
+        // before EOL expansion or translation replaces `args[0]`.
+        if codecs.full_iso.as_ref().is_some_and(|(spec, _)| {
+            spec.flags
+                .contains(crate::emacs_core::coding::IsoFlag::Designation)
+        }) && let Some(source) = args[0].as_lisp_string()
+        {
+            preferred_charsets = crate::emacs_core::coding::PreferredCharsetRuns::from_source(
+                source,
+                ctx.symbol_mode(),
+            );
+        }
         // GNU maps a hidden newline first, so the end-of-line conversion
-        // below sees a newline (src/coding.c:7681).
+        // below sees a newline (src/coding.c:7681). This is 1-to-1 per
+        // character, so `preferred_charsets` indices remain unchanged.
         if encoding_boundary == EncodingBoundary::FileRegion(CarriageReturn::HiddenNewline)
             && let Some(shown) = args[0].as_lisp_string().and_then(show_hidden_newlines)
         {
@@ -7774,26 +7863,37 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         if !encode_translation.is_empty() {
             let resolved_eol =
                 runtime_coding_eol(ctx.coding_systems(), coding).for_encode(encode_eol_conversion);
-            let translated =
-                encode_translation.translate_for_encode(source, resolved_eol, ctx.symbol_mode());
+            let (translated, remapped_preferred) = encode_translation.translate_for_encode(
+                source,
+                resolved_eol,
+                ctx.symbol_mode(),
+                (!preferred_charsets.is_empty()).then_some(&preferred_charsets),
+            );
+            preferred_charsets = remapped_preferred;
             args[0] = Value::heap_string(translated);
             if let Some(nocopy) = args.get_mut(2) {
                 *nocopy = Value::NIL;
             }
-        } else if let Some(expanded) =
-            expand_source_eol_policy(source, codecs.eol.for_encode(encode_eol_conversion))
-        {
-            args[0] = Value::heap_string(expanded);
-            // The fall-through arm re-reads `args[1]`, so the name has to be
-            // spent there too or `encode_lisp_string` would expand a second
-            // time and emit CR CR LF.
-            args[1] = Value::from_sym_id(coding.symbol());
-            // NOCOPY promises the caller's own string object back.  A source
-            // that needed EOL expansion is a fresh object already, so the
-            // promise no longer applies and the identity fast path downstream
-            // must not fire on the expanded bytes.
-            if let Some(nocopy) = args.get_mut(2) {
-                *nocopy = Value::NIL;
+        } else {
+            let resolved_eol = codecs.eol.for_encode(encode_eol_conversion);
+            if let Some(expanded) = expand_source_eol_policy(source, resolved_eol) {
+                if !preferred_charsets.is_empty()
+                    && matches!(resolved_eol, crate::emacs_core::coding::ResolvedEol::Dos)
+                {
+                    preferred_charsets = preferred_charsets.remap_dos_eol(source);
+                }
+                args[0] = Value::heap_string(expanded);
+                // The fall-through arm re-reads `args[1]`, so the name has to be
+                // spent there too or `encode_lisp_string` would expand a second
+                // time and emit CR CR LF.
+                args[1] = Value::from_sym_id(coding.symbol());
+                // NOCOPY promises the caller's own string object back.  A source
+                // that needed EOL expansion is a fresh object already, so the
+                // promise no longer applies and the identity fast path downstream
+                // must not fire on the expanded bytes.
+                if let Some(nocopy) = args.get_mut(2) {
+                    *nocopy = Value::NIL;
+                }
             }
         }
     }
@@ -7886,6 +7986,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
                     encoding_boundary,
                     state,
                     default_char,
+                    &preferred_charsets,
                 );
                 Ok(Value::heap_string(
                     neovm_value::heap_types::LispString::from_unibyte(bytes),
@@ -8277,7 +8378,25 @@ impl PureFileNameCodec {
     }
 
     fn encode_bytes(&self, source: &neovm_value::heap_types::LispString) -> Vec<u8> {
-        let expanded = expand_source_eol_policy(source, self.eol.for_encode(self.eol_conversion));
+        let resolved_eol = self.eol.for_encode(self.eol_conversion);
+        let mut preferred_charsets = if self.full_iso.as_ref().is_some_and(|(spec, _)| {
+            spec.flags
+                .contains(crate::emacs_core::coding::IsoFlag::Designation)
+        }) {
+            crate::emacs_core::coding::PreferredCharsetRuns::from_source(
+                source,
+                neovm_value::tagged::SymbolMode::Bare,
+            )
+        } else {
+            crate::emacs_core::coding::PreferredCharsetRuns::default()
+        };
+        let expanded = expand_source_eol_policy(source, resolved_eol);
+        if expanded.is_some()
+            && !preferred_charsets.is_empty()
+            && matches!(resolved_eol, crate::emacs_core::coding::ResolvedEol::Dos)
+        {
+            preferred_charsets = preferred_charsets.remap_dos_eol(source);
+        }
         let source = expanded.as_ref().unwrap_or(source);
         let default_char = self.default_char;
         if let Some(imap) = self.utf7 {
@@ -8310,6 +8429,7 @@ impl PureFileNameCodec {
                 EncodingBoundary::CompleteText,
                 &mut scratch,
                 default_char,
+                &preferred_charsets,
             )
         } else if let Some((spec, charsets)) = &self.euc {
             encode_via_euc(source, spec, charsets, default_char)

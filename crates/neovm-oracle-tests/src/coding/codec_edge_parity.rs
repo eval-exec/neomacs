@@ -148,3 +148,48 @@ fn oracle_char_charset_unencodable_and_terminal_coding_validation_parity() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_iso2022_charset_text_property_and_hz_parity() {
+    let form = r#"
+(progn
+  (define-charset-alias 'neovm-gb2312-alias 'chinese-gb2312)
+  (let* ((s1 (propertize (string 99 97 102 233 19990 30028) 'charset 'chinese-gb2312))
+         (s2 (concat (propertize (string 233) 'charset 'chinese-gb2312)
+                     (string 233)
+                     (propertize (string 233) 'charset 'chinese-gb2312)))
+         (s3 (propertize (concat "a\n" (string 233) "\nb") 'charset 'chinese-gb2312))
+         (s-alias (propertize (string 233) 'charset 'neovm-gb2312-alias))
+         (s-bogus (propertize (string 233) 'charset 'not-a-real-charset))
+         (s-fallback (propertize (string 169) 'charset 'chinese-gb2312))
+         (s-kanji-78 (propertize (string #x4e9c) 'charset 'japanese-jisx0208-1978))
+         (s-kanji-83 (propertize (string #x4e9c) 'charset 'japanese-jisx0208))
+         (tbl (make-translation-table-from-alist (list (cons ?x (vector 233 233)))))
+         (s-trans (propertize "x" 'charset 'chinese-gb2312)))
+    (list
+     (append (encode-coding-string s1 'iso-2022-7bit) nil)
+     (with-temp-buffer
+       (insert (string 99 97 102 233 19990 30028))
+       (put-text-property (point-min) (point-max) 'charset 'chinese-gb2312)
+       (encode-coding-region (point-min) (point-max) 'iso-2022-7bit)
+       (append (buffer-string) nil))
+     (append (encode-coding-string s2 'iso-2022-7bit) nil)
+     (append (encode-coding-string s3 'iso-2022-7bit-dos) nil)
+     (append (encode-coding-string s-alias 'iso-2022-7bit) nil)
+     (append (encode-coding-string s-bogus 'iso-2022-7bit) nil)
+     (append (encode-coding-string s-fallback 'iso-2022-7bit) nil)
+     (append (encode-coding-string (propertize (string 233) 'charset 'chinese-gb2312) 'iso-2022-jp) nil)
+     (append (encode-coding-string s-kanji-78 'iso-2022-jp) nil)
+     (append (encode-coding-string s-kanji-83 'iso-2022-jp) nil)
+     (append (encode-coding-string s-kanji-78 'iso-2022-7bit) nil)
+     (let ((standard-translation-table-for-encode tbl))
+       (append (encode-coding-string s-trans 'iso-2022-7bit) nil))
+     (equal (encode-coding-string s1 'emacs-mule)
+            (encode-coding-string (string 99 97 102 233 19990 30028) 'emacs-mule))
+     (append (encode-coding-string (string 99 97 102 233 19990 30028) 'chinese-hz) nil))))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK ((99 97 102 27 36 65 40 38 74 64 61 103 27 40 66) (99 97 102 27 36 65 40 38 74 64 61 103 27 40 66) (27 36 65 40 38 27 44 65 105 27 36 65 40 38 27 40 66) (97 13 10 27 36 65 40 38 27 40 66 13 10 98) (27 36 65 40 38 27 40 66) (27 44 65 105 27 40 66) (27 44 65 41 27 40 66) (32) (27 36 64 48 33 27 40 66) (27 36 66 48 33 27 40 66) (27 36 64 48 33 27 40 66) (27 36 65 40 38 40 38 27 40 66) t (99 97 102 126 123 40 38 74 64 61 103 126 125))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

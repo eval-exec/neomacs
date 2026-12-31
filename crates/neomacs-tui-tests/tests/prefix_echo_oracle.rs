@@ -106,6 +106,12 @@ fn keys_are_echoed_at_once_after_a_mouse_event() {
         r#";;; -*- lexical-binding: t -*-
 (setq echo-keystrokes 30)
 (xterm-mouse-mode 1)
+;; On X11/PGTK/W32 builds, `loadup.el:304-309,335,357-362` loads
+;; `touch-screen.el`, which binds `[nil touchscreen-begin]` and
+;; `[nil touchscreen-end]` in `function-key-map` (`touch-screen.el:1978-1981`).
+;; Clear `[nil]` here so the `nil` returned by `read_char_x_menu_prompt`
+;; terminates `read_key_sequence` uniformly on every platform oracle.
+(define-key function-key-map [nil] nil)
 (let ((plain (make-sparse-keymap)) (menu (make-sparse-keymap "Pick")))
   (define-key plain "a" 'ignore)
   (define-key menu [one] '(menu-item "First" pick-one))

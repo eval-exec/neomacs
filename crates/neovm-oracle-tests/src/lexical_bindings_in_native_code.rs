@@ -70,7 +70,9 @@ fn oracle_system_functions_do_not_see_lexical_bindings() {
               (call-process "/bin/sh" nil t nil "-c" "echo \"<$LC_ROW>\"")
               (buffer-string)))
            (default-directory "/"
-            (with-temp-buffer (call-process "/bin/pwd" nil t) (equal (buffer-string) "/\n")))
+            (with-temp-buffer
+              (call-process "/bin/sh" nil t nil "-c" "pwd")
+              (equal (buffer-string) "/\n")))
            (load-suffixes '(".row") (member ".row" (get-load-suffixes)))"#,
     );
     assert_oracle_parity_expect(
