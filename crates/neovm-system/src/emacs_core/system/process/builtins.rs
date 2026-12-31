@@ -4209,14 +4209,59 @@ pub(crate) fn builtin_process_attributes(
     if let Some(id) = eval.processes().process_with_os_pid(pid) {
         eval.processes_mut().reap_observed_child(id);
     }
-    builtin_process_attributes_impl(args)
+    builtin_process_attributes_impl(eval, args)
+}
+
+/// The attributes of a process while they are being gathered.  They are kept
+/// alive, because decoding a text can run Lisp.
+pub(super) struct ProcessAttributeList<'a> {
+    eval: &'a mut Context,
+    attributes: Vec<Value>,
+}
+
+impl ProcessAttributeList<'_> {
+    pub(super) fn add(&mut self, key: &'static str, value: Value) {
+        let attribute = Value::cons(Value::symbol(key), value);
+        self.eval.push_specpdl_root(attribute);
+        self.attributes.push(attribute);
+    }
+
+    /// GNU: "Command name is encoded in locale-coding-system; decode it."
+    pub(super) fn add_decoded(
+        &mut self,
+        key: &'static str,
+        text: &ForeignBytes,
+    ) -> Result<(), Flow> {
+        let text =
+            neovm_text::encoding::decode_system_message_in_context(self.eval, text.as_bytes())?;
+        self.add(key, text);
+        Ok(())
+    }
+}
+
+/// The alist of what GATHER adds.  GNU puts each attribute in front of the
+/// earlier ones.
+fn process_attribute_list(
+    eval: &mut Context,
+    gather: impl FnOnce(&mut ProcessAttributeList<'_>) -> Result<(), Flow>,
+) -> EvalResult {
+    let roots = eval.save_specpdl_roots();
+    let mut list = ProcessAttributeList {
+        eval,
+        attributes: Vec::new(),
+    };
+    let gathered = gather(&mut list);
+    let attributes = list.attributes;
+    let result = gathered.map(|()| Value::list(attributes.into_iter().rev().collect::<Vec<_>>()));
+    eval.restore_specpdl_roots(roots);
+    result
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn builtin_process_attributes_impl(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_process_attributes_impl(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("process-attributes", &args, 1)?;
     let pid = cons_to_os_pid(args[0])?;
-    darwin_attributes::attributes(pid)
+    darwin_attributes::attributes(eval, pid)
 }
 
 #[cfg(any(test, feature = "test-support", target_os = "macos"))]
@@ -4227,7 +4272,7 @@ mod darwin_attributes;
 pub use darwin_attributes::elapsed_time;
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn builtin_process_attributes_impl(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_process_attributes_impl(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("process-attributes", &args, 1)?;
     let pid = cons_to_os_pid(args[0])?;
     if !sys::process_is_alive(pid) {
@@ -4238,85 +4283,83 @@ pub(crate) fn builtin_process_attributes_impl(args: &[Value]) -> EvalResult {
     // (`src/sysdep.c:3588-3788`) order, then reverse once to match GNU's
     // `Fcons (Fcons (key, val), attrs)` prepending (just like
     // `darwin_attributes.rs`).
-    let mut attrs = Vec::new();
-    let mut add = |key: &'static str, value| attrs.push(Value::cons(Value::symbol(key), value));
-    if let Some((euid, egid)) = sys::process_effective_ids(pid) {
-        add("euid", Value::fixnum(euid as i64));
-        add(
-            "user",
-            Value::string(sys::user_name(euid).unwrap_or_else(|| euid.to_string())),
-        );
-        add("egid", Value::fixnum(egid as i64));
-        add(
-            "group",
-            Value::string(sys::group_name(egid).unwrap_or_else(|| egid.to_string())),
-        );
-    }
+    process_attribute_list(eval, |attrs| {
+        if let Some((euid, egid)) = sys::process_effective_ids(pid) {
+            attrs.add("euid", Value::fixnum(euid as i64));
+            if let Some(user) = sys::user_name(euid) {
+                attrs.add("user", user.into_value_by_content());
+            }
+            attrs.add("egid", Value::fixnum(egid as i64));
+            if let Some(group) = sys::group_name(egid) {
+                attrs.add("group", group.into_value_by_content());
+            }
+        }
 
-    let stat = sys::process_stat(pid).unwrap_or_else(|| sys::ProcStatSnapshot::fallback(pid));
-    add("comm", Value::string(stat.comm.clone()));
-    add("state", Value::string(stat.state));
-    add("ppid", Value::fixnum(stat.ppid));
-    add("pgrp", Value::fixnum(stat.pgrp));
-    add("sess", Value::fixnum(stat.sess));
-    add("ttname", Value::string(stat.ttname));
-    add("tpgid", Value::fixnum(stat.tpgid));
-    add("minflt", Value::fixnum(stat.minflt));
-    add("majflt", Value::fixnum(stat.majflt));
-    add("cminflt", Value::fixnum(stat.cminflt));
-    add("cmajflt", Value::fixnum(stat.cmajflt));
-    let hz = sys::clock_ticks_per_second();
-    add("utime", time_list_from_ticks(stat.utime_ticks, hz));
-    add("stime", time_list_from_ticks(stat.stime_ticks, hz));
-    let total_ticks = stat.utime_ticks.saturating_add(stat.stime_ticks);
-    add("time", time_list_from_ticks(total_ticks, hz));
-    add("cutime", time_list_from_ticks(stat.cutime_ticks, hz));
-    add("cstime", time_list_from_ticks(stat.cstime_ticks, hz));
-    let total_child_ticks = stat.cutime_ticks.saturating_add(stat.cstime_ticks);
-    add("ctime", time_list_from_ticks(total_child_ticks, hz));
-    let start_epoch_time = sys::boot_time_secs().map(|boot_secs| {
-        let (start_rel_secs, start_rel_usecs) = ticks_to_secs_usecs(stat.start_ticks, hz);
-        (boot_secs.saturating_add(start_rel_secs), start_rel_usecs)
-    });
-    let (start_secs, start_usecs) = start_epoch_time.unwrap_or((0, 0));
-    add("start", time_list_from_secs_usecs(start_secs, start_usecs));
-    let elapsed = match (now_epoch_secs_usecs(), start_epoch_time) {
-        (Some(now), Some(start)) => nonnegative_time_diff(now, start),
-        _ => (0, 0),
-    };
-    add("etime", time_list_from_secs_usecs(elapsed.0, elapsed.1));
-    let elapsed_secs = elapsed.0 as f64 + (elapsed.1 as f64 / 1_000_000.0);
-    let total_cpu_secs = if hz > 0 {
-        (total_ticks as f64) / (hz as f64)
-    } else {
-        0.0
-    };
-    let pcpu = if elapsed_secs > 0.0 {
-        (total_cpu_secs * 100.0) / elapsed_secs
-    } else {
-        0.0
-    };
-    add(
-        "pcpu",
-        Value::make_float(if pcpu.is_finite() { pcpu.max(0.0) } else { 0.0 }),
-    );
-    add("pri", Value::fixnum(stat.pri));
-    add("nice", Value::fixnum(stat.nice));
-    add("thcount", Value::fixnum(stat.thcount));
-    add("vsize", Value::fixnum(stat.vsize / 1024));
-    add("rss", Value::fixnum(stat.rss));
-    let pmem = sys::total_memory_kb()
-        .filter(|mem_total_kb| *mem_total_kb > 0)
-        .map(|mem_total_kb| (stat.rss as f64 * 100.0) / mem_total_kb as f64)
-        .unwrap_or(0.0);
-    add(
-        "pmem",
-        Value::make_float(if pmem.is_finite() { pmem.max(0.0) } else { 0.0 }),
-    );
-    add("args", Value::string(sys::process_cmdline(pid, &stat.comm)));
-
-    attrs.reverse();
-    Ok(Value::list(attrs))
+        let stat = sys::process_stat(pid).unwrap_or_else(|| sys::ProcStatSnapshot::fallback(pid));
+        attrs.add_decoded("comm", &stat.comm)?;
+        attrs.add("state", Value::string(stat.state));
+        attrs.add("ppid", Value::fixnum(stat.ppid));
+        attrs.add("pgrp", Value::fixnum(stat.pgrp));
+        attrs.add("sess", Value::fixnum(stat.sess));
+        attrs.add("ttname", Value::string(stat.ttname));
+        attrs.add("tpgid", Value::fixnum(stat.tpgid));
+        attrs.add("minflt", Value::fixnum(stat.minflt));
+        attrs.add("majflt", Value::fixnum(stat.majflt));
+        attrs.add("cminflt", Value::fixnum(stat.cminflt));
+        attrs.add("cmajflt", Value::fixnum(stat.cmajflt));
+        let hz = sys::clock_ticks_per_second();
+        attrs.add("utime", time_list_from_ticks(stat.utime_ticks, hz));
+        attrs.add("stime", time_list_from_ticks(stat.stime_ticks, hz));
+        let total_ticks = stat.utime_ticks.saturating_add(stat.stime_ticks);
+        attrs.add("time", time_list_from_ticks(total_ticks, hz));
+        attrs.add("cutime", time_list_from_ticks(stat.cutime_ticks, hz));
+        attrs.add("cstime", time_list_from_ticks(stat.cstime_ticks, hz));
+        let total_child_ticks = stat.cutime_ticks.saturating_add(stat.cstime_ticks);
+        attrs.add("ctime", time_list_from_ticks(total_child_ticks, hz));
+        let start_epoch_time = sys::boot_time_secs().map(|boot_secs| {
+            let (start_rel_secs, start_rel_usecs) = ticks_to_secs_usecs(stat.start_ticks, hz);
+            (boot_secs.saturating_add(start_rel_secs), start_rel_usecs)
+        });
+        let (start_secs, start_usecs) = start_epoch_time.unwrap_or((0, 0));
+        attrs.add("start", time_list_from_secs_usecs(start_secs, start_usecs));
+        let elapsed = match (now_epoch_secs_usecs(), start_epoch_time) {
+            (Some(now), Some(start)) => nonnegative_time_diff(now, start),
+            _ => (0, 0),
+        };
+        attrs.add("etime", time_list_from_secs_usecs(elapsed.0, elapsed.1));
+        let elapsed_secs = elapsed.0 as f64 + (elapsed.1 as f64 / 1_000_000.0);
+        let total_cpu_secs = if hz > 0 {
+            (total_ticks as f64) / (hz as f64)
+        } else {
+            0.0
+        };
+        let pcpu = if elapsed_secs > 0.0 {
+            (total_cpu_secs * 100.0) / elapsed_secs
+        } else {
+            0.0
+        };
+        attrs.add(
+            "pcpu",
+            Value::make_float(if pcpu.is_finite() { pcpu.max(0.0) } else { 0.0 }),
+        );
+        attrs.add("pri", Value::fixnum(stat.pri));
+        attrs.add("nice", Value::fixnum(stat.nice));
+        attrs.add("thcount", Value::fixnum(stat.thcount));
+        attrs.add("vsize", Value::fixnum(stat.vsize / 1024));
+        attrs.add("rss", Value::fixnum(stat.rss));
+        let pmem = sys::total_memory_kb()
+            .filter(|mem_total_kb| *mem_total_kb > 0)
+            .map(|mem_total_kb| (stat.rss as f64 * 100.0) / mem_total_kb as f64)
+            .unwrap_or(0.0);
+        attrs.add(
+            "pmem",
+            Value::make_float(if pmem.is_finite() { pmem.max(0.0) } else { 0.0 }),
+        );
+        if let Some(args) = sys::process_cmdline(pid, &stat.comm) {
+            attrs.add_decoded("args", &args)?;
+        }
+        Ok(())
+    })
 }
 
 /// GNU's `CONS_TO_INTEGER (x, pid_t, pid)` (src/lisp.h:4188-4191) -- the one

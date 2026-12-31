@@ -15,6 +15,14 @@ fn unibyte_keeps_every_byte() {
 }
 
 #[test]
+fn a_system_message_is_multibyte_unless_it_is_not_utf_8() {
+    let message = |text: &[u8]| shape(ForeignBytes::from(text.to_vec()).into_system_message());
+    assert_eq!(message(b"Bad"), (true, b"Bad".to_vec()));
+    assert_eq!(message("é".as_bytes()), (true, "é".as_bytes().to_vec()));
+    assert_eq!(message(b"\xe9"), (false, b"\xe9".to_vec()));
+}
+
+#[test]
 fn by_content_is_multibyte_only_for_valid_non_ascii_text() {
     for (bytes, multibyte) in [
         (&b"plain"[..], false),

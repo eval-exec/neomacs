@@ -86,7 +86,7 @@ const EXPECTED: &[(&str, &str, usize)] = &[
     (
         "neovm-value/src/tagged/gc/mark_sweep.rs",
         "for_each_root",
-        5,
+        6,
     ),
     (
         "neovm-value/src/tagged/gc/publication_roots.rs",

@@ -5,8 +5,18 @@ fn darwin_argument_blob_preserves_spaces_and_empty_arguments() {
     let mut blob = 4i32.to_ne_bytes().to_vec();
     blob.extend_from_slice(b"/bin/sh\0\0\0/bin/sh\0-c\0\0sleep 300\0IGNORED=environment\0");
     assert_eq!(
-        parse_darwin_args(&blob).as_deref(),
-        Some("/bin/sh -c  sleep 300")
+        parse_darwin_args(&blob),
+        Some(ForeignBytes::from("/bin/sh -c  sleep 300"))
+    );
+}
+
+#[test]
+fn darwin_argument_blob_keeps_bytes_that_are_not_text() {
+    let mut blob = 2i32.to_ne_bytes().to_vec();
+    blob.extend_from_slice(b"/bin/sh\0\0sh\0caf\xe9\0");
+    assert_eq!(
+        parse_darwin_args(&blob),
+        Some(ForeignBytes::from(b"sh caf\xe9".to_vec()))
     );
 }
 
@@ -48,8 +58,8 @@ fn darwin_native_self_snapshot_has_host_identity_and_real_units() {
     assert_eq!(snapshot.euid, uid);
     assert_eq!(snapshot.ppid, i64::from(ppid));
     assert_eq!(snapshot.pgrp, i64::from(pgrp));
-    assert!(!snapshot.comm.is_empty());
-    assert!(matches!(snapshot.state.as_str(), "R" | "S"));
+    assert!(!snapshot.comm.as_bytes().is_empty());
+    assert!(matches!(snapshot.state, "R" | "S"));
     assert!(snapshot.start.seconds > 1_000_000_000);
     assert!(snapshot.start.microseconds < 1_000_000);
     let memory = snapshot.memory.expect("own task memory is inspectable");
@@ -57,7 +67,11 @@ fn darwin_native_self_snapshot_has_host_identity_and_real_units() {
     assert!(memory.resident_kilobytes > 0);
     assert!(memory.threads > 0);
     assert!(snapshot.usage.is_some());
-    assert!(snapshot.args.is_some_and(|args| !args.is_empty()));
+    assert!(
+        snapshot
+            .args
+            .is_some_and(|args| !args.as_bytes().is_empty())
+    );
 }
 
 #[test]

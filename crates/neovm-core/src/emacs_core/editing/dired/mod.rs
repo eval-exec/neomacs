@@ -14,7 +14,9 @@ use super::value::*;
 use crate::emacs_core::error::LispCondition;
 use crate::emacs_core::error::expect_args_range;
 use crate::heap_types::LispString;
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::system_vocab::errno::Errno;
+use neovm_value::system_vocab::posix_lookup;
 use std::collections::VecDeque;
 use std::fs;
 
@@ -138,16 +140,6 @@ fn system_time_to_secs_nanos(time: std::time::SystemTime) -> Option<(i64, i64)> 
     Some((d.as_secs() as i64, d.subsec_nanos() as i64))
 }
 
-#[cfg(unix)]
-fn uid_to_name(uid: u32) -> Option<String> {
-    neovm_value::system_vocab::posix_lookup::lookup_user_name(uid)
-}
-
-#[cfg(unix)]
-fn gid_to_name(gid: u32) -> Option<String> {
-    neovm_value::system_vocab::posix_lookup::lookup_group_name(gid)
-}
-
 // ---------------------------------------------------------------------------
 // file-attributes core
 // ---------------------------------------------------------------------------
@@ -266,20 +258,16 @@ fn build_file_attributes_with_metadata(
         },
     );
     let (uid_val, gid_val) = if id_format.ids_as_strings() {
-        (
-            Value::string(
-                ownership
-                    .user
-                    .name
-                    .unwrap_or_else(|| ownership.user.id.to_string()),
-            ),
-            Value::string(
-                ownership
-                    .group
-                    .name
-                    .unwrap_or_else(|| ownership.group.id.to_string()),
-            ),
-        )
+        let root_scope = ctx.save_specpdl_roots();
+        ctx.push_specpdl_root(file_type);
+        ctx.push_specpdl_root(nlinks);
+        let user = ownership.user.name_value(ctx);
+        if let Ok(user) = user {
+            ctx.push_specpdl_root(user);
+        }
+        let group = ownership.group.name_value(ctx);
+        ctx.restore_specpdl_roots(root_scope);
+        (user?, group?)
     } else {
         (
             Value::fixnum(ownership.user.id),
@@ -704,71 +692,43 @@ fn file_attributes_lessp_car(val: &Value) -> Result<Value, Flow> {
 
 /// (system-users)
 ///
-/// Return a list of user names on the system.
-/// Reads `/etc/passwd` and returns account names in oracle-compatible order.
-pub(crate) fn builtin_system_users(args: &[Value]) -> EvalResult {
-    expect_args_range("system-users", &args, 0, 0)?;
-
-    let mut users = read_colon_file_names(&system_users_passwd_path());
-    if users.is_empty() {
-        let fallback_user = std::env::var("USER")
-            .or_else(|_| std::env::var("LOGNAME"))
-            .unwrap_or_else(|_| "unknown".to_string());
-        users.push(fallback_user);
+/// GNU `Fsystem_users` (`src/dired.c`): the users the system lists, the last
+/// one first, or the value of `user-real-login-name` when it lists none.
+pub(crate) fn builtin_system_users(ctx: &mut Context, args: &[Value]) -> EvalResult {
+    expect_args_range("system-users", args, 0, 0)?;
+    let users = decoded_account_names(ctx, posix_lookup::user_names())?;
+    if users.is_nil() {
+        let current = ctx.visible_variable_value_or_nil("user-real-login-name");
+        return Ok(Value::list(vec![current]));
     }
-
-    Ok(Value::list(
-        users.into_iter().map(Value::string).collect::<Vec<_>>(),
-    ))
+    Ok(users)
 }
 
 /// (system-groups)
 ///
-/// Return a list of group names on the system.
-/// Reads `/etc/group` and returns group names in oracle-compatible order.
-pub(crate) fn builtin_system_groups(args: &[Value]) -> EvalResult {
-    expect_args_range("system-groups", &args, 0, 0)?;
-    let groups = read_colon_file_names(&system_groups_path());
-    if groups.is_empty() {
-        return Ok(Value::NIL);
-    }
-    Ok(Value::list(
-        groups.into_iter().map(Value::string).collect::<Vec<_>>(),
-    ))
+/// GNU `Fsystem_groups` (`src/dired.c`): the groups the system lists, the last
+/// one first.
+pub(crate) fn builtin_system_groups(ctx: &mut Context, args: &[Value]) -> EvalResult {
+    expect_args_range("system-groups", args, 0, 0)?;
+    decoded_account_names(ctx, posix_lookup::group_names())
 }
 
-fn parse_colon_file_names(contents: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    for line in contents.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if let Some((name, _rest)) = trimmed.split_once(':') {
-            let name = name.trim();
-            if !name.is_empty() {
-                names.push(name.to_string());
-            }
-        }
-    }
-    // Emacs' output order matches reverse file order.
-    names.reverse();
-    names
-}
-
-fn system_users_passwd_path() -> String {
-    "/etc/passwd".to_string()
-}
-
-fn system_groups_path() -> String {
-    "/etc/group".to_string()
-}
-
-fn read_colon_file_names(path: &str) -> Vec<String> {
-    match fs::read_to_string(path) {
-        Ok(contents) => parse_colon_file_names(&contents),
-        Err(_) => Vec::new(),
-    }
+/// GNU's loop `names = Fcons (DECODE_SYSTEM (build_string (name)), names)`.
+fn decoded_account_names(ctx: &mut Context, names: Vec<ForeignBytes>) -> EvalResult {
+    let roots = ctx.save_specpdl_roots();
+    let decoded = names
+        .into_iter()
+        .rev()
+        .map(|name| {
+            let name =
+                crate::encoding::decode_system_in_context(ctx, name.into_value_by_content())?;
+            ctx.push_specpdl_root(name);
+            Ok(name)
+        })
+        .collect::<Result<Vec<_>, Flow>>()
+        .map(Value::list);
+    ctx.restore_specpdl_roots(roots);
+    decoded
 }
 
 // ---------------------------------------------------------------------------

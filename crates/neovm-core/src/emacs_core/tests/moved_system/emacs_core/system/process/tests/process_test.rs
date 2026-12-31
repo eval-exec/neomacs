@@ -235,7 +235,10 @@ fn waitpid_signal_status_preserves_core_dump_flag_for_sentinel_messages() {
         status,
         process_status_signal_value_with_core(libc::SIGQUIT, true)
     );
-    assert_eq!(gnu_process_status_message(status), "quit (core dumped)\n");
+    assert_eq!(
+        StatusMessage::for_status(status).undecoded(),
+        "quit (core dumped)\n"
+    );
 }
 
 #[test]

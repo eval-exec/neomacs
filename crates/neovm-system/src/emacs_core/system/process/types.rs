@@ -1854,45 +1854,125 @@ pub(super) fn process_status_from_pty_exit(status: &portable_pty::ExitStatus) ->
     }
 }
 
-/// GNU `status_message` (process.c): the human-readable sentinel/buffer message
-/// for a finished process status. Signal/stop death reports the `strsignal`
-/// description with its first character down-cased; a non-zero exit reports
-/// "exited abnormally with code N"; a zero exit reports "finished".
+/// GNU `status_message (p)` (`src/process.c`), up to the point where it needs
+/// Lisp: what a process sentinel and a process buffer are told about a status.
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(super) fn gnu_process_status_message(status: Value) -> String {
-    match ProcessStatusSymbol::from_status_value(status) {
-        Some(ProcessStatusSymbol::Exit) => {
-            let code = process_status_code_value(status);
-            if code == 0 {
-                "finished\n".to_string()
-            } else {
-                format!("exited abnormally with code {code}\n")
+pub(super) enum StatusMessage {
+    /// A sentence of the editor.
+    Text(std::borrow::Cow<'static, str>),
+    /// The process was stopped or killed.
+    Signal {
+        /// What the system calls the signal, in the language and the coding
+        /// system of the locale.
+        description: Option<ForeignBytes>,
+        core_dumped: bool,
+    },
+}
+
+impl StatusMessage {
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    fn for_status(status: Value) -> Self {
+        match ProcessStatusSymbol::from_status_value(status) {
+            Some(ProcessStatusSymbol::Exit) => match process_status_code_value(status) {
+                0 => Self::Text("finished\n".into()),
+                code => Self::Text(format!("exited abnormally with code {code}\n").into()),
+            },
+            Some(ProcessStatusSymbol::Failed) => match process_status_code_lisp_value(status) {
+                Some(code) => Self::Text(
+                    format!("failed with code {}\n", process_status_code_message(code)).into(),
+                ),
+                None => Self::Text("failed with code 0\n".into()),
+            },
+            Some(ProcessStatusSymbol::Signal) | Some(ProcessStatusSymbol::Stop) => Self::Signal {
+                description: sys::signal_description(process_status_code_value(status) as i32),
+                core_dumped: process_status_core_dumped_value(status),
+            },
+            Some(symbol) => Self::Text(symbol.name().into()),
+            None => Self::Text("finished\n".into()),
+        }
+    }
+
+    fn signal_suffix(core_dumped: bool) -> &'static str {
+        if core_dumped {
+            " (core dumped)\n"
+        } else {
+            "\n"
+        }
+    }
+
+    /// The Lisp string: the name of a signal is decoded with
+    /// `locale-coding-system`, stays unibyte when that is nil, and starts with
+    /// a small letter.
+    pub(super) fn into_lisp(self, ctx: &mut Context) -> EvalResult {
+        let (description, core_dumped) = match self {
+            Self::Text(text) => return Ok(Value::string(text)),
+            Self::Signal {
+                description,
+                core_dumped,
+            } => (description, core_dumped),
+        };
+        let description = match description {
+            None => LispString::from_unibyte(b"unknown".to_vec()),
+            Some(name) => {
+                let name =
+                    neovm_text::encoding::decode_system_in_context(ctx, name.into_unibyte_value())?;
+                name.as_lisp_string()
+                    .cloned()
+                    .ok_or_else(|| signal_wrong_type_string(name))?
+            }
+        };
+        Ok(Value::heap_string(
+            downcase_first_character(&description).concat(&LispString::from_unibyte(
+                Self::signal_suffix(core_dumped).as_bytes().to_vec(),
+            )),
+        ))
+    }
+
+    /// The bytes of the message for a sentence that quotes it, where there is
+    /// no evaluator to decode the name of the signal.
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(super) fn undecoded(self) -> ForeignBytes {
+        match self {
+            Self::Text(text) => ForeignBytes::from(text.into_owned()),
+            Self::Signal {
+                description,
+                core_dumped,
+            } => {
+                let mut bytes =
+                    description.map_or_else(|| b"unknown".to_vec(), ForeignBytes::into_bytes);
+                if let Some(first) = bytes.first_mut() {
+                    first.make_ascii_lowercase();
+                }
+                bytes.extend_from_slice(Self::signal_suffix(core_dumped).as_bytes());
+                ForeignBytes::from(bytes)
             }
         }
-        Some(ProcessStatusSymbol::Failed) => {
-            if let Some(code) = process_status_code_lisp_value(status) {
-                format!("failed with code {}\n", process_status_code_message(code))
-            } else {
-                "failed with code 0\n".to_string()
-            }
-        }
-        Some(ProcessStatusSymbol::Signal) | Some(ProcessStatusSymbol::Stop) => {
-            let code = process_status_code_value(status);
-            let desc = sys::signal_description(code as i32);
-            let suffix = if process_status_core_dumped_value(status) {
-                " (core dumped)\n"
-            } else {
-                "\n"
-            };
-            format!("{desc}{suffix}")
-        }
-        Some(symbol) => symbol.name().to_string(),
-        None => "finished\n".to_string(),
     }
 }
 
-pub(super) fn gnu_process_status_message_for_process(proc: &Process) -> String {
-    gnu_process_status_message_for_status(proc, proc.status)
+/// GNU `status_message` gives the name of a signal a small first letter.
+fn downcase_first_character(text: &LispString) -> LispString {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return text.clone();
+    }
+    if !text.is_multibyte() {
+        let mut bytes = bytes.to_vec();
+        bytes[0].make_ascii_lowercase();
+        return LispString::from_unibyte(bytes);
+    }
+    let (first, length) = neovm_value::emacs_char::string_char(bytes);
+    let code = i64::from(first.code());
+    let small = neovm_value::emacs_char::downcase_char_code_emacs_compat(code);
+    let mut buffer = [0; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
+    let small_length = neovm_value::emacs_char::char_string(small as u32, &mut buffer);
+    LispString::from_emacs_bytes([&buffer[..small_length], &bytes[length..]].concat())
+}
+
+/// The message for the status a process has.
+pub(super) fn status_message(proc: &Process) -> StatusMessage {
+    status_message_for(proc, proc.status)
 }
 
 /// GNU `status_message (p)` for a status that is not (yet) in `p->status`.
@@ -1901,17 +1981,17 @@ pub(super) fn gnu_process_status_message_for_process(proc: &Process) -> String {
 /// above it (:1143/:1189/:6726/:7453/:7915), so the message is always built
 /// from the SETTLED status.  This port settles at some of those sites and
 /// only records at others, so the status travels as an argument.
-pub(super) fn gnu_process_status_message_for_status(proc: &Process, status: Value) -> String {
+pub(super) fn status_message_for(proc: &Process, status: Value) -> StatusMessage {
     if proc.kind == ProcessKind::Network
         && ProcessStatusSymbol::from_status_value(status) == Some(ProcessStatusSymbol::Exit)
     {
-        return if process_status_code_value(status) == 0 {
-            "deleted\n".to_string()
+        return StatusMessage::Text(if process_status_code_value(status) == 0 {
+            "deleted\n".into()
         } else {
-            "connection broken by remote peer\n".to_string()
-        };
+            "connection broken by remote peer\n".into()
+        });
     }
-    gnu_process_status_message(status)
+    StatusMessage::for_status(status)
 }
 
 /// What became of the child `spawn_child_with_environment` tried to start.
@@ -7086,10 +7166,8 @@ impl SystemProcessInternalExt
                             remote_addr.ip().to_string(),
                         )
                     } else {
-                        let remote_name =
-                            socket2_unix_sockaddr_to_runtime_string(Some(&remote_addr));
-                        let local_name =
-                            socket2_unix_sockaddr_to_runtime_string(local_addr.as_ref());
+                        let remote_name = unix_sockaddr_name(Some(&remote_addr));
+                        let local_name = unix_sockaddr_name(local_addr.as_ref());
                         contact = process_contact_plist_put(
                             contact,
                             ProcessKeyword::Host.value(),
@@ -7099,13 +7177,13 @@ impl SystemProcessInternalExt
                         contact = process_contact_plist_put(
                             contact,
                             ProcessKeyword::Remote.value(),
-                            Value::string(&remote_name),
+                            remote_name.into_unibyte_value(),
                         )
                         .unwrap_or(contact);
                         contact = process_contact_plist_put(
                             contact,
                             ProcessKeyword::Local.value(),
-                            Value::string(&local_name),
+                            local_name.into_unibyte_value(),
                         )
                         .unwrap_or(contact);
 
@@ -7118,15 +7196,11 @@ impl SystemProcessInternalExt
                             })
                             .count()
                             + 1;
-                        let host_for_message = if remote_name.is_empty() {
-                            "-".to_string()
-                        } else {
-                            remote_name
-                        };
                         (
                             format!("{} <{}>", server_name, sequence),
                             NetworkSocket::SeqpacketStream(socket),
-                            host_for_message,
+                            // GNU has a host only for an Internet address.
+                            "-".to_string(),
                         )
                     }
                 }
@@ -7410,6 +7484,12 @@ pub trait ProcessContextExt {
         pid: ProcessId,
         sentinel: Value,
         message: &str,
+    ) -> Result<(), Flow>;
+    fn run_process_sentinel_with_message(
+        &mut self,
+        pid: ProcessId,
+        sentinel: Value,
+        message: Value,
     ) -> Result<(), Flow>;
     fn notify_process_status_sentinel(&mut self, pid: ProcessId) -> Result<(), Flow>;
     fn delete_process_running_its_sentinel(
@@ -8307,6 +8387,15 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         sentinel: Value,
         message: &str,
     ) -> Result<(), Flow> {
+        self.run_process_sentinel_with_message(pid, sentinel, Value::string(message))
+    }
+
+    fn run_process_sentinel_with_message(
+        &mut self,
+        pid: ProcessId,
+        sentinel: Value,
+        message: Value,
+    ) -> Result<(), Flow> {
         // GNU inhibits sentinel invocation in shut_down_emacs before killing
         // processes or auto-saving (emacs.c:3155; process.c:7800-7809). This
         // also covers processes created by an auto-save file handler. Hook
@@ -8328,7 +8417,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         // would instead drop a legitimately new status change.
         self.run_async_process_callback_preserving_state(
             sentinel,
-            vec![Value::make_process(pid), Value::string(message)],
+            vec![Value::make_process(pid), message],
             AsyncCallbackKind::ProcessSentinel,
         )
     }
@@ -9186,11 +9275,14 @@ impl ProcessContextInternalExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         notification: ProcessStatusNotification,
     ) -> Result<(), Flow> {
-        self.run_process_sentinel_callback(
-            notification.id(),
-            notification.sentinel(),
-            notification.message(),
-        )
+        let (id, sentinel, message) = notification.into_parts();
+        let roots = self.save_specpdl_roots();
+        self.push_specpdl_root(sentinel);
+        let result = message
+            .into_lisp(self)
+            .and_then(|message| self.run_process_sentinel_with_message(id, sentinel, message));
+        self.restore_specpdl_roots(roots);
+        result
     }
 
     fn service_process_output_for_ids(

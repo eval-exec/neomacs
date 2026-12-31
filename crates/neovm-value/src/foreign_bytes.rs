@@ -118,6 +118,21 @@ impl ForeignBytes {
     pub fn into_value_by_content(self) -> Value {
         Value::heap_string(self.into_string_by_content())
     }
+
+    /// A message of the system where no evaluator is at hand to decode it with
+    /// `locale-coding-system`: UTF-8 text, ASCII too, is multibyte, as after
+    /// GNU's decoding, and other bytes stay as they are.
+    pub fn into_system_message(self) -> LispString {
+        match std::str::from_utf8(&self.0) {
+            Ok(text) => LispString::from_utf8(text),
+            Err(_) => self.into_unibyte(),
+        }
+    }
+
+    /// [`Self::into_system_message`] as a Lisp object.
+    pub fn into_system_message_value(self) -> Value {
+        Value::heap_string(self.into_system_message())
+    }
 }
 
 impl From<Vec<u8>> for ForeignBytes {

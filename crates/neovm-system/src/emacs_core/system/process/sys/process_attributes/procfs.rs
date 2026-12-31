@@ -2,12 +2,14 @@
 
 use std::cfg_select;
 
+use neovm_value::foreign_bytes::ForeignBytes;
+
 /// Parsed fields of `/proc/<pid>/stat` (plus the derived tty name), in the raw
 /// units the kernel reports. The parent converts ticks/pages to the Lisp
 /// `process-attributes` representation.
 #[derive(Clone, Debug)]
 pub(crate) struct ProcStatSnapshot {
-    pub comm: String,
+    pub comm: ForeignBytes,
     pub state: String,
     pub ppid: i64,
     pub(crate) pgrp: i64,
@@ -35,7 +37,7 @@ impl ProcStatSnapshot {
     /// process still exists. Unsupported fields retain these fallback values.
     pub fn fallback(_pid: i64) -> Self {
         Self {
-            comm: String::new(),
+            comm: ForeignBytes::default(),
             state: String::new(),
             ppid: 0,
             pgrp: 0,
@@ -154,35 +156,37 @@ fn procfs_ttyname(rdev: i64) -> String {
     String::new()
 }
 
-/// The process's command line from `/proc/<pid>/cmdline`, NUL-separated
-/// arguments rendered with whitespace/backslash escaped and joined by spaces.
-/// Falls back to `[comm]` when the command line is empty (kernel threads).
-pub(crate) fn process_cmdline(pid: i64, comm: &str) -> String {
-    let bytes = match std::fs::read(format!("/proc/{pid}/cmdline")) {
-        Ok(bytes) => bytes,
-        Err(_) => return String::new(),
-    };
+/// The process's command line from `/proc/<pid>/cmdline`: the arguments joined
+/// by spaces, with white space and backslashes in them escaped.  An empty
+/// command line (a kernel thread) gives `[comm]`, and `None` means that the
+/// file cannot be read.
+pub(crate) fn process_cmdline(pid: i64, comm: &ForeignBytes) -> Option<ForeignBytes> {
+    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    Some(quote_cmdline(&bytes, comm))
+}
 
-    let mut end = bytes.len();
-    while end > 0 && bytes[end - 1] == 0 {
-        end -= 1;
-    }
+fn quote_cmdline(bytes: &[u8], comm: &ForeignBytes) -> ForeignBytes {
+    let end = bytes
+        .iter()
+        .rposition(|byte| *byte != 0)
+        .map_or(0, |last| last + 1);
     if end == 0 {
-        return format!("[{comm}]");
+        return ForeignBytes::from([b"[", comm.as_bytes(), b"]"].concat());
     }
 
     let mut quoted = Vec::with_capacity(end);
     for &byte in &bytes[..end] {
         if byte == 0 {
             quoted.push(b' ');
-        } else {
-            if byte.is_ascii_whitespace() || byte == b'\\' {
-                quoted.push(b'\\');
-            }
-            quoted.push(byte);
+            continue;
         }
+        // C's `isspace` also counts the vertical tab.
+        if byte.is_ascii_whitespace() || matches!(byte, 0x0b | b'\\') {
+            quoted.push(b'\\');
+        }
+        quoted.push(byte);
     }
-    String::from_utf8_lossy(&quoted).into_owned()
+    ForeignBytes::from(quoted)
 }
 
 /// The host boot time in epoch seconds, from `/proc/stat`'s `btime` line.
@@ -212,15 +216,15 @@ pub(crate) fn total_memory_kb() -> Option<i64> {
 /// may itself contain spaces, so it is extracted between the first `(` and last
 /// `)` before the remaining space-separated fields are indexed.
 pub(crate) fn process_stat(pid: i64) -> Option<ProcStatSnapshot> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let open_paren = stat.find('(')?;
-    let close_paren = stat.rfind(')')?;
-    if close_paren <= open_paren {
-        return None;
-    }
+    parse_process_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)
+}
 
-    let comm = stat.get((open_paren + 1)..close_paren)?.to_string();
-    let trailing = stat.get((close_paren + 1)..)?.trim_start();
+fn parse_process_stat(stat: &[u8]) -> Option<ProcStatSnapshot> {
+    let open_paren = stat.iter().position(|byte| *byte == b'(')?;
+    let close_paren = stat.iter().rposition(|byte| *byte == b')')?;
+    // The name of the program is any bytes at all; the rest is ASCII.
+    let comm = ForeignBytes::from(stat.get((open_paren + 1)..close_paren)?.to_vec());
+    let trailing = std::str::from_utf8(&stat[(close_paren + 1)..]).ok()?;
     let fields: Vec<&str> = trailing.split_whitespace().collect();
     if fields.len() < 22 {
         return None;
@@ -298,3 +302,7 @@ pub(crate) fn process_effective_ids(pid: i64) -> Option<(u32, u32)> {
     }
     Some((euid?, egid?))
 }
+
+#[cfg(test)]
+#[path = "../tests/procfs_process_attributes_test.rs"]
+mod tests;

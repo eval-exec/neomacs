@@ -10,6 +10,7 @@ use std::path::Path;
 use std::ptr;
 
 use neovm_value::error::{EvalResult, Flow};
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::heap_types::LispString;
 use neovm_value::value::{Value, ValueKind};
 
@@ -106,15 +107,13 @@ pub(in super::super) fn native_file_acl(filename: &LispString, path: &Path) -> E
     }
     // SAFETY: `acl_to_text` returned a NUL-terminated buffer of `length` bytes;
     // it is copied before both allocations are freed.
-    let bytes = unsafe { CStr::from_ptr(text) }.to_bytes().to_vec();
+    let text_bytes = ForeignBytes::from_c_str(unsafe { CStr::from_ptr(text) });
     // SAFETY: `text` and `acl` were allocated by `acl_to_text` and `acl_get_file`.
     unsafe {
         acl_free(text as *mut c_void);
         acl_free(acl);
     }
-    Ok(Value::make_string(
-        String::from_utf8_lossy(&bytes).into_owned(),
-    ))
+    Ok(text_bytes.into_value_by_content())
 }
 
 /// The Apple `HAVE_ACL_SET_FILE` arm of `Fset_file_acl`.

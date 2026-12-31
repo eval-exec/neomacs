@@ -1191,12 +1191,12 @@ impl TaggedHeap {
             crate::tagged::header::SqliteObjKind::Statement {
                 db_ptr: 0,
                 stmt_ptr: 0,
-                name: Box::from(""),
+                name: crate::foreign_bytes::ForeignBytes::default(),
             }
         } else {
             crate::tagged::header::SqliteObjKind::Database {
                 db_ptr: 0,
-                name: Box::from(""),
+                name: crate::foreign_bytes::ForeignBytes::default(),
             }
         };
         self.alloc_sqlite_with_kind(id, kind)

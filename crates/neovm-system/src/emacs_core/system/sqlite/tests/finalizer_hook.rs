@@ -8,12 +8,12 @@ fn standalone_sqlite_obj(
         neovm_value::tagged::header::SqliteObjKind::Statement {
             db_ptr: 0,
             stmt_ptr: 0,
-            name: Box::from(":memory:1"),
+            name: ":memory:1".into(),
         }
     } else {
         neovm_value::tagged::header::SqliteObjKind::Database {
             db_ptr: 0,
-            name: Box::from(":memory:1"),
+            name: ":memory:1".into(),
         }
     };
     Box::new(neovm_value::tagged::header::SqliteObj::new(id, kind))
@@ -34,7 +34,7 @@ fn installed_finalizer_removes_both_registry_kinds() {
         database_id,
         Arc::clone(&connection),
         0,
-        Arc::from(":memory:1"),
+        ":memory:1".into(),
     );
     insert_set(
         world,

@@ -291,12 +291,11 @@ fn native_queue_overflow_cannot_continue_an_ambiguous_watch_epoch() {
         epoch,
     };
 
-    assert!(
+    assert_eq!(
         drain
             .require_intact_epoch()
-            .expect_err("overflow must invalidate native ownership")
-            .to_string()
-            .contains("ownership epoch was lost")
+            .expect_err("overflow must invalidate native ownership"),
+        ErrorDetail::Message("inotify queue overflowed; native watch ownership epoch was lost")
     );
 }
 
@@ -323,11 +322,8 @@ fn os_failure_reaches_lisp_with_gnus_strerror_text() {
 
     let detail = ErrorDetail::os(&error);
 
-    assert_eq!(detail.to_string(), "No such file or directory");
-    assert!(
-        !detail.to_string().contains("os error"),
-        "a worker failure must not carry Rust's rendering to Lisp: {detail}"
-    );
+    // Not Rust's rendering, which would end in "(os error 2)".
+    assert_eq!(detail.message(), "No such file or directory");
 }
 
 /// The composed details keep the OS half GNU-shaped too, since both the
@@ -339,7 +335,7 @@ fn composed_details_keep_the_os_half_gnus() {
             message: "could not roll back unclaimed inotify watch",
             errno: Errno::new(libc::ENOENT),
         }
-        .to_string(),
+        .message(),
         "could not roll back unclaimed inotify watch: No such file or directory"
     );
     assert_eq!(
@@ -347,7 +343,7 @@ fn composed_details_keep_the_os_half_gnus() {
             ErrorDetail::Os(Errno::new(libc::ENOENT)),
             ErrorDetail::Message("inotify worker exited"),
         ])
-        .to_string(),
+        .message(),
         "No such file or directory\ninotify worker exited"
     );
 }
@@ -357,9 +353,9 @@ fn composed_details_keep_the_os_half_gnus() {
 /// so these two values are what its callers are observed to leave behind).
 #[test]
 fn descriptor_errnos_render_gnus_observed_text() {
-    assert_eq!(Errno::new(libc::EINVAL).to_string(), "Invalid argument");
+    assert_eq!(Errno::new(libc::EINVAL).message(), "Invalid argument");
     assert_eq!(
-        Errno::new(libc::ENOENT).to_string(),
+        Errno::new(libc::ENOENT).message(),
         "No such file or directory"
     );
 }

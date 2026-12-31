@@ -9,6 +9,8 @@
 
 use std::cfg_select;
 
+use neovm_value::foreign_bytes::ForeignBytes;
+
 cfg_select! {
     target_os = "macos" => {
         mod macos;
@@ -20,10 +22,10 @@ cfg_select! {
     }
 }
 
-pub(crate) fn user_name(uid: u32) -> Option<String> {
+pub(crate) fn user_name(uid: u32) -> Option<ForeignBytes> {
     neovm_value::system_vocab::posix_lookup::lookup_user_name(uid)
 }
 
-pub fn group_name(gid: u32) -> Option<String> {
+pub fn group_name(gid: u32) -> Option<ForeignBytes> {
     neovm_value::system_vocab::posix_lookup::lookup_group_name(gid)
 }

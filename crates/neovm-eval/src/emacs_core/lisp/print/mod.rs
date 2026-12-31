@@ -3054,7 +3054,14 @@ fn write_value_stateful_inner(
                     write!(out, "0x{stmt_ptr:x}").unwrap();
                 }
             }
-            write!(out, " name={}>", obj.name).unwrap();
+            out.push_str(" name=");
+            let name = obj.name.clone().into_string_by_content();
+            if name.is_multibyte() {
+                out.extend_from_slice(name.as_bytes());
+            } else {
+                out.extend_from_slice(&neovm_value::emacs_char::str_to_multibyte(name.as_bytes()));
+            }
+            out.push_str(">");
         }
         ValueKind::Veclike(VecLikeType::UserPtr) => {
             out.push_str("#<user-ptr>");

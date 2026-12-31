@@ -2120,15 +2120,15 @@ fn file_error_symbol(kind: ErrorKind) -> &'static str {
 ///
 /// `name_items` holds the flat NAME tail GNU would carry: one filename, or the
 /// two-element `(file newname)` list.  Each element is appended verbatim.
-fn get_file_errno_data_from_errno(
+pub(crate) fn get_file_errno_data_from_errno(
     errno: crate::emacs_core::errno::Errno,
     action: &str,
     name_items: Vec<Value>,
 ) -> Flow {
-    let strerror = errno.message();
+    let strerror = errno.message().into_system_message_value();
     if errno.get() == libc::EEXIST {
         // `(file-already-exists STRERROR . NAME)` — no ACTION prefix.
-        let mut data = vec![Value::string(strerror)];
+        let mut data = vec![strerror];
         data.extend(name_items);
         signal(LispCondition::FileAlreadyExists, data)
     } else {
@@ -2137,7 +2137,7 @@ fn get_file_errno_data_from_errno(
             libc::EACCES => "permission-denied",
             _ => "file-error",
         };
-        let mut data = vec![Value::string(action), Value::string(strerror)];
+        let mut data = vec![Value::string(action), strerror];
         data.extend(name_items);
         signal(symbol, data)
     }

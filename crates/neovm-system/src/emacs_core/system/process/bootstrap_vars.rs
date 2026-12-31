@@ -830,12 +830,10 @@ pub(super) fn unix_socket_endpoint_value(
 }
 
 #[cfg(unix)]
-pub(super) fn socket2_unix_sockaddr_to_runtime_string(addr: Option<&SockAddr>) -> String {
-    addr.and_then(|addr| {
-        addr.as_pathname()
-            .map(|path| path.as_os_str().to_string_lossy().into_owned())
-    })
-    .unwrap_or_default()
+pub(super) fn unix_sockaddr_name(addr: Option<&SockAddr>) -> ForeignBytes {
+    addr.and_then(SockAddr::as_pathname)
+        .map(|path| ForeignBytes::from_os_str(path.as_os_str()))
+        .unwrap_or_default()
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

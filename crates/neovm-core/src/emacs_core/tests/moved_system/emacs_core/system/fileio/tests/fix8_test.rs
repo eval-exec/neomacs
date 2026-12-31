@@ -235,7 +235,8 @@ fn copy_file_same_src_dest_signals_matches_gnu() {
         data,
         vec![
             "Input and output files are the same".to_string(),
-            crate::emacs_core::errno::emacs_strerror(0),
+            String::from_utf8(crate::emacs_core::errno::emacs_strerror(0).into_bytes())
+                .expect("English text"),
             same_str.clone(),
             same_str,
         ]

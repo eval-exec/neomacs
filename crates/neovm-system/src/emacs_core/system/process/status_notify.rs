@@ -87,8 +87,8 @@
 
 use super::types::SystemProcessInternalExt;
 use super::{
-    ExitedProcessDisposition, Process, ProcessId, ProcessIoTeardown, ProcessManager, Value,
-    gnu_process_status_message_for_process, process_status_is_terminal_for_notify,
+    ExitedProcessDisposition, Process, ProcessId, ProcessIoTeardown, ProcessManager, StatusMessage,
+    Value, process_status_is_terminal_for_notify, status_message,
 };
 use crate::emacs_core::process::SystemProcessExt;
 
@@ -106,7 +106,7 @@ pub(super) struct ProcessStatusNotification {
     /// reads it before, because `get` would answer `None` after.
     sentinel: Value,
     /// GNU `status_message (p)` (:7916), built from the SETTLED status.
-    message: String,
+    message: StatusMessage,
 }
 
 impl ProcessStatusNotification {
@@ -137,7 +137,7 @@ impl ProcessStatusNotification {
                 Self {
                     id,
                     sentinel: proc.sentinel,
-                    message: gnu_process_status_message_for_process(proc),
+                    message: status_message(proc),
                 },
                 process_status_is_terminal_for_notify(&proc.status),
             )
@@ -181,19 +181,12 @@ impl ProcessStatusNotification {
         Some(Self {
             id,
             sentinel: proc.sentinel,
-            message: gnu_process_status_message_for_process(proc),
+            message: status_message(proc),
         })
     }
 
-    pub(super) fn id(&self) -> ProcessId {
-        self.id
-    }
-
-    pub(super) fn sentinel(&self) -> Value {
-        self.sentinel
-    }
-
-    pub(super) fn message(&self) -> &str {
-        &self.message
+    /// What `exec_sentinel` needs: the process, its sentinel and the message.
+    pub(super) fn into_parts(self) -> (ProcessId, Value, StatusMessage) {
+        (self.id, self.sentinel, self.message)
     }
 }

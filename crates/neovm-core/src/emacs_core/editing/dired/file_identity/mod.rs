@@ -7,10 +7,27 @@
 use std::fs;
 use std::path::Path;
 
+use crate::emacs_core::error::EvalResult;
+use crate::emacs_core::eval::Context;
+#[cfg(unix)]
+use neovm_value::foreign_bytes::ForeignBytes;
+use neovm_value::value::Value;
+
+/// The name of an account, as the system spells it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum PrincipalName {
+    /// Bytes in the coding system of the locale.
+    #[cfg(unix)]
+    Undecoded(ForeignBytes),
+    /// Windows gives Unicode text.
+    #[cfg(windows)]
+    Text(String),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Principal {
     pub(super) id: i64,
-    pub(super) name: Option<String>,
+    pub(super) name: Option<PrincipalName>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -31,6 +48,23 @@ std::cfg_select! {
     _ => {
         mod unsupported;
         use unsupported::query;
+    }
+}
+
+impl Principal {
+    /// The name as `file-attributes` reports it, `DECODE_SYSTEM
+    /// (build_unibyte_string (name))`, or the number where the account has no
+    /// name (`src/dired.c`, `file_attributes`).
+    pub(super) fn name_value(self, ctx: &mut Context) -> EvalResult {
+        match self.name {
+            #[cfg(unix)]
+            Some(PrincipalName::Undecoded(name)) => {
+                crate::encoding::decode_system_in_context(ctx, name.into_unibyte_value())
+            }
+            #[cfg(windows)]
+            Some(PrincipalName::Text(name)) => Ok(Value::string(name)),
+            None => Ok(Value::string(self.id.to_string())),
+        }
     }
 }
 

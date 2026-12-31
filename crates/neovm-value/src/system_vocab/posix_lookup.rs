@@ -10,6 +10,8 @@ use std::ffi::CStr;
 #[cfg(unix)]
 use std::mem::MaybeUninit;
 
+use crate::foreign_bytes::ForeignBytes;
+
 /// Run a POSIX `*_r` entry lookup that populates an output struct `T` using a
 /// caller-supplied scratch buffer and returns `libc::ERANGE` when that buffer
 /// is too small.
@@ -58,14 +60,13 @@ pub unsafe fn retry_erange_lookup<T, R>(
     }
 }
 
-/// Thread-safe `getpwuid_r` lookup returning `pw_name` as a UTF-8 lossy
-/// `String`.
+/// Thread-safe `getpwuid_r` lookup returning the bytes of `pw_name`.
 ///
 /// Under Miri (`#[cfg(miri)]`), returns `None`: Miri does not implement POSIX
 /// `getpwuid_r`/`getgrgid_r` shims (same convention as
 /// `runtime_identity/mod.rs`), and callers treat `None` as an absent lookup.
 #[cfg(all(unix, not(miri)))]
-pub fn lookup_user_name(uid: u32) -> Option<String> {
+pub fn lookup_user_name(uid: u32) -> Option<ForeignBytes> {
     // SAFETY:
     // - `libc::passwd` is a C POD struct; `getpwuid_r` initializes `entry` and
     //   writes string data into `buf` when it returns `0` with a non-null
@@ -75,20 +76,20 @@ pub fn lookup_user_name(uid: u32) -> Option<String> {
     // - When `pwd.pw_name` is non-null, it points to a NUL-terminated C string
     //   inside the live scratch buffer for the duration of the extract closure.
     unsafe {
-        retry_erange_lookup::<libc::passwd, String>(
+        retry_erange_lookup::<libc::passwd, ForeignBytes>(
             |entry, buf, len, result| libc::getpwuid_r(uid as libc::uid_t, entry, buf, len, result),
             |pwd| {
                 if pwd.pw_name.is_null() {
                     return None;
                 }
-                Some(CStr::from_ptr(pwd.pw_name).to_string_lossy().into_owned())
+                Some(ForeignBytes::from_c_str(CStr::from_ptr(pwd.pw_name)))
             },
         )
     }
 }
 
 #[cfg(any(not(unix), miri))]
-pub fn lookup_user_name(_uid: u32) -> Option<String> {
+pub fn lookup_user_name(_uid: u32) -> Option<ForeignBytes> {
     None
 }
 
@@ -118,14 +119,13 @@ pub fn lookup_user_home(_uid: u32) -> Option<std::path::PathBuf> {
     None
 }
 
-/// Thread-safe `getgrgid_r` lookup returning `gr_name` as a UTF-8 lossy
-/// `String`.
+/// Thread-safe `getgrgid_r` lookup returning the bytes of `gr_name`.
 ///
 /// Under Miri (`#[cfg(miri)]`), returns `None`: Miri does not implement POSIX
 /// `getpwuid_r`/`getgrgid_r` shims (same convention as
 /// `runtime_identity/mod.rs`), and callers treat `None` as an absent lookup.
 #[cfg(all(unix, not(miri)))]
-pub fn lookup_group_name(gid: u32) -> Option<String> {
+pub fn lookup_group_name(gid: u32) -> Option<ForeignBytes> {
     // SAFETY:
     // - `libc::group` is a C POD struct; `getgrgid_r` initializes `entry` and
     //   writes string data into `buf` when it returns `0` with a non-null
@@ -135,19 +135,156 @@ pub fn lookup_group_name(gid: u32) -> Option<String> {
     // - When `grp.gr_name` is non-null, it points to a NUL-terminated C string
     //   inside the live scratch buffer for the duration of the extract closure.
     unsafe {
-        retry_erange_lookup::<libc::group, String>(
+        retry_erange_lookup::<libc::group, ForeignBytes>(
             |entry, buf, len, result| libc::getgrgid_r(gid as libc::gid_t, entry, buf, len, result),
             |grp| {
                 if grp.gr_name.is_null() {
                     return None;
                 }
-                Some(CStr::from_ptr(grp.gr_name).to_string_lossy().into_owned())
+                Some(ForeignBytes::from_c_str(CStr::from_ptr(grp.gr_name)))
             },
         )
     }
 }
 
 #[cfg(any(not(unix), miri))]
-pub fn lookup_group_name(_gid: u32) -> Option<String> {
+pub fn lookup_group_name(_gid: u32) -> Option<ForeignBytes> {
     None
+}
+
+/// One walk through the user or the group database of the system.
+///
+/// `getpwent` and `getgrent` keep their place in one static of the C library
+/// and return a pointer into another, so only one walk may run at a time.  A
+/// value of this type is that walk: it holds the lock, starts at the first
+/// entry, and closes the database when it is dropped.
+#[cfg(all(unix, not(miri)))]
+struct AccountWalk<D: AccountDatabase> {
+    _only_walk: std::sync::MutexGuard<'static, ()>,
+    _database: std::marker::PhantomData<D>,
+}
+
+/// The three calls of the C library for one of the databases.
+#[cfg(all(unix, not(miri)))]
+trait AccountDatabase {
+    /// # Safety
+    /// The caller holds the lock of [`AccountWalk`].
+    unsafe fn rewind();
+
+    /// The name in the next entry, or null after the last one.
+    ///
+    /// # Safety
+    /// The caller holds the lock of [`AccountWalk`].  The pointer is valid
+    /// until the next call into the same database.
+    unsafe fn next_name() -> *const libc::c_char;
+
+    /// # Safety
+    /// The caller holds the lock of [`AccountWalk`].
+    unsafe fn close();
+}
+
+#[cfg(all(unix, not(miri)))]
+enum Users {}
+
+#[cfg(all(unix, not(miri)))]
+impl AccountDatabase for Users {
+    unsafe fn rewind() {
+        // SAFETY: takes no arguments; the caller holds the lock.
+        unsafe { libc::setpwent() }
+    }
+
+    unsafe fn next_name() -> *const libc::c_char {
+        // SAFETY: the caller holds the lock; a non-null entry is initialized.
+        unsafe {
+            libc::getpwent()
+                .as_ref()
+                .map_or(std::ptr::null(), |entry| entry.pw_name.cast_const())
+        }
+    }
+
+    unsafe fn close() {
+        // SAFETY: takes no arguments; the caller holds the lock.
+        unsafe { libc::endpwent() }
+    }
+}
+
+#[cfg(all(unix, not(miri)))]
+enum Groups {}
+
+#[cfg(all(unix, not(miri)))]
+impl AccountDatabase for Groups {
+    unsafe fn rewind() {
+        // SAFETY: takes no arguments; the caller holds the lock.
+        unsafe { libc::setgrent() }
+    }
+
+    unsafe fn next_name() -> *const libc::c_char {
+        // SAFETY: the caller holds the lock; a non-null entry is initialized.
+        unsafe {
+            libc::getgrent()
+                .as_ref()
+                .map_or(std::ptr::null(), |entry| entry.gr_name.cast_const())
+        }
+    }
+
+    unsafe fn close() {
+        // SAFETY: takes no arguments; the caller holds the lock.
+        unsafe { libc::endgrent() }
+    }
+}
+
+#[cfg(all(unix, not(miri)))]
+impl<D: AccountDatabase> AccountWalk<D> {
+    fn start() -> Self {
+        static ONLY_WALK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let walk = Self {
+            _only_walk: ONLY_WALK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            _database: std::marker::PhantomData,
+        };
+        // SAFETY: `walk` holds the lock.
+        unsafe { D::rewind() };
+        walk
+    }
+}
+
+#[cfg(all(unix, not(miri)))]
+impl<D: AccountDatabase> Iterator for AccountWalk<D> {
+    type Item = ForeignBytes;
+
+    fn next(&mut self) -> Option<ForeignBytes> {
+        // SAFETY: `self` holds the lock, and the name is copied before the
+        // next call into the database.
+        unsafe {
+            let name = D::next_name();
+            (!name.is_null()).then(|| ForeignBytes::from_c_str(CStr::from_ptr(name)))
+        }
+    }
+}
+
+#[cfg(all(unix, not(miri)))]
+impl<D: AccountDatabase> Drop for AccountWalk<D> {
+    fn drop(&mut self) {
+        // SAFETY: `self` still holds the lock.
+        unsafe { D::close() }
+    }
+}
+
+/// The names of all users the system knows, from every source it is set up to
+/// ask (`getpwent`), in its order.  Empty where there is no such call.
+pub fn user_names() -> Vec<ForeignBytes> {
+    std::cfg_select! {
+        all(unix, not(miri)) => { AccountWalk::<Users>::start().collect() }
+        _ => { Vec::new() }
+    }
+}
+
+/// The names of all groups the system knows (`getgrent`), in its order.
+/// Empty where there is no such call.
+pub fn group_names() -> Vec<ForeignBytes> {
+    std::cfg_select! {
+        all(unix, not(miri)) => { AccountWalk::<Groups>::start().collect() }
+        _ => { Vec::new() }
+    }
 }

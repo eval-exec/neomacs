@@ -26,6 +26,8 @@ use neovm_eval::emacs_core::eval::protocol::image_catalog::{
 use neovm_eval::emacs_core::load::image_data_directory;
 use neovm_text::encoding::FileNameCodecSnapshot;
 use neovm_value::error::Flow;
+#[cfg(not(unix))]
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::intern;
 use neovm_value::system_vocab::file_names::file_name_absolute_bytes_p;
@@ -195,7 +197,7 @@ fn home_lisp_from_process_environment_no_nss(
         {
             return std::env::var_os("APPDATA")
                 .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(|val| LispString::from_utf8(&val.to_string_lossy()));
+                .map(|val| ForeignBytes::from_os_str(&val).into_string_by_content());
         }
         #[cfg(not(windows))]
         {
@@ -214,7 +216,7 @@ fn home_lisp_from_process_environment_no_nss(
         std::env::var_os("HOME")
             .or_else(|| std::env::var_os("APPDATA"))
             .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(|val| LispString::from_utf8(&val.to_string_lossy()))
+            .map(|val| ForeignBytes::from_os_str(&val).into_string_by_content())
     }
 }
 
@@ -235,7 +237,7 @@ fn fallback_image_data_directory_lisp() -> LispString {
     }
     #[cfg(not(unix))]
     {
-        LispString::from_utf8(&dir.to_string_lossy())
+        ForeignBytes::from_os_str(dir.as_os_str()).into_string_by_content()
     }
 }
 

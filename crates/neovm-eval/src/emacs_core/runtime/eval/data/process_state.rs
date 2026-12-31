@@ -23,6 +23,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::heap_types::{LispString, ProcessId};
 use neovm_value::value::buffer_vocab::BufferId;
 use neovm_value::value::{Value, ValueKind, equal_value, list_to_vec};
@@ -4361,11 +4362,10 @@ pub(crate) fn make_process_command_lisp_value(
 pub fn os_str_to_lisp_string(value: &OsStr) -> LispString {
     std::cfg_select! {
         unix => {
-            use std::os::unix::ffi::OsStrExt;
-            LispString::from_unibyte(value.as_bytes().to_vec())
+            ForeignBytes::from_os_str(value).into_unibyte()
         }
         _ => {
-            LispString::from_utf8(value.to_string_lossy().as_ref())
+            ForeignBytes::from_os_str(value).into_string_by_content()
         }
     }
 }

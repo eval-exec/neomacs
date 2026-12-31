@@ -20,7 +20,7 @@ fn object() -> SqliteObj {
         1,
         SqliteObjKind::Database {
             db_ptr: 0,
-            name: Box::from(":memory:1"),
+            name: ":memory:1".into(),
         },
     )
 }

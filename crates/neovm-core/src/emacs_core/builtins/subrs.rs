@@ -1534,17 +1534,11 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "system-users",
-        |_ctx| {
-            let args = &[][..];
-            crate::emacs_core::dired::builtin_system_users(args)
-        }
+        |ctx| crate::emacs_core::dired::builtin_system_users(ctx, &[])
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "system-groups",
-        |_ctx| {
-            let args = &[][..];
-            crate::emacs_core::dired::builtin_system_groups(args)
-        }
+        |ctx| crate::emacs_core::dired::builtin_system_groups(ctx, &[])
     )));
 
     // -- User / editfns --
