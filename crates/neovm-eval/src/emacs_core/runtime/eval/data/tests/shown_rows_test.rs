@@ -414,3 +414,262 @@ fn behind_a_word_break_the_space_before_it_answers() {
     assert_eq!(cell_posn(&wrapped, 35, 0), (35, 34, 0, 1, 0, 1, 0));
     assert_eq!(cell_posn(&wrapped, 38, 0), (35, 37, 0, 4, 0, 1, 0));
 }
+
+#[test]
+fn chrome_line_hit_reads_stretch_and_variable_width_glyphs_from_shown_rows() {
+    use crate::emacs_core::eval::data::window_state::{ChromeLineUnits, WindowChromeLine};
+
+    let mut mode_row = GlyphRow::new(GlyphRowRole::ModeLine);
+    mode_row.glyphs[GlyphArea::Text.index()] = vec![
+        glyph(1, 7.0),  // col 0: x 0..7
+        glyph(2, 21.0), // col 1: 3-cell stretch, x 7..28
+        glyph(3, 12.0), // col 2: variable-pitch glyph, x 28..40
+    ];
+    let mut header_row = GlyphRow::new(GlyphRowRole::HeaderLine);
+    header_row.glyphs[GlyphArea::Text.index()] = vec![
+        glyph(1, 14.0), // col 0: wide glyph, x 0..14
+        glyph(2, 7.0),  // col 1: x 14..21
+    ];
+
+    let mut snapshot = WindowDisplaySnapshot {
+        regions_materialized: true,
+        header_line_height: LINE,
+        mode_line_height: LINE,
+        ..Default::default()
+    };
+    let window_height = 5 * LINE; // header(0..14), 3 text rows, mode(56..70)
+    snapshot.rows.push(DisplayRowSnapshot {
+        row: 0,
+        y: 0,
+        height: LINE,
+        start_x: 0,
+        end_x: 21,
+        end_col: 3,
+        ..Default::default()
+    });
+    snapshot.rows.push(DisplayRowSnapshot {
+        row: 4,
+        y: 4 * LINE,
+        height: LINE,
+        start_x: 0,
+        end_x: 40,
+        end_col: 5,
+        ..Default::default()
+    });
+    snapshot.shown_rows = Some(ShownRows::new(
+        &[MatrixRow::new(header_row), MatrixRow::new(mode_row)],
+        CELL,
+        LINE as f32,
+        TextGeometryUnits::Pixels,
+        LineBreaks::AtEdge,
+    ));
+
+    let units = ChromeLineUnits::graphical(CELL as i64, LINE);
+
+    // Inside the 21px stretch glyph at col 1 (x = 17 => dx = 10, width = 21).
+    let on_stretch = snapshot.chrome_line_hit(
+        WindowChromeLine::ModeLine,
+        17,
+        4 * LINE + 3,
+        window_height,
+        units,
+    );
+    assert_eq!(
+        (
+            on_stretch.col,
+            on_stretch.row,
+            on_stretch.dx,
+            on_stretch.dy,
+            on_stretch.width,
+            on_stretch.height
+        ),
+        (1, 3, 10, 3, 21, LINE)
+    );
+
+    // On the variable-pitch glyph after the stretch: col is 2 (glyph count),
+    // NOT 4 (pixel division by 7).
+    let after_stretch = snapshot.chrome_line_hit(
+        WindowChromeLine::ModeLine,
+        32,
+        4 * LINE + 5,
+        window_height,
+        units,
+    );
+    assert_eq!(
+        (
+            after_stretch.col,
+            after_stretch.dx,
+            after_stretch.width,
+            after_stretch.height
+        ),
+        (2, 4, 12, LINE)
+    );
+
+    // Past the end of the mode line: extra columns count by default cell width
+    // with width = 0 and height = row_height (GNU `src/dispnew.c:6495-6498`).
+    let past_eol = snapshot.chrome_line_hit(
+        WindowChromeLine::ModeLine,
+        55,
+        4 * LINE + 2,
+        window_height,
+        units,
+    );
+    assert_eq!(
+        (past_eol.col, past_eol.dx, past_eol.width, past_eol.height),
+        (5, 15, 0, LINE)
+    );
+
+    // Header line row index is -1 above text; wide glyph counts as 1 GUI glyph.
+    let on_header =
+        snapshot.chrome_line_hit(WindowChromeLine::HeaderLine, 16, 4, window_height, units);
+    assert_eq!(
+        (
+            on_header.col,
+            on_header.row,
+            on_header.dx,
+            on_header.dy,
+            on_header.width,
+            on_header.height
+        ),
+        (1, -1, 2, 4, 7, LINE)
+    );
+}
+
+#[test]
+fn terminal_chrome_line_hit_counts_cells_and_reports_zero_glyph_height() {
+    use crate::emacs_core::eval::data::window_state::{ChromeLineUnits, WindowChromeLine};
+
+    let mut mode_row = GlyphRow::new(GlyphRowRole::ModeLine);
+    mode_row.glyphs[GlyphArea::Text.index()] = vec![
+        glyph(1, 1.0), // cell 0
+        glyph(2, 2.0), // wide glyph spanning cells 1..3
+        glyph(3, 1.0), // cell 3
+    ];
+    let mut snapshot = WindowDisplaySnapshot {
+        regions_materialized: true,
+        mode_line_height: 1,
+        ..Default::default()
+    };
+    snapshot.rows.push(DisplayRowSnapshot {
+        row: 4,
+        y: 4,
+        height: 1,
+        start_x: 0,
+        end_x: 4,
+        end_col: 4,
+        ..Default::default()
+    });
+    snapshot.shown_rows = Some(ShownRows::new(
+        &[MatrixRow::new(mode_row)],
+        1.0,
+        1.0,
+        TextGeometryUnits::TerminalCells,
+        LineBreaks::AtEdge,
+    ));
+
+    let units = ChromeLineUnits::terminal();
+    // Second cell of the wide glyph is cell 2, width 1, height 0.
+    let wide_second = snapshot.chrome_line_hit(WindowChromeLine::ModeLine, 2, 4, 5, units);
+    assert_eq!(
+        (
+            wide_second.col,
+            wide_second.row,
+            wide_second.dx,
+            wide_second.dy,
+            wide_second.width,
+            wide_second.height
+        ),
+        (2, 4, 0, 0, 1, 0)
+    );
+    // Cell after the wide glyph is cell 3.
+    let after_wide = snapshot.chrome_line_hit(WindowChromeLine::ModeLine, 3, 4, 5, units);
+    assert_eq!(
+        (after_wide.col, after_wide.width, after_wide.height),
+        (3, 1, 0)
+    );
+    // Past EOL on terminal: width 0, height = row_height (1).
+    let past_eol = snapshot.chrome_line_hit(WindowChromeLine::ModeLine, 7, 4, 5, units);
+    assert_eq!(
+        (past_eol.col, past_eol.dx, past_eol.width, past_eol.height),
+        (7, 3, 0, 1)
+    );
+}
+
+#[test]
+fn chrome_line_hit_splits_trailing_fill_and_finds_mode_line_above_bottom_divider() {
+    use crate::emacs_core::eval::data::window_state::{ChromeLineUnits, WindowChromeLine};
+
+    let mut mode_row = GlyphRow::new(GlyphRowRole::ModeLine);
+    mode_row.glyphs[GlyphArea::Text.index()] = vec![
+        glyph(1, 8.0),
+        glyph(2, 24.0), // 3-cell stretch at x 8..32
+        Glyph::stretch_with_provenance(40, FaceId::new(0), GlyphProvenance::line_end())
+            .with_pixel_width(320.0), // trailing fill at x 32..352
+    ];
+
+    let mut snapshot = WindowDisplaySnapshot {
+        regions_materialized: true,
+        mode_line_height: 17,
+        ..Default::default()
+    };
+    // Window has a 4px bottom divider below the mode line (mode line at y 472..489,
+    // bottom divider at y 489..493, total window height = 493).
+    snapshot.regions.outer = Rect::new(0.0, 0.0, 352.0, 493.0);
+    snapshot.regions.mode_line = Some(Rect::new(0.0, 472.0, 352.0, 17.0));
+    snapshot.regions.bottom_divider = Some(Rect::new(0.0, 489.0, 352.0, 4.0));
+    snapshot.rows.push(DisplayRowSnapshot {
+        row: 28,
+        y: 472,
+        height: 17,
+        start_x: 0,
+        end_x: 352,
+        end_col: 42,
+        ..Default::default()
+    });
+    snapshot.shown_rows = Some(ShownRows::new(
+        &[MatrixRow::new(mode_row)],
+        8.0,
+        17.0,
+        TextGeometryUnits::Pixels,
+        LineBreaks::AtEdge,
+    ));
+
+    let units = ChromeLineUnits::graphical(8, 17);
+    // Click inside the 24px stretch at x=18 => col=1, dx=10, dy=3, width=24, height=17.
+    let on_stretch = snapshot.chrome_line_hit(WindowChromeLine::ModeLine, 18, 475, 493, units);
+    assert_eq!(
+        (
+            on_stretch.col,
+            on_stretch.dx,
+            on_stretch.dy,
+            on_stretch.width,
+            on_stretch.height
+        ),
+        (1, 10, 3, 24, 17)
+    );
+    // Click 90px into the trailing fill (x = 32 + 90 = 122 => 11 cells of 8px, dx = 2).
+    let in_fill = snapshot.chrome_line_hit(WindowChromeLine::ModeLine, 122, 475, 493, units);
+    assert_eq!(
+        (
+            in_fill.col,
+            in_fill.dx,
+            in_fill.dy,
+            in_fill.width,
+            in_fill.height
+        ),
+        (13, 2, 3, 8, 17)
+    );
+    // Click past the 320px (40-cell) trailing fill: col advances by all 40 fill
+    // cells (2 + 40 + 1 = 43) instead of dropping back to 3 + 1.
+    let past_fill = snapshot.chrome_line_hit(WindowChromeLine::ModeLine, 362, 475, 493, units);
+    assert_eq!(
+        (
+            past_fill.col,
+            past_fill.dx,
+            past_fill.dy,
+            past_fill.width,
+            past_fill.height
+        ),
+        (43, 10, 3, 0, 17)
+    );
+}
