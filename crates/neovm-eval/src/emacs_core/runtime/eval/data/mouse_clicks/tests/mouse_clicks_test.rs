@@ -215,3 +215,12 @@ fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
         }
     );
 }
+
+#[test]
+fn release_chrome_consumes_drag_suppression() {
+    let mut mouse = MouseButtons::default();
+    mouse.suppress_drag_after_chrome_resize();
+    assert!(mouse.is_drag_suppressed());
+    let _ = mouse.release_chrome(MouseButton::Left, ClickPoint::new(12.0, 4.0));
+    assert!(!mouse.is_drag_suppressed());
+}

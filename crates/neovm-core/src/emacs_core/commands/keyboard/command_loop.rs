@@ -648,6 +648,9 @@ impl CommandLoopHost for Context {
 
             self.flush_pending_safe_funcalls();
             sync_current_buffer_to_selected_window(self);
+            // GNU `command_loop_1` (`src/keyboard.c:1380`): do not suppress
+            // mouse drags/motion across top-level command iterations.
+            self.reset_gui_chrome_drag_suppression();
 
             // Reset this-command and related variables before reading
             // the next key sequence.  GNU keyboard.c:1416-1419 clears

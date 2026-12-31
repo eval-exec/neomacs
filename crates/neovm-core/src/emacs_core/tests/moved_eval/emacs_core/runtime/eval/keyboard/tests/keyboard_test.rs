@@ -4222,6 +4222,44 @@ fn chrome_height_change_suppresses_mouse_drag_and_movement() {
 }
 
 #[test]
+fn chrome_drag_suppression_persists_across_start_over_and_hides_pending_mouse_move() {
+    let (mut eval, frame_id, _window) = frame_with_a_divider();
+    eval.eval_str("(setq track-mouse t)").unwrap();
+    let start = observe_platform_now();
+
+    eval.note_gui_chrome_height_changed();
+    // A Lisp `read-key-sequence` with nil `continue-echo` (`StartOver`) must
+    // NOT clear `ignore_mouse_drag_p` mid-command.
+    eval.begin_key_sequence_read(neovm_value::system_vocab::input::KeySequenceRecording::StartOver);
+    assert!(
+        !eval.effective_track_mouse_enabled(),
+        "StartOver must preserve drag suppression"
+    );
+
+    // A queued MouseMove while drag-suppressed must NOT count as pending input.
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(InputEvent::MouseMove {
+            x: 22.0,
+            y: 80.0,
+            modifiers: Modifiers::none(),
+            target_frame_id: frame_id.0,
+            time: start,
+        });
+    assert!(
+        !eval.has_pending_command_input_for_query(),
+        "suppressed MouseMove must not report pending command input"
+    );
+
+    // The top-level `command_loop_1` iteration boundary clears suppression,
+    // making tracked MouseMove visible again.
+    eval.reset_gui_chrome_drag_suppression();
+    assert!(eval.effective_track_mouse_enabled());
+    assert!(eval.has_pending_command_input_for_query());
+}
+
+#[test]
 fn positions_have_the_time_of_their_event() {
     let (mut eval, frame_id, _window) = frame_with_a_divider();
     let start = observe_platform_now();

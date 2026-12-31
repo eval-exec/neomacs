@@ -6150,6 +6150,29 @@ impl crate::emacs_core::eval::Context {
         macro_at_end && !self.has_pending_requeued_events()
     }
 
+    /// Note that a GUI frame's tab-bar or tool-bar changed height during
+    /// redisplay, matching GNU `ignore_mouse_drag_p = true`
+    /// (`src/xdisp.c:21527-21542`).
+    pub fn note_gui_chrome_height_changed(&mut self) {
+        self.command_loop
+            .keyboard
+            .kboard
+            .mouse
+            .suppress_drag_after_chrome_resize();
+    }
+
+    /// Reset GUI chrome-resize drag suppression at each top-level
+    /// `command_loop_1` iteration, matching GNU `ignore_mouse_drag_p = false`
+    /// (`src/keyboard.c:1380`).
+    #[doc(hidden)]
+    pub fn reset_gui_chrome_drag_suppression(&mut self) {
+        self.command_loop
+            .keyboard
+            .kboard
+            .mouse
+            .reset_drag_tracking();
+    }
+
     /// The prologue GNU `read_key_sequence` runs before it reads anything, at
     /// and after its `replay_sequence:` label (keyboard.c:11038-11054).
     ///
@@ -6173,17 +6196,6 @@ impl crate::emacs_core::eval::Context {
     ///   (lisp/imenu.el:915) picks the mouse menu over the completing-read
     ///   prompt when `(listp last-nonmenu-event)`, so a leftover integer turns a
     ///   silent GNU `imenu` into a minibuffer prompt.
-    /// Note that a GUI frame's tab-bar or tool-bar changed height during
-    /// redisplay, matching GNU `ignore_mouse_drag_p = true`
-    /// (`src/xdisp.c:21527-21542`).
-    pub fn note_gui_chrome_height_changed(&mut self) {
-        self.command_loop
-            .keyboard
-            .kboard
-            .mouse
-            .suppress_drag_after_chrome_resize();
-    }
-
     #[doc(hidden)]
     pub fn begin_key_sequence_read(&mut self, recording: KeySequenceRecording) {
         self.command_loop.reset_key_sequence();
@@ -6191,13 +6203,6 @@ impl crate::emacs_core::eval::Context {
             KeySequenceRecording::StartOver => {
                 self.restart_command_keys();
                 self.restart_raw_keys();
-                // GNU `command_loop_1` (`src/keyboard.c:1380`): reset
-                // `ignore_mouse_drag_p` at each top-level command iteration.
-                self.command_loop
-                    .keyboard
-                    .kboard
-                    .mouse
-                    .reset_drag_tracking();
             }
             KeySequenceRecording::ContinueCommand => self.restart_raw_keys(),
             KeySequenceRecording::WithinSequence | KeySequenceRecording::Unrecorded => {}
@@ -8563,6 +8568,11 @@ impl crate::emacs_core::eval::Context {
                 position_parts[4] = target.posn_string;
                 let position = Value::list(position_parts);
                 let (gesture, clicks) = if pressed {
+                    {
+                        let mouse = &mut self.command_loop.keyboard.kboard.mouse;
+                        mouse.reset_pixel_scroll();
+                        mouse.reset_drag_tracking();
+                    }
                     let clicks = self.count_mouse_press(
                         ClickSource::Button(button),
                         (x, y),
@@ -8572,6 +8582,7 @@ impl crate::emacs_core::eval::Context {
                     (ButtonGesture::Down(position), clicks)
                 } else {
                     let mouse = &mut self.command_loop.keyboard.kboard.mouse;
+                    mouse.reset_pixel_scroll();
                     let clicks = mouse.release_chrome(button, ClickPoint::new(x, y));
                     (ButtonGesture::Click(position), clicks)
                 };
@@ -8645,9 +8656,7 @@ impl crate::emacs_core::eval::Context {
                 // `track-mouse` and `ignore_mouse_drag_p`
                 // (`src/keyboard.c:1292-1308`).
                 self.note_mouse_glyph(x, y, target_frame_id);
-                if !self.track_mouse_enabled()
-                    || self.command_loop.keyboard.kboard.mouse.is_drag_suppressed()
-                {
+                if !self.effective_track_mouse_enabled() {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
                 if !self.take_unread_mouse_motion(target_frame_id) {
