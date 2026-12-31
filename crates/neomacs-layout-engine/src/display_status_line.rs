@@ -509,7 +509,6 @@ pub(crate) struct WindowChromeRowsRenderRequest<'face, 'params> {
     pub(crate) mode_line_display_row: usize,
     pub(crate) reserve_right_border_col: bool,
     pub(crate) metrics: DisplayRowFallbackMetrics,
-    pub(crate) buffer_name: &'params str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -607,7 +606,6 @@ impl WindowChromeRowsPlan {
         mode_line_display_row: usize,
         reserve_right_border_col: bool,
         metrics: DisplayRowFallbackMetrics,
-        buffer_name: &'params str,
     ) -> WindowChromeRowsRenderRequest<'face, 'params> {
         WindowChromeRowsRenderRequest {
             params,
@@ -621,7 +619,6 @@ impl WindowChromeRowsPlan {
             mode_line_display_row,
             reserve_right_border_col,
             metrics,
-            buffer_name,
         }
     }
 }
@@ -778,7 +775,6 @@ impl<'face, 'params> WindowChromeRowsRenderRequest<'face, 'params> {
                     params.window_id,
                     params.buffer_id,
                     target_cols,
-                    || ModeLineDisplayOutput::from_root_string(Value::string("")),
                 );
                 if state.evaluator.has_mode_line_display_flow() {
                     return WindowChromeRowsRenderOutcome::SourceInvalidated;
@@ -840,7 +836,6 @@ impl<'face, 'params> WindowChromeRowsRenderRequest<'face, 'params> {
                     params.window_id,
                     params.buffer_id,
                     target_cols,
-                    || ModeLineDisplayOutput::from_root_string(Value::string("")),
                 );
                 if state.evaluator.has_mode_line_display_flow() {
                     return WindowChromeRowsRenderOutcome::SourceInvalidated;
@@ -907,12 +902,6 @@ impl<'face, 'params> WindowChromeRowsRenderRequest<'face, 'params> {
                         params.window_id,
                         params.buffer_id,
                         target_cols,
-                        || {
-                            ModeLineDisplayOutput::from_root_string(Value::string(format!(
-                                " {} ",
-                                self.buffer_name
-                            )))
-                        },
                     );
                     tracing::debug!(
                         "mode-line eval result: {:?} (len={})",
@@ -1743,7 +1732,6 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
         window_id: i64,
         buffer_id: u64,
         target_cols: usize,
-        fallback: impl FnOnce() -> ModeLineDisplayOutput,
     ) -> ModeLineDisplayOutput {
         let key = (
             neomacs_display_protocol::types::DisplayWindowId::new(window_id),
@@ -1765,8 +1753,7 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                     window_id,
                     buffer_id,
                     target_cols,
-                )
-                .unwrap_or_else(fallback);
+                );
                 let queued_after = pending_sync_images.map(|queue| queue.len()).unwrap_or(0);
                 // Root the string only for an exhaustion count or a row that
                 // actually recorded a cold image. Image-free chrome stays
@@ -1797,8 +1784,7 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                         window_id,
                         buffer_id,
                         target_cols,
-                    )
-                    .unwrap_or_else(fallback);
+                    );
                     if !self.evaluator.has_mode_line_display_flow() {
                         let retainer = self.evaluator.owned_root_retainer();
                         captured.record(key, output.clone(), &retainer);
@@ -1819,7 +1805,6 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                         buffer_id,
                         target_cols,
                     )
-                    .unwrap_or_else(fallback)
                 }
             }
         }
@@ -2314,8 +2299,7 @@ pub(crate) fn eval_status_line_format(
     target_cols: usize,
 ) -> Option<String> {
     eval_status_line_format_value(evaluator, kind, window_id, buffer_id, target_cols)
-        .and_then(|val| val.as_runtime_string_owned())
-        .filter(|s| !s.is_empty())
+        .as_runtime_string_owned()
 }
 
 #[cfg(test)]
@@ -2325,7 +2309,7 @@ pub(crate) fn eval_status_line_format_value(
     window_id: i64,
     buffer_id: u64,
     target_cols: usize,
-) -> Option<Value> {
+) -> Value {
     let mut pass_records = crate::pass_records::PassRecords::default();
     eval_status_line_format_output(
         evaluator,
@@ -2335,7 +2319,7 @@ pub(crate) fn eval_status_line_format_value(
         buffer_id,
         target_cols,
     )
-    .map(ModeLineDisplayOutput::into_value)
+    .into_value()
 }
 
 fn resolve_status_line_format_value(
@@ -2383,7 +2367,7 @@ fn eval_status_line_format_output(
     window_id: i64,
     buffer_id: u64,
     target_cols: usize,
-) -> Option<ModeLineDisplayOutput> {
+) -> ModeLineDisplayOutput {
     let format_value = resolve_status_line_format_value(evaluator, kind, window_id, buffer_id);
     // GNU `display_mode_line` (xdisp.c:27911) runs the mode-line
     // walker in `MODE_LINE_DISPLAY` mode, which makes `%-` expand to
@@ -2416,15 +2400,7 @@ fn eval_status_line_format_output(
         window_id,
         neovm_core::emacs_core::xdisp::column_spec_consumed(),
     );
-    if rendered
-        .value()
-        .as_runtime_string_owned()
-        .is_some_and(|s| !s.is_empty())
-    {
-        Some(rendered)
-    } else {
-        None
-    }
+    rendered
 }
 
 fn eval_status_line_format_output_inhibit_lisp(
@@ -2434,7 +2410,7 @@ fn eval_status_line_format_output_inhibit_lisp(
     window_id: i64,
     buffer_id: u64,
     target_cols: usize,
-) -> Option<ModeLineDisplayOutput> {
+) -> ModeLineDisplayOutput {
     let format_value = resolve_status_line_format_value(evaluator, kind, window_id, buffer_id);
     neovm_core::emacs_core::xdisp::reset_column_spec_consumed();
     let rendered =
@@ -2449,15 +2425,7 @@ fn eval_status_line_format_output_inhibit_lisp(
         window_id,
         neovm_core::emacs_core::xdisp::column_spec_consumed(),
     );
-    if rendered
-        .value()
-        .as_runtime_string_owned()
-        .is_some_and(|s| !s.is_empty())
-    {
-        Some(rendered)
-    } else {
-        None
-    }
+    rendered
 }
 
 fn tab_bar_menu_item(

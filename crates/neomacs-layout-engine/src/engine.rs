@@ -12013,9 +12013,6 @@ impl LayoutEngine {
             Some(params.window_id as u64),
         );
 
-        // Capture buffer name as owned String for use in mode-line fallback.
-        // This avoids holding a borrow on `evaluator` through eval calls.
-        let buffer_name = buffer.name().to_owned();
         let mut window_end_attempt =
             evaluator.begin_redisplay_window_end_attempt(frame_id, window_id, buf_id);
         // Pure attempt-local admission captured after conditional replay refusal.
@@ -12032,7 +12029,6 @@ impl LayoutEngine {
             layout_box,
             buf_id,
             buffer,
-            &buffer_name,
             reserve_right_border_col,
             resolved_window_start,
         )
