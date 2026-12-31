@@ -18,7 +18,7 @@ fn register_heap_sqlite_pair() -> (
     let connection = Arc::new(Mutex::new(Connection::open_in_memory().unwrap()));
     let statement = {
         let guard = connection.lock().unwrap();
-        prepare_statement(SqliteOperation::Select, &guard, b"SELECT 1")
+        prepare_statement(SqliteOperation::Select, &guard, &SqlText::new(b"SELECT 1"))
             .unwrap()
             .into_raw()
     };
@@ -166,7 +166,7 @@ fn retire_world_isolates_handles_per_world_and_drops_outside_registry_lock() {
     let conn_b = Arc::new(Mutex::new(Connection::open_in_memory().unwrap()));
     let raw_stmt_a = {
         let guard = conn_a.lock().unwrap();
-        prepare_statement(SqliteOperation::Select, &guard, b"SELECT 42")
+        prepare_statement(SqliteOperation::Select, &guard, &SqlText::new(b"SELECT 42"))
             .unwrap()
             .into_raw()
     };

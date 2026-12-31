@@ -8287,15 +8287,33 @@ pub fn builtin_encode_coding_string_in_context<H: TextHost>(
 /// 127 stays a unibyte byte.
 #[doc(hidden)]
 pub fn decode_system_message_in_context<H: TextHost>(ctx: &mut H, bytes: &[u8]) -> EvalResult {
-    let source = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
-        bytes.to_vec(),
-    ));
     let coding = ctx.visible_variable_value_or_nil(intern("locale-coding-system"));
     let coding = if coding.is_nil() {
         Value::symbol("no-conversion")
     } else {
         coding
     };
+    decode_foreign_text_in_context(ctx, bytes, coding)
+}
+
+/// GNU `code_convert_string_norecord (STRING, Qutf_8, false)`
+/// (`src/coding.c`): the decode of UTF-8 text that a library hands to Lisp,
+/// for example a text column of a database (`row_to_value`, `src/sqlite.c`).
+/// Bytes that are not UTF-8 become raw bytes, and `utf-8` detects the ends of
+/// the lines, so text that ends its lines with CRLF gets newlines.
+#[doc(hidden)]
+pub fn decode_utf8_text_in_context<H: TextHost>(ctx: &mut H, bytes: &[u8]) -> EvalResult {
+    decode_foreign_text_in_context(ctx, bytes, Value::symbol("utf-8"))
+}
+
+fn decode_foreign_text_in_context<H: TextHost>(
+    ctx: &mut H,
+    bytes: &[u8],
+    coding: Value,
+) -> EvalResult {
+    let source = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
+        bytes.to_vec(),
+    ));
     builtin_coding_string_in_context(
         ctx,
         &[source, coding],
