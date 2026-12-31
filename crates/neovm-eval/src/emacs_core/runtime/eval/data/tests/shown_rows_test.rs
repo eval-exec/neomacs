@@ -659,4 +659,17 @@ fn chrome_line_hit_splits_trailing_fill_and_finds_mode_line_above_bottom_divider
         ),
         (13, 2, 3, 8, 17)
     );
+    // Click past the 320px (40-cell) trailing fill: col advances by all 40 fill
+    // cells (2 + 40 + 1 = 43) instead of dropping back to 3 + 1.
+    let past_fill = snapshot.chrome_line_hit(WindowChromeLine::ModeLine, 362, 475, 493, units);
+    assert_eq!(
+        (
+            past_fill.col,
+            past_fill.dx,
+            past_fill.dy,
+            past_fill.width,
+            past_fill.height
+        ),
+        (43, 10, 3, 0, 17)
+    );
 }

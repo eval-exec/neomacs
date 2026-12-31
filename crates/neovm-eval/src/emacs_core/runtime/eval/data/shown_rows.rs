@@ -166,6 +166,12 @@ impl ShownRows {
     ) -> (i64, i64, i64, i64) {
         let mut x = window_x as f32;
         let mut col = 0i64;
+        let is_trailing_fill = |glyph: &Glyph| {
+            matches!(
+                glyph.glyph_type,
+                neomacs_display_protocol::glyph_matrix::GlyphType::Stretch { .. }
+            ) && matches!(glyph.provenance, GlyphProvenance::LineEnd)
+        };
         let mut glyphs = row.glyphs[GlyphArea::Text.index()]
             .iter()
             .filter(|glyph| !glyph.padding);
@@ -174,7 +180,11 @@ impl ShownRows {
             let found = x < advance;
             if !found {
                 x -= advance;
-                col += self.elements_in(advance);
+                col += if is_trailing_fill(glyph) {
+                    px(advance / self.column_width)
+                } else {
+                    self.elements_in(advance)
+                };
             }
             found
         });
@@ -201,11 +211,7 @@ impl ShownRows {
                 } else {
                     row_height
                 };
-                if matches!(
-                    glyph.glyph_type,
-                    neomacs_display_protocol::glyph_matrix::GlyphType::Stretch { .. }
-                ) && matches!(glyph.provenance, GlyphProvenance::LineEnd)
-                {
+                if is_trailing_fill(glyph) {
                     let fill_cells = if x >= 0.0 {
                         (x / self.column_width) as i64
                     } else {
