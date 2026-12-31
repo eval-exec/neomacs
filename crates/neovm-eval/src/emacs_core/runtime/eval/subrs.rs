@@ -4167,9 +4167,8 @@ crate::emacs_core::subr::define_subrs! {
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "fontset-info",
-        |_ctx, fixed_arg_0, fixed_arg_1| {
-            let args = [fixed_arg_0, fixed_arg_1];
-            builtin_fontset_info(&args)
+        |ctx, fontset, frame| {
+            crate::emacs_core::eval::lifecycle::fontset_info(ctx, fontset, frame)
         },
         FixedMin2::One,
     )),

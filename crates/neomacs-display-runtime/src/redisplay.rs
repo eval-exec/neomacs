@@ -1029,6 +1029,24 @@ impl RedisplayRuntime {
         engine.realized_fontset_for_lisp_pos(evaluator, frame, window, lisp_pos)
     }
 
+    /// The fonts that the realized fontsets of FRAME have opened. A pass that
+    /// owns the engine has none to show, as in [`Self::realized_fontset_for_lisp_pos`].
+    pub fn opened_fontset_fonts(
+        &self,
+        frame: FrameId,
+    ) -> Vec<neovm_core::emacs_core::fontset::OpenedFontsetFonts> {
+        let Ok(slot) = self.engine.try_borrow() else {
+            return Vec::new();
+        };
+        let EngineSlot::Idle(engine) = &*slot else {
+            return Vec::new();
+        };
+        engine
+            .font_metrics_service()
+            .map(|fonts| fonts.opened_fontset_fonts(frame))
+            .unwrap_or_default()
+    }
+
     /// Produce one logical frame through the presentation engine.
     pub fn prepare_frame(
         &self,

@@ -46,6 +46,14 @@ impl FontDriver for CountingDriver {
             frame_font: false,
         })
     }
+
+    fn opened_fontset_fonts(
+        &mut self,
+        _eval: &mut Context,
+        _frame_id: FrameId,
+    ) -> Vec<crate::emacs_core::eval::data::fontset_state::OpenedFontsetFonts> {
+        Vec::new()
+    }
 }
 
 /// Main's driver for the busy row: shaping yields to a worker whose own
@@ -82,6 +90,14 @@ impl FontDriver for YieldingDriver {
         _: i64,
     ) -> Option<crate::emacs_core::eval::font_shape::RealizedFaceRef> {
         None
+    }
+
+    fn opened_fontset_fonts(
+        &mut self,
+        _eval: &mut Context,
+        _frame_id: FrameId,
+    ) -> Vec<crate::emacs_core::eval::data::fontset_state::OpenedFontsetFonts> {
+        Vec::new()
     }
 }
 

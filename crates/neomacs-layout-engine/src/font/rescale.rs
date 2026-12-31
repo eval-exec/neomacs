@@ -88,6 +88,35 @@ pub(crate) fn entity_view<'a>(
 /// GNU's `font_style_symbolic` (for example weight 80 renders `normal`, not
 /// `regular`).
 pub(crate) fn entity_xlfd(view: &FontEntityView<'_>) -> String {
+    // `font_unparse_xlfd`: a scalable entity stores size 0, and the entity
+    // case passes pixel_size 0, so the field is `*-*`.
+    let pixel = match view.size {
+        PlatformFontSize::Fixed { device_ppem_26_6 } => Some(i64::from(device_ppem_26_6 / 64)),
+        PlatformFontSize::Scalable | PlatformFontSize::Unknown => None,
+    };
+    fold_xlfd_wildcards(unparse_xlfd(view, pixel))
+}
+
+/// `Ffont_xlfd_name (font-object)`: the name of the font as it was opened, with
+/// every field. REQUESTED_PX is the layout size before the rescale rules.
+pub(crate) fn opened_xlfd(
+    view: &FontEntityView<'_>,
+    requested_px: f32,
+    rules: &FontRescaleRules,
+) -> String {
+    let pixel = match view.size {
+        PlatformFontSize::Fixed { device_ppem_26_6 } => i64::from(device_ppem_26_6 / 64),
+        // `font_open_for_lface` rounds the size of the face to an integer and
+        // truncates its product with the ratio.
+        PlatformFontSize::Scalable | PlatformFontSize::Unknown => {
+            (f64::from(requested_px.round()) * font_rescale_ratio(view, rules)) as i64
+        }
+    };
+    unparse_xlfd(view, Some(pixel.max(1)))
+}
+
+/// GNU `font_unparse_xlfd` without the folding of `Ffont_xlfd_name`.
+fn unparse_xlfd(view: &FontEntityView<'_>, pixel: Option<i64>) -> String {
     let foundry = view.foundry.unwrap_or("*");
     let family = if view.family.is_empty() {
         "*"
@@ -101,14 +130,9 @@ pub(crate) fn entity_xlfd(view: &FontEntityView<'_>) -> String {
         .map(|width| width_xlfd_name(width.gnu_numeric()))
         .unwrap_or("*");
     let adstyle = view.adstyle.unwrap_or("*");
-    // `font_unparse_xlfd`: a scalable entity stores size 0, and the entity
-    // case passes pixel_size 0, so the field is `*-*`.
-    let pixel = match view.size {
-        PlatformFontSize::Fixed { device_ppem_26_6 } => {
-            format!("{}-*", device_ppem_26_6 / 64)
-        }
-        PlatformFontSize::Scalable | PlatformFontSize::Unknown => "*-*".to_string(),
-    };
+    let pixel = pixel
+        .map(|pixel| format!("{pixel}-*"))
+        .unwrap_or_else(|| "*-*".to_string());
     let res = view
         .dpi
         .map(|dpi| format!("{dpi}-{dpi}"))
@@ -130,9 +154,9 @@ pub(crate) fn entity_xlfd(view: &FontEntityView<'_>) -> String {
         Some(registry) => format!("{registry}-*"),
         None => "*-*".to_string(),
     };
-    fold_xlfd_wildcards(format!(
+    format!(
         "-{foundry}-{family}-{weight}-{slant}-{width}-{adstyle}-{pixel}-{res}-{spacing}-{avgwidth}-{registry}"
-    ))
+    )
 }
 
 /// GNU's `for (p1 = strstr (p0, "-*-*")) memmove (p1, p1 + 2, ...)`.

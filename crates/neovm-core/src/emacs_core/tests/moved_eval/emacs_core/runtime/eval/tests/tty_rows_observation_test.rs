@@ -623,6 +623,14 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
         ) -> Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef> {
             None
         }
+
+        fn opened_fontset_fonts(
+            &mut self,
+            _eval: &mut Context,
+            _frame_id: FrameId,
+        ) -> Vec<crate::emacs_core::fontset::OpenedFontsetFonts> {
+            Vec::new()
+        }
     }
     context.font_driver = Some(Box::new(RowsPaletteProbeDriver(
         move |context: &mut Context| {

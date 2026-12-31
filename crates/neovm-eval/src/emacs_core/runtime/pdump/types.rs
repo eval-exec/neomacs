@@ -1266,6 +1266,7 @@ pub enum DumpFontRepertory {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct DumpFontDefinitionMetadata {
+    pub name: DumpSymId,
     pub encoding: DumpSymId,
     pub repertory: Option<DumpFontRepertory>,
 }

@@ -1854,6 +1854,24 @@ impl FontResolver {
         }
     }
 
+    /// The fonts that the realized fontsets of FRAME have opened, under the
+    /// names of their font objects (GNU `Ffont_xlfd_name` of a font object).
+    pub(crate) fn opened_fontset_fonts(
+        &self,
+        frame: neovm_core::window::FrameId,
+    ) -> Vec<neovm_core::emacs_core::fontset::OpenedFontsetFonts> {
+        let backend = self.backend.kind();
+        let rules = self.face_font_rescale_rules();
+        self.realized_fontsets.opened_fonts(
+            frame.0,
+            self.active_fontset_generation(),
+            |font, requested_px| {
+                let view = crate::font::rescale::entity_view(&font.metadata, backend);
+                crate::font::rescale::opened_xlfd(&view, requested_px, &rules)
+            },
+        )
+    }
+
     #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn realized_fontset_cache_len(&self) -> usize {
         self.char_cache.lock().map(|cache| cache.len()).unwrap_or(0)

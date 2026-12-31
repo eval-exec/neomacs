@@ -2337,6 +2337,14 @@ impl FontMetricsService {
         crate::font::fallback_order::prune_fallback_orders(&drop_fontset);
     }
 
+    /// See [`FontResolver::opened_fontset_fonts`].
+    pub fn opened_fontset_fonts(
+        &self,
+        frame: neovm_core::window::FrameId,
+    ) -> Vec<neovm_core::emacs_core::fontset::OpenedFontsetFonts> {
+        self.font_resolver.opened_fontset_fonts(frame)
+    }
+
     fn drop_local_fontsets(
         &mut self,
         drop_fontset: &impl Fn(&crate::font::fallback_order::FaceFontsetId) -> bool,

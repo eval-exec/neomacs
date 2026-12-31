@@ -612,6 +612,10 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::fontset.list_value");
             }
 
+            pub(crate) fn fontset_info(_: &mut Context, _: Value, _: Value) -> EvalResult {
+                absent_layer_panic("ABSENT-LAYER display::fontset.info");
+            }
+
             pub(crate) fn fontset_reset() {
                 absent_layer_unlinked("ABSENT-LAYER display::fontset.reset");
             }

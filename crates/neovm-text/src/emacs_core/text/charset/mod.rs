@@ -2401,43 +2401,22 @@ pub fn charset_ascii_compatible(name: &str) -> bool {
     CHARSET_REGISTRY.with(|slot| slot.borrow().ascii_compatible(name))
 }
 
+/// The characters of the charset called NAME, as ascending ranges.
 #[doc(hidden)]
 pub fn charset_target_ranges(name: &str) -> Option<Vec<(u32, u32)>> {
-    CHARSET_REGISTRY.with(|slot| {
-        let reg = slot.borrow();
-        let name = lookup_interned(name)?;
-        let info = reg.charsets.get(&name)?;
-        match info.method {
-            CharsetMethod::Offset(offset) => {
-                offset_charset_char_ranges(info, offset, info.min_code, info.max_code)
-            }
-            CharsetMethod::Map(ref map_name) => {
-                let values = load_charset_map(map_name, info)?
-                    .code_to_char
-                    .values()
-                    .filter_map(|ch| u32::try_from(*ch).ok())
-                    .collect();
-                coalesce_u32_ranges(values)
-            }
-            CharsetMethod::Subset(ref subset) => {
-                let values = (subset.parent_min_code..=subset.parent_max_code)
-                    .filter_map(|parent_code| reg.decode_char(subset.parent, parent_code))
-                    .filter_map(|ch| u32::try_from(ch).ok())
-                    .collect();
-                coalesce_u32_ranges(values)
-            }
-            CharsetMethod::Superset(_) => {
-                let mut values = Vec::new();
-                for (parent_name, _) in CharsetRegistry::superset_members(info) {
-                    let ranges = charset_target_ranges(resolve_sym(parent_name))?;
-                    for (from, to) in ranges {
-                        values.extend(from..=to);
-                    }
-                }
-                coalesce_u32_ranges(values)
-            }
+    let mut ranges = map_charset_char_ranges(name, None, None)?;
+    if ranges.is_empty() {
+        return None;
+    }
+    ranges.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
+    for (from, to) in ranges {
+        match merged.last_mut() {
+            Some(last) if from <= last.1.saturating_add(1) => last.1 = last.1.max(to),
+            Some(_) | None => merged.push((from, to)),
         }
-    })
+    }
+    Some(merged)
 }
 
 fn offset_raw_range(
@@ -2522,31 +2501,53 @@ pub fn map_charset_char_ranges(
             return Some(Vec::new());
         }
 
-        match &info.method {
-            CharsetMethod::Offset(offset) => offset_charset_char_ranges(info, *offset, from, to),
-            CharsetMethod::Map(map_name) => {
-                let values = load_charset_map(map_name, info)?
-                    .code_to_char
-                    .iter()
-                    .filter_map(|(code, ch)| {
-                        if *code >= from && *code <= to {
-                            u32::try_from(*ch).ok()
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                Some(coalesce_u32_ranges(values).unwrap_or_default())
-            }
-            _ => {
-                let values: Vec<u32> = (from..=to)
-                    .filter_map(|code| reg.decode_char(name, code))
-                    .filter_map(|ch| u32::try_from(ch).ok())
-                    .collect();
-                Some(coalesce_u32_ranges(values).unwrap_or_default())
-            }
-        }
+        charset_char_ranges(&reg, info, from, to)
     })
+}
+
+/// GNU `map_charset_chars` (`src/charset.c`): the characters of the codes FROM
+/// to TO, in GNU's order. A map is walked by its characters, because one code
+/// may stand for several of them.
+fn charset_char_ranges(
+    reg: &CharsetRegistry,
+    info: &CharsetInfo,
+    from: i64,
+    to: i64,
+) -> Option<Vec<(u32, u32)>> {
+    if from > to {
+        return Some(Vec::new());
+    }
+    match &info.method {
+        CharsetMethod::Offset(offset) => offset_charset_char_ranges(info, *offset, from, to),
+        CharsetMethod::Map(map_name) => {
+            let values = load_charset_map(map_name, info)?
+                .char_to_code
+                .iter()
+                .filter(|(_, code)| (from..=to).contains(*code))
+                .filter_map(|(ch, _)| u32::try_from(*ch).ok())
+                .collect();
+            Some(coalesce_u32_ranges(values).unwrap_or_default())
+        }
+        CharsetMethod::Subset(subset) => charset_char_ranges(
+            reg,
+            reg.charsets.get(&reg.resolve_name(subset.parent))?,
+            (from - subset.offset).max(subset.parent_min_code),
+            (to - subset.offset).min(subset.parent_max_code),
+        ),
+        CharsetMethod::Superset(members) => {
+            let mut ranges = Vec::new();
+            for &(parent, offset) in members {
+                let parent = reg.charsets.get(&reg.resolve_name(parent))?;
+                ranges.extend(charset_char_ranges(
+                    reg,
+                    parent,
+                    (from - offset).max(parent.min_code),
+                    (to - offset).min(parent.max_code),
+                )?);
+            }
+            Some(ranges)
+        }
+    }
 }
 
 #[doc(hidden)]

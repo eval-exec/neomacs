@@ -8,6 +8,7 @@
 //! silently fall back to an absent implementation if a new method is added.
 
 use super::Context;
+use super::data::fontset_state::OpenedFontsetFonts;
 use neovm_edit::emacs_core::display_metrics::WindowId;
 use neovm_value::display_vocab::{FrameId, GlyphTextMetrics, GstringShapeCacheKey};
 use neovm_value::value::Value;
@@ -67,6 +68,15 @@ pub trait FontDriver {
         window_id: WindowId,
         lisp_pos: i64,
     ) -> Option<RealizedFaceRef>;
+
+    /// The fonts that the realized fontsets of FRAME_ID have opened, which
+    /// `fontset-info` lists next to the requested ones. Empty while the layout
+    /// engine is borrowed.
+    fn opened_fontset_fonts(
+        &mut self,
+        eval: &mut Context,
+        frame_id: FrameId,
+    ) -> Vec<OpenedFontsetFonts>;
 }
 
 /// The face redisplay sealed for a buffer position, and whether that face's
@@ -203,6 +213,14 @@ mod tests {
                 epoch: lisp_pos as u64,
                 frame_font: false,
             })
+        }
+
+        fn opened_fontset_fonts(
+            &mut self,
+            _eval: &mut Context,
+            _frame_id: FrameId,
+        ) -> Vec<OpenedFontsetFonts> {
+            Vec::new()
         }
     }
 

@@ -123,3 +123,31 @@ fn text_quoting_default() {
         expect,
     );
 }
+
+/// One code of a charset map may stand for several characters, as 0x6D of
+/// `symbol` does. GNU `map_charset_chars` (`src/charset.c`) walks all of them,
+/// also through a subset or a superset.
+#[test]
+fn charset_map_charset_chars_visits_every_character_of_a_code() {
+    let expect = expect_test::expect![[r#""OK (((32 . 32) (160 . 160)) ((181 . 181) (956 . 956)) 67 ((91 . 91) (93 . 93) (95 . 95) (181 . 181) (918 . 918) (926 . 926) (936 . 937) (945 . 949) (951 . 951) (953 . 956) (966 . 967) (981 . 981) (8486 . 8486) (8756 . 8756) (8869 . 8869) (63717 . 63717)) ((80 . 109) (91 . 91) (93 . 93) (95 . 95) (181 . 181) (918 . 918) (926 . 926) (936 . 937) (945 . 949) (951 . 951) (953 . 956) (966 . 967) (981 . 981) (8486 . 8486) (8756 . 8756) (8869 . 8869) (63717 . 63717)))""#]];
+    crate::common::assert_oracle_parity_expect(
+        r##"
+(let ((chars (lambda (charset &optional from to)
+               (let (ranges)
+                 (map-charset-chars (lambda (range _arg)
+                                      (push (cons (car range) (cdr range)) ranges))
+                                    charset nil from to)
+                 (nreverse ranges)))))
+  (define-charset 'oracle-symbol-part "Part of symbol."
+    :code-space [32 254] :subset '(symbol #x57 #x6D 0))
+  (define-charset 'oracle-symbol-more "ASCII and part of symbol."
+    :code-space [0 254] :superset '(ascii oracle-symbol-part))
+  (list (funcall chars 'symbol #x20 #x20)
+        (funcall chars 'symbol #x6D #x6D)
+        (length (funcall chars 'symbol))
+        (funcall chars 'oracle-symbol-part)
+        (funcall chars 'oracle-symbol-more #x50 #x6D)))
+"##,
+        expect,
+    );
+}

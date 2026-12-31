@@ -753,6 +753,7 @@ impl LFaceAttr {
     Debug,
     PartialEq,
     Eq,
+    Hash,
     EnumString,
     IntoStaticStr,
     serde::Serialize,

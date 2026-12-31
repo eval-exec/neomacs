@@ -768,6 +768,7 @@ mod unit_runtime {
         FontsetHooks::new(
             s::fontset_alias_alist_startup_value,
             s::fontset_list_value,
+            s::fontset_info,
             s::fontset_reset,
             s::fontset_snapshot,
             s::fontset_restore,

@@ -125,6 +125,14 @@ impl FontDriver for CatalogFonts {
     ) -> Option<neovm_core::emacs_core::eval::font_shape::RealizedFaceRef> {
         None
     }
+
+    fn opened_fontset_fonts(
+        &mut self,
+        _eval: &mut Context,
+        _frame_id: neovm_core::window::FrameId,
+    ) -> Vec<neovm_core::emacs_core::fontset::OpenedFontsetFonts> {
+        Vec::new()
+    }
 }
 
 /// Let `eval` open, shape and compose with the pinned catalog's fonts.

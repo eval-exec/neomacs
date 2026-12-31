@@ -1042,6 +1042,7 @@ fn captured_character_policy_selects_on_a_thread_without_evaluator_state() {
         width: Some(FontWidth::Normal),
         otf: None,
         definition: Some(neovm_core::emacs_core::fontset::FontDefinitionMetadata {
+            name: intern("test-font"),
             encoding: intern("unicode"),
             repertory: Some(
                 neovm_core::emacs_core::fontset::FontRepertory::CharTableRanges(vec![(

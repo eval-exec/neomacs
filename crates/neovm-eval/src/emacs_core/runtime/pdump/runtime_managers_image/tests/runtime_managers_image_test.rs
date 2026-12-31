@@ -118,6 +118,7 @@ fn runtime_managers_section_round_trips_representative_state() {
                                 gpos: None,
                             }),
                             definition: Some(DumpFontDefinitionMetadata {
+                                name: DumpSymId(22),
                                 encoding: DumpSymId(23),
                                 repertory: Some(DumpFontRepertory::CharsetSym(DumpSymId(18))),
                             }),

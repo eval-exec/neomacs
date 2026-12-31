@@ -102,6 +102,20 @@ fn entity_xlfd_renders_the_gnu_entity_fields_and_folds_wildcards() {
     );
 }
 
+/// GNU `Ffont_xlfd_name` of a font object keeps every field and gives the size
+/// the font was opened at, which the rescale rules have changed.
+#[test]
+fn opened_xlfd_keeps_every_field_and_the_opened_size() {
+    assert_eq!(
+        opened_xlfd(&dejavu(), 12.4, &rules(vec![])),
+        "-*-DejaVu Sans Mono-regular-normal-normal-*-12-*-*-*-m-0-iso10646-1"
+    );
+    assert_eq!(
+        opened_xlfd(&dejavu(), 13.0, &rules(vec![spec("DejaVu Sans Mono", 1.5)])),
+        "-*-DejaVu Sans Mono-regular-normal-normal-*-19-*-*-*-m-0-iso10646-1"
+    );
+}
+
 /// `font_rescale_ratio` walks the alist in order; the first matching entry
 /// wins, a non-matching family keeps GNU's 1.0, and both key shapes (string
 /// regexp and font-spec) match.

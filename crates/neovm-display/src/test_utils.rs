@@ -1587,6 +1587,7 @@ mod unit_runtime {
         FontsetHooks::new(
             crate::emacs_core::fontset::fontset_alias_alist_startup_value,
             crate::emacs_core::fontset::fontset_list_value,
+            crate::emacs_core::fontset::fontset_info,
             crate::emacs_core::fontset::reset_fontset_registry,
             crate::emacs_core::fontset::snapshot_fontset_registry,
             crate::emacs_core::fontset::restore_fontset_registry,
