@@ -464,6 +464,7 @@ mod source_buffer_evaluation;
 mod special;
 mod split_string_advanced;
 mod split_string_patterns;
+mod sqlite_text;
 mod string;
 mod subr;
 mod subr_doc_snarf_rules;

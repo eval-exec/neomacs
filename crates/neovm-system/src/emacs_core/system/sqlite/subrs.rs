@@ -29,7 +29,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("sqlite-load-extension", |ctx, a0, a1| load_extension(ctx, &[a0, a1]), FixedMin2::Two)),
     #[cfg(feature = "sqlite")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("sqlite-next", |_ctx, a0| { let args = &[a0][..]; next(args) }, FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("sqlite-next", |ctx, a0| next(ctx, &[a0]), FixedMin1::One)),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("sqlite-columns", |_ctx, a0| { let args = &[a0][..]; columns(args) }, FixedMin1::One)),
     #[cfg(feature = "sqlite")]
