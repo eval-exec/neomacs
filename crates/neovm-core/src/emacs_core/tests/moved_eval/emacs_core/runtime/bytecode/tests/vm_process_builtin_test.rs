@@ -707,7 +707,9 @@ fn vm_non_child_process_creation_builtins_use_shared_runtime_state() {
         // same host call rather than pinning one libc's words.
         format!(
             "(file-error \"Failed tcgetattr\" \"{}\")",
-            crate::emacs_core::errno::emacs_strerror(libc::ENOTTY)
+            String::from_utf8_lossy(
+                crate::emacs_core::errno::emacs_strerror(libc::ENOTTY).as_bytes()
+            )
         )
     } else {
         "(t t)".to_owned()

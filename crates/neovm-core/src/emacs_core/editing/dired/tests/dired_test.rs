@@ -1178,131 +1178,41 @@ fn test_file_attributes_lessp_coerces_nil_car_like_gnu() {
 // system-users / system-groups
 // -----------------------------------------------------------------------
 
+/// The names are in the order of the database, the last one first, and
+/// `/etc/passwd` need not be the whole database.
 #[test]
-fn test_system_users() {
+fn system_users_and_groups_reverse_the_account_database() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_system_users(&[]).unwrap();
-    let items = list_to_vec(&result).unwrap();
-    assert!(!items.is_empty());
-    assert!(items[0].is_string());
-}
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    let bytes = |value: Value| -> Vec<Vec<u8>> {
+        list_to_vec(&value)
+            .expect("a list")
+            .iter()
+            .map(|name| name.as_lisp_string().expect("a string").as_bytes().to_vec())
+            .collect()
+    };
+    let reversed = |names: Vec<ForeignBytes>| -> Vec<Vec<u8>> {
+        names
+            .into_iter()
+            .rev()
+            .map(ForeignBytes::into_bytes)
+            .collect()
+    };
 
-#[test]
-fn test_system_groups_ignores_override_path() {
-    let scratch = neomacs_test_env::TestScratchDir::new("test_system_groups_ignores_override_path")
-        .expect("create owned test scratch");
-    crate::test_utils::init_test_tracing();
-    let baseline = builtin_system_groups(&[]).unwrap();
-    let baseline_names = list_to_vec(&baseline).unwrap();
-
-    let dir = scratch.path().to_path_buf().join("neovm_group_override");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("group");
-    fs::write(&file, "tmpgroup:x:0:\n").unwrap();
-    unsafe { std::env::set_var("NEOVM_GROUP_PATH", &file) };
-    let result = builtin_system_groups(&[]).unwrap();
-    let names = list_to_vec(&result).unwrap();
-    assert_eq!(names, baseline_names);
-    unsafe { std::env::remove_var("NEOVM_GROUP_PATH") };
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_system_groups() {
-    crate::test_utils::init_test_tracing();
-    let result = builtin_system_groups(&[]).unwrap();
-    let items = list_to_vec(&result).unwrap();
-    assert!(!items.is_empty());
-    assert!(items[0].is_string());
-}
-
-#[test]
-fn test_system_users_ignores_override_path() {
-    let scratch = neomacs_test_env::TestScratchDir::new("test_system_users_ignores_override_path")
-        .expect("create owned test scratch");
-    crate::test_utils::init_test_tracing();
-    let baseline = builtin_system_users(&[]).unwrap();
-    let baseline_names = list_to_vec(&baseline).unwrap();
-
-    let dir = scratch.path().to_path_buf().join("neovm_passwd_override");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("passwd");
-    fs::write(&file, "tmpuser:x:0:0::/tmp:/bin/sh\n").unwrap();
-    unsafe { std::env::set_var("NEOVM_PASSWD_PATH", &file) };
-    let result = builtin_system_users(&[]).unwrap();
-    let names = list_to_vec(&result).unwrap();
-    assert_eq!(names, baseline_names);
-    unsafe { std::env::remove_var("NEOVM_PASSWD_PATH") };
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_parse_colon_file_names_reverses_order() {
-    crate::test_utils::init_test_tracing();
-    let parsed = parse_colon_file_names(
-        "root:x:0:0:root:/root:/bin/sh\nexec:x:1000:1000::/home/exec:/bin/sh\n",
-    );
-    assert_eq!(parsed, vec!["exec".to_string(), "root".to_string()]);
-}
-
-#[test]
-fn test_parse_colon_file_names_skips_comments_and_blanks() {
-    crate::test_utils::init_test_tracing();
-    let parsed = parse_colon_file_names("\n# comment\nuser1:x:1000\n\nuser2:x:1001\n");
-    assert_eq!(parsed, vec!["user2".to_string(), "user1".to_string()]);
-}
-
-#[test]
-fn test_parse_colon_file_names_repels_malformed_entries() {
-    crate::test_utils::init_test_tracing();
-    let parsed = parse_colon_file_names("nocolon\n:empty\nvalid:x:1000\n");
-    assert_eq!(parsed, vec!["valid".to_string()]);
-}
-
-#[test]
-fn test_parse_colon_file_names_trims_spaces() {
-    crate::test_utils::init_test_tracing();
-    let parsed = parse_colon_file_names("  spaced :x:0:0\nnormal:x:0:0\n");
-    assert_eq!(parsed, vec!["normal".to_string(), "spaced".to_string()]);
-}
-
-#[test]
-fn test_parse_colon_file_names_handles_crlf_lines() {
-    crate::test_utils::init_test_tracing();
-    let parsed = parse_colon_file_names("first:x:0:0\r\nsecond:x:0:0\r\n");
-    assert_eq!(parsed, vec!["second".to_string(), "first".to_string()]);
-}
-
-#[test]
-fn test_read_colon_file_names_reads_file() {
-    let scratch = neomacs_test_env::TestScratchDir::new("test_read_colon_file_names_reads_file")
-        .expect("create owned test scratch");
-    crate::test_utils::init_test_tracing();
-    let dir = scratch.path().to_path_buf();
-    let path = dir.join("neovm_dired_users.txt");
-    let _ = fs::remove_file(&path);
-    fs::write(
-        &path,
-        "alpha:x:1000:1000::/home/alpha:/bin/sh\nbeta:x:1001:1001::/home/beta:/bin/sh\n",
-    )
-    .unwrap();
-
-    let names = read_colon_file_names(&path.to_string_lossy());
-    assert_eq!(names, vec!["beta".to_string(), "alpha".to_string()]);
-
-    let _ = fs::remove_file(&path);
-}
-
-#[test]
-fn test_read_colon_file_names_missing_file_returns_empty() {
-    crate::test_utils::init_test_tracing();
-    let dir = std::env::temp_dir();
-    let path = dir.join("neovm_dired_missing.txt");
-    let _ = fs::remove_file(&path);
-    let names = read_colon_file_names(&path.to_string_lossy());
-    assert!(names.is_empty());
+    let users = bytes(builtin_system_users(&mut eval, &[]).unwrap());
+    let groups = bytes(builtin_system_groups(&mut eval, &[]).unwrap());
+    #[cfg(unix)]
+    {
+        assert!(users.iter().any(|name| name == b"root"));
+        assert!(!groups.is_empty());
+        assert_eq!(users, reversed(posix_lookup::user_names()));
+        assert_eq!(groups, reversed(posix_lookup::group_names()));
+    }
+    #[cfg(not(unix))]
+    {
+        assert_eq!(users.len(), 1);
+        assert_eq!(groups, reversed(Vec::new()));
+    }
 }
 
 // -----------------------------------------------------------------------
@@ -1339,13 +1249,15 @@ fn test_file_attributes_wrong_args() {
 #[test]
 fn test_system_users_wrong_args() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_system_users(&[Value::NIL]).is_err());
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    assert!(builtin_system_users(&mut eval, &[Value::NIL]).is_err());
 }
 
 #[test]
 fn test_system_groups_wrong_args() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_system_groups(&[Value::NIL]).is_err());
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    assert!(builtin_system_groups(&mut eval, &[Value::NIL]).is_err());
 }
 
 #[cfg(unix)]

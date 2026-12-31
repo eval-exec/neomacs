@@ -1623,7 +1623,10 @@ fn make_symbolic_link_missing_parent_lisp_rows() {
         Some("Making symbolic link"),
         "{data:?}"
     );
-    let eperm = neovm_value::system_vocab::errno::Errno::new(libc::EPERM).message();
+    let eperm = neovm_value::system_vocab::errno::Errno::new(libc::EPERM)
+        .message()
+        .into_bytes();
+    let eperm = String::from_utf8(eperm).expect("English text");
     assert_eq!(
         data.get(1).map(String::as_str),
         Some(eperm.as_str()),

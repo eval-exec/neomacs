@@ -242,6 +242,7 @@ tracing-test.workspace = true
 tree-sitter-json = "0.24"
 syn = { version = "3.0.3", features = ["full", "visit", "extra-traits"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
 
 [build-dependencies]
 flate2.workspace = true

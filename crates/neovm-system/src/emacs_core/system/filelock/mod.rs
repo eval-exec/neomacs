@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use super::fileio::{EncodedOsPath, NativeFileRoots, find_file_name_handler_lisp_for_eval};
 use neovm_value::error::{EvalResult, Flow, FlowKind, FlowResultExt, signal};
+use neovm_value::foreign_bytes::ForeignBytes;
+use neovm_value::system_vocab::errno::Errno;
 use neovm_value::value::{Value, ValueKind};
 
 /// GNU reports a lock failure with `report_file_errno` (filelock.c:648, 776),
@@ -20,17 +22,30 @@ use neovm_value::value::{Value, ValueKind};
 /// and STRERROR being the bare libc text.  Reuse that port rather than
 /// re-deriving the shape here — an ad-hoc triple got the order wrong and
 /// leaked Rust's "(os error N)" suffix.
-fn file_lock_error(context: &str, filename: Value, err: io::Error) -> Flow {
-    super::fileio::signal_file_action_error_value(err, context, filename)
+fn file_lock_error(context: &str, filename: Value, errno: Errno) -> Flow {
+    super::fileio::get_file_errno_data_from_errno(errno, context, vec![filename])
+}
+
+/// GNU's `MAX_LFINFO`: the longest contents of a lock file.
+const MAX_LOCK_INFO: usize = 8 * 1024;
+
+/// The C string in a Lisp string, `SSDATA (string)`, or "" for another object.
+fn c_string_of(value: Value) -> Vec<u8> {
+    let Some(string) = value.as_lisp_string() else {
+        return Vec::new();
+    };
+    let bytes = string.as_bytes();
+    let end = bytes
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(bytes.len());
+    bytes[..end].to_vec()
 }
 
 /// GNU `lock_file_1` takes the user from `Fuser_login_name (Qnil)` — the
 /// Lisp value, not the OS environment — substituting "" for a non-string.
-fn lock_user_name(eval: &neovm_eval::emacs_core::eval::Context) -> String {
-    eval.visible_variable_value_or_nil("user-login-name")
-        .as_utf8_str()
-        .unwrap_or("")
-        .to_string()
+fn lock_user_name(eval: &neovm_eval::emacs_core::eval::Context) -> ForeignBytes {
+    c_string_of(eval.visible_variable_value_or_nil("user-login-name")).into()
 }
 
 /// GNU `lock_file_1` and `current_lock_owner` take the host from
@@ -39,118 +54,129 @@ fn lock_user_name(eval: &neovm_eval::emacs_core::eval::Context) -> String {
 /// for a non-string.  Reading the OS hostname here instead makes a
 /// same-(system-name) lock look like a foreign host whose staleness can
 /// never be verified.
-fn lock_host_name(eval: &neovm_eval::emacs_core::eval::Context) -> String {
-    eval.visible_variable_value_or_nil("system-name")
-        .as_utf8_str()
-        .unwrap_or("")
-        .replace('@', "-")
-}
-
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-fn current_lock_info_string(user: &str, host: &str) -> String {
-    let prefix = format!("{}@{}.{}", user, host, std::process::id());
-    let boot_time = system_boot_time_sec();
-    if boot_time == 0 {
-        prefix
-    } else {
-        format!("{prefix}:{boot_time}")
+fn lock_host_name(eval: &neovm_eval::emacs_core::eval::Context) -> ForeignBytes {
+    let mut name = c_string_of(eval.visible_variable_value_or_nil("system-name"));
+    for byte in &mut name {
+        if *byte == b'@' {
+            *byte = b'-';
+        }
     }
+    name.into()
 }
 
+/// What this Emacs writes into a lock file: `USER@HOST.PID:BOOT`.
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+fn current_lock_info(user: &ForeignBytes, host: &ForeignBytes) -> ForeignBytes {
+    let pid = std::process::id();
+    let suffix = match system_boot_time_sec() {
+        0 => format!(".{pid}"),
+        boot_time => format!(".{pid}:{boot_time}"),
+    };
+    ForeignBytes::from([user.as_bytes(), b"@", host.as_bytes(), suffix.as_bytes()].concat())
+}
+
+/// The owner a lock file names.  The user and the host are the bytes another
+/// Emacs wrote there, in whatever coding system it ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct ParsedLockInfo {
-    user: String,
-    host: String,
-    pid: u32,
+struct LockInfo {
+    user: ForeignBytes,
+    host: ForeignBytes,
+    /// The process ID as written, which is what the user is shown.
+    pid_text: ForeignBytes,
+    /// `None` for a number that no process can have.
+    pid: Option<u32>,
     boot_time: i64,
 }
 
-/// Parse USER@HOST.PID:BOOT.  GNU (current_lock_owner) takes the LAST `@`
-/// (the user may contain one) and the last `.` after it, and rejects any
-/// trailing bytes after the pid or boot integer as EINVAL.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-fn parse_lock_info(contents: &str) -> Option<ParsedLockInfo> {
-    let trimmed = contents.trim();
-    let (user, rest) = trimmed.rsplit_once('@')?;
-    let (host, pid_and_boot) = rest.rsplit_once('.')?;
-    let mut parts = pid_and_boot.split(':');
-    let pid = parts.next()?.parse().ok()?;
-    let boot_time = match parts.next() {
-        None => 0,
-        Some(boot) => boot.parse().ok()?,
-    };
-    if parts.next().is_some() {
+/// C's `strtoimax`, for text that GNU's `integer_prefixed` accepts: the number
+/// at the start of TEXT, or `None` when it is out of range, and what follows.
+fn leading_integer(text: &[u8]) -> Option<(Option<i64>, &[u8])> {
+    let sign = usize::from(text.first() == Some(&b'-'));
+    let digits = text[sign..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if digits == 0 {
         return None;
     }
-    Some(ParsedLockInfo {
-        user: user.to_string(),
-        host: host.to_string(),
-        pid,
+    let (number, rest) = text.split_at(sign + digits);
+    let number = std::str::from_utf8(number).ok()?.parse().ok();
+    Some((number, rest))
+}
+
+/// Parse `USER@HOST.PID:BOOT` as GNU `current_lock_owner` does.  The user ends
+/// at the last `@` and the host at the last `.` after it, and nothing may
+/// follow the last number.
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+fn parse_lock_info(contents: &[u8]) -> Option<LockInfo> {
+    // The Linux CIFS client can turn `:` into U+F022 in a symbolic link
+    // (GNU bug#24656).
+    const CIFS_COLON: &[u8] = "\u{f022}".as_bytes();
+
+    let at = contents.iter().rposition(|byte| *byte == b'@')?;
+    let (user, rest) = (&contents[..at], &contents[at + 1..]);
+    let dot = rest.iter().rposition(|byte| *byte == b'.')?;
+    let (host, numbers) = (&rest[..dot], &rest[dot + 1..]);
+    let (pid, after_pid) = leading_integer(numbers)?;
+    let boot_time = if after_pid.is_empty() {
+        0
+    } else {
+        let boot = after_pid
+            .strip_prefix(b":")
+            .or_else(|| after_pid.strip_prefix(CIFS_COLON))?;
+        match leading_integer(boot)? {
+            (boot_time, []) => boot_time.unwrap_or(i64::MAX),
+            _ => return None,
+        }
+    };
+    Some(LockInfo {
+        user: user.to_vec().into(),
+        host: host.to_vec().into(),
+        pid_text: numbers[..numbers.len() - after_pid.len()].to_vec().into(),
+        pid: pid.and_then(|pid| u32::try_from(pid).ok()),
         boot_time,
     })
 }
 
-/// Identity of another process holding a lock, parsed from the
-/// USER@HOST.PID:BOOT lockfile contents.  GNU keeps the raw bytes plus
-/// parse offsets (`lock_info_type`); the two consumers need two different
-/// projections of it, so carry the parsed fields and derive each string.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct LockClasher {
-    user: String,
-    host: String,
-    pid: u32,
-}
-
-impl LockClasher {
+impl LockInfo {
     /// GNU `lock_file` rewrites ".PID" into " (pid PID)" and drops the boot
     /// time before handing the clasher to `ask-user-about-lock`.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    fn opponent(&self) -> String {
-        format!("{}@{} (pid {})", self.user, self.host, self.pid)
-    }
-
-    /// Borrowed lock owner's user (peer #1005 field remediation): the field
-    /// is private in every arm; the moved filelock oracle reads this getter.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-    fn user_for_test(&self) -> &String {
-        &self.user
-    }
-
-    /// Copied lock owner's pid (peer #1005 field remediation).
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-    fn pid_for_test(&self) -> u32 {
-        self.pid
+    fn opponent(&self) -> ForeignBytes {
+        ForeignBytes::from(
+            [
+                self.user.as_bytes(),
+                b"@",
+                self.host.as_bytes(),
+                b" (pid ",
+                self.pid_text.as_bytes(),
+                b")",
+            ]
+            .concat(),
+        )
     }
 }
 
 /// Read surfaces for the moved filelock oracle (peer #1005 field
-/// remediation): every field is private in every arm; the oracle reads the
-/// parsed lock tuple through these getters.
+/// remediation): every field is private in every arm.
 #[cfg(any(test, feature = "test-support"))]
-impl ParsedLockInfo {
-    /// Borrowed lock owner's user.
+impl LockInfo {
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-    fn user_for_test(&self) -> &String {
+    fn user_for_test(&self) -> &ForeignBytes {
         &self.user
     }
 
-    /// Borrowed lock owner's host.
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-    fn host_for_test(&self) -> &String {
+    fn host_for_test(&self) -> &ForeignBytes {
         &self.host
     }
 
-    /// Copied lock owner's pid.
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-    fn pid_for_test(&self) -> u32 {
+    fn pid_for_test(&self) -> Option<u32> {
         self.pid
     }
 
-    /// Copied lock owner's boot time.
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     fn boot_time_for_test(&self) -> i64 {
         self.boot_time
@@ -158,22 +184,12 @@ impl ParsedLockInfo {
 }
 
 /// GNU's literal answer enum from filelock.c: 0 (free) / I_OWN_IT /
-/// ANOTHER_OWNS_IT, with errno values carried separately as `io::Error`.
+/// ANOTHER_OWNS_IT, with errno values carried separately as [`Errno`].
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 enum LockOwner {
     None,
     Current,
-    Other(LockClasher),
-}
-
-/// GNU returns EINVAL for lock contents that do not parse as
-/// USER@HOST.PID:BOOT.  `lock_file` deliberately ignores that errno (no
-/// prompt), while file-locked-p and unlock-file report it as a file-error.
-fn invalid_lock_contents_error() -> io::Error {
-    // Carry ErrorKind::InvalidInput so `Errno::from_io` maps it to POSIX
-    // EINVAL on every platform (on Windows `from_raw_os_error(libc::EINVAL)`
-    // would inject Win32 code 22 = ERROR_BAD_COMMAND instead of EINVAL).
-    io::Error::new(io::ErrorKind::InvalidInput, "invalid lock file contents")
+    Other(LockInfo),
 }
 
 /// GNU's `make-lock-file-name` (files.el) prepends ".#" to the non-directory
@@ -257,69 +273,94 @@ impl NativeLockFileName {
     }
 }
 
-fn read_lock_contents(lock_path: &Path) -> io::Result<String> {
+/// GNU `read_lock_data`: the target of the symbolic link, or the contents of
+/// a regular file, as far as one byte more than a lock file may have.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "read-only open: the options carry O_NOFOLLOW, and nothing is written"
+)]
+fn read_lock_contents(lock_path: &Path) -> Result<ForeignBytes, Errno> {
     match fs::read_link(lock_path) {
-        Ok(target) => Ok(target.to_string_lossy().into_owned()),
-        Err(link_err) => match fs::read_to_string(lock_path) {
-            Ok(contents) => Ok(contents),
-            Err(_) => Err(link_err),
-        },
+        Ok(target) => return Ok(ForeignBytes::from_os_str(target.as_os_str())),
+        Err(error) => {
+            // Windows has no one error for "not a link".
+            let errno = Errno::from_io(&error);
+            if cfg!(unix) && errno.get() != libc::EINVAL {
+                return Err(errno);
+            }
+        }
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW);
+    let mut contents = Vec::new();
+    options
+        .open(lock_path)
+        .and_then(|file| {
+            io::Read::read_to_end(
+                &mut io::Read::take(file, MAX_LOCK_INFO as u64 + 1),
+                &mut contents,
+            )
+        })
+        .map_err(|error| Errno::from_io(&error))?;
+    Ok(contents.into())
+}
+
+/// Remove a lock file, which someone else may have done first.
+fn remove_lock_file(lock_path: &Path) -> Result<(), Errno> {
+    match fs::remove_file(lock_path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(Errno::from_io(&error)),
     }
 }
 
 /// HOST is the Lisp `(system-name)` with '@' mapped to '-', exactly as
 /// lock files are written; staleness is decidable only for locks on it.
+///
+/// GNU answers EINVAL for contents that do not parse.  `lock_file`
+/// deliberately ignores that errno (no prompt), while file-locked-p and
+/// unlock-file report it as a file-error.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-fn current_lock_owner(lock_path: &Path, host: &str) -> Result<LockOwner, io::Error> {
-    match fs::symlink_metadata(lock_path) {
-        Ok(_) => {}
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(LockOwner::None),
-        Err(err) => return Err(err),
-    }
-
-    let contents = read_lock_contents(lock_path)?;
+fn current_lock_owner(lock_path: &Path, host: &ForeignBytes) -> Result<LockOwner, Errno> {
+    let contents = match read_lock_contents(lock_path) {
+        Ok(contents) => contents,
+        Err(errno) if matches!(errno.get(), libc::ENOENT | libc::ENOTDIR) => {
+            return Ok(LockOwner::None);
+        }
+        Err(errno) => return Err(errno),
+    };
+    let contents = contents.as_bytes();
     if contents.is_empty() {
         // GNU zaps an empty lock file (a buggy-filesystem leftover,
         // <https://bugs.gnu.org/72641>) and reports the file free.
-        return match fs::remove_file(lock_path) {
-            Ok(()) => Ok(LockOwner::None),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(LockOwner::None),
-            Err(err) => Err(err),
-        };
+        return remove_lock_file(lock_path).map(|()| LockOwner::None);
     }
-    let Some(info) = parse_lock_info(&contents) else {
-        return Err(invalid_lock_contents_error());
-    };
+    if contents.len() > MAX_LOCK_INFO {
+        return Err(Errno::new(libc::ENAMETOOLONG));
+    }
+    let info = parse_lock_info(contents).ok_or(Errno::new(libc::EINVAL))?;
 
     // GNU filelock.c current_lock_owner: staleness is decidable only for
     // locks on THIS host. Same host + our pid = ours (GNU compares host and
     // pid, not the user). Same host + a LIVE pid whose boot time matches (or
-    // is absent) = another live Emacs. Anything else — dead pid, unparseable
+    // is absent) = another live Emacs. Anything else — dead pid, impossible
     // pid, or a boot time from a previous boot — is a stale lock left by a
     // crashed or killed session: zap the lockfile and report the file free,
     // NEVER prompt (an interactive session would otherwise hang every user
     // who reopens a file their crashed session had locked).
-    let clasher = LockClasher {
-        user: info.user.clone(),
-        host: info.host.clone(),
-        pid: info.pid,
-    };
-    if info.host != host {
-        return Ok(LockOwner::Other(clasher));
+    if info.host != *host {
+        return Ok(LockOwner::Other(info));
     }
-    if info.pid == std::process::id() {
+    if info.pid == Some(std::process::id()) {
         return Ok(LockOwner::Current);
     }
-    let pid_alive = process_is_alive(info.pid);
-    let boot_matches = info.boot_time == 0 || (info.boot_time - system_boot_time_sec()).abs() <= 1;
-    if pid_alive && boot_matches {
-        return Ok(LockOwner::Other(clasher));
+    let boot_matches = info.boot_time == 0 || info.boot_time.abs_diff(system_boot_time_sec()) <= 1;
+    if info.pid.is_some_and(process_is_alive) && boot_matches {
+        return Ok(LockOwner::Other(info));
     }
-    match fs::remove_file(lock_path) {
-        Ok(()) => Ok(LockOwner::None),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(LockOwner::None),
-        Err(err) => Err(err),
-    }
+    remove_lock_file(lock_path).map(|()| LockOwner::None)
 }
 
 #[cfg(unix)]
@@ -432,13 +473,12 @@ fn query_system_boot_time_sec() -> i64 {
     i64::try_from(sysinfo::System::boot_time()).unwrap_or(0)
 }
 
-fn create_lock_file(lock_path: &Path, contents: &str, force: bool) -> io::Result<()> {
+fn create_lock_file(lock_path: &Path, contents: &ForeignBytes, force: bool) -> Result<(), Errno> {
+    if contents.as_bytes().len() > MAX_LOCK_INFO {
+        return Err(Errno::new(libc::ENAMETOOLONG));
+    }
     if force {
-        match fs::remove_file(lock_path) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
-        }
+        remove_lock_file(lock_path)?;
     }
 
     #[cfg(unix)]
@@ -447,14 +487,17 @@ fn create_lock_file(lock_path: &Path, contents: &str, force: bool) -> io::Result
             clippy::disallowed_methods,
             reason = "Emacs lock file: coordination content, not a published artifact."
         )]
-        match std::os::unix::fs::symlink(contents, lock_path) {
+        match std::os::unix::fs::symlink(
+            <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(contents.as_bytes()),
+            lock_path,
+        ) {
             Ok(()) => return Ok(()),
             Err(err)
                 if matches!(
                     err.raw_os_error(),
                     Some(libc::ENOSYS) | Some(libc::EOPNOTSUPP) | Some(libc::ENAMETOOLONG)
                 ) => {}
-            Err(err) => return Err(err),
+            Err(err) => return Err(Errno::from_io(&err)),
         }
     }
 
@@ -468,13 +511,15 @@ fn create_lock_file(lock_path: &Path, contents: &str, force: bool) -> io::Result
         clippy::disallowed_methods,
         reason = "Emacs lock file: coordination content, not a published artifact."
     )]
-    let mut file = options.open(lock_path)?;
-    io::Write::write_all(&mut file, contents.as_bytes())
+    options
+        .open(lock_path)
+        .and_then(|mut file| io::Write::write_all(&mut file, contents.as_bytes()))
+        .map_err(|error| Errno::from_io(&error))
 }
 
 enum LockAttempt {
     Acquired,
-    OtherOwner(LockClasher),
+    OtherOwner(LockInfo),
     Unavailable,
 }
 
@@ -485,11 +530,11 @@ enum LockAttempt {
 /// GNU `lock_file` deliberately ignores the errno returned by `lock_if_free`:
 /// inability to publish an advisory lock must not replace the file operation's
 /// own result.
-fn lock_if_free(lock_path: &Path, contents: &str, host: &str) -> LockAttempt {
+fn lock_if_free(lock_path: &Path, contents: &ForeignBytes, host: &ForeignBytes) -> LockAttempt {
     loop {
         match create_lock_file(lock_path, contents, false) {
             Ok(()) => return LockAttempt::Acquired,
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            Err(errno) if errno.get() == libc::EEXIST => {
                 match current_lock_owner(lock_path, host) {
                     Ok(LockOwner::None) => continue,
                     Ok(LockOwner::Current) => return LockAttempt::Acquired,
@@ -547,7 +592,7 @@ fn check_supersession_threat(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     filename: Value,
     target: &LockFileTarget,
-    host: &str,
+    host: &ForeignBytes,
 ) -> Result<(), Flow> {
     let file = filename;
     let subject_buf = eval.apply(Value::symbol("get-truename-buffer"), vec![file])?;
@@ -602,7 +647,7 @@ fn lock_file_resolved(
     // Re-read (system-name): the threat check ran Lisp, which may have
     // rebound it, and GNU reads it afresh inside lock_file_1.
     let host = lock_host_name(eval);
-    let lock_info = current_lock_info_string(&lock_user_name(eval), &host);
+    let lock_info = current_lock_info(&lock_user_name(eval), &host);
     match lock_if_free(&lock_path.path(), &lock_info, &host) {
         LockAttempt::Acquired | LockAttempt::Unavailable => Ok(Value::NIL),
         LockAttempt::OtherOwner(clasher) => {
@@ -611,7 +656,7 @@ fn lock_file_resolved(
             // — propagates and aborts the modification.  Never swallow it.
             let attack = eval.apply(
                 Value::symbol("ask-user-about-lock"),
-                vec![filename, Value::string(clasher.opponent())],
+                vec![filename, clasher.opponent().into_value_by_content()],
             )?;
             if attack.is_truthy() {
                 // GNU ignores the result of the forced `lock_file_1` too.  The
@@ -635,11 +680,9 @@ fn unlock_file_resolved(
         .map_err(|err| file_lock_error("Unlocking file", filename, err))?
     {
         LockOwner::None | LockOwner::Other(_) => Ok(Value::NIL),
-        LockOwner::Current => match fs::remove_file(lock_path.path()) {
-            Ok(()) => Ok(Value::NIL),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Value::NIL),
-            Err(err) => Err(file_lock_error("Unlocking file", filename, err)),
-        },
+        LockOwner::Current => remove_lock_file(&lock_path.path())
+            .map(|()| Value::NIL)
+            .map_err(|errno| file_lock_error("Unlocking file", filename, errno)),
     }
 }
 
@@ -760,7 +803,7 @@ fn file_locked_p(
             {
                 LockOwner::None => Ok(Value::NIL),
                 LockOwner::Current => Ok(Value::T),
-                LockOwner::Other(clasher) => Ok(Value::string(clasher.user)),
+                LockOwner::Other(clasher) => Ok(clasher.user.into_value_by_content()),
             }
         })()
     };

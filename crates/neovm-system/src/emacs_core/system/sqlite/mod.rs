@@ -30,6 +30,7 @@ pub mod enabled {
 
     use neovm_edit::buffer::CharPos0;
     use neovm_value::error::{EvalResult, Flow, signal};
+    use neovm_value::foreign_bytes::ForeignBytes;
     use neovm_value::heap_types::LispString;
     use neovm_value::value::ValueKind;
     use neovm_value::value::*;
@@ -62,7 +63,7 @@ pub mod enabled {
     struct DbEntry {
         connection: Arc<Mutex<Connection>>,
         db_ptr: usize,
-        name: Arc<str>,
+        name: ForeignBytes,
     }
 
     /// Process-shared SQLite handle table.
@@ -154,7 +155,7 @@ pub mod enabled {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn next_memory_db_name(world: SqliteWorldId) -> Arc<str> {
+    fn next_memory_db_name(world: SqliteWorldId) -> ForeignBytes {
         let mut reg = lock_registry();
         let count = reg.memory_db_counts.entry(world).or_insert(0);
         *count = count.saturating_add(1);
@@ -166,7 +167,7 @@ pub mod enabled {
         id: SqliteHandleId,
         connection: Arc<Mutex<Connection>>,
         db_ptr: usize,
-        name: Arc<str>,
+        name: ForeignBytes,
     ) {
         let mut reg = lock_registry();
         reg.dbs.insert(
@@ -408,7 +409,7 @@ pub mod enabled {
         Ok(id)
     }
 
-    fn make_db_handle(id: SqliteHandleId, db_ptr: usize, name: Box<str>) -> Value {
+    fn make_db_handle(id: SqliteHandleId, db_ptr: usize, name: ForeignBytes) -> Value {
         // The boot entry already published this exact table; nothing else can
         // occupy the slot, so a refusal here is a violated invariant. Both a
         // first publication and the expected idempotent re-publication are
@@ -429,7 +430,7 @@ pub mod enabled {
         id: SqliteHandleId,
         db_ptr: usize,
         stmt_ptr: usize,
-        name: Box<str>,
+        name: ForeignBytes,
     ) -> Value {
         match install_sqlite_finalizer_hook() {
             Ok(HookInstallStatus::Installed | HookInstallStatus::AlreadyInstalled) => {}
@@ -1076,7 +1077,7 @@ pub mod enabled {
                     )
                 })?;
                 let path = crate::emacs_core::fileio::encode_file_path(eval, &expanded_string)?;
-                let name: Arc<str> = path.to_string_lossy().into_owned().into();
+                let name = ForeignBytes::from_os_str(path.as_os_str());
                 (name, Connection::open_with_flags(path, flags))
             }
         };
@@ -1097,9 +1098,9 @@ pub mod enabled {
             id,
             Arc::new(Mutex::new(connection)),
             db_ptr,
-            Arc::clone(&name),
+            name.clone(),
         );
-        Ok(make_db_handle(id, db_ptr, Box::from(name.as_ref())))
+        Ok(make_db_handle(id, db_ptr, name))
     }
 
     /// (sqlite-close DB) → t
@@ -1190,7 +1191,7 @@ pub mod enabled {
                 stmt_id,
                 db_entry.db_ptr,
                 stmt_ptr,
-                Box::from(db_entry.name.as_ref()),
+                db_entry.name.clone(),
             ));
         }
 

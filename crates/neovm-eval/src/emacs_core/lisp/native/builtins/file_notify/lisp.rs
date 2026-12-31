@@ -49,7 +49,7 @@ pub(super) fn file_notify_error(
         _ => Value::NIL,
     };
     if let Some(detail) = detail {
-        tail = Value::cons(Value::string(detail.to_string()), tail);
+        tail = Value::cons(detail.message().into_system_message_value(), tail);
     }
     let raw_data = Value::cons(Value::string(message), tail);
     neovm_value::error::signal_with_data("file-notify-error", raw_data)

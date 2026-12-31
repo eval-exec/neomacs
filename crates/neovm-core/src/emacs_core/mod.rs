@@ -425,6 +425,10 @@ mod architecture_workspace_dependency_features_guard_test;
 mod architecture_host_cfg_agreement_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/foreign_text_guard_test.rs"]
+mod architecture_foreign_text_guard_test;
+
+#[cfg(test)]
 #[path = "tests/architecture/canonicalize_host_path_guard_test.rs"]
 mod architecture_canonicalize_host_path_guard_test;
 

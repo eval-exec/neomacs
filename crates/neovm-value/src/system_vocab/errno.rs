@@ -31,6 +31,8 @@
 
 use std::ffi::CStr;
 
+use crate::foreign_bytes::ForeignBytes;
+
 /// An errno, rendered the way GNU's Lisp boundary renders one.
 ///
 /// Not a `String`, deliberately. A caller cannot pass pre-formatted text where
@@ -272,15 +274,10 @@ impl Errno {
         self.0
     }
 
-    /// The bare `strerror` text, exactly GNU's `emacs_strerror`.
-    pub fn message(self) -> String {
+    /// The bare `strerror` text, exactly GNU's `emacs_strerror`: bytes in the
+    /// language and the coding system of the locale.
+    pub fn message(self) -> ForeignBytes {
         emacs_strerror(self.0)
-    }
-}
-
-impl std::fmt::Display for Errno {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&emacs_strerror(self.0))
     }
 }
 
@@ -294,7 +291,7 @@ impl std::fmt::Display for Errno {
 /// `__xpg_strerror_r` on glibc) so concurrent threads never race on a shared
 /// static buffer.  On Windows, UCRT's `strerror` uses per-thread storage.
 #[cfg(unix)]
-pub fn emacs_strerror(errno: libc::c_int) -> String {
+pub fn emacs_strerror(errno: libc::c_int) -> ForeignBytes {
     let mut buf_len = 256usize;
     loop {
         let mut buf = vec![0u8; buf_len];
@@ -304,7 +301,7 @@ pub fn emacs_strerror(errno: libc::c_int) -> String {
         let rc = unsafe { libc::strerror_r(errno, buf.as_mut_ptr().cast(), buf_len) };
         if rc == 0 {
             let cstr = CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
-            return cstr.to_string_lossy().into_owned();
+            return ForeignBytes::from_c_str(cstr);
         }
         let err = if rc == -1 {
             std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
@@ -320,23 +317,23 @@ pub fn emacs_strerror(errno: libc::c_int) -> String {
         if let Ok(cstr) = CStr::from_bytes_until_nul(&buf)
             && !cstr.to_bytes().is_empty()
         {
-            return cstr.to_string_lossy().into_owned();
+            return ForeignBytes::from_c_str(cstr);
         }
-        return format!("Unknown error {errno}");
+        return format!("Unknown error {errno}").into();
     }
 }
 
 #[cfg(not(unix))]
-pub fn emacs_strerror(errno: libc::c_int) -> String {
+pub fn emacs_strerror(errno: libc::c_int) -> ForeignBytes {
     // SAFETY: Windows UCRT `strerror` returns a pointer to a thread-local C
     // string valid until the next `strerror` call on this thread; the `CStr`
     // borrow and the owned copy both finish before returning.
     unsafe {
         let ptr = libc::strerror(errno);
         if ptr.is_null() {
-            String::new()
+            ForeignBytes::default()
         } else {
-            CStr::from_ptr(ptr).to_string_lossy().into_owned()
+            ForeignBytes::from_c_str(CStr::from_ptr(ptr))
         }
     }
 }

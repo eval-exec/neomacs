@@ -1467,3 +1467,40 @@ fn zlib_available_p_returns_true() {
         other => panic!("unexpected flow: {other:?}"),
     }
 }
+
+/// GNU gives libxml2 the bytes of the region, and libxml2 refuses the whole
+/// document for one byte that is not UTF-8 or one character XML does not have.
+#[test]
+fn libxml_parse_xml_region_refuses_what_is_not_xml_text() {
+    crate::test_utils::init_test_tracing();
+    let refused: &[&[u8]] = &[
+        b"<a>\xff</a>",
+        b"<a b=\"\xff\"/>",
+        b"<a\xff/>",
+        b"<a/><!--\xff-->",
+        b"<a><![CDATA[\xff]]></a>",
+        b"<a>\x01</a>",
+        b"<a>\0</a>",
+        b"<a>&#1;</a>",
+        b"<a b=\"&#1;\"/>",
+        b"<a>&#0;</a>",
+        b"<a b=\"&#0;\"/>",
+        b"<a b=\"&#xD800;\"/>",
+        b"<a b=\"&#x110000;\"/>",
+        b"<a b=\"&#;\"/>",
+        b"<a b=\"&foo;\"/>",
+        b"<a b=\"x & y\"/>",
+        b"<a>\xef\xbf\xbe</a>",
+    ];
+    for document in refused {
+        assert_eq!(parse_xml_region(document, false), None, "{document:?}");
+    }
+    let accepted: &[&[u8]] = &[
+        b"<a>\x7f</a>",
+        b"<a>\xc2\x80</a>",
+        b"<a>\xf0\x9f\xbf\xbe</a>",
+    ];
+    for document in accepted {
+        assert!(parse_xml_region(document, false).is_some(), "{document:?}");
+    }
+}

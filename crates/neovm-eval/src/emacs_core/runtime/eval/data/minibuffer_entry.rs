@@ -15,6 +15,7 @@ use neovm_edit::buffer::{
 use neovm_value::error::{
     EvalResult, Flow, LispCondition, expect_max_args, expect_min_args, signal,
 };
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::{NIL_SYM_ID, SymId, T_SYM_ID};
 use neovm_value::minibuffer_state::MinibufferEntryLevel;
@@ -54,7 +55,12 @@ fn list_files_in_dir(dir: &LispString) -> Vec<LispString> {
     match std::fs::read_dir(dir) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
-            .map(|e| LispString::from_utf8(&e.file_name().to_string_lossy()))
+            .map(|e| {
+                let name = ForeignBytes::from_os_str(&e.file_name());
+                LispString::from_emacs_bytes(neovm_value::emacs_char::str_as_multibyte(
+                    name.as_bytes(),
+                ))
+            })
             .collect(),
         Err(_) => Vec::new(),
     }

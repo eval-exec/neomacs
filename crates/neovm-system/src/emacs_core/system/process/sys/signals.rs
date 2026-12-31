@@ -14,6 +14,8 @@
 //! and `(signal-names)` (`read-signal-name` completion), so the names offered
 //! are always the names that resolve.
 
+use neovm_value::foreign_bytes::ForeignBytes;
+
 /// GNU `NSIG` on Windows (`nt/inc/ms-w32.h:332-334` and Windows UCRT/MinGW
 /// `<signal.h>`). `lib/sig2str.h:28-29` sets `SIGNUM_BOUND = NSIG - 1 = 22`.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -561,59 +563,44 @@ pub(crate) fn signal_names() -> Vec<String> {
 #[cfg(unix)]
 static STRSIGNAL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Serialized `strsignal` lookup for Neomacs callers: holds `STRSIGNAL_LOCK`
-/// while copying the returned C string into an owned `String`.
+/// The bytes `strsignal` gives for a signal, or `None` where it has no name.
 ///
-/// Note: third-party `portable-pty` also invokes `strsignal` outside this lock
-/// (harmless on glibc 2.32+ and Apple libc where `strsignal` uses TLS buffers);
-/// a static signal-description table / `sigdescr_np` is tracked as a follow-up.
-#[cfg(unix)]
-pub(crate) fn raw_signal_description(signum: i32) -> Option<String> {
-    let _guard = STRSIGNAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: `STRSIGNAL_LOCK` serializes Neomacs's own `strsignal` calls, and
-    // we copy the returned C string before dropping `_guard`.
-    unsafe {
-        let p = libc::strsignal(signum);
-        if p.is_null() {
+/// `STRSIGNAL_LOCK` is held while the C string is copied.  Note: third-party
+/// `portable-pty` also invokes `strsignal` outside this lock (harmless on glibc
+/// 2.32+ and Apple libc where `strsignal` uses TLS buffers); a static
+/// signal-description table / `sigdescr_np` is tracked as a follow-up.
+pub(crate) fn signal_description(signum: i32) -> Option<ForeignBytes> {
+    std::cfg_select! {
+        unix => {
+            let _guard = STRSIGNAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            // SAFETY: `STRSIGNAL_LOCK` serializes Neomacs's own `strsignal`
+            // calls, and the returned C string is copied before `_guard` drops.
+            unsafe {
+                let text = libc::strsignal(signum);
+                (!text.is_null())
+                    .then(|| ForeignBytes::from_c_str(std::ffi::CStr::from_ptr(text)))
+            }
+        }
+        _ => {
+            let _ = signum;
             None
-        } else {
-            Some(std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned())
         }
     }
-}
-
-/// A signal number's `strsignal` description with the first character
-/// down-cased, matching GNU's `status_message` ("Terminated" -> "terminated").
-/// Falls back to "unknown" when `strsignal` yields NULL or off Unix.
-pub(crate) fn signal_description(signum: i32) -> String {
-    #[cfg(unix)]
-    if let Some(s) = raw_signal_description(signum) {
-        let mut chars = s.chars();
-        return match chars.next() {
-            Some(first) => {
-                let lowered: String = first.to_lowercase().collect();
-                format!("{lowered}{}", chars.as_str())
-            }
-            None => s,
-        };
-    }
-    let _ = signum;
-    "unknown".to_string()
 }
 
 /// An errno's `strerror` text, exactly as GNU's `emacs_strerror`
 /// (src/sysdep.c) hands it to `emacs_perror`: reentrant `emacs_strerror`
 /// verbatim, with a fixed fallback when the number has no description.
-pub(crate) fn errno_description(errno: i32) -> String {
+pub(crate) fn errno_description(errno: i32) -> ForeignBytes {
     #[cfg(unix)]
     {
         let text = neovm_value::system_vocab::errno::emacs_strerror(errno);
-        if !text.is_empty() {
+        if !text.as_bytes().is_empty() {
             return text;
         }
     }
     let _ = errno;
-    "Invalid error number".to_string()
+    ForeignBytes::from("Invalid error number")
 }
 
 /// Map a `strsignal`-style description (as produced by `portable_pty`'s
@@ -629,10 +616,11 @@ pub(crate) fn signal_number_from_description(name: &str) -> Option<i32> {
         return Some(n);
     }
     for signum in 1..=64i32 {
-        let Some(desc) = raw_signal_description(signum) else {
+        let Some(desc) = signal_description(signum) else {
             continue;
         };
-        if desc == name {
+        // `portable_pty` repaired its copy of the text.
+        if String::from_utf8_lossy(desc.as_bytes()) == name {
             return Some(signum);
         }
     }

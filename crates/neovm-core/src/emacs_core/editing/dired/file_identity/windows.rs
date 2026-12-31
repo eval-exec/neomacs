@@ -1,4 +1,4 @@
-use super::{IdentityDetail, Ownership, Principal};
+use super::{IdentityDetail, Ownership, Principal, PrincipalName};
 use std::fs;
 use std::path::Path;
 
@@ -6,11 +6,11 @@ fn from_windows(identity: neovm_value::system_vocab::w32_security::Ownership) ->
     Ownership {
         user: Principal {
             id: identity.user.id,
-            name: identity.user.name,
+            name: identity.user.name.map(PrincipalName::Text),
         },
         group: Principal {
             id: identity.group.id,
-            name: identity.group.name,
+            name: identity.group.name.map(PrincipalName::Text),
         },
     }
 }

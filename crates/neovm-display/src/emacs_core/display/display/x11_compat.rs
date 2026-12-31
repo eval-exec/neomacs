@@ -14,6 +14,8 @@
 //! so it cannot steal the redirect or input masks that XELB and winit own on
 //! their own connections.
 
+use neovm_value::foreign_bytes::ForeignBytes;
+
 /// A failure talking to an X server.
 #[derive(Clone, Debug)]
 pub(crate) enum X11Error {
@@ -40,14 +42,14 @@ impl X11Error {
 #[derive(Clone, Debug)]
 pub(crate) struct XServerInfo {
     pub screens: usize,
-    pub vendor: String,
+    pub vendor: ForeignBytes,
     /// `(protocol-major protocol-minor server-release)`.
     pub version: (u32, u32, u32),
 }
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::{X11Error, XServerInfo};
+    use super::{ForeignBytes, X11Error, XServerInfo};
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
     use x11rb::connection::{Connection, RequestConnection};
@@ -163,7 +165,7 @@ mod imp {
             let setup = conn.setup();
             Ok(XServerInfo {
                 screens: setup.roots.len(),
-                vendor: String::from_utf8_lossy(&setup.vendor).into_owned(),
+                vendor: ForeignBytes::from(setup.vendor.clone()),
                 version: (
                     u32::from(setup.protocol_major_version),
                     u32::from(setup.protocol_minor_version),
@@ -173,10 +175,10 @@ mod imp {
         })
     }
 
-    pub(crate) fn atom_name(display: &str, atom: u32) -> Result<Option<String>, X11Error> {
+    pub(crate) fn atom_name(display: &str, atom: u32) -> Result<Option<ForeignBytes>, X11Error> {
         with_connection(display, |conn, _screen| {
             match conn.get_atom_name(atom as Atom)?.reply() {
-                Ok(reply) => Ok(Some(String::from_utf8_lossy(&reply.name).into_owned())),
+                Ok(reply) => Ok(Some(ForeignBytes::from(reply.name))),
                 // GNU's `x-get-atom-name' answers nil for an atom the server does
                 // not know; a BadAtom reply is that case, not a hard failure.
                 Err(ReplyError::X11Error(_)) => Ok(None),
@@ -336,7 +338,7 @@ mod imp {
 
 #[cfg(not(target_os = "linux"))]
 mod imp {
-    use super::{X11Error, XServerInfo};
+    use super::{ForeignBytes, X11Error, XServerInfo};
 
     fn unsupported() -> X11Error {
         X11Error::Connect("this platform".to_owned())
@@ -346,7 +348,7 @@ mod imp {
         Err(unsupported())
     }
 
-    pub(crate) fn atom_name(_display: &str, _atom: u32) -> Result<Option<String>, X11Error> {
+    pub(crate) fn atom_name(_display: &str, _atom: u32) -> Result<Option<ForeignBytes>, X11Error> {
         Err(unsupported())
     }
 

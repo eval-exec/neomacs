@@ -912,19 +912,23 @@ fn route_captured_output_in_state(
     }
 }
 
-#[cfg(unix)]
-fn signal_description(signal: i32) -> String {
-    crate::emacs_core::process::sys::raw_signal_description(signal)
-        .unwrap_or_else(|| "unknown".to_string())
-}
-
-fn call_process_status_value(status: std::process::ExitStatus) -> Value {
+/// What `call-process` returns for a child that is done (`src/callproc.c`,
+/// `call_process`): its exit code, or the name of the signal that killed it.
+fn call_process_status_value(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    status: std::process::ExitStatus,
+) -> EvalResult {
     #[cfg(unix)]
     if let Some(signal) = status.signal() {
-        return Value::string(signal_description(signal));
+        return match crate::emacs_core::process::sys::signal_description(signal) {
+            Some(name) => {
+                neovm_text::encoding::decode_system_message_in_context(eval, name.as_bytes())
+            }
+            None => Ok(Value::string("unknown")),
+        };
     }
 
-    Value::fixnum(status.code().unwrap_or(-1) as i64)
+    Ok(Value::fixnum(status.code().unwrap_or(-1) as i64))
 }
 
 fn configure_call_process_stdin(command: &mut ChildCommand, infile: Option<std::fs::File>) {
@@ -1071,7 +1075,7 @@ fn run_process_command_in_state(
         &output.stdout,
         &output.stderr,
     )?;
-    Ok(call_process_status_value(output.status))
+    call_process_status_value(eval, output.status)
 }
 
 /// Keep all synchronous evaluator-owned subprocess entries on one attention
@@ -1667,7 +1671,7 @@ fn builtin_call_process_region_impl(
         &output.stdout,
         &output.stderr,
     )?;
-    Ok(call_process_status_value(output.status))
+    call_process_status_value(eval, output.status)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]

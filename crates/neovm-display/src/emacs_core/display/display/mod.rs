@@ -3974,7 +3974,7 @@ pub fn builtin_x_get_atom_name_eval(
         };
         let atom = u32::try_from(atom).unwrap_or(0);
         return match x11_compat::atom_name(&display, atom) {
-            Ok(Some(name)) => Ok(Value::string(name)),
+            Ok(Some(name)) => Ok(name.into_value_by_content()),
             Ok(None) => Ok(Value::NIL),
             Err(error) => Err(x11_signal(error)),
         };
@@ -5517,7 +5517,7 @@ pub fn builtin_x_server_vendor(
         Some(WindowServerBackend::WindowsW32) => Ok(Value::string(w32_server::VENDOR)),
         #[cfg(not(any(target_os = "macos", windows)))]
         Some(WindowServerBackend::X11 { display }) => match x11_compat::server_info(&display) {
-            Ok(info) => Ok(Value::string(info.vendor)),
+            Ok(info) => Ok(info.vendor.into_value_by_content()),
             Err(error) => Err(x11_signal(error)),
         },
         None => x_optional_display_query_error_eval(eval, "x-server-vendor", args),
@@ -5851,7 +5851,10 @@ fn initialize_x11_system_key_alist(
         .and_then(|name| x11_compat::server_info(name).ok())
         .map(|info| info.vendor)
         .unwrap_or_default();
-    let alist = eval.safe_funcall(Value::symbol(vendor_fn), vec![Value::string(vendor)])?;
+    let alist = eval.safe_funcall(
+        Value::symbol(vendor_fn),
+        vec![vendor.into_value_by_content()],
+    )?;
     // GNU `x_term_init` (`src/xterm.c:30905`): store in `terminal->kboard`'s
     // `system-key-alist` (`TERMINAL_ID`), NOT the currently-selected frame's
     // kboard (which during GUI startup is still `INITIAL_TERMINAL`).

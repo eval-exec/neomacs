@@ -270,6 +270,8 @@ mod letrec_semantics;
 mod lexical_binding_comprehensive;
 mod lexical_bindings_in_native_code;
 mod lexical_vs_dynamic_comprehensive;
+#[cfg(unix)]
+mod library_foreign_bytes;
 mod line;
 mod lisp_adv_constructs_via_binary_semantics;
 mod lisp_constructs_via_binary_semantics;

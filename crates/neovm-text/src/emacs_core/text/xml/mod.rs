@@ -266,11 +266,18 @@ impl PendingText {
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// Parse region using quick-xml and return Elisp parse tree.
+///
+/// libxml2 refuses a document that holds anything but the characters of XML,
+/// wherever it stands, and GNU then returns nil.
 fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
     use quick_xml::Reader;
     use quick_xml::events::Event;
 
-    let mut reader = Reader::from_reader(data);
+    let source = std::str::from_utf8(data).ok()?;
+    if !source.chars().all(is_xml_character) {
+        return None;
+    }
+    let mut reader = Reader::from_str(source);
     reader.config_mut().trim_text(false);
 
     let mut stack: Vec<XmlElementFrame> = Vec::new();
@@ -279,9 +286,11 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
     let mut has_top_level_comments = false;
     let mut scopes = NamespaceScopes::default();
     let mut pending = PendingText::default();
+    let mut entities = EntityDeclarations::Predefined;
 
     loop {
         match reader.read_event() {
+            Ok(Event::DocType(_)) => entities = EntityDeclarations::MaybeInDtd,
             Ok(Event::Start(ref e)) => {
                 pending.flush(&mut stack, false)?;
                 if stack.is_empty() {
@@ -295,13 +304,12 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                 // element (`<p:root xmlns:p=...>`) resolves correctly.
                 scopes.frames.push(collect_ns_declarations(e.attributes())?);
                 let name = e.name();
-                let raw_tag = String::from_utf8_lossy(name.as_ref());
-                let tag = scopes.resolve(raw_tag.as_ref());
+                let tag = scopes.resolve(std::str::from_utf8(name.as_ref()).ok()?);
                 let inherited_space = stack
                     .last()
                     .map_or(XmlSpaceMode::Auto, |frame| frame.space_mode);
                 let (attrs, space_mode) =
-                    parse_xml_attributes(e.attributes(), &scopes, inherited_space)?;
+                    parse_xml_attributes(e.attributes(), &scopes, inherited_space, entities)?;
                 stack.push(XmlElementFrame::new(tag, attrs, space_mode));
             }
             Ok(Event::Empty(ref e)) => {
@@ -316,12 +324,12 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                 // only scope their own qname/attributes, so push/resolve/pop.
                 scopes.frames.push(collect_ns_declarations(e.attributes())?);
                 let name = e.name();
-                let raw_tag = String::from_utf8_lossy(name.as_ref());
-                let tag = scopes.resolve(raw_tag.as_ref());
+                let tag = scopes.resolve(std::str::from_utf8(name.as_ref()).ok()?);
                 let inherited_space = stack
                     .last()
                     .map_or(XmlSpaceMode::Auto, |frame| frame.space_mode);
-                let (attrs, _) = parse_xml_attributes(e.attributes(), &scopes, inherited_space)?;
+                let (attrs, _) =
+                    parse_xml_attributes(e.attributes(), &scopes, inherited_space, entities)?;
                 scopes.frames.pop();
                 let node = make_element_node(&tag, attrs, Vec::new());
                 if let Some(frame) = stack.last_mut() {
@@ -353,6 +361,9 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                 let name = e.decode().ok()?;
                 let reference = format!("&{name};");
                 let resolved = quick_xml::escape::unescape(&reference).ok()?;
+                if !resolved.chars().all(is_xml_character) {
+                    return None;
+                }
                 pending.text.push_str(resolved.as_ref());
                 pending.saw_reference = true;
             }
@@ -363,8 +374,8 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                 // turns into its own string child (including `""` when empty).
                 pending.flush(&mut stack, false)?;
                 let frame = stack.last_mut()?;
-                let text = String::from_utf8_lossy(e.as_ref());
-                frame.push_non_text_child(Value::string(text.as_ref()));
+                let text = std::str::from_utf8(e.as_ref()).ok()?;
+                frame.push_non_text_child(Value::string(text));
             }
             Ok(Event::PI(_)) => {
                 // Processing instructions are non-text markup for `areBlanks()`
@@ -380,11 +391,11 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                 if discard_comments && stack.is_empty() {
                     continue;
                 }
-                let text = String::from_utf8_lossy(e);
+                let text = std::str::from_utf8(e).ok()?;
                 let node = Value::list(vec![
                     Value::symbol("comment"),
                     Value::NIL,
-                    Value::string(text.as_ref()),
+                    Value::string(text),
                 ]);
                 if let Some(frame) = stack.last_mut() {
                     frame.push_non_text_child(node);
@@ -434,10 +445,43 @@ fn collect_ns_declarations(
         if key == b"xmlns" {
             decls.push(String::new());
         } else if let Some(prefix) = key.strip_prefix(b"xmlns:") {
-            decls.push(String::from_utf8_lossy(prefix).into_owned());
+            decls.push(std::str::from_utf8(prefix).ok()?.to_owned());
         }
     }
     Some(decls)
+}
+
+/// Where the entities that a document refers to can be declared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EntityDeclarations {
+    /// The document has no DTD, so only the five entities of XML itself exist.
+    Predefined,
+    /// The document has a DTD, which is not read.
+    MaybeInDtd,
+}
+
+/// The value of ATTRIBUTE, or `None` when XML does not allow it: a character
+/// that XML does not have, a reference that names no character, a lone `&`, or
+/// an entity that cannot be declared anywhere.  A reference to an entity that
+/// the DTD may declare stays as it is written.
+fn attribute_value(
+    attribute: &quick_xml::events::attributes::Attribute<'_>,
+    entities: EntityDeclarations,
+) -> Option<String> {
+    use quick_xml::escape::EscapeError;
+
+    let value = match (
+        attribute.normalized_value(quick_xml::XmlVersion::Implicit1_0),
+        entities,
+    ) {
+        (Ok(value), _) => value.into_owned(),
+        (
+            Err(quick_xml::Error::Escape(EscapeError::UnrecognizedEntity(..))),
+            EntityDeclarations::MaybeInDtd,
+        ) => std::str::from_utf8(&attribute.value).ok()?.to_owned(),
+        (Err(_), _) => return None,
+    };
+    value.chars().all(is_xml_character).then_some(value)
 }
 
 /// Parse XML attributes into a list of dotted pairs. Namespace-declaration
@@ -449,6 +493,7 @@ fn parse_xml_attributes(
     attrs: quick_xml::events::attributes::Attributes<'_>,
     scopes: &NamespaceScopes,
     inherited_space: XmlSpaceMode,
+    entities: EntityDeclarations,
 ) -> Option<(Vec<Value>, XmlSpaceMode)> {
     let mut result = Vec::new();
     let mut space_mode = inherited_space;
@@ -459,11 +504,8 @@ fn parse_xml_attributes(
         if key == b"xmlns" || key.starts_with(b"xmlns:") {
             continue;
         }
-        let raw_key = String::from_utf8_lossy(key);
-        let val = attr
-            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-            .map(|value| value.into_owned())
-            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
+        let raw_key = std::str::from_utf8(key).ok()?;
+        let val = attribute_value(&attr, entities)?;
         if key == b"xml:space" {
             match val.as_str() {
                 "preserve" => space_mode = XmlSpaceMode::Preserve,
@@ -471,13 +513,22 @@ fn parse_xml_attributes(
                 _ => {}
             }
         }
-        let resolved_key = scopes.resolve(raw_key.as_ref());
+        let resolved_key = scopes.resolve(raw_key);
         result.push(Value::cons(
             Value::from_sym_id(intern(&resolved_key)),
             Value::string(&val),
         ));
     }
     Some((result, space_mode))
+}
+
+/// The production `Char` of XML 1.0: what a document may contain, whether
+/// written out or as a character reference.
+fn is_xml_character(character: char) -> bool {
+    matches!(
+        character,
+        '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..
+    )
 }
 
 fn is_xml_blank_text(text: &str) -> bool {

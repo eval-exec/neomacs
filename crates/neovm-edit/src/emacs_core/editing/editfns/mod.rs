@@ -17,6 +17,7 @@ use crate::emacs_core::edit_host::EditVariableRead;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_max_args, expect_min_args};
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::heap_types::LispString;
 use neovm_value::value::ValueKind;
 use neovm_value::value::*;
@@ -3366,7 +3367,7 @@ pub fn builtin_group_name(arg: Value) -> EvalResult {
     }
     let gid = cons_to_unsigned(arg, u32::MAX as u64)? as u32;
     match lookup_group_name(gid) {
-        Some(name) => Ok(Value::string(name)),
+        Some(name) => Ok(name.into_value_by_content()),
         None => Ok(Value::NIL),
     }
 }
@@ -3429,7 +3430,7 @@ pub fn builtin_logcount(integer: Value) -> EvalResult {
 // OS lookup helpers
 // ---------------------------------------------------------------------------
 
-fn lookup_group_name(gid: u32) -> Option<String> {
+fn lookup_group_name(gid: u32) -> Option<ForeignBytes> {
     neovm_value::system_vocab::posix_lookup::lookup_group_name(gid)
 }
 

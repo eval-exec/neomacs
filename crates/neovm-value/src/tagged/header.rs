@@ -12,6 +12,7 @@
 //! macros, bytecode, buffers, markers, overlays, records, etc.
 
 use super::value::TaggedValue;
+use crate::foreign_bytes::ForeignBytes;
 use crate::intern::NameId;
 use crate::intern::SymId;
 use malachite::integer::Integer;
@@ -2880,12 +2881,12 @@ pub(crate) struct FinalizerObj {
 pub enum SqliteObjKind {
     Database {
         db_ptr: usize,
-        name: Box<str>,
+        name: ForeignBytes,
     },
     Statement {
         db_ptr: usize,
         stmt_ptr: usize,
-        name: Box<str>,
+        name: ForeignBytes,
     },
 }
 
@@ -2910,7 +2911,7 @@ pub struct SqliteObj {
     pub stmt_ptr: AtomicUsize,
     /// Database name (`:memory:<N>` or expanded file path), matching GNU
     /// `XSQLITE(obj)->name`.
-    pub name: Box<str>,
+    pub name: ForeignBytes,
 }
 
 impl SqliteObj {
@@ -2958,7 +2959,7 @@ impl SqliteObj {
 
     /// Bytes held by the owned `name` allocation.
     pub(crate) fn name_storage_bytes(&self) -> usize {
-        self.name.len()
+        self.name.as_bytes().len()
     }
 
     /// Total owned heap bytes for GC allocation and survivor accounting.

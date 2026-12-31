@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use neovm_value::foreign_bytes::ForeignBytes;
+
 use super::{net, process_attributes, signals};
 
 fn repo_root() -> &'static Path {
@@ -60,7 +62,7 @@ fn c2_c3_no_unsynchronized_non_reentrant_libc_calls() {
         violations.push("errno.rs: must use reentrant `libc::strerror_r(` on Unix".into());
     }
 
-    // `callproc/mod.rs` must delegate to `signals::raw_signal_description`
+    // `callproc/mod.rs` must delegate to `signals::signal_description`
     // rather than calling `libc::strsignal(` directly without the shared lock.
     let callproc_code = strip_line_comments(&read_source(
         "crates/neovm-system/src/emacs_core/system/callproc/mod.rs",
@@ -121,7 +123,7 @@ fn c2_c3_concurrent_os_lookups_match_single_threaded_baselines() {
     assert_eq!(expected_missing_svc, None);
 
     let errnos = [libc::ENOENT, libc::EACCES, libc::EINVAL, libc::EPERM, 99999];
-    let expected_errnos: Vec<(i32, String, String)> = errnos
+    let expected_errnos: Vec<(i32, ForeignBytes, ForeignBytes)> = errnos
         .into_iter()
         .map(|e| {
             (
@@ -142,7 +144,7 @@ fn c2_c3_concurrent_os_lookups_match_single_threaded_baselines() {
         libc::SIGTERM,
         99,
     ];
-    let expected_sigs: Vec<(i32, String)> = sigs
+    let expected_sigs: Vec<(i32, Option<ForeignBytes>)> = sigs
         .into_iter()
         .map(|s| (s, signals::signal_description(s)))
         .collect();

@@ -419,8 +419,7 @@ pub(crate) fn getenv_internal(
         windows => {
             // GNU's Windows port repairs a few native variables without
             // recording those changes in `process-environment`.
-            let name = String::from_utf8_lossy(varname.as_bytes());
-            if let Some(value) = std::env::var_os(name.as_ref()) {
+            if let Some(value) = varname.as_utf8_str().and_then(std::env::var_os) {
                 return Ok(ForeignBytes::from_os_str(&value).into_value_by_content());
             }
         }

@@ -222,7 +222,7 @@ fn install_test_treesit_json_language(eval: &mut Context) {
         eval,
         neovm_value::intern::intern("json"),
         Language::new(tree_sitter_json::LANGUAGE),
-        Some("test:json".to_string()),
+        Some("test:json".into()),
     );
 }
 

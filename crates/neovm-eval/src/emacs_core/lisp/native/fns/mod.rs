@@ -18,6 +18,7 @@ use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 #[doc(hidden)]
 pub use neovm_value::error::{expect_args, expect_args_range, expect_min_args};
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::intern::{WellKnown, intern, resolve_sym};
 use neovm_value::system_vocab::platform_facts::{STRING_COLLATION, StringCollation};
 // bytes_to_unibyte_storage_string and encode_nonunicode_char_for_storage
@@ -97,8 +98,10 @@ unsafe fn collation_errno() -> libc::c_int {
 /// This one was not merely a duplicate: it rendered the errno with Rust's
 /// `io::Error` Display, so every collation error it reported carried a
 /// " (os error N)" suffix GNU never emits. The shared helper cannot do that.
-fn collation_errno_message(errno: libc::c_int) -> String {
-    neovm_value::system_vocab::errno::emacs_strerror(errno)
+fn collation_error(sentence: &str, errno: libc::c_int) -> Flow {
+    let reason = neovm_value::system_vocab::errno::emacs_strerror(errno);
+    let message = ForeignBytes::from([sentence.as_bytes(), b": ", reason.as_bytes()].concat());
+    signal("error", vec![message.into_value_by_content()])
 }
 
 // ---------------------------------------------------------------------------
@@ -1843,13 +1846,7 @@ fn string_collate_compare(
         };
         if loc.is_null() {
             let errno = unsafe { collation_errno() };
-            return Err(signal(
-                "error",
-                vec![Value::string(format!(
-                    "Invalid locale {locale}: {}",
-                    collation_errno_message(errno)
-                ))],
-            ));
+            return Err(collation_error(&format!("Invalid locale {locale}"), errno));
         }
 
         if ignore_case {
@@ -1865,13 +1862,7 @@ fn string_collate_compare(
         let err = unsafe { collation_errno() };
         unsafe { libc::freelocale(loc) };
         if err != 0 {
-            return Err(signal(
-                "error",
-                vec![Value::string(format!(
-                    "Invalid string for collation: {}",
-                    collation_errno_message(err)
-                ))],
-            ));
+            return Err(collation_error("Invalid string for collation", err));
         }
         Ok(result)
     } else {
@@ -1886,13 +1877,7 @@ fn string_collate_compare(
         let result = unsafe { c_wcscoll(left.as_ptr(), right.as_ptr()) };
         let err = unsafe { collation_errno() };
         if err != 0 {
-            return Err(signal(
-                "error",
-                vec![Value::string(format!(
-                    "Invalid string for collation: {}",
-                    collation_errno_message(err)
-                ))],
-            ));
+            return Err(collation_error("Invalid string for collation", err));
         }
         Ok(result)
     }

@@ -1045,7 +1045,7 @@ pub mod authority {
         context: &mut Context,
         key: SymId,
         language: tree_sitter::Language,
-        filename: Option<String>,
+        filename: Option<neovm_value::foreign_bytes::ForeignBytes>,
     ) {
         context.treesit_mut().cache_loaded_language(
             key,

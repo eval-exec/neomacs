@@ -410,7 +410,7 @@ impl UpdateStatusSite {
 /// `update_status` line or one of the enumerated holes.  It does not cover
 /// the manager's own internals, which read the `status` field directly and
 /// must -- 24 such reads, of which the seven that reach a Lisp answer all go
-/// through a named funnel (`gnu_process_status_message_for_status` for the
+/// through a named funnel (`status_message_for` for the
 /// sentinel text, `process_status_ends_target_wait` for the wait, the
 /// `live_process_ids` predicates for the service order, and
 /// `internal-default-process-sentinel`, `delete-process` and

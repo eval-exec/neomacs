@@ -20,8 +20,10 @@
 //! GNU-compatible `:trustfiles` supplied by Lisp.
 
 use crate::emacs_core::callproc::ChildStdio;
+use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{expect_args, expect_min_args};
+use neovm_value::foreign_bytes::ForeignBytes;
 use socket2::{Domain, Protocol, SockAddr, SockRef, Socket, Type};
 use std::ffi::OsString;
 use std::io::{Read as IoRead, Write as IoWrite};

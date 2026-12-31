@@ -1,6 +1,7 @@
 #![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 use crate::emacs_core::filelock::process_is_alive;
 use neovm_system::emacs_core::filelock::*;
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::heap_types::LispString;
 use neovm_value::value::Value;
 use std::fs;
@@ -79,13 +80,56 @@ fn lock_and_unlock_file_dispatch_matching_file_name_handlers_like_gnu() {
     );
 }
 
+#[cfg(unix)]
+fn lock_link_target(info: &ForeignBytes) -> &std::ffi::OsStr {
+    std::os::unix::ffi::OsStrExt::from_bytes(info.as_bytes())
+}
+
+/// The user is any bytes, and the rest follows GNU `current_lock_owner`: the
+/// last `@`, the last `.` after it, and nothing after the last number.
+#[test]
+fn lock_info_keeps_the_bytes_of_the_user() {
+    let info = parse_lock_info(b"j\xffn@work@host.example.17:12").expect("valid lock info");
+    assert_eq!(
+        *info.user_for_test(),
+        ForeignBytes::from(b"j\xffn@work".to_vec())
+    );
+    assert_eq!(*info.host_for_test(), "host.example");
+    assert_eq!(
+        (info.pid_for_test(), info.boot_time_for_test()),
+        (Some(17), 12)
+    );
+    assert_eq!(
+        info.opponent(),
+        ForeignBytes::from(b"j\xffn@work@host.example (pid 17)".to_vec())
+    );
+    // A CIFS client can write U+F022 in place of the colon (GNU bug#24656).
+    let info = parse_lock_info("me@host.17\u{f022}12".as_bytes()).expect("valid lock info");
+    assert_eq!(info.boot_time_for_test(), 12);
+    // No process has this number, but the text is still a lock.
+    let info = parse_lock_info(b"me@host.99999999999999999999").expect("valid lock info");
+    assert_eq!(info.pid_for_test(), None);
+    for invalid in [
+        "me",
+        "me@host",
+        "me@host.x",
+        "me@host.1x",
+        "me@host.1:",
+        "me@host.1:2x",
+        "me@host.1\n",
+        "me@host.1:2:3",
+    ] {
+        assert_eq!(parse_lock_info(invalid.as_bytes()), None, "{invalid}");
+    }
+}
+
 #[test]
 fn new_lock_info_contains_gnu_boot_time_suffix_when_available() {
-    let lock_info = current_lock_info_string("me", "testhost");
-    let parsed = parse_lock_info(&lock_info).expect("parse current lock info");
-    assert_eq!(parsed.user_for_test(), "me");
-    assert_eq!(parsed.host_for_test(), "testhost");
-    assert_eq!(parsed.pid_for_test(), std::process::id());
+    let lock_info = current_lock_info(&"me".into(), &"testhost".into());
+    let parsed = parse_lock_info(lock_info.as_bytes()).expect("parse current lock info");
+    assert_eq!(*parsed.user_for_test(), "me");
+    assert_eq!(*parsed.host_for_test(), "testhost");
+    assert_eq!(parsed.pid_for_test(), Some(std::process::id()));
     assert_eq!(parsed.boot_time_for_test(), system_boot_time_sec());
 }
 
@@ -133,11 +177,14 @@ fn windows_process_probe_recognizes_current_process() {
 fn current_lock_owner_recognizes_dangling_symlink_lockfiles() {
     let dir = tempfile::tempdir().expect("tempdir");
     let lock_path = dir.path().join(".#probe");
-    std::os::unix::fs::symlink(current_lock_info_string("me", "testhost"), &lock_path)
-        .expect("create lock symlink");
+    std::os::unix::fs::symlink(
+        lock_link_target(&current_lock_info(&"me".into(), &"testhost".into())),
+        &lock_path,
+    )
+    .expect("create lock symlink");
 
     assert!(matches!(
-        current_lock_owner(&lock_path, "testhost").expect("read lock owner"),
+        current_lock_owner(&lock_path, &"testhost".into()).expect("read lock owner"),
         LockOwner::Current
     ));
 }
@@ -152,7 +199,7 @@ fn dead_pid_lock_on_this_host_is_zapped_and_reported_free() {
     // a pid that cannot exist (> pid_max default of 4194304).
     let contents = "someone@testhost.999999999";
     std::os::unix::fs::symlink(contents, &lock_path).expect("symlink lock");
-    match current_lock_owner(&lock_path, "testhost").expect("owner check") {
+    match current_lock_owner(&lock_path, &"testhost".into()).expect("owner check") {
         LockOwner::None => {}
         LockOwner::Current => panic!("stale lock cannot be ours"),
         LockOwner::Other(clasher) => panic!("stale lock must be zapped, got owner {clasher:?}"),
@@ -172,10 +219,10 @@ fn live_pid_lock_on_this_host_names_the_other_owner() {
     // which GNU treats as alive.
     let contents = "someone@testhost.1";
     std::os::unix::fs::symlink(contents, &lock_path).expect("symlink lock");
-    match current_lock_owner(&lock_path, "testhost").expect("owner check") {
+    match current_lock_owner(&lock_path, &"testhost".into()).expect("owner check") {
         LockOwner::Other(clasher) => {
-            assert_eq!(clasher.user_for_test(), "someone");
-            assert_eq!(clasher.pid_for_test(), 1);
+            assert_eq!(*clasher.user_for_test(), "someone");
+            assert_eq!(clasher.pid_for_test(), Some(1));
             assert_eq!(clasher.opponent(), "someone@testhost (pid 1)");
         }
         _ => panic!("live-pid lock must report the other owner"),
@@ -335,9 +382,9 @@ fn ask_user_about_lock_steal_and_proceed_answers_match_gnu() {
     // Answer t: steal the lock, then edit.
     drop(eval);
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    let our_lock_info = current_lock_info_string(
-        &lisp_string(&mut eval, "(user-login-name)"),
-        &lisp_string(&mut eval, "(system-name)"),
+    let our_lock_info = current_lock_info(
+        &lisp_string(&mut eval, "(user-login-name)").into(),
+        &lisp_string(&mut eval, "(system-name)").into(),
     );
     visit_file_in_current_buffer(&mut eval, &visited);
     eval.eval_str(r#"(fset 'ask-user-about-lock (lambda (file opponent) t))"#)
@@ -348,7 +395,7 @@ fn ask_user_about_lock_steal_and_proceed_answers_match_gnu() {
         fs::read_link(&lock_path)
             .expect("stolen lock")
             .to_string_lossy(),
-        our_lock_info,
+        String::from_utf8_lossy(our_lock_info.as_bytes()),
         "answer t forces the lock over to us"
     );
 
@@ -397,7 +444,7 @@ fn empty_lock_file_is_zapped_and_reported_free() {
     let dir = tempfile::tempdir().expect("tempdir");
     let lock_path = dir.path().join(".#empty");
     fs::write(&lock_path, b"").expect("write empty lock");
-    match current_lock_owner(&lock_path, "testhost").expect("owner check") {
+    match current_lock_owner(&lock_path, &"testhost".into()).expect("owner check") {
         LockOwner::None => {}
         _ => panic!("empty lock file must be zapped and reported free"),
     }
@@ -487,7 +534,7 @@ fn stale_boot_time_zaps_even_a_live_pid() {
     if system_boot_time_sec() == 0 {
         return; // GNU also omits the comparison when boot time is unavailable.
     }
-    match current_lock_owner(&lock_path, "testhost").expect("owner check") {
+    match current_lock_owner(&lock_path, &"testhost".into()).expect("owner check") {
         LockOwner::None => {}
         _ => panic!("previous-boot lock must be stale"),
     }
@@ -620,7 +667,7 @@ fn supersession_threat_is_skipped_when_we_own_the_lock_like_gnu() {
     seed_superseded_visiting_buffer(&mut eval, &visited);
     let host = lisp_string(&mut eval, "(system-name)");
     std::os::unix::fs::symlink(
-        current_lock_info_string("me", &host),
+        lock_link_target(&current_lock_info(&"me".into(), &host.into())),
         dir.path().join(".#note.txt"),
     )
     .expect("symlink our own lock");

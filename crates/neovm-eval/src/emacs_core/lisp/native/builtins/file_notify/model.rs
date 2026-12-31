@@ -6,6 +6,7 @@
 
 use crate::emacs_core::eval::data::process_state::WaitNotifier;
 use neovm_value::error::Flow;
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::system_vocab::errno::Errno;
 use neovm_value::value::Value;
 use std::path::Path;
@@ -82,23 +83,25 @@ impl ErrorDetail {
     }
 }
 
-impl std::fmt::Display for ErrorDetail {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl ErrorDetail {
+    /// The text of the detail.  The part that comes from an errno is what the
+    /// system gave, in the coding system of the locale.
+    pub(super) fn message(&self) -> ForeignBytes {
         match self {
-            Self::Os(errno) => write!(formatter, "{errno}"),
-            Self::Message(message) => formatter.write_str(message),
+            Self::Os(errno) => errno.message(),
+            Self::Message(message) => (*message).into(),
             #[cfg(windows)]
-            Self::Windows(message) => formatter.write_str(message),
+            Self::Windows(message) => message.as_str().into(),
             #[cfg(target_os = "linux")]
-            Self::Context { message, errno } => write!(formatter, "{message}: {errno}"),
+            Self::Context { message, errno } => {
+                ForeignBytes::from([message.as_bytes(), b": ", errno.message().as_bytes()].concat())
+            }
             Self::Lines(details) => {
-                for (index, detail) in details.iter().enumerate() {
-                    if index > 0 {
-                        formatter.write_str("\n")?;
-                    }
-                    write!(formatter, "{detail}")?;
-                }
-                Ok(())
+                let lines: Vec<Vec<u8>> = details
+                    .iter()
+                    .map(|detail| detail.message().into_bytes())
+                    .collect();
+                ForeignBytes::from(lines.join(&b'\n'))
             }
         }
     }

@@ -8198,7 +8198,8 @@ pub fn builtin_encode_coding_string_in_context<H: TextHost>(
 /// destination is a string and `last-coding-system-used` is not written.  A
 /// nil `locale-coding-system` is `no-conversion` (`src/coding.c:9586-9593`),
 /// so ASCII stays multibyte through the identity fast path and a byte above
-/// 127 stays a unibyte byte.
+/// 127 stays a unibyte byte.  Not the same as `DECODE_SYSTEM`, which is
+/// [`decode_system_in_context`].
 #[doc(hidden)]
 pub fn decode_system_message_in_context<H: TextHost>(ctx: &mut H, bytes: &[u8]) -> EvalResult {
     let coding = ctx.visible_variable_value_or_nil(intern("locale-coding-system"));
@@ -8208,6 +8209,18 @@ pub fn decode_system_message_in_context<H: TextHost>(ctx: &mut H, bytes: &[u8]) 
         coding
     };
     decode_foreign_text_in_context(ctx, bytes, coding)
+}
+
+/// GNU `DECODE_SYSTEM (STRING)` (`src/coding.h`): STRING decoded with
+/// `locale-coding-system`, or STRING itself when that is nil.  How the caller
+/// made a Lisp string of the bytes is therefore observable.
+#[doc(hidden)]
+pub fn decode_system_in_context<H: TextHost>(ctx: &mut H, string: Value) -> EvalResult {
+    let coding = ctx.visible_variable_value_or_nil(intern("locale-coding-system"));
+    if coding.is_nil() {
+        return Ok(string);
+    }
+    decode_string_norecord(ctx, string, coding)
 }
 
 /// GNU `code_convert_string_norecord (STRING, Qutf_8, false)`
@@ -8228,9 +8241,13 @@ fn decode_foreign_text_in_context<H: TextHost>(
     let source = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
         bytes.to_vec(),
     ));
+    decode_string_norecord(ctx, source, coding)
+}
+
+fn decode_string_norecord<H: TextHost>(ctx: &mut H, string: Value, coding: Value) -> EvalResult {
     builtin_coding_string_in_context(
         ctx,
-        &[source, coding],
+        &[string, coding],
         CodingDirection::Decode,
         EncodingBoundary::CompleteText,
         CodingEntry::CodeConvertStringNoRecord,

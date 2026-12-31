@@ -21,8 +21,6 @@ pub use neovm_eval::emacs_core::eval::data::process_state::ChildStatusSource;
 use crate::emacs_core::process::HostInterfaceEntry;
 
 mod signals;
-#[cfg(unix)]
-pub(crate) use signals::raw_signal_description;
 pub(crate) use signals::send_signal;
 #[cfg(unix)]
 pub(crate) use signals::signal_number_from_description;

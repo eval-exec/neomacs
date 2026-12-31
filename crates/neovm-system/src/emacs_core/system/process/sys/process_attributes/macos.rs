@@ -1,6 +1,8 @@
 //! Native Darwin process introspection via libproc and `sysctl`, matching
 //! GNU `sysdep.c:4273-4459` and `sysdep.c:3349-3388`.
 
+use neovm_value::foreign_bytes::ForeignBytes;
+
 /// Native Darwin attributes, matching GNU `sysdep.c:4273-4459`. Every query
 /// owns its buffers; snapshots contain no shared or thread-confined state.
 #[derive(Debug)]
@@ -8,17 +10,17 @@ pub(crate) struct DarwinProcessSnapshot {
     pub(crate) euid: u32,
     /// GNU reports the saved group ID (`e_pcred.p_svgid`) on Darwin.
     pub(crate) egid: u32,
-    pub comm: String,
-    pub state: String,
+    pub comm: ForeignBytes,
+    pub state: &'static str,
     pub ppid: i64,
     pub(crate) pgrp: i64,
     pub(crate) tpgid: i64,
     pub nice: i64,
     pub start: DarwinStartTime,
-    pub tty_name: Option<String>,
+    pub tty_name: Option<ForeignBytes>,
     pub usage: Option<DarwinProcessUsage>,
     pub memory: Option<DarwinProcessMemory>,
-    pub args: Option<String>,
+    pub args: Option<ForeignBytes>,
 }
 
 /// An epoch timestamp; unlike `/proc` start ticks, this needs no boot time.
@@ -151,7 +153,7 @@ fn darwin_state(status: u8) -> &'static str {
     }
 }
 
-fn darwin_tty_name(device: libc::dev_t) -> Option<String> {
+fn darwin_tty_name(device: libc::dev_t) -> Option<ForeignBytes> {
     // The SDK's NODEV.
     if device == -1 {
         return None;
@@ -173,8 +175,9 @@ fn darwin_tty_name(device: libc::dev_t) -> Option<String> {
     if result.is_null() {
         return None;
     }
-    let end = buffer.iter().position(|byte| *byte == 0)?;
-    Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
+    std::ffi::CStr::from_bytes_until_nul(&buffer)
+        .ok()
+        .map(ForeignBytes::from_c_str)
 }
 
 /// Gather Darwin's supported keys. None means there is no such process.
@@ -194,14 +197,14 @@ pub(crate) fn darwin_process_snapshot(pid: i64) -> Option<DarwinProcessSnapshot>
             .iter()
             .rposition(|byte| *byte == b'/')
             .map_or(0, |position| position + 1);
-        String::from_utf8_lossy(&bytes[start..]).into_owned()
+        ForeignBytes::from(bytes[start..].to_vec())
     } else {
         let end = info
             .comm
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(info.comm.len());
-        String::from_utf8_lossy(&info.comm[..end]).into_owned()
+        ForeignBytes::from(info.comm[..end].to_vec())
     };
     let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v0>::zeroed();
     // SAFETY: RUSAGE_INFO_V0 writes exactly the typed v0 record. The SDK's
@@ -247,7 +250,7 @@ pub(crate) fn darwin_process_snapshot(pid: i64) -> Option<DarwinProcessSnapshot>
         euid: info.effective_uid,
         egid: info.saved_gid,
         comm,
-        state: darwin_state(info.status).to_owned(),
+        state: darwin_state(info.status),
         ppid: i64::from(info.parent_pid),
         pgrp: i64::from(info.process_group),
         tpgid: i64::from(info.terminal_process_group),
@@ -301,7 +304,7 @@ pub(crate) fn list_process_ids() -> Vec<i64> {
     pids.into_iter().map(i64::from).collect()
 }
 
-fn darwin_process_args(pid: libc::pid_t) -> Option<String> {
+fn darwin_process_args(pid: libc::pid_t) -> Option<ForeignBytes> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut length = 0usize;
     // SAFETY: mib is readable; a null output queries the required byte count.
@@ -340,7 +343,7 @@ fn darwin_process_args(pid: libc::pid_t) -> Option<String> {
     parse_darwin_args(&bytes[..length])
 }
 
-fn parse_darwin_args(bytes: &[u8]) -> Option<String> {
+fn parse_darwin_args(bytes: &[u8]) -> Option<ForeignBytes> {
     let argc = i32::from_ne_bytes(bytes.get(..4)?.try_into().ok()?);
     let argc = usize::try_from(argc).ok()?;
     let mut remaining = bytes.get(4..)?;
@@ -354,10 +357,10 @@ fn parse_darwin_args(bytes: &[u8]) -> Option<String> {
     let mut args = Vec::new();
     for _ in 0..argc {
         let end = remaining.iter().position(|byte| *byte == 0)?;
-        args.push(String::from_utf8_lossy(&remaining[..end]).into_owned());
+        args.push(&remaining[..end]);
         remaining = &remaining[end + 1..];
     }
-    Some(args.join(" "))
+    Some(ForeignBytes::from(args.join(&b' ')))
 }
 
 #[cfg(test)]
