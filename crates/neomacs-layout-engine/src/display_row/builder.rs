@@ -1243,7 +1243,7 @@ pub(crate) struct TrimmedTextRow {
     pub(crate) text_cols: DisplayRowColumnCount,
 }
 
-/// Pop trailing `TEXT_AREA` glyphs until `TEXT_AREA` fits `target` columns.
+/// Cut `TEXT_AREA` at its end until it fits `target` columns.
 ///
 /// Measures `GlyphArea::Text` strictly (never `LeftMargin` or `RightMargin`),
 /// matching GNU's TTY truncation path (`src/xdisp.c:26608-26650`), which
@@ -1270,11 +1270,29 @@ pub(crate) fn trim_display_row_text_to_columns(
         };
         text_cols = text_cols.saturating_sub(glyph_column_width(&glyph, char_width_px));
         popped_wide |= glyph.wide || glyph.padding;
+        if let Some(kept) = leading_columns_of_blank(glyph, target.saturating_sub(text_cols)) {
+            text_area.push(kept);
+            text_cols = target;
+        }
     }
     TrimmedTextRow {
         popped_wide,
         text_cols: DisplayRowColumnCount(text_cols),
     }
+}
+
+/// The first `cols` columns of a tab, a `space` or a face's fill. Each of them
+/// is a glyph of its own on a GNU terminal, so a cut leaves those before it.
+fn leading_columns_of_blank(mut glyph: Glyph, cols: usize) -> Option<Glyph> {
+    let GlyphType::Stretch { width_cols } = &mut glyph.glyph_type else {
+        return None;
+    };
+    let kept = u16::try_from(cols)
+        .ok()
+        .filter(|kept| (1..*width_cols).contains(kept))?;
+    glyph.pixel_width *= f32::from(kept) / f32::from(*width_cols);
+    *width_cols = kept;
+    Some(glyph)
 }
 
 /// Take the `$` of a truncated row off its end. A `$` of the text itself is
