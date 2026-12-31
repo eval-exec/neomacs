@@ -15,6 +15,7 @@ fn real_device() -> (Arc<wgpu::Device>, Arc<wgpu::Queue>) {
         memory_hints: Default::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         trace: wgpu::Trace::Off,
+        default_queue: Default::default(),
     }))
     .expect("pipeline-set test device");
     (Arc::new(device), Arc::new(queue))

@@ -41,6 +41,7 @@ fn try_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         memory_hints: Default::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         trace: wgpu::Trace::Off,
+        default_queue: Default::default(),
     }))
     .ok()
 }

@@ -394,7 +394,7 @@ impl VideoSystem {
     pub fn submit_command_encoder(
         &mut self,
         encoder: VideoCommandEncoder,
-    ) -> wgpu::SubmissionIndex {
+    ) -> Option<wgpu::SubmissionIndex> {
         assert_eq!(
             encoder.system_id(),
             self.retirement_gate.system_id(),

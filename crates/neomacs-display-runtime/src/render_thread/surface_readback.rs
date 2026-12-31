@@ -131,7 +131,7 @@ fn log_surface_readback(
             let _ = tx.send(result);
         });
     let poll_result = renderer.device().poll(wgpu::PollType::Wait {
-        submission_index: Some(submission),
+        submission_index: submission,
         timeout: Some(std::time::Duration::from_secs(2)),
     });
     if let Err(err) = poll_result {

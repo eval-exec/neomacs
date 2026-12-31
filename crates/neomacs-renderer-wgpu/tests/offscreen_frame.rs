@@ -86,6 +86,7 @@ fn offscreen_harness(renderer: WgpuRenderer) -> Harness {
         format: OFFSCREEN_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     Harness {
@@ -1666,6 +1667,7 @@ fn make_tex_sized(
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let v = t.create_view(&wgpu::TextureViewDescriptor::default());
     (t, v)

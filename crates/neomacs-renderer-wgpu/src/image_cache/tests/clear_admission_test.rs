@@ -90,6 +90,7 @@ fn real_device() -> (Arc<wgpu::Device>, Arc<wgpu::Queue>) {
         memory_hints: Default::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         trace: wgpu::Trace::Off,
+        default_queue: Default::default(),
     }))
     .expect("image-clear-admission device");
     (Arc::new(device), Arc::new(queue))

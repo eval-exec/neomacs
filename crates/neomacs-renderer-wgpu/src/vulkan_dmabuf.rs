@@ -653,6 +653,7 @@ mod hal_import {
             usage: wgpu::TextureUses::RESOURCE,
             memory_flags: wgpu_hal::MemoryFlags::empty(),
             view_formats: vec![],
+            texture_binding_view_dimension: None,
         };
 
         let mut resources_opt = Some(resources);
@@ -682,8 +683,10 @@ mod hal_import {
                 format: wgpu_format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::TextureUses::UNINITIALIZED,
+            true,
         )
     }
 
@@ -1155,6 +1158,7 @@ pub unsafe fn import_dmabuf_via_mmap(
         format: wgpu_format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
 
     queue.write_texture(

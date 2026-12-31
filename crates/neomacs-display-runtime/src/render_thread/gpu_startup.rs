@@ -160,7 +160,7 @@ pub(super) fn preferred_surface_format(formats: &[wgpu::TextureFormat]) -> wgpu:
     formats
         .iter()
         .copied()
-        .find(|format| format.is_srgb())
+        .find(|format| format.has_srgb_suffix())
         .unwrap_or(formats[0])
 }
 

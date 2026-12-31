@@ -70,7 +70,7 @@ impl WgpuRenderer {
                 // Native sRGB content stores encoded-premultiplied RGB.
                 // Clears are supplied in linear space before attachment encoding,
                 // so perform the same encode -> multiply -> decode as fs_native.
-                let straight = if self.surface_format.is_srgb() {
+                let straight = if self.surface_format.has_srgb_suffix() {
                     bg.linear_to_srgb()
                 } else {
                     bg
@@ -81,7 +81,7 @@ impl WgpuRenderer {
                     straight.b * bg.a,
                     bg.a,
                 );
-                let clear = if self.surface_format.is_srgb() {
+                let clear = if self.surface_format.has_srgb_suffix() {
                     premultiplied.srgb_to_linear()
                 } else {
                     premultiplied

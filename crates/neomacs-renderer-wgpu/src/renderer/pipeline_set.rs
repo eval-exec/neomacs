@@ -1022,7 +1022,7 @@ impl<'device> PipelineInputs<'device> {
     /// The image fragment entry NativeCopy uses: an sRGB target encodes
     /// in the shader, any other copies the texel through.
     fn native_copy_fragment(&self) -> ImageFragment {
-        if self.target_format.is_srgb() {
+        if self.target_format.has_srgb_suffix() {
             ImageFragment::Native
         } else {
             ImageFragment::Copy
@@ -1263,7 +1263,7 @@ impl<'device> PipelineInputs<'device> {
         let module = self.image_shader.clone();
         let layout = self.image_pipeline_layout.clone();
         let target_format = self.target_format;
-        let fragment = if target_format.is_srgb() {
+        let fragment = if target_format.has_srgb_suffix() {
             ImageFragment::NativeInverted
         } else {
             ImageFragment::CopyInverted

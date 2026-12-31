@@ -304,7 +304,7 @@ fn the_predicted_format_is_the_one_each_backend_s_surface_resolves_to() {
         wgpu::Backend::BrowserWebGpu,
     ] {
         assert!(
-            predicted_surface_format(backend).is_srgb(),
+            predicted_surface_format(backend).has_srgb_suffix(),
             "{backend:?}: the renderer always picks an sRGB format when there is one"
         );
     }

@@ -139,9 +139,18 @@ impl WgpuWebViewCache {
         if entries.is_empty() {
             return;
         }
-        let submission = self.queue.submit(std::iter::empty::<wgpu::CommandBuffer>());
-        for entry in entries {
-            self.retirement.retire_after(submission.clone(), entry);
+        match self.queue.submit(std::iter::empty::<wgpu::CommandBuffer>()) {
+            Some(submission) => {
+                for entry in entries {
+                    self.retirement.retire_after(submission.clone(), entry);
+                }
+            }
+            None => {
+                // `Queue::submit` with an empty iterator returns `None` when
+                // no new command buffer or staging write is pending; still
+                // defer dropping entries until all prior GPU work finishes.
+                self.queue.on_submitted_work_done(move || drop(entries));
+            }
         }
     }
 
@@ -279,6 +288,7 @@ impl WgpuWebViewCache {
                 format: wgpu::TextureFormat::Bgra8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             &pixels[..expected_size],

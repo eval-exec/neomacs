@@ -546,6 +546,7 @@ pub(super) fn import_dmabuf(
             usage: wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
             memory_flags: wgpu_hal::MemoryFlags::empty(),
             view_formats: Vec::new(),
+            texture_binding_view_dimension: None,
         };
         let imported = ImportedDmaBufSurface {
             resources: Arc::clone(&resources),
@@ -570,10 +571,12 @@ pub(super) fn import_dmabuf(
                 format: plan.wgpu_format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             // Initial tracked state, not allowed usage. Foreign acquire
             // establishes SHADER_READ_ONLY_OPTIMAL before sampling.
             wgpu::TextureUses::RESOURCE,
+            true,
         );
         Ok((texture, imported))
     }
