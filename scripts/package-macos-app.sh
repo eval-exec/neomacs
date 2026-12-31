@@ -407,6 +407,7 @@ environment["NEOMACS_RUNTIME_ROOT"] = os.path.join(
 # compile + execution counters alongside the result.
 environment["NEOVM_JIT"] = "on"
 environment.pop("NEOVM_JIT_THRESHOLD", None)
+environment.pop("NEOVM_JIT_STATS_FILE", None)
 environment["NEOVM_JIT_COMPILE_STATS"] = "1"
 # Exercise both startup and default-threshold JIT tier-up under the signed
 # hardened runtime (regression check for MAP_JIT / com.apple.security.cs.allow-jit).
