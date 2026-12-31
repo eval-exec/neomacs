@@ -1177,9 +1177,9 @@ fn is_global_obarray_proxy_in_state(vars: VariableView<'_>, value: &Value) -> bo
     // binding (matching `symbols::is_global_obarray_proxy`), never the dynamic
     // `obarray` variable, so `(let ((obarray (obarray-make))) ...)` routes to
     // the custom obarray path.
-    vars.value_by_name_without_buffer(
+    vars.value_without_buffer(
         neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
-        "neovm--obarray-object",
+        neovm_value::intern::WellKnown::NeovmObarrayObject.id(),
     )
     .is_some_and(|proxy| proxy.bits() == value.bits())
 }

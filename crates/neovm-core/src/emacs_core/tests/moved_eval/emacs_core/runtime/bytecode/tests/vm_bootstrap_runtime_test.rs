@@ -967,7 +967,7 @@ fn vm_internal_utility_builtins_use_direct_and_shared_state_paths() {
                      (consp (internal--hash-table-buckets table))
                      (consp (internal--hash-table-histogram table))
                      (integerp (internal--hash-table-index-size table))))
-                  (let ((ob (make-vector 4 nil)))
+                  (let ((ob (obarray-make 4)))
                     (listp (internal--obarray-buckets ob)))
                   (null (internal--set-buffer-modified-tick 1 (current-buffer)))
                   (progn

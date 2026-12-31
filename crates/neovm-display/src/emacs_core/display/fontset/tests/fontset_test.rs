@@ -1479,7 +1479,31 @@ fn opened_font(family: &str, foundry: &str, pixel_size: i64) -> Value {
             "-{foundry}-{family}-regular-normal-normal-*-{pixel_size}-*-*-*-m-0-iso10646-1"
         )),
     );
-    Value::vector(elems)
+    let px = u32::try_from(pixel_size).unwrap_or(16).max(1);
+    let metrics = neovm_value::tagged::header::FontObjectMetrics {
+        pixel_size,
+        height: pixel_size,
+        max_width: pixel_size / 2,
+        ascent: (pixel_size * 3) / 4,
+        descent: pixel_size - (pixel_size * 3) / 4,
+        space_width: pixel_size / 2,
+        average_width: pixel_size / 2,
+    };
+    let identity =
+        neomacs_display_protocol::font::ResolvedFontIdentity::from_platform_file_with_variations(
+            neomacs_display_protocol::font::FontBackendKind::Fontconfig,
+            &format!("/tmp/{family}.ttf"),
+            0,
+            None,
+            Vec::new(),
+        );
+    Value::make_font(neovm_value::tagged::header::FontObjectData::new(
+        elems.into(),
+        metrics,
+        std::num::NonZeroU32::new(px).expect("non-zero pixel size"),
+        None,
+        identity,
+    ))
 }
 
 #[test]

@@ -6015,15 +6015,34 @@ pub fn builtin_find_operation_coding_system(
         return Ok(Value::NIL);
     }
 
+    let match_syntax = target
+        .is_string()
+        .then(|| super::search::FastStringMatchSyntax::for_current_buffer(eval));
+
     let mut cursor = chain;
     while cursor.is_cons() {
         let elt = cursor.cons_car();
         if elt.is_cons() {
             let key = elt.cons_car();
-            let matched = if target.is_string() && key.is_string() {
-                let result =
-                    super::search::builtin_string_match(eval, &[key, target, Value::fixnum(0)])?;
-                !result.is_nil()
+            // GNU `Ffind_operation_coding_system` (`src/coding.c:10850`) uses
+            // `fast_string_match (XCAR (elt), target) >= 0`, which is
+            // case-sensitive and must not clobber Lisp `match-data`.
+            let matched = if let (Some(syntax), Some(target_str), Some(key_str)) = (
+                match_syntax.as_ref(),
+                target.as_lisp_string(),
+                key.as_lisp_string(),
+            ) {
+                syntax
+                    .search_start(
+                        eval.variables(),
+                        &eval.edit.buffers,
+                        key_str,
+                        target_str,
+                        0,
+                        false,
+                    )
+                    .map_err(super::search::FastStringMatchError::into_signal)?
+                    .is_some()
             } else {
                 target.is_fixnum() && neovm_value::value::eq_value(&target, &key)
             };

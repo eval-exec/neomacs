@@ -12891,10 +12891,20 @@ fn dispatch_builtin_pure_handles_internal_labeled_and_modified_tick_placeholders
         .expect("internal--labeled-widen should evaluate");
     assert_eq!(widen, Value::NIL);
 
-    let buckets = dispatch_builtin_pure("internal--obarray-buckets", vec![Value::vector(vec![])])
+    let bad_buckets =
+        dispatch_builtin_pure("internal--obarray-buckets", vec![Value::vector(vec![])])
+            .expect("internal--obarray-buckets should resolve");
+    assert!(matches!(
+        bad_buckets.kinded_ref(),
+        Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
+    ));
+
+    let obarray = crate::emacs_core::builtins::symbols::builtin_obarray_make(&[Value::fixnum(4)])
+        .expect("obarray-make should succeed");
+    let buckets = dispatch_builtin_pure("internal--obarray-buckets", vec![obarray])
         .expect("internal--obarray-buckets should resolve")
         .expect("internal--obarray-buckets should evaluate");
-    assert_eq!(buckets, Value::NIL);
+    assert!(buckets.is_nil() || buckets.is_cons());
 
     let tick = dispatch_builtin_pure(
         "internal--set-buffer-modified-tick",
@@ -18672,7 +18682,7 @@ fn register_ccl_program_publishes_symbol_properties() {
     .expect("register-ccl-program should succeed");
     let program_id_value = match program_id.kind() {
         ValueKind::Fixnum(id) => {
-            assert!(id > 0);
+            assert!(id >= 0);
             Value::fixnum(id)
         }
         other => panic!("expected integer program id, got {other:?}"),

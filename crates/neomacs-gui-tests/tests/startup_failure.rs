@@ -122,8 +122,40 @@ enum GpuStartupAction {
 /// as a lost display and exits with status 70, not as a close request.
 /// (`xdotool windowquit` sends this message, but only since 3.20210804.)
 #[cfg(target_os = "linux")]
-fn request_window_close(display: &str, window: std::ffi::c_ulong) -> Result<(), String> {
+fn request_window_close(
+    session_env: &[(String, String)],
+    window: std::ffi::c_ulong,
+) -> Result<(), String> {
     use x11_dl::xlib;
+
+    struct XAuthorityGuard {
+        previous: Option<std::ffi::OsString>,
+    }
+    impl XAuthorityGuard {
+        fn enter(session_env: &[(String, String)]) -> Self {
+            let previous = std::env::var_os("XAUTHORITY");
+            // SAFETY: nextest runs each test in its own process; Drop restores
+            // the prior XAUTHORITY before returning.
+            unsafe {
+                match session_env.iter().find(|(key, _)| key == "XAUTHORITY") {
+                    Some((_, value)) => std::env::set_var("XAUTHORITY", value),
+                    None => std::env::remove_var("XAUTHORITY"),
+                }
+            }
+            Self { previous }
+        }
+    }
+    impl Drop for XAuthorityGuard {
+        fn drop(&mut self) {
+            // SAFETY: mirrors `enter` on the test process before returning.
+            unsafe {
+                match self.previous.as_ref() {
+                    Some(value) => std::env::set_var("XAUTHORITY", value),
+                    None => std::env::remove_var("XAUTHORITY"),
+                }
+            }
+        }
+    }
 
     struct Connection<'a> {
         xlib: &'a xlib::Xlib,
@@ -137,10 +169,16 @@ fn request_window_close(display: &str, window: std::ffi::c_ulong) -> Result<(), 
         }
     }
 
+    let display = session_env
+        .iter()
+        .find_map(|(key, value)| (key == "DISPLAY").then_some(value.as_str()))
+        .ok_or("the X11 session has no DISPLAY")?;
     let xlib = xlib::Xlib::open().map_err(|error| error.to_string())?;
     let name = std::ffi::CString::new(display).map_err(|error| error.to_string())?;
+    let _xauth_guard = XAuthorityGuard::enter(session_env);
     // SAFETY: `name` is NUL-terminated and outlives the call.
     let raw = unsafe { (xlib.XOpenDisplay)(name.as_ptr()) };
+    drop(_xauth_guard);
     if raw.is_null() {
         return Err(format!("could not open X display {display}"));
     }
@@ -491,13 +529,8 @@ fn check_pending_gpu(action: GpuStartupAction) {
                 }
                 match action {
                     GpuStartupAction::CloseWindow => {
-                        let display = session
-                            .env()
-                            .iter()
-                            .find_map(|(key, value)| (key == "DISPLAY").then_some(value.as_str()))
-                            .ok_or("the X11 session has no DISPLAY")?;
                         request_window_close(
-                            display,
+                            session.env(),
                             window.parse().map_err(|error| format!("{error}"))?,
                         )?;
                     }

@@ -1328,10 +1328,11 @@ fn exwm_grabbed_key_requeue_runs_without_pointer_event() {
         xdotool_geometry(&ctx, &window)
     });
     let after_click = *soak.last_receipt();
+    let probe_log_after = fs::read_to_string(&out_path).unwrap_or_default();
     assert_eq!(
         after_click,
         Some(after_split),
-        "exwm-interactive-input: client geometry changed after a minibuffer click (expected {}x{})",
+        "exwm-interactive-input: client geometry changed after a minibuffer click (expected {}x{})\n--- probe ---\n{probe_log_after}",
         after_split.0,
         after_split.1
     );
