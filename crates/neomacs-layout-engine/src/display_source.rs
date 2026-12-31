@@ -2422,11 +2422,11 @@ impl DisplaySpaceWidthPolicy {
                     // 0`), the line-number field having been folded into the
                     // number already (`XFLOATINT (prop) * base_unit +
                     // lnum_pixel_width`, xdisp.c:30493).  `pctx` here is in
-                    // frame-absolute coordinates, like `current_x`.  Declared,
-                    // not ported: the continuation-row and horizontal-scroll
-                    // pen terms (`continuation_lines_width`,
-                    // `stretch_adjust`/`first_visible_x`, xdisp.c:32841-32851,
-                    // 32862-32874).  A pen already past the target gives a
+                    // frame-absolute coordinates, like `current_x`, which on
+                    // a continued row includes the rows before it.  Declared,
+                    // not ported: the horizontal-scroll pen terms
+                    // (`stretch_adjust`/`first_visible_x`,
+                    // xdisp.c:32862-32874).  A pen already past the target gives a
                     // zero-width stretch in GNU too (`zero_width_ok_p`,
                     // xdisp.c:32860, 32876), as here.
                     let target_x = if align_to >= 0 {

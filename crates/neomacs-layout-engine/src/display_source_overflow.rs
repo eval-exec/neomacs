@@ -1,4 +1,5 @@
 use crate::display_row::append_context::DisplayRowLineWrap;
+use crate::display_row::builder::DisplayGeometryBackend;
 use crate::display_row::geometry::DisplayRowTextAreaOrigin;
 use crate::display_row::transition::{DisplayRowOverflowTransitionPlan, VisualWrapBreak};
 use crate::display_row::walk_state::{
@@ -330,6 +331,58 @@ impl DisplayImageOverflowAction {
         match ImageLayoutAdvance::new(Px(extent.remaining_px())) {
             Some(advance) => Self::CropToVisibleWidth { advance },
             None => Self::LeaveWhole,
+        }
+    }
+}
+
+/// What GNU does with a display space that would extend past the right edge of
+/// the text area.
+///
+/// `produce_stretch_glyph` (src/xdisp.c:32958-32968, emacs-31.1) decides this
+/// at production time, before `display_line` measures the row:
+///
+/// ```c
+///   if (width > 0
+///       && it->area == TEXT_AREA && it->line_wrap != TRUNCATE
+///       && it->current_x + width > it->last_visible_x)
+///     {
+///       width = it->last_visible_x - it->current_x;
+///       /* Subtract one more pixel from the stretch width, but only on
+///          GUI frames, since on a TTY each glyph is one "pixel" wide.  */
+///       width -= FRAME_WINDOW_P (it->f);
+///     }
+/// ```
+///
+/// The rest of the space is not shown on the next row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum DisplayStretchOverflowAction {
+    /// The row is truncated. The space keeps its width, so that nothing after
+    /// it finds room.
+    LeaveWhole,
+    /// The row is continued. The space ends at the edge, and may have no
+    /// width left at all.
+    CropToVisibleWidth { width_px: f32 },
+}
+
+impl DisplayStretchOverflowAction {
+    /// The rule for a space that is known to cross the edge, `remaining_px`
+    /// from where it starts.
+    pub(crate) fn past_edge(
+        remaining_px: f32,
+        line_wrap: DisplayRowLineWrap,
+        backend: DisplayGeometryBackend,
+    ) -> Self {
+        match line_wrap {
+            DisplayRowLineWrap::Truncate => Self::LeaveWhole,
+            DisplayRowLineWrap::WindowWrap | DisplayRowLineWrap::WordWrap => {
+                let kept_free_px = match backend {
+                    DisplayGeometryBackend::TerminalCells => 0.0,
+                    DisplayGeometryBackend::WindowSystemPixels => 1.0,
+                };
+                Self::CropToVisibleWidth {
+                    width_px: (remaining_px - kept_free_px).max(0.0),
+                }
+            }
         }
     }
 }

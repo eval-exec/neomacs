@@ -1,5 +1,9 @@
-use super::{DisplayImageOverflowAction, DisplayXwidgetOverflowAction, WindowLocalRowExtent};
+use super::{
+    DisplayImageOverflowAction, DisplayStretchOverflowAction, DisplayXwidgetOverflowAction,
+    WindowLocalRowExtent,
+};
 use crate::display_row::append_context::DisplayRowLineWrap;
+use crate::display_row::builder::DisplayGeometryBackend;
 use crate::display_row::geometry::DisplayRowTextAreaOrigin;
 use neomacs_display_protocol::{Px, XwidgetLayoutAdvance};
 
@@ -401,5 +405,30 @@ fn the_row_minus_one_space_threshold_subtracts_the_line_number_field() {
             advance: image_advance(112.0)
         },
         "300 > 312 - 32 - 8"
+    );
+}
+
+/// GNU `produce_stretch_glyph` cuts a space at the edge of a continued row,
+/// and leaves one pixel free in a graphical window.
+#[test]
+fn a_space_past_the_edge_is_cut_in_a_continued_row_only() {
+    use DisplayGeometryBackend::{TerminalCells, WindowSystemPixels};
+    let crop = |width_px| DisplayStretchOverflowAction::CropToVisibleWidth { width_px };
+    for wrap in [DisplayRowLineWrap::WindowWrap, DisplayRowLineWrap::WordWrap] {
+        for (remaining_px, backend, action) in [
+            (24.0, TerminalCells, crop(24.0)),
+            (24.0, WindowSystemPixels, crop(23.0)),
+            (0.0, TerminalCells, crop(0.0)),
+            (0.0, WindowSystemPixels, crop(0.0)),
+        ] {
+            assert_eq!(
+                DisplayStretchOverflowAction::past_edge(remaining_px, wrap, backend),
+                action
+            );
+        }
+    }
+    assert_eq!(
+        DisplayStretchOverflowAction::past_edge(24.0, DisplayRowLineWrap::Truncate, TerminalCells),
+        DisplayStretchOverflowAction::LeaveWhole
     );
 }

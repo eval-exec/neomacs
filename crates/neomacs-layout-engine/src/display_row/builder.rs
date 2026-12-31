@@ -18,7 +18,8 @@ use crate::display_row::geometry::DisplayRowTextAreaOrigin;
 #[cfg(test)]
 use crate::display_source::{DisplayItemSource, DisplaySourceContext};
 use crate::display_source_overflow::{
-    DisplayImageOverflowAction, DisplayXwidgetOverflowAction, WindowLocalRowExtent,
+    DisplayImageOverflowAction, DisplayStretchOverflowAction, DisplayXwidgetOverflowAction,
+    WindowLocalRowExtent,
 };
 use crate::glyph_row_writer;
 #[cfg(test)]
@@ -576,7 +577,10 @@ pub(crate) enum DisplayTabCoordinates {
     #[default]
     ScreenLine,
     ContinuedPhysicalLine {
-        offset: TabGridPixel,
+        /// GNU `continuation_lines_width`: the rows before this one.
+        continued: TabGridPixel,
+        /// GNU `wrap_prefix_width`: a tab does not count the prefix.
+        wrap_prefix: TabGridPixel,
     },
     HscrolledPhysicalLine {
         offset: TabGridPixel,
@@ -585,12 +589,23 @@ pub(crate) enum DisplayTabCoordinates {
 }
 
 impl DisplayTabCoordinates {
-    const fn offset(self) -> TabGridPixel {
+    fn offset(self) -> TabGridPixel {
         match self {
             Self::ScreenLine => TabGridPixel::ZERO,
-            Self::ContinuedPhysicalLine { offset } | Self::HscrolledPhysicalLine { offset, .. } => {
-                offset
-            }
+            Self::ContinuedPhysicalLine {
+                continued,
+                wrap_prefix,
+            } => continued - wrap_prefix,
+            Self::HscrolledPhysicalLine { offset, .. } => offset,
+        }
+    }
+
+    /// What `(space :align-to COLUMN)` adds to the pen. Unlike a tab it counts
+    /// the wrap prefix (`produce_stretch_glyph`, src/xdisp.c:32876).
+    pub(crate) fn continued_px(self) -> f32 {
+        match self {
+            Self::ScreenLine | Self::HscrolledPhysicalLine { .. } => 0.0,
+            Self::ContinuedPhysicalLine { continued, .. } => continued.to_renderer_px(),
         }
     }
 
@@ -624,14 +639,16 @@ impl DisplayPhysicalLineTabState {
     }
 
     pub(crate) fn coordinates(self) -> DisplayTabCoordinates {
-        let offset = self.continuation_width - self.wrap_prefix_width + self.hscroll_offset;
         if self.hscroll_offset != TabGridPixel::ZERO {
             DisplayTabCoordinates::HscrolledPhysicalLine {
-                offset,
+                offset: self.continuation_width - self.wrap_prefix_width + self.hscroll_offset,
                 hscroll_offset: self.hscroll_offset,
             }
-        } else if offset != TabGridPixel::ZERO {
-            DisplayTabCoordinates::ContinuedPhysicalLine { offset }
+        } else if self.continuation_width != TabGridPixel::ZERO {
+            DisplayTabCoordinates::ContinuedPhysicalLine {
+                continued: self.continuation_width,
+                wrap_prefix: self.wrap_prefix_width,
+            }
         } else {
             DisplayTabCoordinates::ScreenLine
         }
@@ -2326,6 +2343,8 @@ struct DisplayRowWriter<'layout, 'row, 'measurer> {
     // margin lanes have different boundary behavior from flowing text, and an
     // exhaustive enum match makes that distinction compile-time checked.
     area: GlyphArea,
+    /// The width of the rows that this one continues, for `:align-to`.
+    continued_px: f32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3080,6 +3099,8 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     }
                     kind => (kind, DisplayItemRightEdgeAdmission::EnforceRowBoundary),
                 };
+                let is_space = matches!(kind, DisplayItemKind::Stretch(_));
+                self.writer.continued_px = self.position.tab_coordinates().continued_px();
                 let checkpoint = DisplayRowGlyphCheckpoint::capture(self.writer.row);
                 let mut written = self.writer.push_item(
                     DisplayItem::new(span, face, kind)
@@ -3087,36 +3108,36 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                         .with_box_vertical_edges(box_vertical_edges)
                         .with_pointer_appearance(pointer_appearance.clone()),
                 );
-                let appended_is_stretch = self.writer.row.glyphs[self.writer.area_index()]
-                    [before_len..]
-                    .iter()
-                    .any(|glyph| matches!(glyph.glyph_type, GlyphType::Stretch { .. }));
                 let mut status = DisplayRowAppendStatus::Complete;
                 if written.has_positive_width()
                     && self.position.x_px() + written.width_px() > self.max_x_px
                     && right_edge_admission == DisplayItemRightEdgeAdmission::EnforceRowBoundary
                 {
                     let available_px = (self.max_x_px - self.position.x_px()).max(0.0);
-                    // GNU `append_stretch_glyph` crops a stretch glyph to the
-                    // visible room while `display_line` advances
-                    // `it->current_x` by the FULL `it->pixel_width`
-                    // (src/xdisp.c): the row is then over-full, every
-                    // following element finds no room, and a truncating row
-                    // ends with the truncation glyph in the last column.
-                    // Rejecting the stretch whole left the pen unmoved and
-                    // silently consumed the spec — issue #446's `:align-to`
-                    // row went on painting the text that follows it
-                    // (`EEEE-000FF$` where GNU shows `EEEE-000  $`).
-                    let stretch_overflows_truncating_row = appended_is_stretch
+                    let space_overflow = (is_space
                         && self.writer.layout.role == GlyphRowRole::Text
-                        && self.writer.layout.line_wrap == DisplayRowLineWrap::Truncate;
-                    if stretch_overflows_truncating_row {
-                        // Keep the appended glyph: its cells are cropped at
-                        // the window by the raster, and the pen advances by
-                        // the full width below, exactly as GNU's does.
-                        status = DisplayRowAppendStatus::Clipped;
-                    } else {
-                        match self.writer.overflow_policy() {
+                        && self.writer.overflow_policy()
+                            == DisplayRowOverflowPolicy::RejectOverflowingGlyph)
+                        .then(|| {
+                            DisplayStretchOverflowAction::past_edge(
+                                available_px,
+                                self.writer.layout.line_wrap,
+                                self.geometry_backend(),
+                            )
+                        });
+                    match space_overflow {
+                        // The raster crops its cells at the window, and the
+                        // pen advances by the full width below, as GNU's
+                        // `it->current_x` does. The row is then over-full,
+                        // every following element finds no room, and the row
+                        // ends with the truncation glyph (issue #446).
+                        Some(DisplayStretchOverflowAction::LeaveWhole) => {
+                            status = DisplayRowAppendStatus::Clipped;
+                        }
+                        Some(DisplayStretchOverflowAction::CropToVisibleWidth { width_px }) => {
+                            written = self.crop_new_space(before_len, width_px);
+                        }
+                        None => match self.writer.overflow_policy() {
                             DisplayRowOverflowPolicy::RejectOverflowingGlyph
                             | DisplayRowOverflowPolicy::ClipToStructuralLane
                                 if available_px <= 0.0 =>
@@ -3145,7 +3166,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                                 written = self.metrics_since(before_len);
                                 status = DisplayRowAppendStatus::Clipped;
                             }
-                        }
+                        },
                     }
                 }
                 if !written.is_empty() {
@@ -4023,6 +4044,34 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         DisplayRowAppendStatus::Complete
     }
 
+    fn geometry_backend(&self) -> DisplayGeometryBackend {
+        self.writer
+            .glyph_measurer
+            .as_deref()
+            .map_or(DisplayGeometryBackend::WindowSystemPixels, |measurer| {
+                measurer.display_geometry_backend()
+            })
+    }
+
+    /// Give the space appended since `before_len` this width, and drop its
+    /// glyph when no width is left. A space without a height has no glyph.
+    fn crop_new_space(&mut self, before_len: usize, width_px: f32) -> DisplayRowWriteMetrics {
+        let area_index = self.writer.area_index();
+        let width_cols = (width_px / self.writer.layout.char_width_px.max(1.0)).ceil() as u16;
+        let glyphs = &mut self.writer.row.glyphs[area_index];
+        if width_px <= 0.0 {
+            glyphs.truncate(before_len);
+        }
+        for glyph in &mut glyphs[before_len..] {
+            glyph.pixel_width = width_px;
+            glyph.glyph_type = GlyphType::Stretch { width_cols };
+        }
+        DisplayRowWriteMetrics {
+            width_px,
+            width_cols: usize::from(width_cols),
+        }
+    }
+
     /// Constrain newly appended structural glyphs to their lane's remaining
     /// pixel extent.  The final fitting glyph is retained with a clipped cell,
     /// while later glyphs are discarded.  This preserves both visibility and
@@ -4098,6 +4147,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             row,
             glyph_measurer: None,
             area,
+            continued_px: 0.0,
         }
     }
 
@@ -4122,6 +4172,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             row,
             glyph_measurer: Some(glyph_measurer),
             area,
+            continued_px: 0.0,
         }
     }
 
@@ -5107,11 +5158,9 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 // the field, which is where GNU's `x -= it->lnum_pixel_width`
                 // lands too (xdisp.c:32846-32852; oracle: `:align-to 10` ends
                 // ten columns past the field, `center` at the field plus half
-                // of the remaining width).  Declared, not ported: GNU adds
-                // `it->continuation_lines_width` to the pen on continuation
-                // rows and adjusts a horizontally scrolled row's pen by
-                // `stretch_adjust`/`first_visible_x` (xdisp.c:32841-32843,
-                // 32862-32874); this pen is the visible pen of this row.
+                // of the remaining width).  Declared, not ported: GNU adjusts
+                // a horizontally scrolled row's pen by
+                // `stretch_adjust`/`first_visible_x` (xdisp.c:32862-32874).
                 let target_x = if align_to >= 0 {
                     let base = if chrome_row { 0.0 } else { text_area_x };
                     base + align_to as f32 + pixels as f32
@@ -5123,6 +5172,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 // does (`x -= it->lnum_pixel_width`, xdisp.c:32846-32848).
                 let current = self.layout.tab_policy.origin_x_px
                     + self.current_text_metrics().width_px()
+                    + self.continued_px
                     - if chrome_row {
                         0.0
                     } else {
