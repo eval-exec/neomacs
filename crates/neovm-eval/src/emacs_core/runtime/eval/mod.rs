@@ -7835,7 +7835,6 @@ impl Context {
         // Task #36: canonical constant fallback. When `t` / `nil`
         // aren't explicitly stored in the obarray and aren't
         // specbound, they resolve to their canonical values.
-        // Mirrors the vm.rs `lookup_var` fallback path.
         if sym_id == nil_symbol() && is_canonical_id(sym_id) {
             return Ok(SymbolValueLookup::Bound(Value::NIL));
         }
@@ -8420,7 +8419,7 @@ pub(crate) fn set_runtime_binding_in_state(
             )
         })
     }?;
-    // The bytecode VM (`assign_var_id`/`assign_var`) and other raw-state
+    // The bytecode VM (`assign_var_id`) and other raw-state
     // callers route writes through this entry point. Mark redisplay dirty for
     // display-affecting vars so byte-compiled assignment repaints exactly like
     // the tree-walk interpreter.
