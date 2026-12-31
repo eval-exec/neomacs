@@ -180,22 +180,53 @@ fn buttons(target: &FontPanelTarget, mtm: MainThreadMarker) -> Retained<NSView> 
 }
 
 fn frame_font(manager: &NSFontManager, request: &NsFontRequest) -> Retained<NSFont> {
-    /// The regular weight on `NSFontManager`'s scale of 0 to 15.
-    const REGULAR: isize = 5;
-    let mut traits = NSFontTraitMask::empty();
-    if request.bold {
-        traits |= NSFontTraitMask::BoldFontMask;
-    }
-    if request.italic {
-        traits |= NSFontTraitMask::ItalicFontMask;
-    }
+    // Do not set `BoldFontMask`: AppKit ignores the numeric `weight` parameter
+    // whenever `BoldFontMask` is present, which would collapse `SemiBold`,
+    // `ExtraBold`, `Black`, and `UltraHeavy` onto `Bold`.
+    let base_traits = if request.slant.is_slanted() {
+        NSFontTraitMask::ItalicFontMask
+    } else {
+        NSFontTraitMask::empty()
+    };
+    let width_traits = if request.width.is_condensed() {
+        NSFontTraitMask::CondensedFontMask
+    } else if request.width.is_expanded() {
+        NSFontTraitMask::ExpandedFontMask
+    } else {
+        NSFontTraitMask::empty()
+    };
+    let family = NSString::from_str(&request.family);
+    let weight = request.weight.appkit_manager_weight();
     manager
         .fontWithFamily_traits_weight_size(
-            &NSString::from_str(&request.family),
-            traits,
-            REGULAR,
+            &family,
+            base_traits | width_traits,
+            weight,
             request.size,
         )
+        .or_else(|| {
+            // If a family lacks the requested condensed/expanded width, drop
+            // only width traits first so slant (italic/oblique) survives.
+            (!width_traits.is_empty()).then(|| {
+                manager.fontWithFamily_traits_weight_size(
+                    &family,
+                    base_traits,
+                    weight,
+                    request.size,
+                )
+            })?
+        })
+        .or_else(|| {
+            // Finally drop slant while still preserving the requested numeric weight.
+            (!base_traits.is_empty()).then(|| {
+                manager.fontWithFamily_traits_weight_size(
+                    &family,
+                    NSFontTraitMask::empty(),
+                    weight,
+                    request.size,
+                )
+            })?
+        })
         .or_else(|| NSFont::userFixedPitchFontOfSize(request.size))
         .unwrap_or_else(|| NSFont::systemFontOfSize(request.size))
 }

@@ -4271,16 +4271,107 @@ pub(crate) fn builtin_x_select_font(eval: &mut Context, args: &[Value]) -> EvalR
             ],
         )
     };
+    let weight = attribute(":weight")?
+        .as_symbol_name(mode)
+        .and_then(neovm_value::display_vocab::FontWeight::from_symbol)
+        .map_or(
+            neomacs_display_protocol::NsFontWeight::Normal,
+            ns_font_weight_from_vocab,
+        );
+    let slant = attribute(":slant")?
+        .as_symbol_name(mode)
+        .and_then(neovm_value::display_vocab::FontSlant::from_symbol)
+        .map_or(
+            neomacs_display_protocol::NsFontSlant::Normal,
+            ns_font_slant_from_vocab,
+        );
+    let width = attribute(":width")?
+        .as_symbol_name(mode)
+        .and_then(neovm_value::display_vocab::FontWidth::from_symbol)
+        .map_or(
+            neomacs_display_protocol::NsFontWidth::Normal,
+            ns_font_width_from_vocab,
+        );
     let request = neomacs_display_protocol::NsFontRequest {
         family: display_string_text(&attribute(":family")?).unwrap_or_default(),
         size,
-        bold: attribute(":weight")?.is_symbol_named("bold", mode),
-        italic: attribute(":slant")?.is_symbol_named("italic", mode),
+        weight,
+        slant,
+        width,
     };
     match eval.platform_ns_select_font(request)? {
         Some(font) => crate::emacs_core::font::font_spec(&ns_font_spec_arguments(font)),
         // GNU `quit ()`.
         None => Err(signal("quit", vec![])),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_font_weight_from_vocab(
+    weight: neovm_value::display_vocab::FontWeight,
+) -> neomacs_display_protocol::NsFontWeight {
+    use neomacs_display_protocol::NsFontWeight;
+    use neovm_value::display_vocab::FontWeight;
+    match weight {
+        FontWeight::Thin => NsFontWeight::Thin,
+        FontWeight::UltraLight
+        | FontWeight::Ultralight
+        | FontWeight::ExtraLight
+        | FontWeight::Extralight => NsFontWeight::UltraLight,
+        FontWeight::Light => NsFontWeight::Light,
+        FontWeight::SemiLight | FontWeight::Semilight | FontWeight::Demilight => {
+            NsFontWeight::SemiLight
+        }
+        FontWeight::Regular | FontWeight::Normal | FontWeight::Unspecified | FontWeight::Book => {
+            NsFontWeight::Normal
+        }
+        FontWeight::Medium => NsFontWeight::Medium,
+        FontWeight::SemiBold
+        | FontWeight::Semibold
+        | FontWeight::Demibold
+        | FontWeight::DemiBold
+        | FontWeight::Demi => NsFontWeight::SemiBold,
+        FontWeight::Bold => NsFontWeight::Bold,
+        FontWeight::ExtraBold
+        | FontWeight::Extrabold
+        | FontWeight::UltraBold
+        | FontWeight::Ultrabold => NsFontWeight::ExtraBold,
+        FontWeight::Black | FontWeight::Heavy => NsFontWeight::Black,
+        FontWeight::UltraHeavy | FontWeight::Ultraheavy => NsFontWeight::UltraHeavy,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_font_slant_from_vocab(
+    slant: neovm_value::display_vocab::FontSlant,
+) -> neomacs_display_protocol::NsFontSlant {
+    use neomacs_display_protocol::NsFontSlant;
+    use neovm_value::display_vocab::FontSlant;
+    match slant {
+        FontSlant::Normal => NsFontSlant::Normal,
+        FontSlant::Italic => NsFontSlant::Italic,
+        FontSlant::Oblique => NsFontSlant::Oblique,
+        FontSlant::ReverseItalic => NsFontSlant::ReverseItalic,
+        FontSlant::ReverseOblique => NsFontSlant::ReverseOblique,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_font_width_from_vocab(
+    width: neovm_value::display_vocab::FontWidth,
+) -> neomacs_display_protocol::NsFontWidth {
+    use neomacs_display_protocol::NsFontWidth;
+    use neovm_value::display_vocab::FontWidth;
+    match width {
+        FontWidth::UltraCondensed => NsFontWidth::UltraCondensed,
+        FontWidth::ExtraCondensed => NsFontWidth::ExtraCondensed,
+        FontWidth::Condensed => NsFontWidth::Condensed,
+        FontWidth::SemiCondensed => NsFontWidth::SemiCondensed,
+        FontWidth::Normal => NsFontWidth::Normal,
+        FontWidth::SemiExpanded => NsFontWidth::SemiExpanded,
+        FontWidth::Expanded => NsFontWidth::Expanded,
+        FontWidth::ExtraExpanded => NsFontWidth::ExtraExpanded,
+        FontWidth::UltraExpanded => NsFontWidth::UltraExpanded,
     }
 }
 

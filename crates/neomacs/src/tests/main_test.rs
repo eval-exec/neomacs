@@ -6049,9 +6049,52 @@ fn redisplay_title_sync_formats_frame_title_format_for_primary_window() {
         files_after(r#"(setq ns-use-proxy-icon nil frame-title-format "off")"#),
         [""; 0]
     );
-    let named = r#"(progn (setq ns-use-proxy-icon t)
-                            (modify-frame-parameters nil '((name . "mine"))))"#;
-    assert_eq!(files_after(named), [""; 0]);
+    drop(files_after);
+    // Test `title_bar_file` directly before `modify-frame-parameters` caches
+    // the new title, proving the explicit-name and explicit-title guards hold
+    // independently of title-cache deduplication.
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id;
+    eval.eval_str(
+        r#"(progn (setq ns-use-proxy-icon t
+                        buffer-file-name "/tmp/neo proxy.txt"))"#,
+    )
+    .expect("restore visited file");
+    assert!(matches!(
+        super::super::title_bar_file(&eval, frame_id),
+        super::super::TitleBarFile::Show(Some(path))
+            if path.as_utf8_str() == Some("/tmp/neo proxy.txt")
+    ));
+    eval.eval_str(r#"(modify-frame-parameters nil '((name . "mine")))"#)
+        .expect("set explicit frame name");
+    assert_eq!(
+        super::super::title_bar_file(&eval, frame_id),
+        super::super::TitleBarFile::Unchanged
+    );
+    eval.eval_str(r#"(modify-frame-parameters nil '((name . nil) (title . "explicit")))"#)
+        .expect("set explicit frame title");
+    assert_eq!(
+        super::super::title_bar_file(&eval, frame_id),
+        super::super::TitleBarFile::Unchanged
+    );
+    // Clear the explicit title and confirm `Show` returns before disabling
+    // `ns-use-proxy-icon` so the explicit-title guard cannot mask the option check.
+    eval.eval_str(r#"(modify-frame-parameters nil '((title . nil)))"#)
+        .expect("clear explicit frame title");
+    assert!(matches!(
+        super::super::title_bar_file(&eval, frame_id),
+        super::super::TitleBarFile::Show(Some(path))
+            if path.as_utf8_str() == Some("/tmp/neo proxy.txt")
+    ));
+    eval.eval_str(r#"(setq ns-use-proxy-icon nil)"#)
+        .expect("disable proxy icon");
+    assert_eq!(
+        super::super::title_bar_file(&eval, frame_id),
+        super::super::TitleBarFile::Unchanged
+    );
 }
 
 #[test]

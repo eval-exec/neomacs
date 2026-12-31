@@ -659,6 +659,37 @@ fn selecting_a_font_gives_its_spec_or_quits() {
     assert_eq!(eval_printed(&mut ev, FORM), "(quit)");
     assert!(state.ns_fonts.borrow().iter().all(|font| font.size > 0.0));
 
+    // Verify full weight, slant, and width survive into `NsFontRequest` (not
+    // collapsed to bold/italic booleans).
+    assert_eq!(
+        eval_printed(
+            &mut ev,
+            "(progn
+               (internal-set-lisp-face-attribute 'default :weight 'light (selected-frame))
+               (internal-set-lisp-face-attribute 'default :slant 'oblique (selected-frame))
+               (internal-set-lisp-face-attribute 'default :width 'condensed (selected-frame))
+               'ok)",
+        ),
+        "ok"
+    );
+    state.ns_fonts.borrow_mut().clear();
+    assert_eq!(eval_printed(&mut ev, FORM), "(quit)");
+    let recorded = state.ns_fonts.borrow();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(
+        recorded[0].weight,
+        neomacs_display_protocol::NsFontWeight::Light
+    );
+    assert_eq!(
+        recorded[0].slant,
+        neomacs_display_protocol::NsFontSlant::Oblique
+    );
+    assert_eq!(
+        recorded[0].width,
+        neomacs_display_protocol::NsFontWidth::Condensed
+    );
+    drop(recorded);
+
     drop(ev);
     let (mut worker_ev, worker_state) = hosted();
     worker_state
