@@ -305,6 +305,14 @@ pub struct CompiledPattern {
     /// Patterns with only `\_<`/`\_>`/`\sw` never consult those variables.
     pub uses_word_boundary: bool,
 
+    /// True if the pattern contains category assertions (`\cC`, `\CC`) that
+    /// consult the active buffer's category table.
+    pub uses_category: bool,
+
+    /// True if the pattern contains POSIX `[[:upper:]]` or `[[:lower:]]`
+    /// classes that consult the active buffer's case table at match time.
+    pub uses_case_table: bool,
+
     /// True if the compiled artifacts hardcode syntax-table CONTENT, so
     /// the pattern is only valid for the syntax table it was compiled
     /// against and the compile cache must key such entries by table.
@@ -492,6 +500,14 @@ pub struct CompiledPattern {
     /// `word-{combining,separating}-categories` on characters `>= 0x100`.
     /// Patterns with only `\_<`/`\_>`/`\sw` never consult those variables.
     pub uses_word_boundary: bool,
+
+    /// True if the pattern contains category assertions (`\cC`, `\CC`) that
+    /// consult the active buffer's category table.
+    pub uses_category: bool,
+
+    /// True if the pattern contains POSIX `[[:upper:]]` or `[[:lower:]]`
+    /// classes that consult the active buffer's case table at match time.
+    pub uses_case_table: bool,
 
     /// True if the compiled artifacts hardcode syntax-table CONTENT, so
     /// the pattern is only valid for the syntax table it was compiled
@@ -1342,6 +1358,8 @@ impl CompiledPattern {
             can_be_null: false,
             uses_syntax: false,
             uses_word_boundary: false,
+            uses_category: false,
+            uses_case_table: false,
             used_syntax: false,
             translate: None,
             multibyte_charsets: FxHashMap::default(),
@@ -1356,6 +1374,21 @@ impl CompiledPattern {
             start_anchor: StartAnchor::None,
             dfa: dfa::DfaCell::default(),
         }
+    }
+
+    #[inline]
+    pub(crate) fn needs_buffer_tables(&self) -> bool {
+        !self.buffer_sealed || self.uses_syntax || self.uses_category || self.uses_case_table
+    }
+
+    #[inline]
+    pub(crate) fn needs_category_table(&self) -> bool {
+        !self.buffer_sealed || self.uses_category
+    }
+
+    #[inline]
+    pub(crate) fn needs_case_table(&self) -> bool {
+        !self.buffer_sealed || self.uses_case_table
     }
 
     /// Splice `bytes` into the bytecode at `at`, keeping the
@@ -3083,6 +3116,7 @@ pub(crate) fn regex_compile_lisp_with_options(
                         p += 1;
                         laststart = Some(bpos!());
                         pending_exact = None;
+                        buf.uses_category = true;
                         emit_op!(RegexOp::CategorySpec);
                         emit!(cat);
                     }
@@ -3098,6 +3132,7 @@ pub(crate) fn regex_compile_lisp_with_options(
                         p += 1;
                         laststart = Some(bpos!());
                         pending_exact = None;
+                        buf.uses_category = true;
                         emit_op!(RegexOp::NotCategorySpec);
                         emit!(cat);
                     }
@@ -4418,6 +4453,9 @@ fn compile_charset(
     // syntax table at run time for `[[:word:]]` and `[[:space:]]`.
     if class_bits != 0 {
         buf.uses_syntax = true;
+        if posix_class_bits_read_case_table(class_bits) {
+            buf.uses_case_table = true;
+        }
         // GNU regex-emacs.c:2096-2101: only RECC_SPACE and RECC_WORD
         // hardcode syntax-table content into the compiled pattern (for
         // us: into the fastmap), so only they force the compile cache
@@ -7172,6 +7210,36 @@ pub(crate) fn re_match(
     re_match_with_quit(pattern, text, pos, stop, syntax, point, &mut quit_ctrl)
 }
 
+/// Whether an anchored `re_match` attempt may reject first-byte mismatches
+/// with [`CompiledPattern::fastmap`] before entering the backtracker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AnchoredFastmapPolicy {
+    /// No lazy `syntax-propertize` frontier is armed, so an accurate
+    /// non-nullable fastmap rejection cannot skip an observable frontier
+    /// crossing.
+    Allow,
+    /// A lazy `syntax-propertize` frontier is armed; always enter the matcher
+    /// so leading syntax assertions can observe the frontier.
+    Bypass,
+}
+
+#[inline]
+fn anchored_fastmap_rejects<H: Haystack + ?Sized>(
+    pattern: &CompiledPattern,
+    text: &H,
+    pos: usize,
+    stop: usize,
+    policy: AnchoredFastmapPolicy,
+) -> bool {
+    policy == AnchoredFastmapPolicy::Allow
+        && pattern.fastmap_accurate
+        && !pattern.can_be_null
+        && pos < stop
+        && pattern.buffer.len() < FAIL_STACK_ENTRY_LIMIT / 2
+        && !fastmap_force_disabled()
+        && !bol_first_byte_ok(pattern, text, pos, true, pattern.translate.as_ref())
+}
+
 pub(crate) fn re_match_with_quit(
     pattern: &CompiledPattern,
     text: &[u8],
@@ -7181,11 +7249,62 @@ pub(crate) fn re_match_with_quit(
     point: usize,
     quit_ctrl: &mut RegexQuitControl,
 ) -> Option<(usize, MatchRegisters)> {
+    let mut regs = MatchRegisters::default();
+    let end = re_match_into_with_quit(
+        pattern,
+        text,
+        pos,
+        stop,
+        syntax,
+        point,
+        AnchoredFastmapPolicy::Bypass,
+        &mut regs,
+        quit_ctrl,
+    )?;
+    Some((end, regs))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn re_match_into_with_quit(
+    pattern: &CompiledPattern,
+    text: &[u8],
+    pos: usize,
+    stop: usize,
+    syntax: &dyn SyntaxLookup,
+    point: usize,
+    fastmap_policy: AnchoredFastmapPolicy,
+    regs: &mut MatchRegisters,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<usize> {
     clear_matcher_overflow();
     if quit_ctrl.poll_abort() {
         return None;
     }
-    re_match_candidate(pattern, text, pos, stop, syntax, point, quit_ctrl)
+    if anchored_fastmap_rejects(pattern, text, pos, stop, fastmap_policy) {
+        return None;
+    }
+    let match_syntax = MatchSyntax::for_pattern(pattern, syntax);
+    let syntax = &match_syntax;
+    MATCH_SCRATCH.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut scratch_slot) => {
+            let scratch = scratch_slot.get_or_insert_with(Box::default);
+            scratch.quit_ctrl = *quit_ctrl;
+            let end = re_match_candidate_in(scratch, pattern, text, pos, stop, syntax, point, regs);
+            *quit_ctrl = scratch.quit_ctrl;
+            scratch.quit_ctrl = RegexQuitControl::default();
+            end
+        }
+        Err(_) => {
+            let mut scratch = MatchScratch {
+                quit_ctrl: *quit_ctrl,
+                ..MatchScratch::default()
+            };
+            let end =
+                re_match_candidate_in(&mut scratch, pattern, text, pos, stop, syntax, point, regs);
+            *quit_ctrl = scratch.quit_ctrl;
+            end
+        }
+    })
 }
 
 /// The per-thread `MatchScratch`, leased out of its cell for one search and
@@ -7281,53 +7400,6 @@ mod tls_scratch_tests {
             assert!(borrowed.is_none());
         });
     }
-}
-
-/// `re_match` without the overflow-flag reset — `re_search` uses this per
-/// fastmap candidate so an overflow set by one candidate survives until
-/// the search loop checks it.
-fn re_match_candidate(
-    pattern: &CompiledPattern,
-    text: &[u8],
-    pos: usize,
-    stop: usize,
-    syntax: &dyn SyntaxLookup,
-    point: usize,
-    quit_ctrl: &mut RegexQuitControl,
-) -> Option<(usize, MatchRegisters)> {
-    let match_syntax = MatchSyntax::for_pattern(pattern, syntax);
-    let syntax = &match_syntax;
-    let mut regs = MatchRegisters::default();
-    let end = MATCH_SCRATCH.with(|cell| match cell.try_borrow_mut() {
-        Ok(mut scratch_slot) => {
-            let scratch = scratch_slot.get_or_insert_with(Box::default);
-            scratch.quit_ctrl = *quit_ctrl;
-            let end =
-                re_match_candidate_in(scratch, pattern, text, pos, stop, syntax, point, &mut regs);
-            *quit_ctrl = scratch.quit_ctrl;
-            scratch.quit_ctrl = RegexQuitControl::default();
-            end
-        }
-        Err(_) => {
-            let mut scratch = MatchScratch {
-                quit_ctrl: *quit_ctrl,
-                ..MatchScratch::default()
-            };
-            let end = re_match_candidate_in(
-                &mut scratch,
-                pattern,
-                text,
-                pos,
-                stop,
-                syntax,
-                point,
-                &mut regs,
-            );
-            *quit_ctrl = scratch.quit_ctrl;
-            end
-        }
-    })?;
-    Some((end, regs))
 }
 
 /// One match attempt on a caller-held scratch: the search loop borrows the
@@ -13141,6 +13213,7 @@ pub(crate) fn re_match_segments(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn re_match_segments_with_quit(
     pattern: &CompiledPattern,
@@ -13152,6 +13225,35 @@ pub(crate) fn re_match_segments_with_quit(
     point: usize,
     quit_ctrl: &mut RegexQuitControl,
 ) -> Option<(usize, MatchRegisters)> {
+    let mut regs = MatchRegisters::default();
+    let end = re_match_segments_into_with_quit(
+        pattern,
+        left,
+        right,
+        pos,
+        stop,
+        syntax,
+        point,
+        AnchoredFastmapPolicy::Bypass,
+        &mut regs,
+        quit_ctrl,
+    )?;
+    Some((end, regs))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn re_match_segments_into_with_quit(
+    pattern: &CompiledPattern,
+    left: &[u8],
+    right: &[u8],
+    pos: usize,
+    stop: usize,
+    syntax: &dyn SyntaxLookup,
+    point: usize,
+    fastmap_policy: AnchoredFastmapPolicy,
+    regs: &mut MatchRegisters,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<usize> {
     #[cfg(test)]
     SEGMENT_ENGINE_ENTRY_COUNT.with(|count| count.set(count.get() + 1));
     let text = Segments { left, right };
@@ -13159,24 +13261,47 @@ pub(crate) fn re_match_segments_with_quit(
     if quit_ctrl.poll_abort() {
         return None;
     }
-    let mut lease = MatchScratchLease::take();
-    let scratch: &mut MatchScratch = lease.get();
-    scratch.quit_ctrl = *quit_ctrl;
-    let mut regs = MatchRegisters::default();
+    if anchored_fastmap_rejects(pattern, &text, pos, stop, fastmap_policy) {
+        return None;
+    }
     let match_syntax = MatchSyntax::for_pattern(pattern, syntax);
-    let end = re_match_candidate_in(
-        scratch,
-        pattern,
-        &text,
-        pos,
-        stop,
-        &match_syntax,
-        point,
-        &mut regs,
-    );
-    *quit_ctrl = scratch.quit_ctrl;
-    let end = end?;
-    Some((end, regs))
+    MATCH_SCRATCH.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut scratch_slot) => {
+            let scratch = scratch_slot.get_or_insert_with(Box::default);
+            scratch.quit_ctrl = *quit_ctrl;
+            let end = re_match_candidate_in(
+                scratch,
+                pattern,
+                &text,
+                pos,
+                stop,
+                &match_syntax,
+                point,
+                regs,
+            );
+            *quit_ctrl = scratch.quit_ctrl;
+            scratch.quit_ctrl = RegexQuitControl::default();
+            end
+        }
+        Err(_) => {
+            let mut scratch = MatchScratch {
+                quit_ctrl: *quit_ctrl,
+                ..MatchScratch::default()
+            };
+            let end = re_match_candidate_in(
+                &mut scratch,
+                pattern,
+                &text,
+                pos,
+                stop,
+                &match_syntax,
+                point,
+                regs,
+            );
+            *quit_ctrl = scratch.quit_ctrl;
+            end
+        }
+    })
 }
 
 // ---------------------------------------------------------------------------

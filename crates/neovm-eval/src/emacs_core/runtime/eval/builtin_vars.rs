@@ -36,7 +36,7 @@ impl Context {
     /// [`Self::special_variable_value_by_id`]. ID must name a C-level
     /// variable (never `buffer-undo-list`, whose value lives outside its
     /// symbol).
-    #[inline]
+    #[inline(always)]
     #[doc(hidden)]
     pub fn builtin_var_value(&self, id: SymId) -> Option<Value> {
         if builtin_frontend_on()
@@ -44,6 +44,12 @@ impl Context {
         {
             return Some(value);
         }
+        self.special_variable_value_by_id_cold(id)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn special_variable_value_by_id_cold(&self, id: SymId) -> Option<Value> {
         self.special_variable_value_by_id(id)
     }
 
@@ -63,11 +69,21 @@ impl Context {
         let sym = self.obarray.get_by_id(id)?;
         match sym.value_cell() {
             ValueCell::Plain(value) => (!value.is_unbound()).then_some(value),
-            ValueCell::Localized(_) | ValueCell::Forwarded(_) => {
-                if let Some(tier) = CachedVarReadTier::admit()
-                    && let Some(value) = self.read_var_cached_symbol(id, sym, tier)
-                {
-                    return Some(value);
+            ValueCell::Localized(_) => {
+                if CachedVarReadTier::admit().is_some() {
+                    if let Some(value) = self.read_localized_cached(sym) {
+                        return Some(self.project_quit_flag_read(id, value));
+                    }
+                    super::var_fast::note_read_refused();
+                }
+                None
+            }
+            ValueCell::Forwarded(_) => {
+                if CachedVarReadTier::admit().is_some() {
+                    if let Some(value) = self.read_forwarded_cached(id, sym) {
+                        return Some(value);
+                    }
+                    super::var_fast::note_read_refused();
                 }
                 self.read_projected_builtin_var_cold(id, sym)
             }
