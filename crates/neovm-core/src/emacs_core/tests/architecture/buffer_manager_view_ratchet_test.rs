@@ -5118,7 +5118,11 @@ impl WorkspaceLocalIndex {
                     if let Some(p) = tbl.get("path").and_then(toml::Value::as_str) {
                         path = Some(normalize_lexical_path(&workspace_root.join(p)));
                     }
-                    if let Some(df) = tbl.get("default-features").and_then(toml::Value::as_bool) {
+                    if let Some(df) = tbl
+                        .get("default-features")
+                        .or_else(|| tbl.get("default_features"))
+                        .and_then(toml::Value::as_bool)
+                    {
                         uses_default_features = df;
                     }
                     if let Some(arr) = tbl.get("features").and_then(toml::Value::as_array) {
@@ -5222,7 +5226,11 @@ fn parse_toml_dep_table_entries(
             if let Some(opt) = tbl.get("optional").and_then(toml::Value::as_bool) {
                 optional = opt;
             }
-            if let Some(df) = tbl.get("default-features").and_then(toml::Value::as_bool) {
+            if let Some(df) = tbl
+                .get("default-features")
+                .or_else(|| tbl.get("default_features"))
+                .and_then(toml::Value::as_bool)
+            {
                 uses_default_features = df;
             }
             if let Some(arr) = tbl.get("features").and_then(toml::Value::as_array) {
@@ -5297,18 +5305,17 @@ fn load_local_manifest_as_meta_package(
             &mut dependencies,
         );
     }
-    if let Some(deps_tbl) = table
-        .get("build-dependencies")
-        .and_then(toml::Value::as_table)
-    {
-        parse_toml_dep_table_entries(
-            manifest_dir,
-            deps_tbl,
-            Some("build"),
-            None,
-            ws_index,
-            &mut dependencies,
-        );
+    for build_key in ["build-dependencies", "build_dependencies"] {
+        if let Some(deps_tbl) = table.get(build_key).and_then(toml::Value::as_table) {
+            parse_toml_dep_table_entries(
+                manifest_dir,
+                deps_tbl,
+                Some("build"),
+                None,
+                ws_index,
+                &mut dependencies,
+            );
+        }
     }
     if let Some(target_tbl) = table.get("target").and_then(toml::Value::as_table) {
         for (cfg_expr, target_val) in target_tbl {
@@ -5325,18 +5332,17 @@ fn load_local_manifest_as_meta_package(
                     &mut dependencies,
                 );
             }
-            if let Some(deps_tbl) = t_tbl
-                .get("build-dependencies")
-                .and_then(toml::Value::as_table)
-            {
-                parse_toml_dep_table_entries(
-                    manifest_dir,
-                    deps_tbl,
-                    Some("build"),
-                    Some(cfg_expr.as_str()),
-                    ws_index,
-                    &mut dependencies,
-                );
+            for build_key in ["build-dependencies", "build_dependencies"] {
+                if let Some(deps_tbl) = t_tbl.get(build_key).and_then(toml::Value::as_table) {
+                    parse_toml_dep_table_entries(
+                        manifest_dir,
+                        deps_tbl,
+                        Some("build"),
+                        Some(cfg_expr.as_str()),
+                        ws_index,
+                        &mut dependencies,
+                    );
+                }
             }
         }
     }
@@ -5391,22 +5397,14 @@ impl MetadataGraph {
     }
 
     fn resolve_local_candidate_dirs(&self, dep: &MetaDep) -> Vec<PathBuf> {
-        let mut dirs = Vec::new();
         if let Some(p) = &dep.path {
-            dirs.push(p.clone());
+            return vec![p.clone()];
         }
-        if let Some(patched) = self
-            .ws_index
+        self.ws_index
             .as_ref()
             .and_then(|idx| idx.local_path_patches.get(&dep.name))
-        {
-            for p in patched {
-                if !dirs.contains(p) {
-                    dirs.push(p.clone());
-                }
-            }
-        }
-        dirs
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn resolve_non_dev_dep_targets(
@@ -5422,15 +5420,19 @@ impl MetadataGraph {
                 "package `{pkg_name}` (`{pkg_id}`) is missing from `resolve.nodes`"
             ));
         };
+        let matches_dep = |p: &MetaPackage| {
+            p.name == dep.name
+                && dep.path.as_ref().is_none_or(|dir| {
+                    normalize_lexical_path(&p.manifest_path)
+                        == normalize_lexical_path(&dir.join("Cargo.toml"))
+                })
+        };
         let exact: Vec<String> = rdeps
             .iter()
             .filter(|rd| {
                 rd.has_non_dev_kind
                     && rd.extern_name == expected_extern
-                    && self
-                        .packages
-                        .get(&rd.pkg_id)
-                        .is_some_and(|p| p.name == dep.name)
+                    && self.packages.get(&rd.pkg_id).is_some_and(matches_dep)
             })
             .map(|rd| rd.pkg_id.clone())
             .collect();
@@ -5441,11 +5443,7 @@ impl MetadataGraph {
             let by_name: Vec<String> = rdeps
                 .iter()
                 .filter(|rd| {
-                    rd.has_non_dev_kind
-                        && self
-                            .packages
-                            .get(&rd.pkg_id)
-                            .is_some_and(|p| p.name == dep.name)
+                    rd.has_non_dev_kind && self.packages.get(&rd.pkg_id).is_some_and(matches_dep)
                 })
                 .map(|rd| rd.pkg_id.clone())
                 .collect();
