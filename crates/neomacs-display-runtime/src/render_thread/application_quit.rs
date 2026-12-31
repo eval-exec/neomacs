@@ -3,6 +3,7 @@
 use crate::thread_comm::InputEvent;
 use crossbeam_channel::{Sender, TrySendError};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The delegate's answer is independent of the semantic Quit input route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,7 +120,7 @@ pub(super) fn select_keyboard_view(
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum QuitDelivery {
+pub(super) enum MenuDelivery {
     Delivered,
     Deferred,
     Disconnected,
@@ -144,21 +145,61 @@ impl PendingApplicationQuit {
 
     /// GNU's native terminate: always posts a semantic application request;
     /// it neither consults key bindings nor runs the delegate's confirmation.
-    pub(super) fn native_terminate(&self, input: &Sender<InputEvent>) -> QuitDelivery {
+    pub(super) fn native_terminate(&self, input: &Sender<InputEvent>) -> MenuDelivery {
         match input.try_send(InputEvent::ApplicationQuit { emacs_frame_id: 0 }) {
-            Ok(()) => QuitDelivery::Delivered,
+            Ok(()) => MenuDelivery::Delivered,
             Err(TrySendError::Full(_)) => {
                 self.pending.store(true, Ordering::Release);
-                QuitDelivery::Deferred
+                MenuDelivery::Deferred
             }
-            Err(TrySendError::Disconnected(_)) => QuitDelivery::Disconnected,
+            Err(TrySendError::Disconnected(_)) => MenuDelivery::Disconnected,
         }
     }
 
-    pub(super) fn retry(&self, input: &Sender<InputEvent>) -> Option<QuitDelivery> {
+    pub(super) fn retry(&self, input: &Sender<InputEvent>) -> Option<MenuDelivery> {
         self.pending
             .swap(false, Ordering::AcqRel)
             .then(|| self.native_terminate(input))
+    }
+}
+
+/// A Preferences request the bounded frontend queue could not take, kept with
+/// the frame that was selected when the item was chosen (GNU's
+/// `showPreferencesWindow:` stores `SELECTED_FRAME ()` in the event,
+/// `src/nsterm.m:6377`).  Requests made while one is held coalesce into it.
+pub(super) struct PendingShowPreferences {
+    frame: Mutex<Option<u64>>,
+}
+
+impl PendingShowPreferences {
+    pub(super) const fn new() -> Self {
+        Self {
+            frame: Mutex::new(None),
+        }
+    }
+
+    fn held(&self) -> MutexGuard<'_, Option<u64>> {
+        self.frame.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn is_pending(&self) -> bool {
+        self.held().is_some()
+    }
+
+    pub(super) fn show(&self, input: &Sender<InputEvent>, emacs_frame_id: u64) -> MenuDelivery {
+        match input.try_send(InputEvent::ApplicationShowPreferences { emacs_frame_id }) {
+            Ok(()) => MenuDelivery::Delivered,
+            Err(TrySendError::Full(_)) => {
+                self.held().get_or_insert(emacs_frame_id);
+                MenuDelivery::Deferred
+            }
+            Err(TrySendError::Disconnected(_)) => MenuDelivery::Disconnected,
+        }
+    }
+
+    pub(super) fn retry(&self, input: &Sender<InputEvent>) -> Option<MenuDelivery> {
+        let frame = self.held().take()?;
+        Some(self.show(input, frame))
     }
 }
 
@@ -167,10 +208,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preferences_carries_the_frame_selected_when_it_was_chosen() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let preferences = PendingShowPreferences::new();
+        assert_eq!(preferences.show(&tx, 7), MenuDelivery::Delivered);
+        assert!(!preferences.is_pending());
+        assert!(matches!(
+            rx.recv().unwrap(),
+            InputEvent::ApplicationShowPreferences { emacs_frame_id: 7 }
+        ));
+    }
+
+    #[test]
+    fn preferences_on_a_full_queue_is_kept_and_delivered_after_it_drains() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        tx.send(InputEvent::WindowFocus {
+            focused: true,
+            emacs_frame_id: 1,
+        })
+        .unwrap();
+        let preferences = PendingShowPreferences::new();
+        assert_eq!(preferences.show(&tx, 7), MenuDelivery::Deferred);
+        // A second click while one is held coalesces and keeps the first frame.
+        assert_eq!(preferences.show(&tx, 9), MenuDelivery::Deferred);
+        assert!(preferences.is_pending());
+        // Still full: the request stays held.
+        assert_eq!(preferences.retry(&tx), Some(MenuDelivery::Deferred));
+        assert!(preferences.is_pending());
+
+        rx.recv().unwrap();
+        assert_eq!(preferences.retry(&tx), Some(MenuDelivery::Delivered));
+        assert!(!preferences.is_pending());
+        assert_eq!(preferences.retry(&tx), None);
+        assert!(matches!(
+            rx.recv().unwrap(),
+            InputEvent::ApplicationShowPreferences { emacs_frame_id: 7 }
+        ));
+    }
+
+    #[test]
+    fn preferences_on_a_disconnected_queue_holds_nothing() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        drop(rx);
+        let preferences = PendingShowPreferences::new();
+        assert_eq!(preferences.show(&tx, 7), MenuDelivery::Disconnected);
+        assert!(!preferences.is_pending());
+    }
+
+    #[test]
     fn application_quit_queues_a_semantic_request_instead_of_super_q() {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let quit = PendingApplicationQuit::new();
-        assert_eq!(quit.native_terminate(&tx), QuitDelivery::Delivered);
+        assert_eq!(quit.native_terminate(&tx), MenuDelivery::Delivered);
         assert!(matches!(
             rx.recv().unwrap(),
             InputEvent::ApplicationQuit { emacs_frame_id: 0 }
@@ -185,15 +274,15 @@ mod tests {
         tx.send(InputEvent::WindowClose { emacs_frame_id: 42 })
             .unwrap();
         let quit = PendingApplicationQuit::new();
-        assert_eq!(quit.native_terminate(&tx), QuitDelivery::Deferred);
+        assert_eq!(quit.native_terminate(&tx), MenuDelivery::Deferred);
         assert!(quit.is_pending());
-        assert_eq!(quit.retry(&tx), Some(QuitDelivery::Deferred));
+        assert_eq!(quit.retry(&tx), Some(MenuDelivery::Deferred));
         assert!(quit.is_pending());
         assert!(matches!(
             rx.recv().unwrap(),
             InputEvent::WindowClose { emacs_frame_id: 42 }
         ));
-        assert_eq!(quit.retry(&tx), Some(QuitDelivery::Delivered));
+        assert_eq!(quit.retry(&tx), Some(MenuDelivery::Delivered));
         assert!(matches!(
             rx.recv().unwrap(),
             InputEvent::ApplicationQuit { emacs_frame_id: 0 }
@@ -208,11 +297,11 @@ mod tests {
         tx.send(InputEvent::WindowClose { emacs_frame_id: 42 })
             .unwrap();
         let quit = PendingApplicationQuit::new();
-        assert_eq!(quit.native_terminate(&tx), QuitDelivery::Deferred);
+        assert_eq!(quit.native_terminate(&tx), MenuDelivery::Deferred);
         drop(rx);
-        assert_eq!(quit.retry(&tx), Some(QuitDelivery::Disconnected));
+        assert_eq!(quit.retry(&tx), Some(MenuDelivery::Disconnected));
         assert!(!quit.is_pending());
-        assert_eq!(quit.native_terminate(&tx), QuitDelivery::Disconnected);
+        assert_eq!(quit.native_terminate(&tx), MenuDelivery::Disconnected);
     }
 
     #[test]

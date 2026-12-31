@@ -5,10 +5,10 @@
 //! reads only a scalar mirrored from completed Lisp variable writes.
 
 use super::application_quit::{
-    ALERT_FIRST_BUTTON_RETURN, AppMenuInsertion, KeyboardView, MenuRoute, MenuTrigger,
-    PendingApplicationQuit, QuitDelivery, TERMINATE_CANCEL_RAW, TERMINATE_NOW_RAW, alert_accepted,
-    native_reply, preferences_insertions, reply as termination_reply, route as menu_action_route,
-    select_keyboard_view,
+    ALERT_FIRST_BUTTON_RETURN, AppMenuInsertion, KeyboardView, MenuDelivery, MenuRoute,
+    MenuTrigger, PendingApplicationQuit, PendingShowPreferences, TERMINATE_CANCEL_RAW,
+    TERMINATE_NOW_RAW, alert_accepted, native_reply, preferences_insertions,
+    reply as termination_reply, route as menu_action_route, select_keyboard_view,
 };
 use crate::thread_comm::InputEvent;
 use crossbeam_channel::{Sender, TrySendError};
@@ -38,6 +38,7 @@ struct QuitRedirectIvars {
 }
 
 static PENDING_QUIT: PendingApplicationQuit = PendingApplicationQuit::new();
+static PENDING_PREFERENCES: PendingShowPreferences = PendingShowPreferences::new();
 // Native callbacks cannot borrow an evaluator or a Lisp Value. Publication
 // occurs after a successful canonical write, including let/unlet restoration.
 // Buffer-local/per-thread context switches without a write still need an
@@ -91,25 +92,43 @@ pub(super) fn set_confirm_quit(enabled: bool) {
 
 fn queue_quit(input_tx: &Sender<InputEvent>) {
     match PENDING_QUIT.native_terminate(input_tx) {
-        QuitDelivery::Delivered => {}
-        QuitDelivery::Deferred => tracing::warn!("application Quit deferred: input queue is full"),
-        QuitDelivery::Disconnected => {
+        MenuDelivery::Delivered => {}
+        MenuDelivery::Deferred => tracing::warn!("application Quit deferred: input queue is full"),
+        MenuDelivery::Disconnected => {
             tracing::warn!("application Quit dropped: input queue is disconnected")
         }
     }
 }
 
-/// Unlike Quit, a Preferences click the bounded queue cannot take is dropped:
-/// the item stays in the menu, and nothing is lost by choosing it again.
+/// The frame is the one selected now, as in GNU's `showPreferencesWindow:`
+/// (`src/nsterm.m:6377`); zero leaves the evaluator to use its selected frame.
 fn queue_show_preferences(input_tx: &Sender<InputEvent>) {
-    match input_tx.try_send(InputEvent::ApplicationShowPreferences { emacs_frame_id: 0 }) {
-        Ok(()) => {}
-        Err(TrySendError::Full(_)) => {
-            tracing::warn!("application Preferences dropped: input queue is full")
+    let frame = SELECTED_GUI_ROOT.load(Ordering::Acquire);
+    match PENDING_PREFERENCES.show(input_tx, frame) {
+        MenuDelivery::Delivered => {}
+        MenuDelivery::Deferred => {
+            tracing::warn!("application Preferences deferred: input queue is full")
         }
-        Err(TrySendError::Disconnected(_)) => {
+        MenuDelivery::Disconnected => {
             tracing::warn!("application Preferences dropped: input queue is disconnected")
         }
+    }
+}
+
+pub(super) fn preferences_is_pending() -> bool {
+    PENDING_PREFERENCES.is_pending()
+}
+
+/// Retry without blocking AppKit, as `deliver_pending_quit` does.
+pub(super) fn deliver_pending_preferences(input_tx: &Sender<InputEvent>) {
+    match PENDING_PREFERENCES.retry(input_tx) {
+        Some(MenuDelivery::Delivered) => {
+            tracing::info!("application Preferences delivered after input drained")
+        }
+        Some(MenuDelivery::Disconnected) => {
+            tracing::warn!("application Preferences dropped: input queue is disconnected")
+        }
+        Some(MenuDelivery::Deferred) | None => {}
     }
 }
 
@@ -120,13 +139,13 @@ pub(super) fn quit_is_pending() -> bool {
 /// Retry without blocking AppKit, preserving the queue-full deferral contract.
 pub(super) fn deliver_pending_quit(input_tx: &Sender<InputEvent>) {
     match PENDING_QUIT.retry(input_tx) {
-        Some(QuitDelivery::Delivered) => {
+        Some(MenuDelivery::Delivered) => {
             tracing::info!("application Quit delivered after input drained")
         }
-        Some(QuitDelivery::Disconnected) => {
+        Some(MenuDelivery::Disconnected) => {
             tracing::warn!("application Quit dropped: input queue is disconnected")
         }
-        Some(QuitDelivery::Deferred) | None => {}
+        Some(MenuDelivery::Deferred) | None => {}
     }
 }
 
