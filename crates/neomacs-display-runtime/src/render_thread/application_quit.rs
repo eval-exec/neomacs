@@ -263,21 +263,42 @@ impl PendingApplicationRequest {
     }
 
     fn send(&self, input: &Sender<InputEvent>, emacs_frame_id: u64) -> ApplicationRequestDelivery {
-        match input.try_send(self.action.into_input_event(emacs_frame_id)) {
-            Ok(()) => ApplicationRequestDelivery::Delivered,
+        let mut held = self.held();
+        // Hold the slot lock across non-blocking `try_send` so a newer click
+        // cannot overtake a deferred request after queue capacity returns:
+        // if an earlier request is held, coalesce into it and attempt to
+        // deliver that first captured frame instead.
+        let frame_to_send = held.unwrap_or(emacs_frame_id);
+        match input.try_send(self.action.into_input_event(frame_to_send)) {
+            Ok(()) => {
+                *held = None;
+                ApplicationRequestDelivery::Delivered
+            }
             Err(TrySendError::Full(_)) => {
-                // Requests made while one is held coalesce and preserve the
-                // first captured frame.
-                self.held().get_or_insert(emacs_frame_id);
+                *held = Some(frame_to_send);
                 ApplicationRequestDelivery::Deferred
             }
-            Err(TrySendError::Disconnected(_)) => ApplicationRequestDelivery::Disconnected,
+            Err(TrySendError::Disconnected(_)) => {
+                *held = None;
+                ApplicationRequestDelivery::Disconnected
+            }
         }
     }
 
     fn retry(&self, input: &Sender<InputEvent>) -> Option<ApplicationRequestDelivery> {
-        let frame = self.held().take()?;
-        Some(self.send(input, frame))
+        let mut held = self.held();
+        let frame = (*held)?;
+        Some(match input.try_send(self.action.into_input_event(frame)) {
+            Ok(()) => {
+                *held = None;
+                ApplicationRequestDelivery::Delivered
+            }
+            Err(TrySendError::Full(_)) => ApplicationRequestDelivery::Deferred,
+            Err(TrySendError::Disconnected(_)) => {
+                *held = None;
+                ApplicationRequestDelivery::Disconnected
+            }
+        })
     }
 }
 
@@ -419,6 +440,37 @@ mod tests {
             InputEvent::ApplicationShowPreferences { emacs_frame_id: 7 }
         ));
         assert!(!pending.is_pending());
+        assert_eq!(
+            pending.retry_all(&tx),
+            [
+                (ApplicationAction::Quit, None),
+                (ApplicationAction::ShowPreferences, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn preferences_click_after_capacity_returns_does_not_overtake_deferred_frame() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        tx.send(InputEvent::WindowClose { emacs_frame_id: 42 })
+            .unwrap();
+        let pending = PendingApplicationRequests::new();
+        assert_eq!(
+            pending.send(ApplicationAction::ShowPreferences, &tx, 7),
+            ApplicationRequestDelivery::Deferred
+        );
+        // Queue drains before `retry_all` runs, then a second click arrives on frame 9.
+        let _ = rx.recv().unwrap();
+        assert_eq!(
+            pending.send(ApplicationAction::ShowPreferences, &tx, 9),
+            ApplicationRequestDelivery::Delivered
+        );
+        assert!(!pending.is_pending());
+        assert!(matches!(
+            rx.recv().unwrap(),
+            InputEvent::ApplicationShowPreferences { emacs_frame_id: 7 }
+        ));
+        assert!(rx.try_recv().is_err());
         assert_eq!(
             pending.retry_all(&tx),
             [
