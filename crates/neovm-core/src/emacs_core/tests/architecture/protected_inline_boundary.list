@@ -149,7 +149,6 @@ always	emacs_core/runtime/bytecode/chunk.rs	<ByteCodeFunction as ByteCodeFunctio
 always	emacs_core/runtime/bytecode/vm.rs	ActiveCodeView::of	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	BytecodeTierPolicy::records_call_feedback	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	ConsumedCallOperandRootSlot::from_args_start	run_loop,inline
-always	emacs_core/runtime/bytecode/vm.rs	ConsumedCallOperandRootSlot::install_exact_callee	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	FrameArgumentCopy::for_count	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::active	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::active_mut	run_loop,inline
@@ -159,13 +158,16 @@ always	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::leave_callee	ru
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::suspended_len	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::osr_tried	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::pc	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::pc_ptr	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::save_pc_ptr	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::set_osr_tried	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::set_pc	run_loop,inline
-always	emacs_core/runtime/bytecode/vm.rs	InterpreterResumePoint::new	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameCleanup::new	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterResumePoint::from_ptr	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterResumePoint::osr_tried	run_loop,inline
-always	emacs_core/runtime/bytecode/vm.rs	InterpreterResumePoint::pc	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterResumePoint::pc_ptr	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	PreparedInterpreterCall::new	run_loop,inline
-always	emacs_core/runtime/bytecode/vm.rs	RecentInterpreterCall::get	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	RecentInterpreterCall::matches	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	RecentInterpreterCall::replace	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	ResolvedByteCodeCallee::code	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	StackCursor::acquire	run_loop,inline
@@ -178,9 +180,11 @@ always	emacs_core/runtime/bytecode/vm.rs	Vm::complete_interpreter_frame_value	ru
 always	emacs_core/runtime/bytecode/vm.rs	Vm::dispatch_bytecode_tier	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	Vm::dispatch_interpreter_stack_call	run_loop,inline
 exempt	emacs_core/runtime/bytecode/vm.rs	Vm::enter_published_bytecode_call_depth	run_loop,inline	# GNU published-depth entry replaces the old helper; retain its hint pending a new protected census
-always	emacs_core/runtime/bytecode/vm.rs	Vm::install_iterative_interpreter_frame	run_loop,inline
+never	emacs_core/runtime/bytecode/vm.rs	Vm::install_iterative_interpreter_frame	run_loop	# slow-path frame installer outlined; hot Op::Call uses install_recent_interpreter_frame
+always	emacs_core/runtime/bytecode/vm.rs	Vm::install_recent_interpreter_frame	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	Vm::leave_bytecode_call_depth	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	Vm::push_dynamic_vm_root	run_loop,inline
+never	emacs_core/runtime/bytecode/vm.rs	Vm::record_call_feedback_cold	run_loop	# cold feedback helper outlined to stop LLVM LICM hoisting &func.jit_runtime() into 'frame header
 always	emacs_core/runtime/bytecode/vm.rs	Vm::resolve_interpreter_stack_call_target	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	Vm::run_interpreter_driver	run_loop_tracked,inline	# #[inline(always)] inside run_loop_tracked; the trampoline run_loop does not hold the driver
 always	emacs_core/runtime/bytecode/vm.rs	Vm::uses_interpreter_only_tier	run_loop,inline
@@ -194,7 +198,10 @@ always	emacs_core/runtime/bytecode/vm.rs	fixnum_ge	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	fixnum_gt	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	fixnum_le	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	fixnum_lt	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	pack_frame_index_u32	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	release_bytecode_frame	run_loop,inline
+never	emacs_core/runtime/bytecode/vm.rs	interpreter_frame_packed_overflow	run_loop	# cold u32 overflow trap shared by inlined InterpreterFrameCleanup::new and pack_frame_index_u32
+never	emacs_core/runtime/bytecode/vm.rs	InterpreterFunction::code_cold	run_loop	# cold code() projection outlined to stop LLVM LICM hoisting into 'frame header
 never	emacs_core/runtime/bytecode/vm.rs	publish_primitive_position	run_loop	# outlined #[cold] publish before a reentrant primitive; never inlined into run_loop's hot body (lead #1590)
 never	emacs_core/runtime/bytecode/vm.rs	reload_frame_constants_parts	run_loop	# outlined constants-slice reload after rejoin/aset when slot_objects constants are present; takes InterpreterFunction by value
 never	emacs_core/runtime/bytecode/vm.rs	Vm::handle_backward_branch_wrap	run_loop	# cold 1-in-256 back-edge quit/GC/OSR handler shared by all six branch opcodes
@@ -297,7 +304,7 @@ exempt	emacs_core/runtime/bytecode/chunk.rs	<ByteCodeFunction as ByteCodeFunctio
 exempt	emacs_core/runtime/bytecode/chunk.rs	<ByteCodeFunction as ByteCodeFunctionExt>::executes_verified_ops	run_loop	# inlined at the protected site, called out of line by 2 other functions: always would re-tune them
 exempt	emacs_core/runtime/bytecode/chunk.rs	<ByteCodeFunction as ByteCodeFunctionExt>::verifier_entry_depth	run_loop,apply1	# called at the protected site, inlined at 2 other sites: never would re-tune them
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerReturn::new	run_loop	# called by Vm::install_iterative_interpreter_frame, but leaves no code at the protected site (folded, cfg-gated or debug-only)
-never	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameCleanup::new	run_loop	# outlined frame-layout constructor: the checked packing stays out of run_loop's hot body (lead #1590)
+exempt	emacs_core/runtime/bytecode/vm.rs	PreparedRecentCall::from_admitted	run_loop,inline	# called only on recent-call cache fill inside RecentInterpreterCall::replace; retain #[inline]
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::with_storage	run_loop,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterDriverDepth::from_suspended_callers	run_loop	# called by Vm::complete_interpreter_frame_value, but leaves no code at the protected site (folded, cfg-gated or debug-only)
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAux::empty	run_loop	# called by InterpreterFrameAuxStack::take_entry, but leaves no code at the protected site (folded, cfg-gated or debug-only)
@@ -327,6 +334,7 @@ exempt	emacs_core/runtime/error/mod.rs	Flow::throw	run_loop	# called at the prot
 exempt	emacs_core/runtime/error/mod.rs	LispCondition::name	run_loop,funcall_general_untraced	# called by <LispCondition as IntoConditionSym>::condition_sym, but leaves no code at the protected site (folded, cfg-gated or debug-only)
 exempt	emacs_core/runtime/error/mod.rs	signal	run_loop,funcall_general_untraced	# inlined at the protected site, called out of line by 133 other functions: always would re-tune them
 exempt	emacs_core/runtime/eval/apply.rs	Context::backtrace_frame_wants_debug_on_exit	run_loop,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
+never	emacs_core/runtime/eval/apply.rs	Context::backtrace_frame_wants_debug_on_exit_slow	run_loop	# cold slow path outlined behind Context::debug_on_exit_armed latch
 exempt	emacs_core/runtime/eval/apply.rs	Context::pop_bytecode_backtrace_token_fast_or_slow	run_loop	# called at the protected site, inlined at 2 other sites: never would re-tune them
 exempt	emacs_core/runtime/eval/apply.rs	Context::pop_vm_root_frame	run_loop,builtin_mapcar_2,builtin_mapc_2	# inlined at the protected site, called out of line by 1 other functions: always would re-tune them
 exempt	emacs_core/runtime/eval/apply.rs	Context::push_vm_frame_root	run_loop,builtin_mapcar_2,builtin_mapc_2,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass

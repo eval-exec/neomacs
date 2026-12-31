@@ -8551,7 +8551,9 @@ fn vm_recent_interpreter_call_fast_path_handles_optionals_constants_and_redefini
     let mut eval = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
     let callee_sym = intern("vm-recent-fast-path-callee");
 
-    // Callee with 1 required + 1 optional param: returns (cons arg opt-or-const).
+    // Callee with 1 required + 1 optional param: returns (cons arg (or opt 100)).
+    // Uses `GotoIfNotNilElsePop(4)` so both incoming edges to `Cons` have depth 4
+    // and the bytecode verifier admits `callee1` for iterative calls.
     let mut callee1 = ByteCodeFunction::new(LambdaParams {
         required: vec![intern("x")],
         optional: vec![intern("y")],
@@ -8560,19 +8562,19 @@ fn vm_recent_interpreter_call_fast_path_handles_optionals_constants_and_redefini
     callee1.set_lexical(true);
     callee1.set_constants(vec![Value::fixnum(100)].into());
     callee1.set_ops(vec![
-        Op::StackRef(1), // x
-        Op::StackRef(1), // y (nil when omitted)
-        Op::GotoIfNotNil(4),
-        Op::Constant(0), // 100
+        Op::StackRef(1),            // x
+        Op::StackRef(1),            // y (nil when omitted)
+        Op::GotoIfNotNilElsePop(4), // keep y if non-nil, else pop and push 100
+        Op::Constant(0),            // 100
         Op::Cons,
         Op::Return,
     ]);
     callee1.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(4));
-    eval.obarray
-        .set_symbol_function_id(callee_sym, Value::make_bytecode(callee1));
+    let callee1_val = Value::make_bytecode(callee1);
+    eval.obarray.set_symbol_function_id(callee_sym, callee1_val);
 
-    // Caller invokes `callee_sym` twice in a loop (1st populates `recent_interpreter_call`,
-    // 2nd hits the direct `PreparedRecentCall` fast path).
+    // Caller invokes `callee_sym` four times in a loop (1st populates
+    // `recent_interpreter_call`, 2nd..4th hit the direct `PreparedRecentCall` fast path).
     let mut caller = ByteCodeFunction::new(LambdaParams::simple(vec![intern("n")]));
     caller.set_lexical(true);
     caller.set_constants(vec![Value::from_sym_id(callee_sym), Value::fixnum(0)].into());
@@ -8594,27 +8596,59 @@ fn vm_recent_interpreter_call_fast_path_handles_optionals_constants_and_redefini
     ]);
     caller.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(4));
 
-    let res1 = new_vm(&mut eval)
+    let mut vm = new_vm(&mut eval);
+    #[cfg(feature = "jit")]
+    {
+        vm.bytecode_tier_policy = BytecodeTierPolicy::InterpreterOnly;
+    }
+
+    let res1 = vm
         .execute(&caller, vec![Value::fixnum(4)])
         .expect("recent call loop should succeed");
     assert_eq!(
         crate::emacs_core::format_eval_result(&Ok(res1)),
         "OK (1 . 100)"
     );
+    let epoch1 = vm.ctx.obarray.function_epoch();
+    assert!(
+        vm.recent_interpreter_call
+            .matches(Value::from_sym_id(callee_sym), 1, epoch1),
+        "verified iterative callee should populate recent_interpreter_call"
+    );
+    assert_eq!(
+        vm.recent_interpreter_call.callee_value.bits(),
+        callee1_val.bits()
+    );
+    assert_eq!(vm.recent_interpreter_call.missing_optionals, 1);
 
-    // Redefine `callee_sym` — bumps `function_epoch`, invalidating `recent_interpreter_call`.
+    // Redefine `callee_sym` while retaining the SAME `Vm` — bumps
+    // `function_epoch`, so the stale `recent_interpreter_call` entry must miss.
     let mut callee2 = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
     callee2.set_lexical(true);
     callee2.set_constants(vec![Value::fixnum(777)].into());
     callee2.set_ops(vec![Op::Constant(0), Op::Return]);
     callee2.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(2));
-    eval.obarray
-        .set_symbol_function_id(callee_sym, Value::make_bytecode(callee2));
+    let callee2_val = Value::make_bytecode(callee2);
+    vm.ctx
+        .obarray
+        .set_symbol_function_id(callee_sym, callee2_val);
 
-    let res2 = new_vm(&mut eval)
+    let res2 = vm
         .execute(&caller, vec![Value::fixnum(4)])
         .expect("redefined recent call loop should succeed");
     assert_eq!(res2, Value::fixnum(777));
+    let epoch2 = vm.ctx.obarray.function_epoch();
+    assert_ne!(epoch1, epoch2);
+    assert!(
+        vm.recent_interpreter_call
+            .matches(Value::from_sym_id(callee_sym), 1, epoch2),
+        "redefined callee should refresh recent_interpreter_call"
+    );
+    assert_eq!(
+        vm.recent_interpreter_call.callee_value.bits(),
+        callee2_val.bits()
+    );
+    assert_eq!(vm.recent_interpreter_call.missing_optionals, 0);
 }
 
 #[path = "fixed_width_inline_route_test.rs"]
