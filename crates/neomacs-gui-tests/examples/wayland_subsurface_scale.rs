@@ -94,6 +94,10 @@ mod linux {
     }
 
     pub fn run() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test tool: its own arguments are text"
+        )]
         let mut args = std::env::args().skip(1);
         let timing: CommitTiming = args
             .next()

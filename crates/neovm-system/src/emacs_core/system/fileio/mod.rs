@@ -20,6 +20,7 @@ use neovm_edit::buffer::{
     BufferId, CharPos0, EmacsByteLen, EmacsBytePos, EmacsByteRange, LispCharPos1,
     TextPositionAnchor, VisitedFileModtime,
 };
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::heap_types::LispString;
 
 use crate::emacs_core::errno::Errno;
@@ -7814,7 +7815,7 @@ pub fn canonical_auto_save_hooks()
 // ===========================================================================
 
 pub fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
-    let temporary_file_directory = std::env::temp_dir().to_string_lossy().to_string();
+    let temporary_file_directory = ForeignBytes::from_host_path(&std::env::temp_dir());
     obarray.seed_value("file-name-coding-system", Value::NIL);
     obarray.make_special("file-name-coding-system");
     obarray.seed_value("default-file-name-coding-system", Value::NIL);
@@ -7849,7 +7850,7 @@ pub fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
     obarray.make_special("auto-save-file-name-transforms");
     obarray.seed_value(
         "temporary-file-directory",
-        Value::string(temporary_file_directory),
+        temporary_file_directory.into_unibyte_value(),
     );
     obarray.make_special("temporary-file-directory");
 

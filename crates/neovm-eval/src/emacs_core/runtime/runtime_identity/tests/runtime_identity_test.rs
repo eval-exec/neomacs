@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn runtime_owned_system_name_refreshes_but_a_lisp_replacement_does_not() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    refresh_system_name_from(&mut eval, "host-after-refresh".to_string());
+    refresh_system_name_from(&mut eval, "host-after-refresh".into());
     assert_eq!(
         eval.obarray()
             .symbol_value_copied("system-name")
@@ -15,7 +15,7 @@ fn runtime_owned_system_name_refreshes_but_a_lisp_replacement_does_not() {
     // variable with an equal, freshly allocated string is still a Lisp
     // override and must stop automatic refresh.
     eval.set_variable("system-name", Value::string("host-after-refresh"));
-    refresh_system_name_from(&mut eval, "host-after-second-refresh".to_string());
+    refresh_system_name_from(&mut eval, "host-after-second-refresh".into());
     assert_eq!(
         eval.obarray()
             .symbol_value_copied("system-name")

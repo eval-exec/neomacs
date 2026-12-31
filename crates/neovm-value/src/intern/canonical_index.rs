@@ -263,8 +263,8 @@ mod tests {
             "intern::canonical_index::tests::publication_unwind_poisons_the_read",
             "--nocapture",
         ]);
-        for (key, _) in std::env::vars() {
-            if key.starts_with("NEXTEST_") {
+        for (key, _) in std::env::vars_os() {
+            if key.as_encoded_bytes().starts_with(b"NEXTEST_") {
                 command.env_remove(key);
             }
         }

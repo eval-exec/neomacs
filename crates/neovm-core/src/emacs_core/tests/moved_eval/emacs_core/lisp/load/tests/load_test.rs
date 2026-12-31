@@ -1812,10 +1812,10 @@ fn dump_loadup_invocation_seeds_pre_startup_command_line_state() {
         &LoadupInvocation::Dump(LoadupDumpInvocation::new(
             LoadupDumpMode::Pdump,
             vec![
-                "neomacs-temacs".to_string(),
-                "-l".to_string(),
-                "loadup".to_string(),
-                "--temacs=pdump".to_string(),
+                "neomacs-temacs".into(),
+                "-l".into(),
+                "loadup".into(),
+                "--temacs=pdump".into(),
             ],
         )),
     );
@@ -2152,7 +2152,7 @@ fn partial_bootstrap_eval_until(stop_before: &str, prefer_compiled: bool) -> Con
 
     let path_dirs: Vec<Value> = super::exec_path_dirs_from_env()
         .into_iter()
-        .map(Value::unibyte_string)
+        .map(neovm_value::foreign_bytes::ForeignBytes::into_unibyte_value)
         .collect();
     eval.set_variable("exec-path", Value::list(path_dirs));
     eval.set_variable("exec-suffixes", Value::NIL);
@@ -10962,8 +10962,8 @@ fn ensure_startup_compat_variables_backfills_xfaces_bootstrap_state() {
     assert_eq!(
         eval.obarray()
             .symbol_value_copied("doc-directory")
-            .and_then(|value| value.as_utf8_str()),
-        Some(expected_directory.as_str()),
+            .and_then(|value| value.as_lisp_string().map(|name| name.as_bytes().to_vec())),
+        Some(expected_directory.into_bytes()),
         "real startup must initialize doc-directory from PATH_DOC"
     );
     assert_eq!(
@@ -16125,10 +16125,7 @@ fn exec_path_dirs_split_on_colon_and_map_empty_to_dot() {
     let dirs = super::exec_path_dirs_from_os(Some(OsString::from("/usr/bin:/bin:")));
     // Trailing ':' yields an empty element, which GNU defaults to "." when its
     // EMPTY argument is false.
-    assert_eq!(
-        dirs,
-        vec!["/usr/bin".to_string(), "/bin".to_string(), ".".to_string()]
-    );
+    assert_eq!(dirs, vec!["/usr/bin", "/bin", "."]);
 }
 
 #[cfg(windows)]
@@ -16144,20 +16141,13 @@ fn exec_path_dirs_split_on_semicolon_and_normalize_separators() {
     // element's drive letter is lowercased. Trailing empty -> ".".
     assert_eq!(
         dirs,
-        vec![
-            "c:/Windows/system32".to_string(),
-            "C:/Program Files/Git/cmd".to_string(),
-            ".".to_string(),
-        ]
+        vec!["c:/Windows/system32", "C:/Program Files/Git/cmd", ".",]
     );
     // When the joined PATH starts with ';', byte 0 is not a drive letter so no
     // element's drive letter is lowercased.
     let leading_empty =
         super::exec_path_dirs_from_os(Some(OsString::from(r";C:\Program Files\Git\cmd")));
-    assert_eq!(
-        leading_empty,
-        vec![".".to_string(), "C:/Program Files/Git/cmd".to_string()]
-    );
+    assert_eq!(leading_empty, vec![".", "C:/Program Files/Git/cmd"]);
 }
 
 #[cfg(windows)]

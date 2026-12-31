@@ -14,7 +14,7 @@ fn inherited_shell_wins_on_every_platform() {
             ShellPlatform::Posix => r"D:\tools\custom-shell.exe",
             ShellPlatform::Windows => "D:/tools/custom-shell.exe",
         };
-        assert_eq!(resolved.lisp_name(), expected);
+        assert_eq!(resolved.into_lisp_name(), expected);
     }
 }
 
@@ -23,7 +23,7 @@ fn posix_without_shell_uses_bin_sh() {
     let resolved = resolve_for(ShellPlatform::Posix, None, Some(Path::new("/opt/libexec")));
 
     assert_eq!(resolved, ResolvedShellFileName::PosixSh);
-    assert_eq!(resolved.lisp_name(), "/bin/sh");
+    assert_eq!(resolved.into_lisp_name(), "/bin/sh");
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn windows_without_shell_uses_private_cmdproxy() {
         ResolvedShellFileName::WindowsCmdProxy(_)
     ));
     assert_eq!(
-        resolved.lisp_name(),
+        resolved.into_lisp_name(),
         "C:/Program Files/Neomacs/libexec/cmdproxy.exe"
     );
 }
@@ -52,7 +52,7 @@ fn windows_without_an_executable_location_keeps_a_path_search_fallback() {
         resolved,
         ResolvedShellFileName::WindowsCmdProxy(_)
     ));
-    assert_eq!(resolved.lisp_name(), "cmdproxy.exe");
+    assert_eq!(resolved.into_lisp_name(), "cmdproxy.exe");
 }
 
 #[test]
@@ -64,9 +64,9 @@ fn windows_treats_an_empty_shell_as_missing_but_posix_preserves_it() {
     );
     let posix = resolve_for(ShellPlatform::Posix, Some(OsString::new()), None);
 
-    assert_eq!(windows.lisp_name(), "C:/neomacs/libexec/cmdproxy.exe");
+    assert_eq!(windows.into_lisp_name(), "C:/neomacs/libexec/cmdproxy.exe");
     assert!(matches!(posix, ResolvedShellFileName::Environment(_)));
-    assert_eq!(posix.lisp_name(), "");
+    assert_eq!(posix.into_lisp_name(), "");
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn windows_strips_verbatim_prefix_from_path_exec_but_keeps_inherited_shell_unstr
         Some(Path::new(r"\\?\C:\Users\eval\neomacs\target")),
     );
     assert_eq!(
-        drive.lisp_name(),
+        drive.into_lisp_name(),
         "C:/Users/eval/neomacs/target/cmdproxy.exe"
     );
 
@@ -86,7 +86,7 @@ fn windows_strips_verbatim_prefix_from_path_exec_but_keeps_inherited_shell_unstr
         None,
         Some(Path::new(r"\\?\UNC\server\share\neomacs")),
     );
-    assert_eq!(unc.lisp_name(), "//server/share/neomacs/cmdproxy.exe");
+    assert_eq!(unc.into_lisp_name(), "//server/share/neomacs/cmdproxy.exe");
 
     // GNU `init_callproc` (`src/callproc.c:2038-2043`) does not strip `\\?\`
     // from an inherited `SHELL` environment variable.
@@ -96,5 +96,8 @@ fn windows_strips_verbatim_prefix_from_path_exec_but_keeps_inherited_shell_unstr
         None,
     );
     assert!(matches!(inherited, ResolvedShellFileName::Environment(_)));
-    assert_eq!(inherited.lisp_name(), "//?/C:/Users/eval/custom/sh.exe");
+    assert_eq!(
+        inherited.into_lisp_name(),
+        "//?/C:/Users/eval/custom/sh.exe"
+    );
 }

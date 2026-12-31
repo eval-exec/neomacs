@@ -596,7 +596,11 @@ enum ShutdownFlowPolicy {
 impl Context {
     /// Mark this evaluator as a daemon before running normal-top-level.
     /// The name is host-owned; Lisp cannot change daemonp by setting variables.
-    pub fn configure_daemon(&mut self, name: Option<String>, notify: Option<DaemonNotifier>) {
+    pub fn configure_daemon(
+        &mut self,
+        name: Option<neovm_value::foreign_bytes::ForeignBytes>,
+        notify: Option<DaemonNotifier>,
+    ) {
         *self.daemon = Some(DaemonState {
             name,
             phase: super::DaemonLifecyclePhase::Initializing,

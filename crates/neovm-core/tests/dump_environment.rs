@@ -120,11 +120,11 @@ fn assert_dump_environment(mode: LoadupDumpMode, test_name: &str) {
         let invocation = LoadupInvocation::Dump(LoadupDumpInvocation::new(
             mode,
             vec![
-                temacs.to_string_lossy().into_owned(),
+                temacs.clone().into(),
                 "--batch".into(),
                 "-l".into(),
                 "loadup".into(),
-                format!("--temacs={}", mode.as_gnu_string()),
+                format!("--temacs={}", mode.as_gnu_string()).into(),
             ],
         ));
         let eval = create_bootstrap_evaluator_for_loadup(&[], &invocation)

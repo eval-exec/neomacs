@@ -61,6 +61,7 @@ use super::visited_file_modtime::{FirstChangeModtime, VisitedFileModtime, Visite
 use crate::emacs_core::display_metrics::WindowId;
 use crate::emacs_core::textprop::CharPropertyResolver;
 use neovm_value::cold_retained::ColdWorldLease;
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::intern::{SymId, WellKnown, intern};
 use neovm_value::symbol::{HostMirrorMask, SetInternalAlist};
@@ -365,13 +366,12 @@ impl SlotDefault {
             SlotDefault::LazyCwd => {
                 #[cfg(any(test, feature = "test-support"))]
                 SLOT_DEFAULT_CWD_LOOKUPS.set(SLOT_DEFAULT_CWD_LOOKUPS.get().saturating_add(1));
-                let mut s = std::env::current_dir()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| "/".to_string());
-                if !s.ends_with('/') {
-                    s.push('/');
-                }
-                Value::unibyte_string(s)
+                std::env::current_dir()
+                    .map_or_else(
+                        |_| ForeignBytes::from("/"),
+                        |directory| ForeignBytes::from_host_path(&directory).as_directory(),
+                    )
+                    .into_unibyte_value()
             }
         }
     }

@@ -12,6 +12,10 @@ use std::collections::BTreeSet;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test tool: its own arguments are text"
+    )]
     let requested: BTreeSet<String> = std::env::args().skip(1).collect();
     if !requested.is_empty() {
         let known: BTreeSet<&str> = GNU31_TREE_SITTER_GRAMMARS

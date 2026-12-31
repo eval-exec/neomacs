@@ -25,6 +25,10 @@ impl Default for BenchConfig {
 fn parse_config() -> BenchConfig {
     let mut cfg = BenchConfig::default();
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test tool: its own arguments are text"
+    )]
     for arg in std::env::args().skip(1) {
         if let Some(value) = arg.strip_prefix("--tasks=") {
             if let Ok(parsed) = value.parse::<u64>() {

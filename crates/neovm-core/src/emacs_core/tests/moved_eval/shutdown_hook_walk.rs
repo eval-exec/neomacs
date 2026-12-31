@@ -394,7 +394,7 @@ fn daemon_context_with_graphical_terminal() -> (
     use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
 
     let mut ctx = crate::test_utils::new_context();
-    ctx.configure_daemon(Some("test-daemon".to_owned()), None);
+    ctx.configure_daemon(Some("test-daemon".into()), None);
     let scratch = ctx.buffer_manager_mut().create_buffer("*scratch*");
     ctx.buffer_manager_mut().set_current(scratch);
     let initial_frame = ctx.frame_manager_mut().create_frame("F1", 80, 25, scratch);

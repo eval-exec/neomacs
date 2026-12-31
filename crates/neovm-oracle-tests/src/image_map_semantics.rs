@@ -16,7 +16,9 @@ fn oracle_prop_lookup_image_map_finds_rectangles_circles_and_polygons() {
                                (if entry (symbol-name (cadr entry)) ".")))
                            (number-sequence -1 20) ""))
               (number-sequence -1 19)))"#;
-    let expect = expect_test::expect![[r#""OK (\"......................\" \".............ooooo....\" \"...rrrrr....ooocooo...\" \"...rrrrr...oocccccoo..\" \"...rrrrr...oocccccoo..\" \"...rrrrr...occccccco..\" \"...........oocccccoo..\" \".ssssssppppoocccccooss\" \".sspppppppppooocooosss\" \"...ppppppppppooooo....\" \"....pppppppppppp......\" \".....pppppppppppp.....\" \"......ppppppppppp.....\" \".......ppppppppp......\" \"........ppppppp.......\" \"........pppppp........\" \".........pppp.........\" \"..........pp..........\" \"..........p...........\" \"......................\" \"......................\")""#]];
+    let expect = expect_test::expect![[
+        r#""OK (\"......................\" \".............ooooo....\" \"...rrrrr....ooocooo...\" \"...rrrrr...oocccccoo..\" \"...rrrrr...oocccccoo..\" \"...rrrrr...occccccco..\" \"...........oocccccoo..\" \".ssssssppppoocccccooss\" \".sspppppppppooocooosss\" \"...ppppppppppooooo....\" \"....pppppppppppp......\" \".....pppppppppppp.....\" \"......ppppppppppp.....\" \".......ppppppppp......\" \"........ppppppp.......\" \"........pppppp........\" \".........pppp.........\" \"..........pp..........\" \"..........p...........\" \"......................\" \"......................\")""#
+    ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 
@@ -40,6 +42,8 @@ fn oracle_prop_lookup_image_map_skips_malformed_entries_and_returns_the_entry() 
                               most-positive-fixnum 1)
             (condition-case e (lookup-image-map map 1.0 1) (error e))
             (condition-case e (lookup-image-map map 1 nil) (error e))))"#;
-    let expect = expect_test::expect![[r#""OK (t nil ((rect (0 . 0) 9 . 9) id (pointer hand)) ((rect (0 . 0) 9 . 9)) nil nil ((circle (0 . 0) . -5) c) ((rect (0 . 0) 0 . 9) big) (wrong-type-argument fixnump 1.0) (wrong-type-argument fixnump nil))""#]];
+    let expect = expect_test::expect![[
+        r#""OK (t nil ((rect (0 . 0) 9 . 9) id (pointer hand)) ((rect (0 . 0) 9 . 9)) nil nil ((circle (0 . 0) . -5) c) ((rect (0 . 0) 0 . 9) big) (wrong-type-argument fixnump 1.0) (wrong-type-argument fixnump nil))""#
+    ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

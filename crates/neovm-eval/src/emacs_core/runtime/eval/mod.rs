@@ -3968,7 +3968,7 @@ pub enum DaemonLifecyclePhase {
 
 #[doc(hidden)]
 pub struct DaemonState {
-    pub(crate) name: Option<String>,
+    pub(crate) name: Option<neovm_value::foreign_bytes::ForeignBytes>,
     pub(crate) phase: DaemonLifecyclePhase,
     pub(crate) notify: Option<DaemonNotifier>,
 }

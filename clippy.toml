@@ -21,4 +21,9 @@ disallowed-methods = [
     { path = "tempfile::NamedTempFile::persist", reason = "tempfile's persist uses MoveFileExW, which fails on Windows while a reader holds the old file; use the atomic-publish seam" },
     { path = "tempfile::NamedTempFile::persist_noclobber", reason = "tempfile's persist_noclobber uses MoveFileExW; use the atomic-publish seam" },
     { path = "tempfile::TempPath::persist", reason = "TempPath::persist uses MoveFileExW; use the atomic-publish seam" },
+    # Arguments and variables are bytes of the operating system. These two
+    # panic when one of them is not UTF-8, so an editor started with such a
+    # file name or variable would not start.
+    { path = "std::env::args", reason = "panics on an argument that is not UTF-8; use args_os, and ForeignBytes for a value that Lisp gets" },
+    { path = "std::env::vars", reason = "panics on a variable that is not UTF-8; use vars_os, and ForeignBytes for a value that Lisp gets" },
 ]

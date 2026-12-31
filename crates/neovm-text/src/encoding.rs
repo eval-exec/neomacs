@@ -15,6 +15,7 @@ use crate::emacs_core::coding::codec_view::{
     BootstrapCodecRecipe, CodecBom, CodecEndian, RegisteredCodingView, SingleByteCodec,
 };
 
+use crate::code_conversion_workspace::ConversionBufferEncoding;
 use crate::emacs_core::coding::read_detection::{adjusted_coding_name, runtime_coding_eol};
 use crate::emacs_core::coding::{EolType, Iso2022Spec};
 use crate::emacs_core::text_host::TextHost;
@@ -4486,111 +4487,90 @@ fn coding_ascii_identity_fast_path<H: TextHost>(
     }
 }
 
-#[derive(Clone, Copy)]
-enum PreWriteFailurePolicy {
-    Propagate,
-    IgnoreSignals,
+/// Run `body` with TEXT in a conversion work buffer, that buffer current and
+/// point after the text (GNU `code_conversion_save` and
+/// `code_conversion_restore`, src/coding.c).
+///
+/// The caller's buffer is current again, and the work buffer is given back, on
+/// every return from `body`, a signal and a throw included.
+fn with_conversion_text<H: TextHost>(
+    ctx: &mut H,
+    text: &neovm_value::heap_types::LispString,
+    body: impl FnOnce(&mut H) -> EvalResult,
+) -> EvalResult {
+    let encoding = if text.is_multibyte() {
+        ConversionBufferEncoding::Multibyte
+    } else {
+        ConversionBufferEncoding::Unibyte
+    };
+    let lease = ctx.acquire_code_conversion_buffer(encoding)?;
+    ctx.set_code_conversion_buffer_contents(&lease, text);
+    let work = lease.buffer_id();
+    let result = ctx.with_current_buffer_scope(work, |ctx| {
+        let end = EmacsBytePos::new(text.sbytes());
+        ctx.buffers_view_mut()
+            .goto_buffer_emacs_byte_pos(work, end)
+            .ok_or_else(deleted_conversion_buffer)?;
+        body(ctx)
+    });
+    ctx.release_code_conversion_buffer(lease);
+    result
 }
 
-/// Build (and evaluate) the elisp form that mirrors GNU's
-/// `encode_coding_object` pre-write protocol: insert `src` into a fresh
-/// conversion work buffer, call `(FN (point-min) (point-max))`, and return the
-/// text of whatever buffer is current afterwards (the hook is allowed to switch
-/// to its own buffer, as `viqr-pre-write-conversion` does).  Both work buffers
-/// are killed.  Returns the transformed multibyte string `Value`.
-fn run_pre_write_conversion<H: TextHost>(
-    ctx: &mut H,
-    hook: SymId,
-    src: Value,
-    failure_policy: PreWriteFailurePolicy,
-) -> EvalResult {
-    // `src` is a heap Value that must survive the allocations performed while
-    // building the form below (exact GC does not scan Rust locals).  Root it on
-    // the specpdl for the duration of construction; `eval_sub` then roots the
-    // finished form itself.
+fn deleted_conversion_buffer() -> neovm_value::error::Flow {
+    signal("error", vec![Value::string("Selecting deleted buffer")])
+}
+
+/// GNU `encode_coding_object`'s `:pre-write-conversion` step
+/// (src/coding.c:8338-8368): call HOOK on SRC in a work buffer and return the
+/// whole text of the buffer HOOK leaves current, which is killed when it is
+/// HOOK's own (`viqr-pre-write-conversion` makes one).
+///
+/// GNU calls HOOK with `safe_calln` for every kind of encoding. An error is
+/// logged, and the text as HOOK left it is encoded. Emacs depends on that to
+/// start: encoding a file name for macOS needs a Unicode table, loading the
+/// table needs the names of `load-path` encoded, and only the muted error of
+/// the innermost call ends that. A throw still leaves the conversion.
+fn run_pre_write_conversion<H: TextHost>(ctx: &mut H, hook: SymId, src: Value) -> EvalResult {
     let root_scope = ctx.save_specpdl_roots();
     ctx.push_specpdl_root(src);
-    let form = build_pre_write_form(hook, src, failure_policy);
+    // `coding->src_multibyte = chars < bytes`.
+    let text = ctx.expect_lisp_string(src).map(|text| {
+        let multibyte = text.schars() < text.sbytes();
+        if text.is_multibyte() == multibyte {
+            text.clone()
+        } else {
+            coding_result_for_buffer_multibyte(text, multibyte)
+        }
+    });
+    let result = text.and_then(|text| {
+        let end = Value::fixnum(text.schars() as i64 + 1);
+        with_conversion_text(ctx, &text, |ctx| {
+            let work = ctx.buffers().current_buffer_id();
+            ctx.safe_funcall(Value::from_sym_id(hook), &[Value::fixnum(1), end])?;
+            let buffer = ctx
+                .buffers()
+                .current_buffer()
+                .ok_or_else(deleted_conversion_buffer)?;
+            let left_current = buffer.id();
+            let converted = Value::heap_string(
+                buffer.buffer_substring_lisp_string_range(buffer.full_emacs_byte_range()),
+            );
+            if Some(left_current) != work {
+                let roots = ctx.save_specpdl_roots();
+                ctx.push_specpdl_root(converted);
+                let killed = ctx.funcall_general(
+                    Value::symbol("kill-buffer"),
+                    &[Value::make_buffer(left_current)],
+                );
+                ctx.restore_specpdl_roots(roots);
+                killed?;
+            }
+            Ok(converted)
+        })
+    });
     ctx.restore_specpdl_roots(root_scope);
-    ctx.eval_sub(form)
-}
-
-fn build_pre_write_form(hook: SymId, src: Value, failure_policy: PreWriteFailurePolicy) -> Value {
-    // (save-current-buffer
-    //   (let ((src-buf (generate-new-buffer " *code-conversion-work*")))
-    //     (unwind-protect
-    //         (progn
-    //           (with-current-buffer src-buf (insert SRC))
-    //           (set-buffer src-buf)
-    //           (funcall 'FN (point-min) (point-max))
-    //           (prog1 (buffer-string)
-    //             (unless (eq (current-buffer) src-buf)
-    //               (kill-buffer (current-buffer)))))
-    //       (when (buffer-live-p src-buf) (kill-buffer src-buf)))))
-    // `save-current-buffer` restores the caller's buffer after the hook (which
-    // may `set-buffer` to its own work buffer and which we then kill).
-    let src_buf = Value::symbol("--neovm-cc-src-buf");
-    let gen_buf = Value::list(vec![
-        Value::symbol("generate-new-buffer"),
-        Value::string(" *code-conversion-work*"),
-    ]);
-    let binding = Value::list(vec![Value::list(vec![src_buf, gen_buf])]);
-    let insert_form = Value::list(vec![
-        Value::symbol("with-current-buffer"),
-        src_buf,
-        Value::list(vec![Value::symbol("insert"), src]),
-    ]);
-    let set_buf = Value::list(vec![Value::symbol("set-buffer"), src_buf]);
-    let call = Value::list(vec![
-        Value::symbol("funcall"),
-        quote_value(Value::symbol(resolve_sym(hook))),
-        Value::list(vec![Value::symbol("point-min")]),
-        Value::list(vec![Value::symbol("point-max")]),
-    ]);
-    // GNU safe_calln catches signals while the conversion buffer is live,
-    // so even a failed hook contributes edits it made before signaling.
-    // A matched throw remains a nonlocal exit and skips byte publication.
-    let call = match failure_policy {
-        PreWriteFailurePolicy::Propagate => call,
-        PreWriteFailurePolicy::IgnoreSignals => Value::list(vec![
-            Value::symbol("condition-case"),
-            Value::NIL,
-            call,
-            Value::list(vec![Value::T, Value::NIL]),
-        ]),
-    };
-    let kill_current = Value::list(vec![
-        Value::symbol("unless"),
-        Value::list(vec![
-            Value::symbol("eq"),
-            Value::list(vec![Value::symbol("current-buffer")]),
-            src_buf,
-        ]),
-        Value::list(vec![
-            Value::symbol("kill-buffer"),
-            Value::list(vec![Value::symbol("current-buffer")]),
-        ]),
-    ]);
-    let result = Value::list(vec![
-        Value::symbol("prog1"),
-        Value::list(vec![Value::symbol("buffer-string")]),
-        kill_current,
-    ]);
-    let body = Value::list(vec![
-        Value::symbol("progn"),
-        insert_form,
-        set_buf,
-        call,
-        result,
-    ]);
-    let cleanup = Value::list(vec![
-        Value::symbol("when"),
-        Value::list(vec![Value::symbol("buffer-live-p"), src_buf]),
-        Value::list(vec![Value::symbol("kill-buffer"), src_buf]),
-    ]);
-    let unwind = Value::list(vec![Value::symbol("unwind-protect"), body, cleanup]);
-    let let_form = Value::list(vec![Value::symbol("let"), binding, unwind]);
-    Value::list(vec![Value::symbol("save-current-buffer"), let_form])
+    result
 }
 
 /// Mirror GNU's `decode_coding_object` post-read protocol (`src/coding.c:8152-8197`):
@@ -4606,43 +4586,38 @@ fn run_post_read_conversion<H: TextHost>(
     text: Value,
     target_multibyte: bool,
 ) -> Result<(Value, i64), neovm_value::error::Flow> {
-    let decoded_ls = ctx.lisp_string(text).ok_or_else(|| {
-        signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), text],
-        )
-    })?;
-    let decoded_chars = decoded_ls.schars();
-    let (hook_input, initial_units) = if target_multibyte {
-        (text, decoded_chars)
+    let decoded = ctx.expect_lisp_string(text)?;
+    let decoded_chars = decoded.schars();
+    let hook_input = if decoded.is_multibyte() == target_multibyte {
+        decoded.clone()
     } else {
-        let unibyte_ls = coding_result_for_buffer_multibyte(decoded_ls, false);
-        let initial_bytes = unibyte_ls.sbytes();
-        (Value::heap_string(unibyte_ls), initial_bytes)
+        coding_result_for_buffer_multibyte(decoded, target_multibyte)
     };
-    // `hook_input` is a heap Value that must survive form-construction allocations.
-    let root_scope = ctx.save_specpdl_roots();
-    ctx.push_specpdl_root(hook_input);
-    let form = build_post_read_form(hook, hook_input, decoded_chars, target_multibyte);
-    ctx.restore_specpdl_roots(root_scope);
-    let pair = ctx.eval_sub(form)?;
-    let hook_val = pair.cons_car();
-    check_post_read_return(hook_val)?;
-    let result = pair.cons_cdr();
-    let result_ls = ctx.lisp_string(result).ok_or_else(|| {
-        signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), result],
-        )
+    let mut produced_chars = decoded_chars as i64;
+    let converted = with_conversion_text(ctx, &hook_input, |ctx| {
+        // `TEMP_SET_PT_BOTH (coding->dst_pos, coding->dst_pos_byte)`.
+        let work = ctx
+            .buffers()
+            .current_buffer_id()
+            .ok_or_else(deleted_conversion_buffer)?;
+        ctx.buffers_view_mut()
+            .goto_buffer_emacs_byte_pos(work, EmacsBytePos::ZERO)
+            .ok_or_else(deleted_conversion_buffer)?;
+        eval_post_read_hook(ctx, hook, produced_chars, PostReadSignalPolicy::MuteSignals)?;
+        let buffer = ctx
+            .buffers()
+            .current_buffer()
+            .ok_or_else(deleted_conversion_buffer)?;
+        // GNU `coding->produced_char += Z - prev_Z` (src/coding.c:8194) is
+        // signed (`ptrdiff_t`), NOT clamped at zero. In a unibyte buffer the
+        // units are bytes.
+        produced_chars += buffer.total_char_len().get() as i64 - hook_input.schars() as i64;
+        // `Fbuffer_string ()` (src/coding.c:8201).
+        Ok(Value::heap_string(
+            buffer.buffer_substring_lisp_string_range(buffer.accessible_emacs_byte_range()),
+        ))
     })?;
-    // GNU `coding->produced_char += Z - prev_Z` (src/coding.c:8194): signed
-    // (`ptrdiff_t`), NOT clamped at zero; in a unibyte buffer `Z - BEG` is the
-    // byte count (`schars() == sbytes()`); in a multibyte buffer it is the char
-    // count (`schars()`).
-    let final_units = result_ls.schars();
-    let delta = final_units as i64 - initial_units as i64;
-    let produced_chars = decoded_chars as i64 + delta;
-    Ok((result, produced_chars))
+    Ok((converted, produced_chars))
 }
 
 /// How GNU invokes a buffer `:post-read-conversion`.
@@ -4651,32 +4626,10 @@ fn run_post_read_conversion<H: TextHost>(
 /// (`insert-file-contents`) uses `calln` (coding.c:8024). Both then run
 /// `CHECK_FIXNAT` only if the call returned.
 enum PostReadSignalPolicy {
-    /// `safe_calln`: a signal becomes nil. A throw still escapes.
+    /// `safe_calln`: a signal is logged and becomes nil. A throw still escapes.
     MuteSignals,
     /// `calln`: a signal escapes as itself.
     Propagate,
-}
-
-fn post_read_call_form(hook: SymId, produced: i64, policy: PostReadSignalPolicy) -> Value {
-    let call = Value::list(vec![
-        Value::symbol("funcall"),
-        quote_value(Value::from_sym_id(hook)),
-        Value::fixnum(produced),
-    ]);
-    match policy {
-        PostReadSignalPolicy::Propagate => call,
-        // Qt handler, matching `internal_condition_case_n` in `safe_calln`.
-        // `CHECK_FIXNAT` then runs outside it (coding.c:8193), so a muted
-        // error reaches the caller as `wrong-type-argument` and
-        // `decode_coding_object` does not restore `Vdeactivate_mark`
-        // (coding.c:8260).
-        PostReadSignalPolicy::MuteSignals => Value::list(vec![
-            Value::symbol("condition-case"),
-            Value::NIL,
-            call,
-            Value::list(vec![Value::T, Value::NIL]),
-        ]),
-    }
 }
 
 /// Validate the return value of a `:post-read-conversion` hook against GNU
@@ -4698,8 +4651,16 @@ fn eval_post_read_hook<H: TextHost>(
     produced: i64,
     policy: PostReadSignalPolicy,
 ) -> Result<(), neovm_value::error::Flow> {
-    let form = post_read_call_form(hook, produced, policy);
-    let value = ctx.eval_sub(form)?;
+    let hook = Value::from_sym_id(hook);
+    let args = [Value::fixnum(produced)];
+    let value = match policy {
+        PostReadSignalPolicy::Propagate => ctx.funcall_general(hook, &args),
+        // `CHECK_FIXNAT` runs outside the handler (coding.c:8193), so a muted
+        // error reaches the caller as `wrong-type-argument` and
+        // `decode_coding_object` does not restore `Vdeactivate_mark`
+        // (coding.c:8260).
+        PostReadSignalPolicy::MuteSignals => ctx.safe_funcall(hook, &args),
+    }?;
     check_post_read_return(value)
 }
 
@@ -4764,51 +4725,6 @@ fn buffer_post_read_follows<H: TextHost>(
 ) -> bool {
     coding_conversion_hook(ctx, coding, false)
         .is_some_and(|(hook, _)| !codec_subsumes_conversion_hook(codecs, hook, false))
-}
-
-fn build_post_read_form(
-    hook: SymId,
-    text: Value,
-    produced_chars: usize,
-    target_multibyte: bool,
-) -> Value {
-    // (with-temp-buffer
-    //   [(set-buffer-multibyte nil)]   ; when !target_multibyte
-    //   (insert TEXT)
-    //   (goto-char (point-min))
-    //   (cons (condition-case nil (funcall 'FN PRODUCED_CHARS) (t nil))
-    //         (buffer-string)))
-    // Matches GNU `decode_coding_object` (`src/coding.c:8191-8193`): `safe_calln`
-    // followed by `CHECK_FIXNAT`.
-    let call = post_read_call_form(
-        hook,
-        produced_chars as i64,
-        PostReadSignalPolicy::MuteSignals,
-    );
-    let mut forms = Vec::with_capacity(if target_multibyte { 4 } else { 5 });
-    forms.push(Value::symbol("with-temp-buffer"));
-    if !target_multibyte {
-        forms.push(Value::list(vec![
-            Value::symbol("set-buffer-multibyte"),
-            Value::NIL,
-        ]));
-    }
-    forms.push(Value::list(vec![Value::symbol("insert"), text]));
-    forms.push(Value::list(vec![
-        Value::symbol("goto-char"),
-        Value::list(vec![Value::symbol("point-min")]),
-    ]));
-    forms.push(Value::list(vec![
-        Value::symbol("cons"),
-        call,
-        Value::list(vec![Value::symbol("buffer-string")]),
-    ]));
-    Value::list(forms)
-}
-
-/// `'value` -> `(quote value)`.
-fn quote_value(value: Value) -> Value {
-    Value::list(vec![Value::symbol("quote"), value])
 }
 
 /// Standard UTF-8 encoding of a Lisp string (GNU `CHAR_STRING` per character):
@@ -7765,8 +7681,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         && let Some((hook, _)) = active_hook.as_ref()
         && let EncodingBoundary::ProcessChunk { process } = encoding_boundary
     {
-        let transformed =
-            run_pre_write_conversion(ctx, *hook, args[0], PreWriteFailurePolicy::IgnoreSignals)?;
+        let transformed = run_pre_write_conversion(ctx, *hook, args[0])?;
         // A hook can send recursively or replace this descriptor's coding.
         // Reacquire both its coding and its continuation after the callback.
         let latest = ctx.process_encoding_coding(process)?;
@@ -7809,8 +7724,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         None
     };
     let dedicated_pre_write_roots = if encode && let Some(hook) = dedicated_hook {
-        let transformed =
-            run_pre_write_conversion(ctx, hook, args[0], PreWriteFailurePolicy::Propagate)?;
+        let transformed = run_pre_write_conversion(ctx, hook, args[0])?;
         if transformed.as_lisp_string().is_none() {
             return Err(signal(
                 LispCondition::WrongTypeArgument,

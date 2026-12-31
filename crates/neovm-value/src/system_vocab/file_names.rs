@@ -105,6 +105,25 @@ pub fn swap_unix_slashes_to_dos_os(os: &OsStr) -> OsString {
     OsString::from_wide(&units)
 }
 
+/// Lossless Windows `OsStr` twin of [`dostounix_filename_bytes`].
+#[cfg(windows)]
+pub fn dostounix_filename_os(os: &OsStr) -> OsString {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let mut units: Vec<u16> = os.encode_wide().collect();
+    if let [drive, colon, ..] = units.as_mut_slice()
+        && *colon == u16::from(b':')
+        && (u16::from(b'A')..=u16::from(b'Z')).contains(drive)
+    {
+        *drive += u16::from(b'a' - b'A');
+    }
+    for unit in &mut units {
+        if *unit == u16::from(b'\\') {
+            *unit = u16::from(b'/');
+        }
+    }
+    OsString::from_wide(&units)
+}
+
 /// String twin of [`dostounix_filename_bytes`].
 pub fn dostounix_filename_str(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
