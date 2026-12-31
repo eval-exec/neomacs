@@ -495,7 +495,7 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
             // test (ignoring scan), a register compare against the memoized
             // run end, then the three-`Cell` probe that also refreshes the
             // memo.
-            let flat_ok = (ch as u32) < 128
+            let flat_ok = ch.is_ascii()
                 && if props_prop_free_everywhere || abs_char < prop_free_until {
                     true
                 } else if let Some(run_end) = prop_cache.prop_free_run_end(abs_char) {
@@ -505,7 +505,7 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
                     false
                 };
             if flat_ok {
-                let entry = flat_ascii[ch as usize];
+                let entry = flat_ascii[ch.code() as usize];
                 (entry.class, entry.flags)
             } else {
                 // The classifier may refill the run cache, which retires the

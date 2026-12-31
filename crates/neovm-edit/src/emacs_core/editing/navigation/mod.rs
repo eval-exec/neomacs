@@ -14,6 +14,7 @@ use crate::buffer::{
 };
 use crate::emacs_core::edit_host::{EditHost, EditVariableRead};
 use malachite::integer::Integer;
+use neovm_value::emacs_char::EmacsChar;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_fixnum, expect_max_args, expect_min_args};
@@ -513,8 +514,7 @@ pub fn builtin_bolp_0(buffers: &BufferManager) -> EvalResult {
         return Ok(Value::T);
     }
     Ok(Value::bool_val(
-        point == EmacsBytePos::ZERO
-            || buf.char_code_before_emacs_byte_pos(point) == Some('\n' as u32),
+        point == EmacsBytePos::ZERO || buf.is_after_newline(point),
     ))
 }
 
@@ -531,10 +531,7 @@ pub fn builtin_eolp_0(buffers: &BufferManager) -> EvalResult {
     if point == buf.accessible_emacs_byte_region().end() {
         return Ok(Value::T);
     }
-    match buf.char_code_after_emacs_byte_pos(point) {
-        Some(code) if code == '\n' as u32 => Ok(Value::T),
-        _ => Ok(Value::NIL),
-    }
+    Ok(Value::bool_val(buf.is_at_newline(point)))
 }
 
 // ===========================================================================
@@ -767,7 +764,7 @@ pub(crate) fn builtin_count_lines(buffers: &BufferManager, args: &[Value]) -> Ev
     // GNU Emacs: "can be one more if START is not equal to END and the
     // greater of them is not at the start of a line."
     // i.e., if the region is non-empty and the char before `e` is not '\n'.
-    if s != e && e.get() > 0 && buf.char_code_before_emacs_byte_pos(e) != Some('\n' as u32) {
+    if s != e && e.get() > 0 && !buf.is_after_newline(e) {
         n += 1;
     }
     Ok(Value::fixnum(n as i64))
@@ -829,9 +826,9 @@ pub fn builtin_forward_line_1<H: EditHost>(host: &mut H, n: Value) -> EvalResult
     {
         let at_line_start = {
             let (edit, _vars) = host.edit_and_vars();
-            edit.buffers.get(current_id).is_some_and(|buf| {
-                buf.char_code_before_emacs_byte_pos(new_pos) == Some('\n' as u32)
-            })
+            edit.buffers
+                .get(current_id)
+                .is_some_and(|buf| buf.is_after_newline(new_pos))
         };
         if !at_line_start {
             shortage -= 1;
@@ -1542,7 +1539,7 @@ pub fn builtin_skip_chars_forward_2(
             let Some((win_start, base, win_len)) = buf.contiguous_window_at(pos.get()) else {
                 // A chunked backend (rope, piece tree) lends no window: step
                 // one character through the accessors.
-                let Some(code) = buf.char_code_after_emacs_byte_pos(pos) else {
+                let Some(code) = buf.char_after_emacs_byte_pos(pos).map(EmacsChar::code) else {
                     break;
                 };
                 if !matcher.matches_code(code, syntax_table) {
@@ -1704,7 +1701,7 @@ pub fn builtin_skip_chars_backward_2(
         while pos > limit {
             let Some((win_start, base, win_len)) = buf.contiguous_window_at(pos.get() - 1) else {
                 // A chunked backend lends no window (see forward).
-                let Some(code) = buf.char_code_before_emacs_byte_pos(pos) else {
+                let Some(code) = buf.char_before_emacs_byte_pos(pos).map(EmacsChar::code) else {
                     break;
                 };
                 if !matcher.matches_code(code, syntax_table) {

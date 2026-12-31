@@ -82,7 +82,7 @@ fn tick_quit(quit_steps: &mut u32) -> bool {
 enum ScanListsForwardPhase {
     Top,
     InString {
-        delimiter: char,
+        delimiter: EmacsChar,
         delimiter_class: SyntaxClass,
         escaped: bool,
     },
@@ -438,7 +438,7 @@ enum ScanSexpsForwardPhase {
     /// Inside a string literal nested inside `InList`.
     InListString {
         depth: i32,
-        delimiter: char,
+        delimiter: EmacsChar,
         delimiter_class: SyntaxClass,
         escaped: bool,
     },
@@ -446,14 +446,14 @@ enum ScanSexpsForwardPhase {
     InListAfterEscape { depth: i32 },
     /// Inside a top-level string sexp.
     InString {
-        delimiter: char,
+        delimiter: EmacsChar,
         delimiter_class: SyntaxClass,
         escaped: bool,
     },
     /// Inside a word/symbol sexp (`escaped == true` means next char is quoted).
     InAtom { escaped: bool },
     /// Inside a math-delimiter sexp.
-    InMath { delimiter: char },
+    InMath { delimiter: EmacsChar },
 }
 
 pub(super) struct ScanSexpsForwardScanner {
@@ -1070,7 +1070,7 @@ mod tests {
             '/',
             SyntaxEntry {
                 class: SyntaxClass::Punctuation,
-                matching_char: None,
+                matching: MatchingChar::new(None),
                 flags: SyntaxFlags::COMMENT_START_FIRST | SyntaxFlags::COMMENT_END_SECOND,
             },
         );
@@ -1078,7 +1078,7 @@ mod tests {
             '*',
             SyntaxEntry {
                 class: SyntaxClass::Punctuation,
-                matching_char: None,
+                matching: MatchingChar::new(None),
                 flags: SyntaxFlags::COMMENT_START_SECOND | SyntaxFlags::COMMENT_END_FIRST,
             },
         );

@@ -780,10 +780,7 @@ impl LayoutEngine {
         if !current.overlays_face_only && !no_overlay_overlaps_inclusive(buffer, start, end) {
             return None;
         }
-        if start != begv
-            && buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(start))
-                != Some('\n')
-        {
+        if start != begv && !buffer.is_after_newline(buffer.lisp_pos_to_emacs_byte_pos(start)) {
             return None;
         }
 
@@ -843,7 +840,7 @@ impl LayoutEngine {
         }
 
         let end_preceded_by_newline =
-            buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(end)) == Some('\n');
+            buffer.is_after_newline(buffer.lisp_pos_to_emacs_byte_pos(end));
         let y_limit_px = request
             .height
             .map(|h| i64::try_from(h.get()).unwrap_or(i64::MAX));
@@ -1211,10 +1208,7 @@ impl LayoutEngine {
         if start >= end || start >= dirty_start_lisp {
             return None;
         }
-        if start != begv
-            && buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(start))
-                != Some('\n')
-        {
+        if start != begv && !buffer.is_after_newline(buffer.lisp_pos_to_emacs_byte_pos(start)) {
             return None;
         }
 
@@ -1330,9 +1324,7 @@ impl LayoutEngine {
         }
         // `reached_end` must begin a fresh line right after a literal newline
         // so the canonical tail walk starts at a real display-line boundary.
-        if buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(reached_end))
-            != Some('\n')
-        {
+        if !buffer.is_after_newline(buffer.lisp_pos_to_emacs_byte_pos(reached_end)) {
             return None;
         }
         // Prove no overlay overlaps the reused prefix `[start, reached_end)`.
@@ -2209,7 +2201,7 @@ impl LayoutEngine {
                     });
                 if old_source_start <= 0
                     || display_table_active
-                    || prepared.buffer.char_before_emacs_byte_pos(old_byte_pos) != Some('\n')
+                    || !prepared.buffer.is_after_newline(old_byte_pos)
                     || RustBufferAccess::new(prepared.buffer)
                         .forward_scroll_measurement(old_source_start - 1, old_source_start)
                         != ForwardScrollMeasurement::SourceLineEstimate
@@ -2352,7 +2344,7 @@ fn verify_forward_scroll_restart_row(
             != Some(prepared.window_start.to_char_pos().get())
         || !previous.end_source.is_buffer()
         || source_start <= 0
-        || prepared.buffer.char_before_emacs_byte_pos(start_byte) != Some('\n')
+        || !prepared.buffer.is_after_newline(start_byte)
         || RustBufferAccess::new(prepared.buffer)
             .forward_scroll_measurement(source_start - 1, source_start)
             != ForwardScrollMeasurement::SourceLineEstimate

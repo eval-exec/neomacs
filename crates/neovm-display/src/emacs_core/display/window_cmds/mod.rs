@@ -8231,7 +8231,7 @@ fn capture_line_based_scroll_goal(
             let accessible = buf.accessible_emacs_byte_region();
             let start_lisp = buf.emacs_byte_pos_to_lisp_char_pos(window_start);
             let pt_lisp = buf.emacs_byte_pos_to_lisp_char_pos(pt);
-            let bolp = pt <= accessible.start() || buf.char_before_emacs_byte_pos(pt) == Some('\n');
+            let bolp = pt <= accessible.start() || buf.is_after_newline(pt);
             (start_lisp, pt_lisp, bolp)
         }
         None => return Ok(((0, 0), None)),

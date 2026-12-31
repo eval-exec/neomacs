@@ -182,7 +182,7 @@ pub(in crate::engine) fn measure_retained_rows(
     // Starting in a continuation can change prefix/tab/bidi context.
     // Leave that case to the canonical source walker.
     if start != buffer.accessible_char_region().start_lisp()
-        && buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(start)) != Some('\n')
+        && !buffer.is_after_newline(buffer.lisp_pos_to_emacs_byte_pos(start))
     {
         return None;
     }

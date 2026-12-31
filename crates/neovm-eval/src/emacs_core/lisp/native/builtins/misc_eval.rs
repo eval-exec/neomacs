@@ -2470,9 +2470,7 @@ fn terpri_line_state(
         buffer.point_emacs_byte_pos()
     };
     Ok(
-        if point == buffer.point_min_emacs_byte_pos()
-            || buffer.char_code_before_emacs_byte_pos(point) == Some(u32::from(b'\n'))
-        {
+        if point == buffer.point_min_emacs_byte_pos() || buffer.is_after_newline(point) {
             TerpriLineState::BeginningOfLine
         } else {
             TerpriLineState::NeedsNewline

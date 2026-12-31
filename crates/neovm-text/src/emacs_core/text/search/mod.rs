@@ -635,7 +635,7 @@ fn replace_match_lisp_string_with_syntax_and_properties(
                 &replacement,
                 &matched,
                 |ch| {
-                    syntax_table.char_syntax_with_symbols(ch, mode)
+                    syntax_table.char_syntax_with_symbols(ch.into(), mode)
                         == crate::emacs_core::syntax::SyntaxClass::Word
                 },
                 |ch| casetab.is_upper(ch),

@@ -310,8 +310,8 @@ fn raw_multibyte_slot_flip_preserves_unified_z_and_buffer_size() {
             3
         );
         assert_eq!(
-            buf.char_code_after_emacs_byte_pos(EmacsBytePos::new(0)),
-            Some(0xC3)
+            buf.char_after_emacs_byte_pos(EmacsBytePos::new(0)),
+            Some('\u{c3}'.into())
         );
     }
     // Dropping the guard automatically restores enable-multibyte-characters.
@@ -342,12 +342,12 @@ fn raw_multibyte_slot_flip_preserves_unified_z_and_buffer_size() {
             4
         );
         assert_eq!(
-            buf.char_code_after_emacs_byte_pos(EmacsBytePos::new(0)),
-            Some(0xC3)
+            buf.char_after_emacs_byte_pos(EmacsBytePos::new(0)),
+            Some('\u{c3}'.into())
         );
         assert_eq!(
-            buf.char_code_after_emacs_byte_pos(EmacsBytePos::new(2)),
-            Some(u32::from(b'a'))
+            buf.char_after_emacs_byte_pos(EmacsBytePos::new(2)),
+            Some('a'.into())
         );
     }
     assert!(buffers.get(id2).unwrap().get_multibyte());

@@ -166,7 +166,7 @@ impl WordScanner {
                 symbol_mode,
             ),
         };
-        let mut chars = WordChars::new(buf, CharPos0::new(0));
+        let mut chars = BufferChars::new(buf, CharPos0::new(0));
 
         while self.remaining > 0 {
             let Some(index) = self.next_index() else {
@@ -181,7 +181,7 @@ impl WordScanner {
             if self.direction == Direction::Forward && index >= segment.propertized_end {
                 return Pause::Propertize;
             }
-            let character = chars.at(index);
+            let character = chars.char_at(index);
             let class =
                 word_syntax_entry_for_abs_char(buf, &segment.table, character, index, &prop_cache)
                     .class;

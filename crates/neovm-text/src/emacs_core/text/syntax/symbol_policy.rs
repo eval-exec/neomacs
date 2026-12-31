@@ -194,9 +194,7 @@ pub(crate) fn modify_syntax_entry_in_buffers_with_symbols(
     } else {
         current_buffer_syntax_table_object_in_buffers_with_symbols(buffers.reborrow(), mode)?
     };
-    let descriptor = syntax_runtime_string(&args[1])?;
-    let entry =
-        string_to_syntax(&descriptor).map_err(|msg| signal("error", vec![Value::string(&msg)]))?;
+    let entry = syntax_entry_from_descriptor(&args[1])?;
     let current_table = current_buffer_syntax_table_object_in_buffers_with_symbols(buffers, mode)?;
     let update_current_buffer_table = target_table == current_table;
 
@@ -257,7 +255,7 @@ pub(crate) fn syntax_entry_at_char_code_with_symbols(
 
 pub(crate) fn syntax_entry_from_syntax_property_with_symbols(
     prop: Value,
-    ch: char,
+    ch: EmacsChar,
     mode: SymbolMode,
 ) -> Option<SyntaxEntry> {
     if mode == SymbolMode::Bare {
@@ -268,7 +266,7 @@ pub(crate) fn syntax_entry_from_syntax_property_with_symbols(
         .is_truthy()
     {
         let raw = crate::emacs_core::chartable::builtin_char_table_range_with_style(
-            &[prop, Value::fixnum(ch as i64)],
+            &[prop, Value::fixnum(ch.code().into())],
             None,
             mode,
         )
@@ -282,7 +280,7 @@ pub(crate) fn syntax_entry_from_syntax_property_with_symbols(
 pub(crate) fn regexp_syntax_class_at_emacs_byte_with_symbols(
     buf: &Buffer,
     table: &SyntaxTable,
-    ch: char,
+    ch: EmacsChar,
     byte_pos: EmacsBytePos,
     prop_cache: &SyntaxPropByteRun<'_>,
     mode: SymbolMode,
@@ -300,13 +298,13 @@ pub(crate) fn regexp_syntax_class_at_emacs_byte_with_symbols(
     if let Some(entry) = prop_cache.ascii_entry(table, ch) {
         return entry.class;
     }
-    syntax_entry_at_char_code_with_symbols(&table.chartable(), ch as u32, mode)
+    syntax_entry_at_char_code_with_symbols(&table.chartable(), ch.code(), mode)
         .map_or_else(|| table.char_syntax(ch), |entry| entry.class)
 }
 
 pub(crate) fn regexp_syntax_class_at_string_byte_with_symbols(
     table: &SyntaxTable,
-    ch: char,
+    ch: EmacsChar,
     byte_pos: usize,
     prop_cache: &StringSyntaxPropByteRun<'_>,
     mode: SymbolMode,
@@ -323,7 +321,7 @@ pub(crate) fn regexp_syntax_class_at_string_byte_with_symbols(
     if let Some(entry) = prop_cache.ascii_entry(table, ch) {
         return entry.class;
     }
-    syntax_entry_at_char_code_with_symbols(&table.chartable(), ch as u32, mode)
+    syntax_entry_at_char_code_with_symbols(&table.chartable(), ch.code(), mode)
         .map_or_else(|| table.char_syntax(ch), |entry| entry.class)
 }
 
@@ -367,13 +365,13 @@ impl<'a> SyntaxProperties<'a> {
 
 pub(crate) fn syntax_entry_from_table_with_symbols(
     table: &SyntaxTable,
-    ch: char,
+    ch: EmacsChar,
     mode: SymbolMode,
 ) -> SyntaxEntry {
     if mode == SymbolMode::Bare {
         return syntax_entry_from_table(table, ch);
     }
     record_syntax_table_decode();
-    syntax_entry_at_char_code_with_symbols(&table.chartable(), ch as u32, mode)
+    syntax_entry_at_char_code_with_symbols(&table.chartable(), ch.code(), mode)
         .unwrap_or_else(|| SyntaxEntry::simple(table.char_syntax(ch)))
 }

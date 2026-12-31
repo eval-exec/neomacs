@@ -1264,11 +1264,11 @@ fn char_after_basic() {
     let buf = buf_with_text("hello");
     assert_eq!(
         buf.char_after_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0)),
-        Some('h')
+        Some('h'.into())
     );
     assert_eq!(
         buf.char_after_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(4)),
-        Some('o')
+        Some('o'.into())
     );
     assert_eq!(
         buf.char_after_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(5)),
@@ -1286,11 +1286,11 @@ fn char_before_basic() {
     );
     assert_eq!(
         buf.char_before_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(1)),
-        Some('h')
+        Some('h'.into())
     );
     assert_eq!(
         buf.char_before_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(5)),
-        Some('o')
+        Some('o'.into())
     );
 }
 
@@ -1301,11 +1301,11 @@ fn char_after_multibyte() {
     let buf = buf_with_text("\u{4f60}\u{597d}"); // "nihao" in Chinese
     assert_eq!(
         buf.char_after_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0)),
-        Some('\u{4f60}')
+        Some('\u{4f60}'.into())
     );
     assert_eq!(
         buf.char_after_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(3)),
-        Some('\u{597d}')
+        Some('\u{597d}'.into())
     );
 }
 
@@ -1315,11 +1315,11 @@ fn char_before_multibyte() {
     let buf = buf_with_text("\u{4f60}\u{597d}");
     assert_eq!(
         buf.char_before_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(3)),
-        Some('\u{4f60}')
+        Some('\u{4f60}'.into())
     );
     assert_eq!(
         buf.char_before_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(6)),
-        Some('\u{597d}')
+        Some('\u{597d}'.into())
     );
 }
 

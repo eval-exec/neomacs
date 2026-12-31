@@ -385,8 +385,7 @@ impl RowMeasurer {
                 .filter(|row| {
                     row.start_buffer_pos.is_some_and(|pos| {
                         let byte = buffer.lisp_pos_to_emacs_byte_pos(pos);
-                        byte <= accessible.start()
-                            || buffer.char_before_emacs_byte_pos(byte) == Some('\n')
+                        byte <= accessible.start() || buffer.is_after_newline(byte)
                     })
                 })
                 .count()
@@ -1447,7 +1446,7 @@ pub(super) fn is_clean_line_boundary(
         return true;
     }
     let byte_pos = buffer.lisp_pos_to_emacs_byte_pos(pos);
-    if buffer.char_before_emacs_byte_pos(byte_pos) != Some('\n') {
+    if !buffer.is_after_newline(byte_pos) {
         return false;
     }
     if measurement::source_line_start(buffer, byte_pos) != byte_pos {
@@ -1808,7 +1807,7 @@ fn row_start_is_plain_zero_x_stop(
     let Some(ch) = buffer.char_after_emacs_byte_pos(byte_pos) else {
         return false;
     };
-    let is_plain_ascii = ch == '\n' || (ch.is_ascii() && (0x20..0x7f).contains(&(ch as u8)));
+    let is_plain_ascii = matches!(ch.as_rust_char(), Some('\n' | ' '..='~'));
     if !is_plain_ascii {
         return false;
     }
@@ -2204,8 +2203,8 @@ fn scroll_preserve_goal_x(
     let accessible_start = accessible.start_lisp();
     if let Some(buffer) = eval.edit.buffers.get(buffer_id) {
         let point_byte = buffer.lisp_pos_to_emacs_byte_pos(point);
-        let at_physical_line_start = point <= accessible_start
-            || buffer.char_before_emacs_byte_pos(point_byte) == Some('\n');
+        let at_physical_line_start =
+            point <= accessible_start || buffer.is_after_newline(point_byte);
         // GNU `window_scroll_pixel_based` (`src/window.c:6448-6452`) captures
         // `preserve_x` via `start_display(&it, w, start); move_it_to(&it, PT, -1,
         // -1, -1, MOVE_TO_POS)`. When `PT > start` and `PT` starts a physical line,
@@ -2270,8 +2269,7 @@ fn scroll_preserve_goal_x_from_snapshot(
         return stop.x;
     };
     let point_byte = buffer.lisp_pos_to_emacs_byte_pos(point);
-    let at_physical_line_start =
-        point <= accessible_start || buffer.char_before_emacs_byte_pos(point_byte) == Some('\n');
+    let at_physical_line_start = point <= accessible_start || buffer.is_after_newline(point_byte);
     if point > viewport_start && at_physical_line_start {
         return 0;
     }

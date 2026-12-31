@@ -22139,7 +22139,9 @@ fn layout_frame_rust_keeps_mixed_width_positions_correct_after_sequential_window
         let byte_pos = buffer
             .char_pos_to_emacs_byte_pos_clamped(neovm_core::buffer::CharPos0::new(pos - 1))
             .get();
-        buffer.char_after_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(byte_pos))
+        buffer
+            .char_after_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(byte_pos))
+            .and_then(neovm_core::emacs_core::emacs_char::EmacsChar::as_rust_char)
     }
 
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
@@ -22370,7 +22372,9 @@ fn layout_frame_rust_keeps_mixed_width_positions_correct_across_family_switches(
         let byte_pos = buffer
             .char_pos_to_emacs_byte_pos_clamped(neovm_core::buffer::CharPos0::new(pos - 1))
             .get();
-        buffer.char_after_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(byte_pos))
+        buffer
+            .char_after_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(byte_pos))
+            .and_then(neovm_core::emacs_core::emacs_char::EmacsChar::as_rust_char)
     }
 
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
@@ -22630,7 +22634,9 @@ fn layout_frame_rust_word_wrap_snapshot_stays_sorted_after_rewind() {
         let byte_pos = buffer
             .char_pos_to_emacs_byte_pos_clamped(neovm_core::buffer::CharPos0::new(pos - 1))
             .get();
-        buffer.char_after_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(byte_pos))
+        buffer
+            .char_after_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(byte_pos))
+            .and_then(neovm_core::emacs_core::emacs_char::EmacsChar::as_rust_char)
     }
 
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
@@ -23399,7 +23405,9 @@ fn layout_frame_rust_converges_visibility_for_wrapped_rows_in_one_redisplay() {
         let byte_pos = buffer
             .char_pos_to_emacs_byte_pos_clamped(neovm_core::buffer::CharPos0::new(pos - 1))
             .get();
-        buffer.char_after_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(byte_pos))
+        buffer
+            .char_after_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(byte_pos))
+            .and_then(neovm_core::emacs_core::emacs_char::EmacsChar::as_rust_char)
     }
 
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();

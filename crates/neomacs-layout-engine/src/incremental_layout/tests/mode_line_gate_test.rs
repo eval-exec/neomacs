@@ -46,10 +46,11 @@ impl OneLineBufferProbe for Probe {
     fn overlay_touches(&self, pos: i64) -> bool {
         self.overlay_edges.contains(&pos)
     }
-    fn char_at(&self, pos: i64) -> Option<char> {
+    fn is_newline_at(&self, pos: i64) -> bool {
         usize::try_from(pos)
             .ok()
-            .and_then(|pos| self.text.get(pos).copied())
+            .and_then(|pos| self.text.get(pos))
+            .is_some_and(|&ch| ch == '\n')
     }
     fn accessible(&self) -> (i64, i64) {
         (0, self.text.len() as i64)

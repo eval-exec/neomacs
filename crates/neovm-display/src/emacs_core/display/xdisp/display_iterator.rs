@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::emacs_core::display_when::DisplayWhenContextExt;
+use neovm_value::emacs_char::EmacsChar;
 
 /// GNU `forward_to_next_line_start` (`src/xdisp.c:7668`): maximum number of
 /// hidden buffer display elements scanned after line truncation before
@@ -659,7 +660,9 @@ impl DisplayStopIterator {
         let buf = eval.edit.buffers.get(self.buffer_id)?;
         let scan_pos = EmacsBytePos::new(pos);
         let multibyte = buf.get_multibyte();
-        let code = buf.char_code_after_emacs_byte_pos(scan_pos)?;
+        let code = buf
+            .char_after_emacs_byte_pos(scan_pos)
+            .map(EmacsChar::code)?;
         let char_len = buf
             .char_after_emacs_byte_len(scan_pos)
             .map(|len| len.get().max(1))

@@ -2200,7 +2200,7 @@ impl RetainedWindowMatrix {
                 let byte = buffer.char_pos_to_emacs_byte_pos_clamped(
                     neovm_core::buffer::CharPos0::new(last_row.end_charpos),
                 );
-                buffer.char_at_emacs_byte_pos(byte) == Some('\n')
+                buffer.is_at_newline(byte)
             });
             if !ends_at_real_newline {
                 return Err(CursorOnlyDecline::EditTouchesViewport);
@@ -2986,7 +2986,7 @@ impl RetainedWindowMatrix {
     ) -> bool {
         let byte = buffer
             .char_pos_to_emacs_byte_pos_clamped(neovm_core::buffer::CharPos0::new(row.end_charpos));
-        buffer.char_at_emacs_byte_pos(byte) == Some('\n')
+        buffer.is_at_newline(byte)
     }
 
     fn truncated_end_for_row(
@@ -3043,7 +3043,7 @@ impl RetainedWindowMatrix {
                 return false;
             }
             let byte = buffer.char_pos_to_emacs_byte_pos_clamped(trunc_end.to_char_pos());
-            buffer.char_at_emacs_byte_pos(byte) == Some('\n')
+            buffer.is_at_newline(byte)
         } else {
             Self::row_ends_at_live_buffer_newline(row, buffer)
         }

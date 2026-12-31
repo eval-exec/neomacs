@@ -24,6 +24,7 @@ use neovm_text::emacs_core::regex::{
 };
 use neovm_text::emacs_core::regex_emacs::{CompiledPattern, WordBoundaryLookup};
 use neovm_text::emacs_core::syntax::SyntaxProperties;
+use neovm_value::emacs_char::EmacsChar;
 use neovm_value::value::Value;
 use smallvec::{SmallVec, smallvec};
 use std::rc::Rc;
@@ -546,8 +547,8 @@ impl<'t, 'a> ParagraphChars<'t, 'a> {
         FetchedChar {
             class: text
                 .buffer
-                .char_code_after_emacs_byte_pos(pos)
-                .and_then(char::from_u32)
+                .char_after_emacs_byte_pos(pos)
+                .and_then(EmacsChar::as_rust_char)
                 // Raw bytes and the characters above Unicode are strong L.
                 .map_or(BidiClass::L, bidi_class),
             end: EmacsBytePos::new(pos.get() + len),
