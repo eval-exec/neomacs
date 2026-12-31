@@ -96,12 +96,16 @@ fn xml_with_characters_xml_does_not_have_is_refused() {
 /// `/etc/passwd` and `/etc/group`: this user is always in it.
 #[test]
 fn system_users_and_groups_come_from_the_account_database() {
+    // Other names depend on the machine.
     let form = r#"(let ((users (system-users)) (groups (system-groups)))
+  (defun ascii-names (names)
+    (delq nil (mapcar (lambda (name) (and (not (string-match-p "[^[:ascii:]]" name)) name))
+                      names)))
   (list (and (member (user-real-login-name) users) t)
         (and (member "root" users) t)
         (and (member (group-name (group-real-gid)) groups) t)
-        (delete-dups (mapcar #'multibyte-string-p users))
-        (delete-dups (mapcar #'multibyte-string-p groups))))"#;
+        (delete-dups (mapcar #'multibyte-string-p (ascii-names users)))
+        (delete-dups (mapcar #'multibyte-string-p (ascii-names groups)))))"#;
     check_in_locale(
         "en_US.UTF-8",
         form,
@@ -213,5 +217,73 @@ fn lock_files_keep_the_bytes_of_the_other_user() {
         expect![[
             r#""OK (((\"u:j<ff>n\" \"u:j<ff>n@other.host<20>(pid<20>17)\") (\"u:j<ff>n\" \"u:j<ff>n@other.host<20>(pid<20>17)\")) ((\"m:<e9>@w\" \"m:<e9>@w@other<20>(pid<20>17)\") (\"m:<e9>@w\" \"m:<e9>@w@other<20>(pid<20>17)\")) ((\"u:me\" \"u:me@other<20>(pid<20>-5)\") (\"u:me\" \"u:me@other<20>(pid<20>-5)\")) ((\"u:me\" \"u:me@other<20>(pid<20>99999999999999999999)\") (\"u:me\" \"u:me@other<20>(pid<20>99999999999999999999)\")) ((\"u:me\" \"u:me@other<20>(pid<20>17)\") (\"u:me\" \"u:me@other<20>(pid<20>17)\")) (((file-error \"u:Testing<20>file<20>lock\" \"m:Invalid<20>argument\") nil) ((file-error \"u:Testing<20>file<20>lock\" \"m:Invalid<20>argument\") nil)) (((file-error \"u:Testing<20>file<20>lock\" \"m:Invalid<20>argument\") nil) ((file-error \"u:Testing<20>file<20>lock\" \"m:Invalid<20>argument\") nil)) (((file-error \"u:Testing<20>file<20>lock\" \"m:Invalid<20>argument\") nil) ((file-error \"u:Testing<20>file<20>lock\" \"m:Invalid<20>argument\") nil)) (((file-error \"u:Testing<20>file<20>lock\" \"m:Invalid<20>argument\") nil) ((file-error \"u:Testing<20>file<20>lock\" \"m:Invalid<20>argument\") nil)))""#
         ]],
+    );
+}
+
+/// A coding system for `locale-coding-system` that calls `(hook TEXT)` for each
+/// text it decodes, ASCII too.
+const HOOKED_LOCALE: &str = r#"(progn
+  (defun lfb-post-read (length)
+    (hook (buffer-substring (point) (+ (point) length)))
+    length)
+  (define-coding-system 'lfb-hooked "Calls a hook." :coding-type 'utf-8 :mnemonic ?h
+    :charset-list '(unicode) :bom t :post-read-conversion 'lfb-post-read))"#;
+
+/// The names are decoded in the order of the database, and then the last one
+/// is first in the list.
+#[test]
+fn account_names_are_decoded_in_the_order_of_the_database() {
+    check(
+        &format!(
+            r#"(let ((seen nil) names)
+  {HOOKED_LOCALE}
+  (fset 'hook (lambda (text) (push text seen)))
+  (let ((locale-coding-system 'lfb-hooked))
+    (setq names (system-groups)))
+  (list (> (length names) 1) (equal names seen)))"#
+        ),
+        expect![[r#""OK (t t)""#]],
+    );
+}
+
+/// The name of the group is not decoded when decoding the user has failed.
+#[test]
+fn a_throw_while_the_owner_is_decoded_ends_file_attributes() {
+    check(
+        &format!(
+            r#"(let ((calls 0))
+  {HOOKED_LOCALE}
+  (fset 'hook (lambda (_) (setq calls (1+ calls)) (throw 'lfb 'thrown)))
+  (list (catch 'lfb
+          (let ((locale-coding-system 'lfb-hooked))
+            (file-attributes "/" 'string)))
+        calls))"#
+        ),
+        expect![[r#""OK (thrown 1)""#]],
+    );
+}
+
+/// A sentinel can look at its process although decoding the message collected
+/// garbage when nothing else referred to the process.
+#[test]
+fn a_process_survives_the_decoding_of_its_last_message() {
+    check(
+        &format!(
+            r#"(let ((delete-exited-processes t) (hooked 0) seen)
+  {HOOKED_LOCALE}
+  (fset 'hook (lambda (_) (setq hooked (1+ hooked)) (garbage-collect)))
+  (let ((locale-coding-system 'lfb-hooked))
+    (set-process-sentinel
+     (start-process "lfb" nil "/bin/sh" "-c" "kill -9 $$")
+     (lambda (process _)
+       (push (list (process-name process) (process-status process)
+                   (process-exit-status process) (process-live-p process))
+             seen)))
+    (let ((tries 0))
+      (while (and (not seen) (< (setq tries (1+ tries)) 100))
+        (accept-process-output nil 0.1))))
+  (list (> hooked 0) seen))"#
+        ),
+        expect![[r#""OK (t ((\"u:lfb\" signal 9 nil)))""#]],
     );
 }

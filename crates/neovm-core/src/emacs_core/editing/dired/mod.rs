@@ -261,13 +261,12 @@ fn build_file_attributes_with_metadata(
         let root_scope = ctx.save_specpdl_roots();
         ctx.push_specpdl_root(file_type);
         ctx.push_specpdl_root(nlinks);
-        let user = ownership.user.name_value(ctx);
-        if let Ok(user) = user {
+        let names = ownership.user.name_value(ctx).and_then(|user| {
             ctx.push_specpdl_root(user);
-        }
-        let group = ownership.group.name_value(ctx);
+            Ok((user, ownership.group.name_value(ctx)?))
+        });
         ctx.restore_specpdl_roots(root_scope);
-        (user?, group?)
+        names?
     } else {
         (
             Value::fixnum(ownership.user.id),
@@ -713,12 +712,12 @@ pub(crate) fn builtin_system_groups(ctx: &mut Context, args: &[Value]) -> EvalRe
     decoded_account_names(ctx, posix_lookup::group_names())
 }
 
-/// GNU's loop `names = Fcons (DECODE_SYSTEM (build_string (name)), names)`.
+/// GNU's loop `names = Fcons (DECODE_SYSTEM (build_string (name)), names)`:
+/// the names are decoded in the order of the database.
 fn decoded_account_names(ctx: &mut Context, names: Vec<ForeignBytes>) -> EvalResult {
     let roots = ctx.save_specpdl_roots();
     let decoded = names
         .into_iter()
-        .rev()
         .map(|name| {
             let name =
                 crate::encoding::decode_system_in_context(ctx, name.into_value_by_content())?;
@@ -726,7 +725,10 @@ fn decoded_account_names(ctx: &mut Context, names: Vec<ForeignBytes>) -> EvalRes
             Ok(name)
         })
         .collect::<Result<Vec<_>, Flow>>()
-        .map(Value::list);
+        .map(|mut names| {
+            names.reverse();
+            Value::list(names)
+        });
     ctx.restore_specpdl_roots(roots);
     decoded
 }

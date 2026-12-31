@@ -1939,11 +1939,10 @@ impl StatusMessage {
                 description,
                 core_dumped,
             } => {
-                let mut bytes =
-                    description.map_or_else(|| b"unknown".to_vec(), ForeignBytes::into_bytes);
-                if let Some(first) = bytes.first_mut() {
-                    first.make_ascii_lowercase();
-                }
+                let description = description
+                    .unwrap_or_else(|| "unknown".into())
+                    .into_system_message();
+                let mut bytes = downcase_first_character(&description).as_bytes().to_vec();
                 bytes.extend_from_slice(Self::signal_suffix(core_dumped).as_bytes());
                 ForeignBytes::from(bytes)
             }
@@ -9278,6 +9277,9 @@ impl ProcessContextInternalExt for neovm_eval::emacs_core::eval::Context {
         let (id, sentinel, message) = notification.into_parts();
         let roots = self.save_specpdl_roots();
         self.push_specpdl_root(sentinel);
+        // The process may be off the list already, and decoding the message
+        // can run Lisp that collects garbage.
+        self.push_specpdl_root(Value::make_process(id));
         let result = message
             .into_lisp(self)
             .and_then(|message| self.run_process_sentinel_with_message(id, sentinel, message));

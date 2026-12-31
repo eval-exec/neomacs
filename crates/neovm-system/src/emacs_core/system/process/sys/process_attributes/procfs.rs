@@ -161,8 +161,12 @@ fn procfs_ttyname(rdev: i64) -> String {
 /// command line (a kernel thread) gives `[comm]`, and `None` means that the
 /// file cannot be read.
 pub(crate) fn process_cmdline(pid: i64, comm: &ForeignBytes) -> Option<ForeignBytes> {
-    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    Some(quote_cmdline(&bytes, comm))
+    match std::fs::read(format!("/proc/{pid}/cmdline")) {
+        Ok(bytes) => Some(quote_cmdline(&bytes, comm)),
+        // GNU on Windows has the attribute for every process.  Reading the
+        // command line of a Windows process is not implemented here.
+        Err(_) => cfg!(windows).then(ForeignBytes::default),
+    }
 }
 
 fn quote_cmdline(bytes: &[u8], comm: &ForeignBytes) -> ForeignBytes {

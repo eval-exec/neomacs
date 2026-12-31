@@ -55,7 +55,12 @@ fn list_files_in_dir(dir: &LispString) -> Vec<LispString> {
     match std::fs::read_dir(dir) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
-            .map(|e| ForeignBytes::from_os_str(&e.file_name()).into_string_by_content())
+            .map(|e| {
+                let name = ForeignBytes::from_os_str(&e.file_name());
+                LispString::from_emacs_bytes(neovm_value::emacs_char::str_as_multibyte(
+                    name.as_bytes(),
+                ))
+            })
             .collect(),
         Err(_) => Vec::new(),
     }
