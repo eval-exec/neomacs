@@ -2,6 +2,7 @@
 
 mod forward_comment_type_parity;
 mod forwarded_locals;
+mod list_scans;
 mod local_strict_edge_semantics;
 mod parse_state;
 mod pps_propertize;

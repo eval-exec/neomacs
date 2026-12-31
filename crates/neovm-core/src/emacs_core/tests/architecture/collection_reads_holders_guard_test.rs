@@ -897,6 +897,11 @@ const ALLOWED_TRANSITIVE_COLLECTION_READS_HOLDERS: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/neomacs-layout-engine/src/display_source_resolver.rs",
+        "DisplaySourceResolveState",
+        "observed_multi_face_lookups",
+    ),
+    (
+        "crates/neomacs-layout-engine/src/display_source_resolver.rs",
         "ObservedFaceLookup",
         "reads",
     ),

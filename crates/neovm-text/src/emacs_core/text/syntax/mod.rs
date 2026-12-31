@@ -326,33 +326,6 @@ pub enum CommentEndEscapePolicy {
     EscapeQuotesEnder,
 }
 
-/// Which GNU entry point initiated a backward comment scan.
-///
-/// `Fforward_comment` lets `comment-end-can-be-escaped` suppress the ender
-/// that triggered the scan.  `scan_lists` does not: once sexp motion has
-/// classified an ender, it always asks `back_comment` to match it.  Keeping
-/// that caller distinction typed prevents one shared scanner from quietly
-/// changing either public operation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum BackwardCommentEntryPolicy {
-    ForwardComment,
-    SexpMotion,
-}
-
-impl BackwardCommentEntryPolicy {
-    fn escaped_ender_is_suppressed(
-        self,
-        escape_policy: CommentEndEscapePolicy,
-        quoted: bool,
-    ) -> bool {
-        self == Self::ForwardComment && escape_policy.quoted_ender_is_escaped(quoted)
-    }
-
-    fn accepts_two_char_ender_with_quoted_first(self, first_is_quoted: bool) -> bool {
-        self == Self::SexpMotion || !first_is_quoted
-    }
-}
-
 impl CommentEndEscapePolicy {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn for_context<H: TextHost>(ctx: &H) -> Self {
@@ -1568,349 +1541,28 @@ impl SkipSyntaxClasses {
 }
 
 #[cfg(test)]
-/// Scan for balanced expressions (sexps).
-///
-/// Starting from byte position `from`, scan `count` sexps forward (positive
-/// count) or backward (negative count).  Returns the byte position after the
-/// last sexp, or an error if unbalanced.
-pub(crate) fn scan_sexps(
+/// Scan `count` expressions from character index `from`, with the text's own
+/// edge as the answer when the text ends first.
+fn scan_sexps(
     buf: &Buffer,
     table: &SyntaxTable,
     from: usize,
     count: i64,
-) -> Result<usize, String> {
-    match scan_sexps_with_options(
+) -> Result<usize, ScanListError> {
+    let found = list_sexp_scan::scan_lists_in_buffer(
         buf,
         table,
+        list_sexp_scan::ScanUnit::Sexps,
         from,
         count,
-        SyntaxProperties::Ignore,
         SexpScanPolicy::default(),
-    )
-    .map_err(|err| err.message)?
-    {
-        Some(pos) => Ok(pos),
-        None if count < 0 => Ok(buf.accessible_emacs_byte_region().start().get()),
-        None => Ok(buf.accessible_emacs_byte_region().end().get()),
-    }
-}
-
-fn scan_sexps_with_options(
-    buf: &Buffer,
-    table: &SyntaxTable,
-    from: usize,
-    count: i64,
-    props: SyntaxProperties<'_>,
-    policy: SexpScanPolicy,
-) -> Result<Option<usize>, ScanListError> {
-    // Per-scan syntax-table property cache (GNU gl_state); one
-    // interval lookup per property RUN instead of per character.
-    let prop_cache = SyntaxPropRange::new(props);
-    let prop_cache = &prop_cache;
-
-    if count == 0 {
-        return Ok(Some(from));
-    }
-
-    let mut chars = BufferChars::new(buf, CharPos0::ZERO);
-    let accessible_chars = buf.accessible_char_region();
-    let start_bound = accessible_chars.start().get();
-    let stop_bound = accessible_chars.end().get();
-
-    // Convert byte position to char index.
-    let mut idx =
-        buffer_byte_to_char_pos(buf, EmacsBytePos::new(from)).clamp(start_bound, stop_bound);
-
-    if count > 0 {
-        let mut scanner = list_sexp_scan::ScanSexpsForwardScanner::new(idx, count);
-        let Some(next_idx) = scanner.run_to_end(buf, table, prop_cache, policy)? else {
-            return Ok(None);
-        };
-        idx = next_idx;
+    )?;
+    let accessible = buf.accessible_char_region();
+    Ok(found.unwrap_or(if count < 0 {
+        accessible.start().get()
     } else {
-        for _ in 0..(-count) {
-            idx = skip_sexp_ignored_backward(
-                buf,
-                &mut chars,
-                idx,
-                start_bound,
-                table,
-                policy,
-                prop_cache,
-            );
-            if idx <= start_bound {
-                return Ok(None);
-            }
-            idx = scan_sexp_backward(buf, &mut chars, idx, start_bound, table, policy, prop_cache)?;
-        }
-    }
-
-    Ok(Some(
-        buffer_char_to_emacs_byte_pos(buf, CharPos0::ZERO.add_len(CharLen::new(idx))).get(),
-    ))
-}
-
-/// Which of GNU's two `scan_lists` loops is asking.
-///
-/// The two loops classify comment syntax DIFFERENTLY, and the difference is
-/// not a symmetry -- which is exactly why sharing one predicate between them
-/// behind a `bool` produced a silently wrong `backward-sexp`. Making the
-/// direction part of the question means a new caller has to state which loop
-/// it is, and a new direction has to decide the rule.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScanDirection {
-    /// GNU's `while (count > 0)` loop.
-    Forward,
-    /// GNU's `while (count < 0)` loop.
-    Backward,
-}
-
-impl ScanDirection {
-    /// Whether a comment-START character (`;` in Lisp, syntax class `<`) is
-    /// stepped over rather than taken as the edge of a sexp.
-    ///
-    /// FORWARD, GNU reads `case Scomment: if (!parse_sexp_ignore_comments)
-    /// break;` -- reaching that case at all means comments are NOT being
-    /// ignored, because when they are the body was already consumed by
-    /// `forw_comment`. So the char is stepped over only in the not-ignoring
-    /// case.
-    ///
-    /// BACKWARD, GNU has NO `case Scomment` whatsoever: it falls to
-    /// `default:` -- "Ignore whitespace, punctuation, quote, endcomment" --
-    /// and is stepped over unconditionally. That is deliberate, not an
-    /// omission: going backward a comment is entered through its END
-    /// (`Sendcomment` -> `back_comment`), so meeting a bare `;` means point
-    /// was already inside the comment body, where the `;` is ordinary text.
-    const fn steps_over_comment_start(self, ignore_comments: bool) -> bool {
-        match self {
-            Self::Forward => !ignore_comments,
-            Self::Backward => true,
-        }
-    }
-}
-
-fn is_sexp_ignored_syntax(
-    class: SyntaxClass,
-    ignore_comments: bool,
-    direction: ScanDirection,
-) -> bool {
-    match class {
-        SyntaxClass::Whitespace
-        | SyntaxClass::EndComment
-        | SyntaxClass::Punctuation
-        | SyntaxClass::Quote => true,
-        SyntaxClass::Comment => direction.steps_over_comment_start(ignore_comments),
-        _ => false,
-    }
-}
-
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-fn maybe_skip_comment_backward(
-    buf: &Buffer,
-    idx: usize,
-    props: SyntaxProperties<'_>,
-    class: SyntaxClass,
-    flags: SyntaxFlags,
-    escape_policy: CommentEndEscapePolicy,
-) -> Option<usize> {
-    if !(class == SyntaxClass::EndComment
-        || class == SyntaxClass::CommentFence
-        || flags.contains(SyntaxFlags::COMMENT_END_SECOND))
-    {
-        return None;
-    }
-
-    let start_byte = buffer_char_to_emacs_byte_pos(buf, CharPos0::new(idx));
-    let mut scanner = ForwardCommentCursor {
-        buffer: buf,
-        point: start_byte,
-    };
-    if forward_comment_backward(
-        &mut scanner,
-        1,
-        &SyntaxPropByteRun::new(props),
-        escape_policy,
-        BackwardCommentEntryPolicy::SexpMotion,
-    ) {
-        let next = buffer_byte_to_char_pos(buf, scanner.point_emacs_byte_pos());
-        (next < idx).then_some(next)
-    } else {
-        None
-    }
-}
-
-#[allow(clippy::too_many_arguments)] // scanner bounds and syntax policies remain explicit
-fn skip_sexp_ignored_backward(
-    buf: &Buffer,
-    chars: &mut BufferChars,
-    mut idx: usize,
-    start: usize,
-    table: &SyntaxTable,
-    policy: SexpScanPolicy,
-    prop_cache: &SyntaxPropRange<'_>,
-) -> usize {
-    while idx > start {
-        let prev = idx - 1;
-        let c = chars.char_at(prev);
-        let entry = effective_syntax_entry_for_abs_char(buf, table, c, prev, prop_cache);
-        let class = sexp_syntax_class(c, entry.class, policy);
-        if policy.ignore_comments
-            && let Some(next) = maybe_skip_comment_backward(
-                buf,
-                idx,
-                prop_cache.props(),
-                class,
-                entry.flags,
-                policy.comment_end_escape,
-            )
-        {
-            idx = next;
-            continue;
-        }
-        // GNU `scan_lists` (`src/syntax.c:2895-2896`) checks the raw `p`
-        // prefix flag independently of `syntax_multibyte`.
-        if entry.flags.contains(SyntaxFlags::PREFIX)
-            || is_sexp_ignored_syntax(class, policy.ignore_comments, ScanDirection::Backward)
-        {
-            idx -= 1;
-            continue;
-        }
-        break;
-    }
-    idx
-}
-
-#[allow(clippy::too_many_arguments)] // scanner state mirrors GNU syntax traversal
-fn skip_string_backward(
-    buf: &Buffer,
-    chars: &mut BufferChars,
-    mut idx: usize,
-    stop: usize,
-    table: &SyntaxTable,
-    delimiter: EmacsChar,
-    delimiter_class: SyntaxClass,
-    prop_cache: &SyntaxPropRange<'_>,
-) -> Result<usize, String> {
-    while idx > stop {
-        idx -= 1;
-        // GNU `scan_lists' (Sstring, backward): a quoted character never
-        // closes the string, however it is classed.
-        if char_quoted_at(buf, chars, idx, stop, table, prop_cache) {
-            continue;
-        }
-        let c = chars.char_at(idx);
-        let class = effective_syntax_entry_for_abs_char(buf, table, c, idx, prop_cache).class;
-        if class == delimiter_class
-            && (delimiter_class == SyntaxClass::StringFence || c == delimiter)
-        {
-            return Ok(idx);
-        }
-    }
-
-    Err("Scan error: unbalanced parentheses".to_string())
-}
-
-fn scan_lists_with_options(
-    buf: &Buffer,
-    table: &SyntaxTable,
-    from: usize,
-    count: i64,
-    initial_depth: i64,
-    props: SyntaxProperties<'_>,
-    policy: SexpScanPolicy,
-) -> Result<Option<usize>, ScanListError> {
-    // Per-scan syntax-table property cache (GNU gl_state); one
-    // interval lookup per property RUN instead of per character.
-    let prop_cache = SyntaxPropRange::new(props);
-    let prop_cache = &prop_cache;
-
-    let mut chars = BufferChars::new(buf, CharPos0::ZERO);
-    let mut idx = from;
-    let accessible_chars = buf.accessible_char_region();
-    let start = accessible_chars.start().get();
-    let mut depth = initial_depth;
-    let min_depth = if depth > 0 { 0 } else { depth };
-    let mut last_good = from;
-
-    if count > 0 {
-        let mut scanner = list_sexp_scan::ScanListsForwardScanner::new(from, count, initial_depth);
-        scanner.run_to_end(buf, table, prop_cache, policy)
-    } else if count < 0 {
-        let mut remaining = count;
-        while remaining < 0 {
-            let mut found = false;
-            while idx > start {
-                idx -= 1;
-                let ch = chars.char_at(idx);
-                let entry = effective_syntax_entry_for_abs_char(buf, table, ch, idx, prop_cache);
-                let class = entry.class;
-                if depth == min_depth {
-                    last_good = idx;
-                }
-                if policy.ignore_comments
-                    && let Some(next) = maybe_skip_comment_backward(
-                        buf,
-                        idx + 1,
-                        props,
-                        class,
-                        entry.flags,
-                        policy.comment_end_escape,
-                    )
-                {
-                    idx = next;
-                    continue;
-                }
-                // GNU `scan_lists' (backward): quoting turns anything but a
-                // comment-ender into a word character, escape included.
-                let class = if class != SyntaxClass::EndComment
-                    && char_quoted_at(buf, &mut chars, idx, start, table, prop_cache)
-                {
-                    idx -= 1;
-                    SyntaxClass::Word
-                } else {
-                    class
-                };
-
-                match class {
-                    SyntaxClass::Close => {
-                        depth += 1;
-                        if depth == 0 {
-                            found = true;
-                            break;
-                        }
-                    }
-                    SyntaxClass::Open => {
-                        depth -= 1;
-                        if depth == 0 {
-                            found = true;
-                            break;
-                        }
-                        if depth < min_depth {
-                            return Err(ScanListError::containing_ends_prematurely(last_good, idx));
-                        }
-                    }
-                    SyntaxClass::StringDelim | SyntaxClass::StringFence => {
-                        idx = skip_string_backward(
-                            buf, &mut chars, idx, start, table, ch, class, prop_cache,
-                        )
-                        .map_err(|_| ScanListError::unbalanced(last_good, start))?;
-                    }
-                    _ => {}
-                }
-            }
-
-            if depth != 0 {
-                return Err(ScanListError::unbalanced(last_good, idx));
-            }
-            if !found {
-                return Ok(None);
-            }
-            remaining += 1;
-        }
-        Ok(Some(idx))
-    } else {
-        Ok(Some(idx))
-    }
+        accessible.end().get()
+    }))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1943,227 +1595,6 @@ impl ScanListError {
             Value::fixnum(char_pos_to_lisp_i64(self.last_good)),
             Value::fixnum(char_pos_to_lisp_i64(self.at)),
         ]
-    }
-}
-
-/// Returns true if the character at char index `idx` is quoted, i.e. it is
-/// preceded by an odd number of escape/char-quote characters.  Mirrors GNU
-/// `char_quoted` in syntax.c.
-fn char_quoted_at(
-    buf: &Buffer,
-    chars: &mut BufferChars,
-    idx: usize,
-    start_bound: usize,
-    table: &SyntaxTable,
-    prop_cache: &SyntaxPropRange<'_>,
-) -> bool {
-    let mut pos = idx;
-    let mut quoted = false;
-    while pos > start_bound {
-        pos -= 1;
-        let c = chars.char_at(pos);
-        let class = effective_syntax_entry_for_abs_char(buf, table, c, pos, prop_cache).class;
-        if !matches!(class, SyntaxClass::Escape | SyntaxClass::CharQuote) {
-            break;
-        }
-        quoted = !quoted;
-    }
-    quoted
-}
-
-/// Scan one sexp forward from char index `start`.
-#[allow(clippy::too_many_arguments)] // scanner state mirrors GNU syntax traversal
-/// Scan one sexp backward from char index `start`.
-#[allow(clippy::too_many_arguments)] // scanner state mirrors GNU syntax traversal
-fn scan_sexp_backward(
-    buf: &Buffer,
-    chars: &mut BufferChars,
-    start: usize,
-    start_bound: usize,
-    table: &SyntaxTable,
-    policy: SexpScanPolicy,
-    prop_cache: &SyntaxPropRange<'_>,
-) -> Result<usize, ScanListError> {
-    let mut idx =
-        skip_sexp_ignored_backward(buf, chars, start, start_bound, table, policy, prop_cache);
-
-    if idx == start_bound {
-        return Err(ScanListError::unbalanced(idx, start));
-    }
-
-    idx -= 1; // move to the character we're examining
-    // GNU `scan_lists' error data is (LAST_GOOD FROM): LAST_GOOD is the last
-    // character examined at the starting depth -- the one that begins this
-    // sexp -- and FROM where the scan stopped.
-    let sexp_char = idx;
-    let ch = chars.char_at(idx);
-    let syn_entry = effective_syntax_entry_for_abs_char(buf, table, ch, idx, prop_cache);
-    let mut syn = sexp_syntax_class(ch, syn_entry.class, policy);
-
-    // Quoting turns anything except a comment-ender into a word character.
-    // Mirrors GNU scan_lists: if the char we landed on is quoted (preceded by
-    // an escape), step back past the escape and treat the pair as a word.
-    if syn != SyntaxClass::EndComment
-        && char_quoted_at(buf, chars, idx, start_bound, table, prop_cache)
-    {
-        idx -= 1;
-        syn = SyntaxClass::Word;
-    }
-
-    match syn {
-        SyntaxClass::Close => {
-            // Find matching open, respecting nesting.
-            let mut depth = 1i32;
-            while idx > start_bound && depth > 0 {
-                idx -= 1;
-                let c = chars.char_at(idx);
-                let entry = effective_syntax_entry_for_abs_char(buf, table, c, idx, prop_cache);
-                let s = sexp_syntax_class(c, entry.class, policy);
-                if policy.ignore_comments
-                    && let Some(next) = maybe_skip_comment_backward(
-                        buf,
-                        idx + 1,
-                        prop_cache.props(),
-                        s,
-                        entry.flags,
-                        policy.comment_end_escape,
-                    )
-                {
-                    idx = next;
-                    continue;
-                }
-                // Quoting turns anything but a comment-ender into a word
-                // character: step over the escape, leave the depth alone.
-                if s != SyntaxClass::EndComment
-                    && char_quoted_at(buf, chars, idx, start_bound, table, prop_cache)
-                {
-                    idx -= 1;
-                    continue;
-                }
-                match s {
-                    SyntaxClass::Close => {
-                        depth += 1;
-                    }
-                    SyntaxClass::Open => {
-                        depth -= 1;
-                    }
-                    SyntaxClass::StringDelim | SyntaxClass::StringFence => {
-                        // Skip over string contents backward
-                        let delim_class = s;
-                        if idx > start_bound {
-                            idx -= 1;
-                            while idx > start_bound {
-                                let sc = effective_syntax_entry_for_abs_char(
-                                    buf,
-                                    table,
-                                    chars.char_at(idx),
-                                    idx,
-                                    prop_cache,
-                                )
-                                .class;
-                                if sc == delim_class
-                                    && (s == SyntaxClass::StringFence || chars.char_at(idx) == c)
-                                    && !char_quoted_at(
-                                        buf,
-                                        chars,
-                                        idx,
-                                        start_bound,
-                                        table,
-                                        prop_cache,
-                                    )
-                                {
-                                    break;
-                                }
-                                idx -= 1;
-                            }
-                            // idx now points at the opening delim
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if depth != 0 {
-                return Err(ScanListError::unbalanced(sexp_char, idx));
-            }
-            Ok(idx)
-        }
-        // GNU: the open paren drops below the starting depth while it is
-        // itself the last character examined at that depth.
-        SyntaxClass::Open => Err(ScanListError::containing_ends_prematurely(
-            sexp_char, sexp_char,
-        )),
-        SyntaxClass::StringDelim | SyntaxClass::StringFence => {
-            // Scan backward to matching string delimiter.
-            let delim_class = syn;
-            if idx == start_bound {
-                return Err(ScanListError::unbalanced(sexp_char, idx));
-            }
-            idx -= 1;
-            while idx > start_bound {
-                let c = chars.char_at(idx);
-                let s = effective_syntax_entry_for_abs_char(buf, table, c, idx, prop_cache).class;
-                if s == delim_class
-                    && (syn == SyntaxClass::StringFence || c == ch)
-                    && !char_quoted_at(buf, chars, idx, start_bound, table, prop_cache)
-                {
-                    break;
-                }
-                idx -= 1;
-            }
-            let c = chars.char_at(idx);
-            let s = effective_syntax_entry_for_abs_char(buf, table, c, idx, prop_cache).class;
-            if !(s == delim_class && (syn == SyntaxClass::StringFence || c == ch)) {
-                return Err(ScanListError::unbalanced(sexp_char, idx));
-            }
-            Ok(idx)
-        }
-        SyntaxClass::Word | SyntaxClass::Symbol | SyntaxClass::Escape | SyntaxClass::CharQuote => {
-            // Scan backward over a word/symbol sexp, honoring escapes/char-quotes
-            // that join the following char into the symbol.  Mirrors GNU
-            // scan_lists' backward Sword/Ssymbol/Sescape/Scharquote loop.
-            while idx > start_bound {
-                let prev = idx - 1;
-                let c1 = chars.char_at(prev);
-                let raw_c1 =
-                    effective_syntax_entry_for_abs_char(buf, table, c1, prev, prop_cache).class;
-                let c1_class = sexp_syntax_class(c1, raw_c1, policy);
-                // Don't allow a comment-end to be quoted.
-                if c1_class == SyntaxClass::EndComment {
-                    break;
-                }
-                let quoted = char_quoted_at(buf, chars, prev, start_bound, table, prop_cache);
-                if quoted {
-                    // The previous char is escaped: step back past it now, so the
-                    // following `idx -= 1` lands on the escape character.
-                    idx -= 1;
-                } else if !matches!(
-                    c1_class,
-                    SyntaxClass::Word | SyntaxClass::Symbol | SyntaxClass::Quote
-                ) {
-                    break;
-                }
-                idx -= 1;
-            }
-            Ok(idx)
-        }
-        SyntaxClass::Math => {
-            let delim = ch;
-            if idx == start_bound {
-                return Err(ScanListError::unbalanced(sexp_char, idx));
-            }
-            idx -= 1;
-            while idx > start_bound && chars.char_at(idx) != delim {
-                idx -= 1;
-            }
-            if chars.char_at(idx) != delim {
-                return Err(ScanListError::unbalanced(sexp_char, idx));
-            }
-            Ok(idx)
-        }
-        _ => {
-            // Single char sexp.
-            Ok(idx)
-        }
     }
 }
 
@@ -5177,13 +4608,7 @@ pub fn forward_comment_scan_in_buffer(
     let ok = if count > 0 {
         forward_comment_forward(&mut scanner, count as u64, &prop_cache, escape_policy)
     } else {
-        forward_comment_backward(
-            &mut scanner,
-            (-count) as u64,
-            &prop_cache,
-            escape_policy,
-            BackwardCommentEntryPolicy::ForwardComment,
-        )
+        forward_comment_backward(&mut scanner, (-count) as u64, &prop_cache, escape_policy)
     };
     (ok, scanner.point_emacs_byte_pos())
 }
@@ -5315,14 +4740,7 @@ pub fn forward_comment_backward_step(
         buffer: buf,
         point: buf.accessible_emacs_byte_region().clamp(start_pos),
     };
-    forward_comment_backward_with_policy(
-        &mut scanner,
-        count,
-        &prop_cache,
-        escape_policy,
-        BackwardCommentEntryPolicy::ForwardComment,
-        ppss_mode,
-    )
+    forward_comment_backward_with_policy(&mut scanner, count, &prop_cache, escape_policy, ppss_mode)
 }
 
 /// Resolve a `back_comment` lossage using the `defun_start` position computed
@@ -5398,14 +4816,12 @@ fn forward_comment_backward(
     count: u64,
     prop_cache: &SyntaxPropByteRun<'_>,
     escape_policy: CommentEndEscapePolicy,
-    entry_policy: BackwardCommentEntryPolicy,
 ) -> bool {
     match forward_comment_backward_with_policy(
         buf,
         count,
         prop_cache,
         escape_policy,
-        entry_policy,
         CommentUseSyntaxPpss::NativeReparse,
     ) {
         BackwardCommentStep::Finished { ok, .. } => ok,
@@ -5420,7 +4836,6 @@ fn forward_comment_backward_with_policy(
     count: u64,
     prop_cache: &SyntaxPropByteRun<'_>,
     escape_policy: CommentEndEscapePolicy,
-    entry_policy: BackwardCommentEntryPolicy,
     ppss_mode: CommentUseSyntaxPpss,
 ) -> BackwardCommentStep {
     let mut remaining = count;
@@ -5488,9 +4903,7 @@ fn forward_comment_backward_with_policy(
                     let flags2 = entry2.flags;
                     let capabilities = CommentMarkerCapabilities::between(flags2, flags);
                     if let Some(flavor) = capabilities.ender
-                        && entry_policy.accepts_two_char_ender_with_quoted_first(
-                            char_quoted_at_byte(buf, unit2.start, min, prop_cache),
-                        )
+                        && !char_quoted_at_byte(buf, unit2.start, min, prop_cache)
                     {
                         code = SyntaxClass::EndComment;
                         comment_flavor = flavor;
@@ -5516,7 +4929,7 @@ fn forward_comment_backward_with_policy(
             }
 
             if code == SyntaxClass::EndComment {
-                if entry_policy.escaped_ender_is_suppressed(escape_policy, ender_quoted) {
+                if escape_policy.quoted_ender_is_escaped(ender_quoted) {
                     if unit.ch == '\n' {
                         buf.goto_emacs_byte_pos(marker_start);
                         continue;
@@ -6258,147 +5671,70 @@ pub fn builtin_backward_prefix_chars_in_buffers(
     Ok(Value::NIL)
 }
 
-/// `(forward-sexp &optional COUNT)` — move point forward over COUNT balanced
-/// expressions.
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-/// Scan over sexps with GNU's LAZY propertize target.
-///
-/// GNU asks `syntax-propertize` for `min (zv, charpos + 1)`, lets it pick its
-/// own chunk, scans to that frontier, and asks again only on crossing it
-/// (src/syntax.c:266 and `UPDATE_SYNTAX_TABLE_FORWARD`). Asking for the whole
-/// accessible tail instead re-propertized the rest of the buffer on EVERY
-/// motion: after an edit a fifth of the way into an 894KB elisp file,
-/// `forward-sexp` drove `syntax-propertize--done` to 894,490 where GNU left it
-/// at 180,925 -- 715,592 characters of redundant Lisp per motion.
-///
-/// A backward scan never examines text past its start, so it keeps the cheap
-/// target. `forward-comment` in this file already had this same whole-tail
-/// mistake fixed; this is that loop, shared.
-fn scan_sexps_lazily<H: TextHost>(
-    eval: &mut H,
-    from_byte: usize,
-    effective_count: i64,
-    honor: bool,
-) -> Result<Option<usize>, Flow> {
-    if effective_count > 0 {
-        return list_sexp_scan::drive_scan_sexps_forward(eval, from_byte, effective_count, honor);
-    }
-    eval.maybe_quit()?;
-    if honor {
-        let from_char = {
-            let buf = eval
-                .buffers()
-                .current_buffer()
-                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-            buf.emacs_byte_pos_to_char_pos_clamped(EmacsBytePos::new(from_byte))
-        };
-        syntax_propertize_for_scan_start(eval, from_char, SyntaxScanDirection::Backward)?;
-    }
-    let props = SyntaxProperties::for_scan_with_symbols(
-        honor,
-        eval.variables(),
-        eval.buffers(),
-        eval.symbol_mode(),
-    );
-    let policy = SexpScanPolicy::for_context(eval);
-    let buf = eval
-        .buffers()
-        .current_buffer()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let table = SyntaxTable::for_buffer(buf);
-    scan_sexps_with_options(buf, &table, from_byte, effective_count, props, policy)
-        .map_err(|err| signal(LispCondition::ScanError, err.signal_data()))
-}
-
+/// Move point over `count` expressions, or to the edge of the text when it
+/// ends first.
 #[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_forward_sexp<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
-    let count = if args.is_empty() || args[0].is_nil() {
-        1i64
-    } else {
-        match args[0].kind() {
-            ValueKind::Fixnum(n) => n,
-            _other => {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("integerp"), args[0]],
-                ));
-            }
-        }
-    };
-
-    let honor = parse_sexp_lookup_properties_enabled(eval);
+fn move_over_sexps<H: TextHost>(eval: &mut H, count: i64) -> EvalResult {
     let from = eval
         .buffers()
         .current_buffer()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
-        .point_emacs_byte_pos();
-    let found = scan_sexps_lazily(eval, from.get(), count, honor)?;
-    let buf = eval
-        .buffers()
-        .current_buffer()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let new_pos = match found {
-        Some(pos) => EmacsBytePos::new(pos),
-        None if count < 0 => buf.accessible_emacs_byte_region().start(),
-        None => buf.accessible_emacs_byte_region().end(),
+        .point_lisp_char_pos();
+    let found = list_sexp_scan::scan_lists(eval, list_sexp_scan::ScanUnit::Sexps, from, count)?;
+    let (current_id, target) = {
+        let buffers = eval.buffers();
+        let (Some(id), Some(buf)) = (buffers.current_buffer_id(), buffers.current_buffer()) else {
+            return Err(signal("error", vec![Value::string("No current buffer")]));
+        };
+        let accessible = buf.accessible_char_region();
+        let target = match found {
+            Some(idx) => CharPos0::new(idx),
+            None if count < 0 => accessible.start(),
+            None => accessible.end(),
+        };
+        (id, buffer_char_to_emacs_byte_pos(buf, target))
     };
-
-    let current_id = eval
-        .buffers()
-        .current_buffer_id()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     let _ = eval
         .buffers_view_mut()
-        .goto_buffer_emacs_byte_pos(current_id, new_pos);
+        .goto_buffer_emacs_byte_pos(current_id, target);
     Ok(Value::NIL)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn sexp_motion_count(args: &[Value]) -> Result<i64, Flow> {
+    match args.first() {
+        None => Ok(1),
+        Some(count) if count.is_nil() => Ok(1),
+        Some(count) => match count.kind() {
+            ValueKind::Fixnum(count) => Ok(count),
+            _ => Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("integerp"), *count],
+            )),
+        },
+    }
+}
+
+/// `(forward-sexp &optional COUNT)` — move point forward over COUNT balanced
+/// expressions.
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) fn builtin_forward_sexp<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
+    let count = sexp_motion_count(args)?;
+    move_over_sexps(eval, count)
 }
 
 /// `(backward-sexp &optional COUNT)` — move point backward over COUNT balanced
 /// expressions.
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_backward_sexp<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
-    let count = if args.is_empty() || args[0].is_nil() {
-        1i64
-    } else {
-        match args[0].kind() {
-            ValueKind::Fixnum(n) => n,
-            _other => {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("integerp"), args[0]],
-                ));
-            }
-        }
-    };
+    let count = sexp_motion_count(args)?;
+    move_over_sexps(eval, -count)
+}
 
-    let honor = parse_sexp_lookup_properties_enabled(eval);
-    let from = eval
-        .buffers()
-        .current_buffer()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
-        .point_emacs_byte_pos();
-    // backward-sexp with positive count => scan_sexps with negative count
-    let found = scan_sexps_lazily(eval, from.get(), -count, honor)?;
-    let buf = eval
-        .buffers()
-        .current_buffer()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let new_pos = match found {
-        Some(pos) => EmacsBytePos::new(pos),
-        None if count < 0 => buf.accessible_emacs_byte_region().end(),
-        None => buf.accessible_emacs_byte_region().start(),
-    };
-
-    let current_id = eval
-        .buffers()
-        .current_buffer_id()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let _ = eval
-        .buffers_view_mut()
-        .goto_buffer_emacs_byte_pos(current_id, new_pos);
-    Ok(Value::NIL)
+fn list_scan_value(found: Option<usize>) -> Value {
+    found.map_or(Value::NIL, |idx| Value::fixnum(char_pos_to_lisp_i64(idx)))
 }
 
 /// `scan-lists` as registered: fixed arity 3, called straight off the bytecode
@@ -6426,55 +5762,13 @@ pub fn builtin_scan_lists_3<H: TextHost>(
     let count = expect_syntax_fixnum(args[1])?;
     let depth = expect_syntax_fixnum(args[2])?;
 
-    let honor = parse_sexp_lookup_properties_enabled(ctx);
-
-    let from_char = {
-        let buf = ctx
-            .buffers()
-            .current_buffer()
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let accessible_chars = buf.accessible_char_region();
-        let point_min = accessible_chars.start_lisp().as_i64();
-        let point_max = accessible_chars.end_lisp().as_i64();
-        let clipped_from = from.clamp(point_min, point_max);
-        LispCharPos1::new(clipped_from).to_char_pos().get()
-    };
-
-    let finish = |outcome: Result<Option<usize>, ScanListError>| match outcome {
-        Ok(Some(new_char)) => Ok(Value::fixnum(char_pos_to_lisp_i64(new_char))),
-        Ok(None) => Ok(Value::NIL),
-        Err(err) => Err(signal(LispCondition::ScanError, err.signal_data())),
-    };
-
-    if count > 0 {
-        return finish(list_sexp_scan::drive_scan_lists_forward(
-            ctx, from_char, count, depth, honor,
-        )?);
-    }
-
-    ctx.maybe_quit()?;
-    if honor {
-        syntax_propertize_for_scan_start(
-            ctx,
-            CharPos0::new(from_char),
-            SyntaxScanDirection::Backward,
-        )?;
-    }
-    let props = SyntaxProperties::for_scan_with_symbols(
-        honor,
-        ctx.variables(),
-        ctx.buffers(),
-        ctx.symbol_mode(),
-    );
-    let policy = SexpScanPolicy::for_context(ctx);
-    let buf = ctx
-        .buffers()
-        .current_buffer()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let table = SyntaxTable::for_buffer(buf);
-    finish(scan_lists_with_options(
-        buf, &table, from_char, count, depth, props, policy,
-    ))
+    list_sexp_scan::scan_lists(
+        ctx,
+        list_sexp_scan::ScanUnit::Lists { depth },
+        LispCharPos1::new(from),
+        count,
+    )
+    .map(list_scan_value)
 }
 
 /// `scan-sexps` as registered: fixed arity 2, called straight off the bytecode
@@ -6496,31 +5790,13 @@ pub fn builtin_scan_sexps_2<H: TextHost>(ctx: &mut H, from: Value, count: Value)
     let from = expect_syntax_fixnum(args[0])?;
     let count = expect_syntax_fixnum(args[1])?;
 
-    let honor = parse_sexp_lookup_properties_enabled(ctx);
-
-    let from_byte = {
-        let buf = ctx
-            .buffers()
-            .current_buffer()
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let from_char = LispCharPos1::new(from)
-            .to_char_pos()
-            .min(buf.total_char_end_pos());
-        buffer_char_to_emacs_byte_pos(buf, from_char)
-    };
-
-    let found = scan_sexps_lazily(ctx, from_byte.get(), count, honor)?;
-    let buf = ctx
-        .buffers()
-        .current_buffer()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    match found {
-        Some(new_byte) => Ok(Value::fixnum(buffer_byte_to_lisp_pos(
-            buf,
-            EmacsBytePos::new(new_byte),
-        ))),
-        None => Ok(Value::NIL),
-    }
+    list_sexp_scan::scan_lists(
+        ctx,
+        list_sexp_scan::ScanUnit::Sexps,
+        LispCharPos1::new(from),
+        count,
+    )
+    .map(list_scan_value)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

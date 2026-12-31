@@ -466,16 +466,10 @@ fn backward_comment_skip_requires_matching_comment_start() {
         .expect("syntax entry for b");
     assert_eq!(entry.class, SyntaxClass::Word);
     assert!(entry.flags.contains(SyntaxFlags::COMMENT_END_SECOND));
+    // Without a starter the ender is ordinary text, and "ab" is one word.
     assert_eq!(
-        maybe_skip_comment_backward(
-            buf,
-            2,
-            SyntaxProperties::Ignore,
-            entry.class,
-            entry.flags,
-            CommentEndEscapePolicy::default(),
-        ),
-        None
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(3), Value::fixnum(-1)).unwrap(),
+        Value::fixnum(1)
     );
 }
 
