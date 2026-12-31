@@ -756,6 +756,7 @@ fn preparing_accepted_presentation_commits_live_window_output() {
                     end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(8)),
                     end_source: Default::default(),
                     leading_skip: Default::default(),
+                    scrolled_start: None,
                     fringe: Default::default(),
                 }],
                 ..WindowDisplaySnapshot::default()
@@ -1986,6 +1987,7 @@ fn a_chrome_line_hit_reads_the_glyph_under_the_mouse() {
             end_buffer_pos: None,
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         chrome_strings: vec![
@@ -3417,6 +3419,7 @@ fn completed_redisplay_syncs_live_window_cursor_state() {
             end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(8)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()
@@ -3461,6 +3464,7 @@ fn completed_redisplay_replaces_old_output_cursor_progress() {
             end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(8)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()
@@ -3483,6 +3487,7 @@ fn completed_redisplay_replaces_old_output_cursor_progress() {
             end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(32)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()
@@ -3544,6 +3549,7 @@ fn cache_only_fixture_preserves_live_window_cursor_state() {
             end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(8)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()
@@ -3610,6 +3616,7 @@ fn no_op_set_window_vscroll_preserves_display_snapshot() {
                 end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(6)),
                 end_source: Default::default(),
                 leading_skip: Default::default(),
+                scrolled_start: None,
                 fringe: Default::default(),
             }],
             ..WindowDisplaySnapshot::default()
@@ -3662,6 +3669,7 @@ fn completed_redisplay_preserves_logical_cursor_without_physical_cursor() {
             end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(18)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()
@@ -3755,6 +3763,7 @@ fn clear_physical_cursor_state_preserves_committed_cursor_history() {
             end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(11)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()
@@ -3925,6 +3934,7 @@ fn output_pass_commits_output_cursor_from_row_geometry() {
             end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(32)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()
@@ -4060,6 +4070,7 @@ fn output_pass_keeps_cursor_target_and_output_progress_separate() {
                 end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(8)),
                 end_source: Default::default(),
                 leading_skip: Default::default(),
+                scrolled_start: None,
                 fringe: Default::default(),
             },
             DisplayRowSnapshot {
@@ -4076,6 +4087,7 @@ fn output_pass_keeps_cursor_target_and_output_progress_separate() {
                 end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(17)),
                 end_source: Default::default(),
                 leading_skip: Default::default(),
+                scrolled_start: None,
                 fringe: Default::default(),
             },
             DisplayRowSnapshot {
@@ -4092,6 +4104,7 @@ fn output_pass_keeps_cursor_target_and_output_progress_separate() {
                 end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(27)),
                 end_source: Default::default(),
                 leading_skip: Default::default(),
+                scrolled_start: None,
                 fringe: Default::default(),
             },
         ],
@@ -4661,6 +4674,7 @@ fn positions_in_a_truncated_tail_resolve_to_the_truncation_marker() {
         truncated_end_buffer_pos: None,
         end_source: Default::default(),
         leading_skip: Default::default(),
+        scrolled_start: None,
         fringe: Default::default(),
     };
     let mut truncated = row(10, 10, 101, 219, 120);
@@ -4753,6 +4767,7 @@ fn positions_left_of_a_rows_first_glyph_are_hidden_by_hscroll() {
             truncated_end_buffer_pos: None,
             end_source: Default::default(),
             leading_skip: crate::window::DisplayRowLeadingSkip::Hscroll,
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()
@@ -4810,6 +4825,7 @@ fn leading_invisible_prefix_resolves_to_first_visible_glyph() {
             truncated_end_buffer_pos: None,
             end_source: Default::default(),
             leading_skip: crate::window::DisplayRowLeadingSkip::Invisible,
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()
@@ -4911,6 +4927,7 @@ fn display_row_leading_skip_none_default_is_neither_hscroll_nor_invisible() {
             truncated_end_buffer_pos: None,
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()

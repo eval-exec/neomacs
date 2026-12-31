@@ -26,7 +26,9 @@ pub(crate) use display::frame_line_height;
 pub use neovm_eval::emacs_core::eval::data::shown_rows::{
     GlyphChoice, LineBreaks, ShownRows, WindowPosn,
 };
-pub use neovm_eval::emacs_core::eval::data::window_state::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX;
+pub use neovm_eval::emacs_core::eval::data::window_state::{
+    GUI_SCROLL_BAR_DEFAULT_WIDTH_PX, ScrolledLineStart, ScrolledPlace,
+};
 #[cfg(test)]
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
     WindowSequenceNumber, note_char_table_layout_mutation,

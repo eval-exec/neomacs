@@ -22868,6 +22868,7 @@ fn next_window_start_from_visible_rows_uses_visual_row_boundaries() {
             end_buffer_pos: Some(LispCharPos1::new(8)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22884,6 +22885,7 @@ fn next_window_start_from_visible_rows_uses_visual_row_boundaries() {
             end_buffer_pos: Some(LispCharPos1::new(16)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22900,6 +22902,7 @@ fn next_window_start_from_visible_rows_uses_visual_row_boundaries() {
             end_buffer_pos: Some(LispCharPos1::new(24)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22916,6 +22919,7 @@ fn next_window_start_from_visible_rows_uses_visual_row_boundaries() {
             end_buffer_pos: Some(LispCharPos1::new(32)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
     ];
@@ -22964,6 +22968,7 @@ fn next_window_start_for_partially_visible_point_row_scrolls_enough_to_fit_row()
             end_buffer_pos: Some(LispCharPos1::new(10)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22980,6 +22985,7 @@ fn next_window_start_for_partially_visible_point_row_scrolls_enough_to_fit_row()
             end_buffer_pos: Some(LispCharPos1::new(20)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22996,6 +23002,7 @@ fn next_window_start_for_partially_visible_point_row_scrolls_enough_to_fit_row()
             end_buffer_pos: Some(LispCharPos1::new(30)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
     ];
@@ -23045,6 +23052,7 @@ fn next_window_start_for_point_line_continuation_advances_last_visible_row() {
             end_buffer_pos: Some(LispCharPos1::new(10)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -23061,6 +23069,7 @@ fn next_window_start_for_point_line_continuation_advances_last_visible_row() {
             end_buffer_pos: Some(LispCharPos1::new(20)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -23077,6 +23086,7 @@ fn next_window_start_for_point_line_continuation_advances_last_visible_row() {
             end_buffer_pos: Some(LispCharPos1::new(25)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
     ];
@@ -23102,6 +23112,7 @@ fn next_window_start_for_point_line_continuation_advances_last_visible_row() {
             end_buffer_pos: Some(LispCharPos1::new(10)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -23118,6 +23129,7 @@ fn next_window_start_for_point_line_continuation_advances_last_visible_row() {
             end_buffer_pos: Some(LispCharPos1::new(27)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
     ];
@@ -23166,6 +23178,7 @@ fn next_window_start_for_point_line_continuation_ignores_newline_terminated_rows
         end_buffer_pos: Some(LispCharPos1::new(14)),
         end_source: Default::default(),
         leading_skip: Default::default(),
+        scrolled_start: None,
         fringe: Default::default(),
     }];
 
@@ -23210,6 +23223,7 @@ fn next_window_start_for_point_line_continuation_ignores_tail_clipping_when_poin
             end_buffer_pos: Some(LispCharPos1::new(10)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -23226,6 +23240,7 @@ fn next_window_start_for_point_line_continuation_ignores_tail_clipping_when_poin
             end_buffer_pos: Some(LispCharPos1::new(20)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -23242,6 +23257,7 @@ fn next_window_start_for_point_line_continuation_ignores_tail_clipping_when_poin
             end_buffer_pos: Some(LispCharPos1::new(30)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -23258,6 +23274,7 @@ fn next_window_start_for_point_line_continuation_ignores_tail_clipping_when_poin
             end_buffer_pos: Some(LispCharPos1::new(40)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -23274,6 +23291,7 @@ fn next_window_start_for_point_line_continuation_ignores_tail_clipping_when_poin
             end_buffer_pos: Some(LispCharPos1::new(50)),
             end_source: Default::default(),
             leading_skip: Default::default(),
+            scrolled_start: None,
             fringe: Default::default(),
         },
     ];

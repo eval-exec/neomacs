@@ -4,6 +4,8 @@
 ;; shapes, and for every kind of window part.  Each record is
 ;;
 ;;   POSN-GRID CASE X Y POSN
+;;   POSN-GRID CASE at POS VISIBLE POSN
+;;   POSN-GRID CASE column LINE COLUMN MOVED POINT
 ;;
 ;; The same calls run in both editors; the harness compares the records.
 ;; Records go to NEOMACS_COMMIT_RESULT_FILE.
@@ -71,6 +73,20 @@
                        (- (nth 2 outside) left 20)))
         (posn-grid-ask (concat name "-edge") x y left top)))))
 
+(defun posn-grid-points (name)
+  "Ask where every position is, and where columns lead from each line."
+  (dotimes (index (point-max))
+    (let ((pos (1+ index)))
+      (posn-grid-emit name 'at pos
+                      (pos-visible-in-window-p pos nil t)
+                      (posn-grid-plain (posn-at-point pos)))))
+  (dolist (line '(0 1 2 3))
+    (dotimes (column 12)
+      (goto-char (point-min))
+      (forward-line line)
+      (posn-grid-emit name 'column line column
+                      (vertical-motion (cons column 0)) (point)))))
+
 (defun posn-grid-parts (name)
   "Ask along both sides of the first window, above its mode line."
   (posn-grid-settle)
@@ -134,6 +150,15 @@
                           display-line-numbers t)
                     (insert "abcdefghijklmnop\nghi\n\nlast")
                     (set-window-hscroll nil 5)))
+  (dolist (numbers '(nil t))
+    (let ((name (if numbers "hscroll-tab-numbers" "hscroll-tab")))
+      (posn-grid-text name
+                      (lambda ()
+                        (setq truncate-lines t
+                              display-line-numbers numbers)
+                        (insert "a\tbcd\nabcde\tx\n\tq\nabcdefgh\nab")
+                        (set-window-hscroll nil 5)))
+      (posn-grid-points name)))
   (posn-grid-text "margin"
                   (lambda ()
                     (insert "abcdef\nghi\n")

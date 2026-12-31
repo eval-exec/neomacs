@@ -57,7 +57,8 @@ fn same_complete_query(left: &WindowLayoutQuery, right: &WindowLayoutQuery) {
     let numeric = |query: &WindowLayoutQuery| {
         let mut geometry = query.geometry().cloned();
         if let Some(snapshot) = &mut geometry {
-            assert!(snapshot.shown_rows.take().is_some());
+            let measured_without_cells = snapshot.content_kind.omits_glyph_rows();
+            assert_eq!(snapshot.shown_rows.take().is_none(), measured_without_cells);
         }
         format!("{geometry:?}")
     };

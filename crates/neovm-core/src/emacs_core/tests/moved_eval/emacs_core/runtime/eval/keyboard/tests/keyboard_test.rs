@@ -5644,6 +5644,7 @@ fn a_click_below_the_text_is_at_the_end_of_the_buffer() {
                     truncated_end_buffer_pos: None,
                     end_source: Default::default(),
                     leading_skip: Default::default(),
+                    scrolled_start: None,
                     fringe: Default::default(),
                 }],
                 body_rows: vec![crate::window::PresentedBodyRowSnapshot {

@@ -822,6 +822,27 @@ fn snapshot_target_pos_on_row(
     }) else {
         return row.start_buffer_pos;
     };
+    let target_px = match row
+        .scrolled_start
+        .map(|start| start.place_at(target_px.px()))
+    {
+        None => target_px,
+        Some(crate::window::ScrolledPlace::ShownAt(x)) => WindowX::new(x),
+        Some(crate::window::ScrolledPlace::First) => {
+            return row
+                .scrolled_start
+                .and_then(|start| start.first_pos)
+                .or_else(|| {
+                    // Text of a string has the point of what it replaces.
+                    snapshot
+                        .iter_row_points(row.row)
+                        .filter(|point| point.x >= 0)
+                        .min_by_key(|point| point.x)
+                        .map(|point| point.buffer_pos)
+                })
+                .or(row.start_buffer_pos);
+        }
+    };
     let best = row_goal_stops(snapshot, row, wrap).max_by_key(|stop| stop.reach_key(target_px));
     // If a leading non-gutter prefix (`line-prefix` / `wrap-prefix`) already
     // pushed the first drawn stop strictly past `target_px` on a row with an

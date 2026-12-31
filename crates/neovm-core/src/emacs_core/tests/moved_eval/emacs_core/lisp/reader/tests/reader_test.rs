@@ -117,6 +117,7 @@ fn install_mouse_help_echo_snapshot_with_value(eval: &mut Context, help: Value) 
                 end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(3)),
                 end_source: Default::default(),
                 leading_skip: Default::default(),
+                scrolled_start: None,
                 fringe: Default::default(),
             }],
             ..crate::window::WindowDisplaySnapshot::default()

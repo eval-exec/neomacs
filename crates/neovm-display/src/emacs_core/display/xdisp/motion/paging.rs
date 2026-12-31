@@ -2479,6 +2479,7 @@ mod tests {
             end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(20)),
             end_source: crate::window::DisplayRowEndSource::Buffer,
             leading_skip: crate::window::DisplayRowLeadingSkip::None,
+            scrolled_start: None,
             truncated_end_buffer_pos: None,
             fringe: Default::default(),
         };
@@ -2495,6 +2496,7 @@ mod tests {
             end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(30)),
             end_source: crate::window::DisplayRowEndSource::Buffer,
             leading_skip: crate::window::DisplayRowLeadingSkip::None,
+            scrolled_start: None,
             truncated_end_buffer_pos: None,
             fringe: Default::default(),
         };
@@ -2600,6 +2602,7 @@ mod tests {
             end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(end)),
             end_source: crate::window::DisplayRowEndSource::Buffer,
             leading_skip: crate::window::DisplayRowLeadingSkip::None,
+            scrolled_start: None,
             truncated_end_buffer_pos: truncated_end.map(neovm_edit::buffer::LispCharPos1::new),
             fringe: Default::default(),
         }

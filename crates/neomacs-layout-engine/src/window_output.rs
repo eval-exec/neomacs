@@ -1908,6 +1908,7 @@ struct CanonicalHscrollProjection {
     hidden_anchor: Option<CanonicalHscrollHiddenAnchor>,
     hidden_query_point: Option<usize>,
     line_number_query_marker_published: bool,
+    scrolled_start: Option<neovm_core::window::ScrolledLineStart>,
 }
 
 struct CanonicalGraphicalHscrollTemplate {
@@ -2308,6 +2309,32 @@ impl WindowOutputEmitter {
                 }
                 slot.mark_left_hscroll_hidden();
                 continue;
+            }
+            if width > 0.0 && clip.projection.scrolled_start.is_none() {
+                let start = (x - clip.body_x).min(0.0);
+                let visible = width + start;
+                // Beside a number the row shows the hidden part of any glyph
+                // but a tab.
+                let is_numbered = clip.protected_text_glyphs > 0;
+                let shown = if is_numbered && !slot.is_tab() {
+                    width
+                } else {
+                    visible
+                };
+                let counted = match clip.units {
+                    TextGeometryUnits::TerminalCells if is_numbered => clip.char_width,
+                    TextGeometryUnits::TerminalCells | TextGeometryUnits::Pixels => visible,
+                };
+                let px = |x: f32| x.round() as i64;
+                let scrolled_start = neovm_core::window::ScrolledLineStart {
+                    first_pos: source_pos.map(|(_, pos)| pos),
+                    first_x: px(start),
+                    first_end: px(visible),
+                    rest_shown_x: px(clip.body_x - clip.text_area_left + shown),
+                    lag: px(shown - counted),
+                };
+                clip.projection.scrolled_start = Some(scrolled_start);
+                self.geometry.note_row_scrolled_start(scrolled_start);
             }
             let first_retained = clip.projection.source_col_origin.is_none();
             if first_retained {

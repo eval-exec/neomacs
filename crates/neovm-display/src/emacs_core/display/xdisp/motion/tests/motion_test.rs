@@ -345,6 +345,7 @@ fn vertical_motion_covers_leading_zero_glyph_rows_matching_gnu_952() {
             truncated_end_buffer_pos: None,
             end_source: DisplayRowEndSource::Buffer,
             leading_skip,
+            scrolled_start: None,
             fringe: Default::default(),
         };
     let pt = |pos: i64, row: i64, col: i64| DisplayPointSnapshot {
