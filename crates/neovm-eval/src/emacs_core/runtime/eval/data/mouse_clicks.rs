@@ -327,37 +327,36 @@ impl PixelScrollCoalescer {
         self.acc_x += delta_x;
         self.acc_y += delta_y;
 
-        if self.acc_x.abs() > self.acc_y.abs() && self.acc_x.abs() >= col_step {
-            let steps = (self.acc_x.abs() / col_step).floor().max(1.0) as i64;
+        let steps_x = (self.acc_x.abs() / col_step).floor() as i64;
+        let steps_y = (self.acc_y.abs() / line_step).floor() as i64;
+
+        if steps_x > 0 && (steps_y == 0 || self.acc_x.abs() > self.acc_y.abs()) {
             let direction = if self.acc_x > 0.0 {
                 WheelDirection::Left
             } else {
                 WheelDirection::Right
             };
-            let (pixel_x, pixel_y) = (self.acc_x, self.acc_y);
-            self.acc_x -= (steps as f64) * col_step * self.acc_x.signum();
-            self.acc_y = 0.0;
+            let consumed_x = (steps_x as f64) * col_step * self.acc_x.signum();
+            self.acc_x -= consumed_x;
             CoalescedScroll::Emit {
                 direction,
-                line_count: Some(steps),
-                pixel_x,
-                pixel_y,
+                line_count: Some(steps_x),
+                pixel_x: consumed_x,
+                pixel_y: 0.0,
             }
-        } else if self.acc_y.abs() >= line_step {
-            let steps = (self.acc_y.abs() / line_step).floor().max(1.0) as i64;
+        } else if steps_y > 0 {
             let direction = if self.acc_y > 0.0 {
                 WheelDirection::Up
             } else {
                 WheelDirection::Down
             };
-            let (pixel_x, pixel_y) = (self.acc_x, self.acc_y);
-            self.acc_y -= (steps as f64) * line_step * self.acc_y.signum();
-            self.acc_x = 0.0;
+            let consumed_y = (steps_y as f64) * line_step * self.acc_y.signum();
+            self.acc_y -= consumed_y;
             CoalescedScroll::Emit {
                 direction,
-                line_count: Some(steps),
-                pixel_x,
-                pixel_y,
+                line_count: Some(steps_y),
+                pixel_x: 0.0,
+                pixel_y: consumed_y,
             }
         } else {
             CoalescedScroll::Absorbed

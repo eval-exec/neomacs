@@ -184,17 +184,17 @@ fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
         mouse.coalesce_pixel_scroll(0.0, -6.0, 8.0, 16.0, true),
         CoalescedScroll::Absorbed
     );
-    // Crossing 16px (-18px total) emits 1 line with pixel_y = -18.0 and keeps -2.0 remainder.
+    // Crossing 16px (-18px total) emits 1 line (-16.0 consumed) and keeps -2.0 remainder.
     assert_eq!(
         mouse.coalesce_pixel_scroll(0.0, -6.0, 8.0, 16.0, true),
         CoalescedScroll::Emit {
             direction: WheelDirection::Down,
             line_count: Some(1),
             pixel_x: 0.0,
-            pixel_y: -18.0,
+            pixel_y: -16.0,
         }
     );
-    // Remaining -2.0 + -14.0 = -16.0 crosses the next line immediately.
+    // Remaining -2.0 + -14.0 = -16.0 crosses the next line immediately without double-counting.
     assert_eq!(
         mouse.coalesce_pixel_scroll(0.0, -14.0, 8.0, 16.0, true),
         CoalescedScroll::Emit {
@@ -202,6 +202,27 @@ fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
             line_count: Some(1),
             pixel_x: 0.0,
             pixel_y: -16.0,
+        }
+    );
+    // A horizontal step meeting col_width=8 is not blocked by a sub-threshold
+    // vertical component (10 < 16); vertical remainder stays intact.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(9.0, 10.0, 8.0, 16.0, true),
+        CoalescedScroll::Emit {
+            direction: WheelDirection::Left,
+            line_count: Some(1),
+            pixel_x: 8.0,
+            pixel_y: 0.0,
+        }
+    );
+    // Adding 6px vertical reaches 16px using the preserved 10px vertical remainder.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, 6.0, 8.0, 16.0, true),
+        CoalescedScroll::Emit {
+            direction: WheelDirection::Up,
+            line_count: Some(1),
+            pixel_x: 0.0,
+            pixel_y: 16.0,
         }
     );
     // Uncoalesced mode emits sub-line deltas immediately with `line_count: None`.
