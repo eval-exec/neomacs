@@ -4466,7 +4466,7 @@ fn swar_detect_utf8_and_scan_undecided_preserve_counts_across_alignments() {
     for pad in 0..16 {
         let mut valid = vec![b'x'; pad];
         valid.extend_from_slice("café 好好 🚀\n".as_bytes());
-        valid.extend_from_slice(&vec![b'y'; 23]);
+        valid.extend_from_slice(&[b'y'; 23]);
         let expected_chars = pad + 10 + 23; // c,a,f,é,' ',好,好,' ',🚀,\n
         let mut di = DetectInfo::default();
         assert!(detect_utf_8::<true>(
@@ -4486,7 +4486,7 @@ fn swar_detect_utf8_and_scan_undecided_preserve_counts_across_alignments() {
 
         let mut invalid = vec![b'x'; pad];
         invalid.push(0xFF);
-        invalid.extend_from_slice(&vec![b'z'; 17]);
+        invalid.extend_from_slice(&[b'z'; 17]);
         let mut di_bad = DetectInfo::default();
         assert!(!detect_utf_8::<true>(
             &invalid,
@@ -4499,7 +4499,7 @@ fn swar_detect_utf8_and_scan_undecided_preserve_counts_across_alignments() {
         let mut with_nul = vec![b'x'; pad];
         with_nul.push(0xC3);
         with_nul.push(0xA9);
-        with_nul.extend_from_slice(&vec![b'a'; 17]);
+        with_nul.extend_from_slice(&[b'a'; 17]);
         with_nul.push(0x00);
         let (detected, _) = detect_highest_coding_system_with_file_evidence::<true>(
             &mgr,
