@@ -149,3 +149,69 @@ fn a_wheel_turn_goes_the_way_of_its_larger_part() {
         assert_eq!(WheelDirection::of_delta(x, y), expected);
     }
 }
+
+#[test]
+fn drag_tracking_suppresses_until_release_or_next_press() {
+    let mut mouse = MouseButtons::default();
+    assert!(!mouse.is_drag_suppressed());
+
+    mouse.suppress_drag_after_chrome_resize();
+    assert!(mouse.is_drag_suppressed());
+    assert!(mouse.take_drag_suppression());
+    assert!(!mouse.is_drag_suppressed());
+    assert!(!mouse.take_drag_suppression());
+
+    // A fresh button press clears any prior chrome-resize suppression.
+    mouse.suppress_drag_after_chrome_resize();
+    mouse.hold(MouseButton::Left, Value::T, HERE, 0);
+    assert!(!mouse.is_drag_suppressed());
+
+    // Command-loop start reset clears suppression as well.
+    mouse.suppress_drag_after_chrome_resize();
+    mouse.reset_drag_tracking();
+    assert!(!mouse.is_drag_suppressed());
+}
+
+#[test]
+fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
+    let mut mouse = MouseButtons::default();
+    // Sub-line deltas (< 16px) are absorbed while coalescing is enabled.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, -6.0, 8.0, 16.0, true),
+        CoalescedScroll::Absorbed
+    );
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, -6.0, 8.0, 16.0, true),
+        CoalescedScroll::Absorbed
+    );
+    // Crossing 16px (-18px total) emits 1 line with pixel_y = -18.0 and keeps -2.0 remainder.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, -6.0, 8.0, 16.0, true),
+        CoalescedScroll::Emit {
+            direction: WheelDirection::Down,
+            line_count: Some(1),
+            pixel_x: 0.0,
+            pixel_y: -18.0,
+        }
+    );
+    // Remaining -2.0 + -14.0 = -16.0 crosses the next line immediately.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, -14.0, 8.0, 16.0, true),
+        CoalescedScroll::Emit {
+            direction: WheelDirection::Down,
+            line_count: Some(1),
+            pixel_x: 0.0,
+            pixel_y: -16.0,
+        }
+    );
+    // Uncoalesced mode emits sub-line deltas immediately with `line_count: None`.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(1.5, -4.25, 8.0, 16.0, false),
+        CoalescedScroll::Emit {
+            direction: WheelDirection::Down,
+            line_count: None,
+            pixel_x: 1.5,
+            pixel_y: -4.25,
+        }
+    );
+}

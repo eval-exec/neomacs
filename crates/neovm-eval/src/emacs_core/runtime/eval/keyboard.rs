@@ -79,8 +79,8 @@ pub use crate::emacs_core::eval::data::command_loop::{
     CommandLoop, KBoard, PrefixArg, PresentedMouseArea, PresentedMouseTarget,
 };
 use crate::emacs_core::eval::data::mouse_clicks::{
-    ButtonGesture, ClickCount, ClickFuzz, ClickPoint, ClickSource, DoubleClickTime, ReleasedButton,
-    WheelDirection, event_timestamp,
+    ButtonGesture, ClickCount, ClickFuzz, ClickPoint, ClickSource, CoalescedScroll,
+    DoubleClickTime, ReleasedButton, WheelDirection, event_timestamp,
 };
 use neomacs_display_protocol::frame_time::EventTime;
 
@@ -6173,6 +6173,17 @@ impl crate::emacs_core::eval::Context {
     ///   (lisp/imenu.el:915) picks the mouse menu over the completing-read
     ///   prompt when `(listp last-nonmenu-event)`, so a leftover integer turns a
     ///   silent GNU `imenu` into a minibuffer prompt.
+    /// Note that a GUI frame's tab-bar or tool-bar changed height during
+    /// redisplay, matching GNU `ignore_mouse_drag_p = true`
+    /// (`src/xdisp.c:21527-21542`).
+    pub fn note_gui_chrome_height_changed(&mut self) {
+        self.command_loop
+            .keyboard
+            .kboard
+            .mouse
+            .suppress_drag_after_chrome_resize();
+    }
+
     #[doc(hidden)]
     pub fn begin_key_sequence_read(&mut self, recording: KeySequenceRecording) {
         self.command_loop.reset_key_sequence();
@@ -6180,6 +6191,13 @@ impl crate::emacs_core::eval::Context {
             KeySequenceRecording::StartOver => {
                 self.restart_command_keys();
                 self.restart_raw_keys();
+                // GNU `command_loop_1` (`src/keyboard.c:1380`): reset
+                // `ignore_mouse_drag_p` at each top-level command iteration.
+                self.command_loop
+                    .keyboard
+                    .kboard
+                    .mouse
+                    .reset_drag_tracking();
             }
             KeySequenceRecording::ContinueCommand => self.restart_raw_keys(),
             KeySequenceRecording::WithinSequence | KeySequenceRecording::Unrecorded => {}
@@ -8272,6 +8290,7 @@ impl crate::emacs_core::eval::Context {
                 time,
             } => {
                 self.note_button_for_mouse_motion();
+                self.command_loop.keyboard.kboard.mouse.reset_pixel_scroll();
                 if !delta_x.is_finite()
                     || !delta_y.is_finite()
                     || (delta_x == 0.0 && delta_y == 0.0)
@@ -8311,33 +8330,56 @@ impl crate::emacs_core::eval::Context {
                 {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                let direction = WheelDirection::of_delta(delta_x, delta_y);
-                // A wheel turn between two clicks makes them single ones. Its
-                // own count stays 1: GNU counts what
-                // `mwheel-coalesce-scroll-events` left after adding up the
-                // steps of a touchpad, and these steps are not added up.
-                self.count_mouse_press(
+                let coalesce = self
+                    .visible_variable_value_or_nil("mwheel-coalesce-scroll-events")
+                    .is_truthy();
+                let (col_width, line_height) = self
+                    .event_frame_id(target_frame_id)
+                    .and_then(|frame_id| self.frames.get(frame_id))
+                    .map_or((8.0, 16.0), |frame| {
+                        (
+                            f64::from(frame.char_width.max(1.0)),
+                            f64::from(frame.char_height.max(1.0)),
+                        )
+                    });
+                let CoalescedScroll::Emit {
+                    direction,
+                    line_count,
+                    pixel_x,
+                    pixel_y,
+                } = self
+                    .command_loop
+                    .keyboard
+                    .kboard
+                    .mouse
+                    .coalesce_pixel_scroll(
+                        f64::from(delta_x),
+                        f64::from(delta_y),
+                        col_width,
+                        line_height,
+                        coalesce,
+                    )
+                else {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                };
+                // GNU `make_lispy_event` (`src/keyboard.c:6806-6855`): every
+                // emitted wheel event (coalesced or uncoalesced) updates the
+                // click counter and emits `(HEAD POS CLICK-COUNT LINE-COUNT
+                // (PIXEL-X . PIXEL-Y))`.
+                let clicks = self.count_mouse_press(
                     ClickSource::Wheel(direction),
                     (x, y),
                     target_frame_id,
                     time,
                 );
-                let clicks = ClickCount::SINGLE;
                 let head = self.wheel_event_head(direction, &modifiers, clicks);
                 let position = Self::make_mouse_position(x, y, target_frame_id, time, self);
-                // GNU keyboard.c make_lispy_event: (HEAD POS CLICK-COUNT
-                // LINE-COUNT (PIXEL-X . PIXEL-Y)). Normal command dispatch owns
-                // scrolling, point preservation, hooks and redisplay; layout
-                // must not consume a second, hidden input queue.
                 let event = Value::list(vec![
                     head,
                     position,
                     clicks.value(),
-                    Value::fixnum(1),
-                    Value::cons(
-                        Value::make_float(delta_x as f64),
-                        Value::make_float(delta_y as f64),
-                    ),
+                    line_count.map_or(Value::NIL, Value::fixnum),
+                    Value::cons(Value::make_float(pixel_x), Value::make_float(pixel_y)),
                 ]);
                 self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
@@ -8600,9 +8642,12 @@ impl crate::emacs_core::eval::Context {
                 self.note_mouse_move_input_event(x, y, target_frame_id);
                 idle_policy.resume_idle(self);
                 // GNU notes every motion and only `some_mouse_moved` looks at
-                // `track-mouse` (src/keyboard.c:1292-1308).
+                // `track-mouse` and `ignore_mouse_drag_p`
+                // (`src/keyboard.c:1292-1308`).
                 self.note_mouse_glyph(x, y, target_frame_id);
-                if !self.track_mouse_enabled() {
+                if !self.track_mouse_enabled()
+                    || self.command_loop.keyboard.kboard.mouse.is_drag_suppressed()
+                {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
                 if !self.take_unread_mouse_motion(target_frame_id) {
@@ -10361,6 +10406,7 @@ impl crate::emacs_core::eval::Context {
         time: EventTime,
         position: Value,
     ) -> Value {
+        self.command_loop.keyboard.kboard.mouse.reset_pixel_scroll();
         let count =
             self.count_mouse_press(ClickSource::Button(button), point, target_frame_id, time);
         let line_number_cols = self
@@ -10400,16 +10446,22 @@ impl crate::emacs_core::eval::Context {
     ) -> Result<Option<Value>, neovm_value::error::Flow> {
         let place = ClickPoint::new(point.0, point.1);
         let mouse = &mut self.command_loop.keyboard.kboard.mouse;
+        mouse.reset_pixel_scroll();
         let Some(press) = mouse.release(button, place) else {
             return Ok(None);
         };
+        let suppress_drag = mouse.take_drag_suppression();
         let start = press.start;
         let same_window = position_slot(start, 0) == position_slot(position, 0);
         let same_part = position_slot(start, 1) == position_slot(position, 1);
         // The text can also have moved away under the mouse: by scrolling, and
-        // then it is a drag, or because the line numbers became wider.
-        let dragged = self.double_click_fuzz().dragged(press.place, place)
-            || (same_window && !same_part && !self.line_numbers_moved_text(&press, position));
+        // then it is a drag, or because the line numbers became wider. If a
+        // GUI tab bar or tool bar changed height since the press
+        // (`ignore_mouse_drag_p`, `src/keyboard.c:6637-6638`), treat the
+        // release as a click instead of a drag.
+        let dragged = !suppress_drag
+            && (self.double_click_fuzz().dragged(press.place, place)
+                || (same_window && !same_part && !self.line_numbers_moved_text(&press, position)));
         let gesture = if dragged {
             self.command_loop.keyboard.kboard.mouse.end_drag();
             ButtonGesture::Drag {

@@ -260,6 +260,111 @@ pub(crate) struct ReleasedButton {
     pub(crate) count: ClickCount,
 }
 
+/// Whether mouse drag and movement tracking are active or temporarily
+/// suppressed after a GUI tab-bar or tool-bar height change (GNU
+/// `ignore_mouse_drag_p`, `src/keyboard.c:1289`, `src/xdisp.c:21527-21542`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DragTrackingState {
+    #[default]
+    Active,
+    SuppressedByChromeResize,
+}
+
+/// Outcome of passing a precision/touchpad pixel scroll delta through GNU's
+/// `mwheel-coalesce-scroll-events` accumulator (`src/pgtkterm.c:6290-6350`,
+/// `src/nsterm.m:7837-7920`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CoalescedScroll {
+    /// Sub-line movement absorbed while `mwheel-coalesce-scroll-events` is
+    /// non-nil; no Lisp wheel event is emitted yet.
+    Absorbed,
+    /// Ready to emit as a Lisp wheel event.
+    Emit {
+        direction: WheelDirection,
+        /// Whole line/column steps scrolled (`Some(n)` when coalesced), or
+        /// `None` (Lisp `nil`, matching `pgtkterm.c:6298`) when
+        /// `mwheel-coalesce-scroll-events` is nil.
+        line_count: Option<i64>,
+        pixel_x: f64,
+        pixel_y: f64,
+    },
+}
+
+/// Per-keyboard fractional pixel scroll accumulator for
+/// `mwheel-coalesce-scroll-events`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct PixelScrollCoalescer {
+    acc_x: f64,
+    acc_y: f64,
+}
+
+impl PixelScrollCoalescer {
+    fn reset(&mut self) {
+        self.acc_x = 0.0;
+        self.acc_y = 0.0;
+    }
+
+    fn push(
+        &mut self,
+        delta_x: f64,
+        delta_y: f64,
+        col_width: f64,
+        line_height: f64,
+        coalesce: bool,
+    ) -> CoalescedScroll {
+        if !coalesce {
+            self.reset();
+            return CoalescedScroll::Emit {
+                direction: WheelDirection::of_delta(delta_x as f32, delta_y as f32),
+                line_count: None,
+                pixel_x: delta_x,
+                pixel_y: delta_y,
+            };
+        }
+
+        let col_step = col_width.max(1.0);
+        let line_step = line_height.max(1.0);
+        self.acc_x += delta_x;
+        self.acc_y += delta_y;
+
+        if self.acc_x.abs() > self.acc_y.abs() && self.acc_x.abs() >= col_step {
+            let steps = (self.acc_x.abs() / col_step).floor().max(1.0) as i64;
+            let direction = if self.acc_x > 0.0 {
+                WheelDirection::Left
+            } else {
+                WheelDirection::Right
+            };
+            let (pixel_x, pixel_y) = (self.acc_x, self.acc_y);
+            self.acc_x -= (steps as f64) * col_step * self.acc_x.signum();
+            self.acc_y = 0.0;
+            CoalescedScroll::Emit {
+                direction,
+                line_count: Some(steps),
+                pixel_x,
+                pixel_y,
+            }
+        } else if self.acc_y.abs() >= line_step {
+            let steps = (self.acc_y.abs() / line_step).floor().max(1.0) as i64;
+            let direction = if self.acc_y > 0.0 {
+                WheelDirection::Up
+            } else {
+                WheelDirection::Down
+            };
+            let (pixel_x, pixel_y) = (self.acc_x, self.acc_y);
+            self.acc_y -= (steps as f64) * line_step * self.acc_y.signum();
+            self.acc_x = 0.0;
+            CoalescedScroll::Emit {
+                direction,
+                line_count: Some(steps),
+                pixel_x,
+                pixel_y,
+            }
+        } else {
+            CoalescedScroll::Absorbed
+        }
+    }
+}
+
 /// The mouse of one keyboard.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct MouseButtons {
@@ -267,6 +372,11 @@ pub(crate) struct MouseButtons {
     /// GNU `button_down_location`: where each held button went down.
     down: [Option<Value>; 5],
     last_press: Option<LastPress>,
+    /// GNU `ignore_mouse_drag_p`: suppresses drag/motion after GUI bar resize.
+    drag_tracking: DragTrackingState,
+    /// Accumulates fractional touchpad pixel deltas when
+    /// `mwheel-coalesce-scroll-events` is non-nil.
+    pixel_scroll: PixelScrollCoalescer,
 }
 
 impl MouseButtons {
@@ -295,6 +405,57 @@ impl MouseButtons {
             place,
             line_number_cols: Some(line_number_cols),
         });
+        // GNU `make_lispy_event` (`src/keyboard.c:6617`): a fresh button press
+        // clears any prior `ignore_mouse_drag_p`.
+        self.drag_tracking = DragTrackingState::Active;
+    }
+
+    /// Suppress implicit mouse motion and the next button-release drag check
+    /// after a GUI tab-bar or tool-bar height change (`src/xdisp.c:21527-21542`).
+    pub(crate) fn suppress_drag_after_chrome_resize(&mut self) {
+        self.drag_tracking = DragTrackingState::SuppressedByChromeResize;
+    }
+
+    /// Reset drag suppression at the start of a top-level command iteration
+    /// (`src/keyboard.c:1380`).
+    pub(crate) fn reset_drag_tracking(&mut self) {
+        self.drag_tracking = DragTrackingState::Active;
+    }
+
+    /// Whether mouse movement events are suppressed by a recent bar resize
+    /// (`src/keyboard.c:1296`).
+    pub(crate) const fn is_drag_suppressed(&self) -> bool {
+        matches!(
+            self.drag_tracking,
+            DragTrackingState::SuppressedByChromeResize
+        )
+    }
+
+    /// Consume drag suppression on button release (`src/keyboard.c:6637-6638`).
+    pub(crate) fn take_drag_suppression(&mut self) -> bool {
+        matches!(
+            std::mem::replace(&mut self.drag_tracking, DragTrackingState::Active),
+            DragTrackingState::SuppressedByChromeResize
+        )
+    }
+
+    /// Feed a precision/touchpad pixel scroll delta through the
+    /// `mwheel-coalesce-scroll-events` accumulator.
+    pub(crate) fn coalesce_pixel_scroll(
+        &mut self,
+        delta_x: f64,
+        delta_y: f64,
+        col_width: f64,
+        line_height: f64,
+        coalesce: bool,
+    ) -> CoalescedScroll {
+        self.pixel_scroll
+            .push(delta_x, delta_y, col_width, line_height, coalesce)
+    }
+
+    /// Discard any accumulated sub-line pixel scroll remainder.
+    pub(crate) fn reset_pixel_scroll(&mut self) {
+        self.pixel_scroll.reset();
     }
 
     /// BUTTON went up. Without a matching press there is no event: a menu may
