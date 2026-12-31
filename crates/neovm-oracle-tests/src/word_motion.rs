@@ -61,7 +61,9 @@ fn oracle_word_boundary_function_decides_where_the_word_ends() {
                  (let ((find-word-boundary-function-table (make-char-table nil)))
                    (dolist (character '(?h ?b ?x ?z))
                      (aset find-word-boundary-function-table character function))
-                   (dolist (count '(1 2 -1))
+                   ;; Where a second word would start in a buffer that the
+                   ;; function emptied, GNU reads the memory of the old text.
+                   (dolist (count (if (eq function 'word-motion-kill) '(1 -1) '(1 2 -1)))
                      (push (funcall run-row "hello bcd xyz" (if (> count 0) 1 'end)
                                     (lambda () (forward-word count)))
                            rows))))
@@ -70,7 +72,7 @@ fn oracle_word_boundary_function_decides_where_the_word_ends() {
     assert_oracle_parity_expect(
         &form,
         expect_test::expect![[
-            r#""OK ((t 2 ((1 14))) (t 6 ((1 14))) (t 13 ((13 1))) (t 2 ((1 14))) (t 6 ((1 14))) (t 13 ((13 1))) (t 2 ((1 14))) (t 6 ((1 14))) (t 13 ((13 1))) (t 3 ((1 14))) (t 6 ((1 14))) (t 12 ((13 1))) (t 2 ((1 14))) (t 6 ((1 14))) (t 13 ((13 1))) ((args-out-of-range 2) 1 ((1 14))) (nil 1 ((1 14))) ((args-out-of-range 13) 1 ((13 1))) (t 6 nil) (t 10 nil) (t 11 nil))""#
+            r#""OK ((t 2 ((1 14))) (t 6 ((1 14))) (t 13 ((13 1))) (t 2 ((1 14))) (t 6 ((1 14))) (t 13 ((13 1))) (t 2 ((1 14))) (t 6 ((1 14))) (t 13 ((13 1))) (t 3 ((1 14))) (t 6 ((1 14))) (t 12 ((13 1))) (t 2 ((1 14))) (t 6 ((1 14))) (t 13 ((13 1))) ((args-out-of-range 2) 1 ((1 14))) ((args-out-of-range 13) 1 ((13 1))) (t 6 nil) (t 10 nil) (t 11 nil))""#
         ]],
     );
 }

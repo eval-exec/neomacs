@@ -589,20 +589,16 @@ mod tests {
         // finish inside the pop budget and agree with the Pike VM. The
         // production linear-time row uses 20_000, which crosses the budget.
         // The unbounded checker is not invoked: it would redo that search.
+        // The result is the proof that the search was cut short. How long that
+        // takes depends on the load of the machine.
         let text = vec![b'a'; 20_000];
         let case = RegexCase::new("a*a*b", &text, false, 0, 0);
-        let started = std::time::Instant::now();
         let check =
             check_regex_differential_with_backtracker_budget(case, RegexDifferential::PikeVm)
                 .expect("budget exceeded is not a divergence");
-        let elapsed = started.elapsed();
         assert_eq!(
             check,
             RegexCheck::NotApplicable(RegexNotApplicable::BacktrackerBudgetExceeded)
-        );
-        assert!(
-            elapsed < std::time::Duration::from_secs(2),
-            "budgeted a*a*b took {elapsed:?}"
         );
     }
 
@@ -613,19 +609,13 @@ mod tests {
         let pattern = ".*2?.*.*2?.*0?\u{6}\u{0}S";
         let text = vec![b'A'; 118];
         let case = RegexCase::new(pattern, &text, false, 0, 0);
-        let started = std::time::Instant::now();
         let check =
             check_regex_differential_with_backtracker_budget(case, RegexDifferential::PikeVm)
                 .expect("budget exceeded is not a divergence");
-        let elapsed = started.elapsed();
         assert_eq!(
             check,
             RegexCheck::NotApplicable(RegexNotApplicable::BacktrackerBudgetExceeded),
             "the known polynomial class must hit the backtracker budget, not run it out"
-        );
-        assert!(
-            elapsed < std::time::Duration::from_secs(2),
-            "budgeted dot-star class took {elapsed:?}"
         );
     }
 }

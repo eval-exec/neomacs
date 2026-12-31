@@ -10,6 +10,9 @@ autotests = false
 [workspace]
 
 [dependencies]
+# The included `host_effect/contracts.rs` carries display data types by value.
+# This crate holds only data: no evaluator, JIT or window system comes with it.
+neomacs-display-protocol = { path = "../../../neomacs-display-protocol" }
 crossbeam-channel = "=0.5.15"
 static_assertions = "=1.1.0"
 polling = "=3.11.0"
