@@ -5806,14 +5806,28 @@ impl LayoutEngine {
                         request,
                     ) {
                         RelayoutDecision::Retry => {
-                            if let Some(frame) = evaluator.frame_manager_mut().get_mut(frame_id) {
-                                apply_measured_tab_bar_height(frame, actual_tab_bar_height);
+                            let chrome_changed = evaluator
+                                .frame_manager_mut()
+                                .get_mut(frame_id)
+                                .is_some_and(|frame| {
+                                    apply_measured_tab_bar_height(frame, actual_tab_bar_height)
+                                        && frame.effective_window_system().is_some()
+                                });
+                            if chrome_changed {
+                                evaluator.note_gui_chrome_height_changed();
                             }
                             continue 'frame_layout;
                         }
                         RelayoutDecision::EnterExhaustionSnapshot => {
-                            if let Some(frame) = evaluator.frame_manager_mut().get_mut(frame_id) {
-                                apply_measured_tab_bar_height(frame, actual_tab_bar_height);
+                            let chrome_changed = evaluator
+                                .frame_manager_mut()
+                                .get_mut(frame_id)
+                                .is_some_and(|frame| {
+                                    apply_measured_tab_bar_height(frame, actual_tab_bar_height)
+                                        && frame.effective_window_system().is_some()
+                                });
+                            if chrome_changed {
+                                evaluator.note_gui_chrome_height_changed();
                             }
                             attempt_mode = FrameAttemptMode::ExhaustionSnapshot;
                             continue 'frame_layout;
@@ -13969,8 +13983,10 @@ fn auto_resize_tab_bars_grow_only(evaluator: &neovm_core::emacs_core::Context) -
 
 /// Install a measured tab-bar height the way GNU `x_change_tab_bar_height`
 /// (xfns.c) does for a GUI frame: a zero height also stores
-/// `tab-bar-lines` 0, so the frame stops reserving the row.
-fn apply_measured_tab_bar_height(frame: &mut neovm_core::window::Frame, height: f32) {
+/// `tab-bar-lines` 0, so the frame stops reserving the row. Returns `true`
+/// when the tab-bar pixel height changed.
+fn apply_measured_tab_bar_height(frame: &mut neovm_core::window::Frame, height: f32) -> bool {
+    let old_height = frame.tab_bar_height;
     if height <= 0.0 {
         frame.set_parameter(
             neovm_core::window::FrameParam::TabBarLines.symbol(),
@@ -13981,6 +13997,7 @@ fn apply_measured_tab_bar_height(frame: &mut neovm_core::window::Frame, height: 
         frame.tab_bar_height = height.max(1.0) as u32;
     }
     frame.sync_window_area_bounds();
+    frame.tab_bar_height != old_height
 }
 
 #[cfg(test)]

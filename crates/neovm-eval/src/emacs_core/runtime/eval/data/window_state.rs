@@ -7189,14 +7189,38 @@ impl WindowDisplaySnapshot {
         line: WindowChromeLine,
         window_height: i64,
     ) -> Option<&DisplayRowSnapshot> {
-        let (top, bottom) = match line {
-            WindowChromeLine::TabLine => (0, self.tab_line_height.max(0)),
-            WindowChromeLine::HeaderLine => (
-                self.tab_line_height.max(0),
-                self.tab_line_height.max(0) + self.header_line_height.max(0),
-            ),
-            WindowChromeLine::ModeLine => {
-                (window_height - self.mode_line_height.max(0), window_height)
+        let region_band = |rect: Option<neomacs_display_protocol::Rect>| {
+            rect.map(|rect| {
+                let top = (rect.y - self.regions.outer.y).round() as i64;
+                (top, top + rect.height.round() as i64)
+            })
+        };
+        let (top, bottom) = if self.regions_materialized {
+            let from_region = match line {
+                WindowChromeLine::TabLine => region_band(self.regions.tab_line),
+                WindowChromeLine::HeaderLine => region_band(self.regions.header_line),
+                WindowChromeLine::ModeLine => region_band(self.regions.mode_line),
+            };
+            from_region.unwrap_or_else(|| match line {
+                WindowChromeLine::TabLine => (0, self.tab_line_height.max(0)),
+                WindowChromeLine::HeaderLine => (
+                    self.tab_line_height.max(0),
+                    self.tab_line_height.max(0) + self.header_line_height.max(0),
+                ),
+                WindowChromeLine::ModeLine => {
+                    (window_height - self.mode_line_height.max(0), window_height)
+                }
+            })
+        } else {
+            match line {
+                WindowChromeLine::TabLine => (0, self.tab_line_height.max(0)),
+                WindowChromeLine::HeaderLine => (
+                    self.tab_line_height.max(0),
+                    self.tab_line_height.max(0) + self.header_line_height.max(0),
+                ),
+                WindowChromeLine::ModeLine => {
+                    (window_height - self.mode_line_height.max(0), window_height)
+                }
             }
         };
         if top >= bottom {
@@ -7255,10 +7279,15 @@ impl WindowDisplaySnapshot {
         };
         // "Find the glyph under X" (src/dispnew.c:6465-6470), then "Add extra
         // (default width) columns if clicked after EOL" (src/dispnew.c:6496).
-        // The row's other glyphs are the fill after its strings, which has the
-        // default width.
+        // Prefer the actual laid-out chrome `GlyphRow` in `shown_rows` so
+        // variable-width faces, stretch spaces, and wide characters resolve
+        // from drawn glyphs rather than fixed-width column division.
         let string = self.chrome_string_at(line.area(), window_x);
-        let (col, dx, width, height) = if let Some(ChromeStringHit { glyph, .. }) = string {
+        let (col, dx, width, height) = if let Some(shown) = self.shown_rows.as_ref()
+            && let Some(glyph_row) = shown.chrome_row(line.glyph_row_role())
+        {
+            shown.chrome_glyph_metrics(glyph_row, window_x, row_height)
+        } else if let Some(ChromeStringHit { glyph, .. }) = string {
             (glyph.col, window_x - glyph.x, glyph.width, glyph_height)
         } else if window_x < published.end_x {
             let offset = (window_x - published.start_x).max(0);
@@ -8059,6 +8088,24 @@ impl ChromeLineUnits {
             },
         }
     }
+
+    #[cfg(test)]
+    pub(crate) const fn graphical(column_width: i64, line_height: i64) -> Self {
+        Self {
+            line_height,
+            column_width,
+            glyph_height: ChromeGlyphHeight::Row,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn terminal() -> Self {
+        Self {
+            line_height: 1,
+            column_width: 1,
+            glyph_height: ChromeGlyphHeight::None,
+        }
+    }
 }
 
 // --- E5-FM-6b2 part/geometry record impls (stage-4 W2/E5) ---
@@ -8368,6 +8415,15 @@ impl WindowChromeLine {
             Self::TabLine => WindowPart::TabLine,
             Self::HeaderLine => WindowPart::HeaderLine,
             Self::ModeLine => WindowPart::ModeLine,
+        }
+    }
+
+    /// The [`GlyphRowRole`] of this chrome line inside [`ShownRows`].
+    pub const fn glyph_row_role(self) -> neomacs_display_protocol::frame_glyphs::GlyphRowRole {
+        match self {
+            Self::TabLine => neomacs_display_protocol::frame_glyphs::GlyphRowRole::TabLine,
+            Self::HeaderLine => neomacs_display_protocol::frame_glyphs::GlyphRowRole::HeaderLine,
+            Self::ModeLine => neomacs_display_protocol::frame_glyphs::GlyphRowRole::ModeLine,
         }
     }
 }
