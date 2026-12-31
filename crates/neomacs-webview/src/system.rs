@@ -263,6 +263,12 @@ impl WebViewSystem {
         self.inner.synchronize_presentation(scene)
     }
 
+    /// Adopt the evaluator's answer to "may a page keep keys right now"
+    /// (GNU reads `isearch-mode` in `keyDown:`, `src/nsxwidget.m:246-253`).
+    pub fn set_key_policy(&mut self, policy: neomacs_display_protocol::WebViewKeyPolicy) {
+        self.inner.platform.set_key_policy(policy);
+    }
+
     pub fn register_host(&mut self, id: HostWindowId, host: WebViewHost) {
         self.inner.register_host(id, host);
     }

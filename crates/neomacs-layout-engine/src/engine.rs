@@ -7981,6 +7981,7 @@ impl LayoutEngine {
             neomacs_display_protocol::NsSettingsSnapshot::capture(evaluator.ns_settings());
         frame_display_state.ns_settings = ns_snapshot.settings;
         frame_display_state.ns_settings_revision = ns_snapshot.revision;
+        frame_display_state.webview_key_policy = evaluator.webview_key_policy();
         let sealed_face_arena = match face_seal.seal(&frame_display_state.faces, frame_face_epoch) {
             Ok(arena) => arena,
             Err(error) => {

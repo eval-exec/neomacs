@@ -9,16 +9,19 @@
 //! probe answer that is not a boolean, and a probe that completes after the
 //! view's host changed).
 //!
-//! Not ported from GNU's `keyDown:` (nsxwidget.m:244-278): the
-//! `isearch-mode` branch (:247-253, a buffer-local Lisp read the AppKit
-//! thread cannot make; keys go to the page's focused input while searching)
-//! and the `urlScriptBlocked` branch (:255-260, a response whose
+//! GNU's `keyDown:` (nsxwidget.m:244-278) reads `isearch-mode` in the
+//! current buffer first (:246-253).  The AppKit thread cannot make that
+//! read, so the evaluator publishes it as a
+//! [`WebViewKeyPolicy`] and [`key_entry`] decides before any probe.
+//!
+//! Not ported: the `urlScriptBlocked` branch (:255-260, a response whose
 //! `Content-Security-Policy: sandbox` lacks `allow-scripts` sends every key
 //! to Emacs without probing).  In such a document the probe itself fails and
 //! `Failed` routes to Emacs, which converges on GNU's answer by accident,
 //! not by port.
 
 use crate::FocusIntent;
+use neomacs_display_protocol::WebViewKeyPolicy;
 
 /// GNU's `xwScript` (nsxwidget.m:294-308), verbatim: `xwHasFocus()` answers
 /// whether the active element is an INPUT or TEXTAREA, and a `keydown`
@@ -87,6 +90,26 @@ pub(super) enum FocusProbe {
     NotABoolean,
     /// `evaluateJavaScript` reported an error.
     Failed,
+}
+
+/// What `keyDown:` does with a key before the page is asked anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum KeyEntry {
+    /// Make the Emacs view first responder and send it the key
+    /// (nsxwidget.m:250-252).
+    ReturnFocusToEmacs,
+    /// Evaluate `xwHasFocus()` and let [`route_key`] decide (:262).
+    ProbePage,
+}
+
+/// GNU's first branch (nsxwidget.m:246-253): while `isearch-mode` is non-nil
+/// Emacs takes focus and the key, "to avoid focus held in an input element
+/// with matching text".
+pub(super) const fn key_entry(policy: WebViewKeyPolicy) -> KeyEntry {
+    match policy {
+        WebViewKeyPolicy::EmacsKeepsKeys => KeyEntry::ReturnFocusToEmacs,
+        WebViewKeyPolicy::AskPage => KeyEntry::ProbePage,
+    }
 }
 
 /// Where a key event that reached the web view is delivered.

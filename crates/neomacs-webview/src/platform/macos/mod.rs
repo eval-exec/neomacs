@@ -3,10 +3,13 @@
 mod focus;
 mod view;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::rc::Rc;
 
+use neomacs_display_protocol::WebViewKeyPolicy;
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::NSView;
@@ -31,6 +34,8 @@ pub(crate) struct MacPlatform {
     ephemeral_stores: HashMap<WebProfileId, Retained<WKWebsiteDataStore>>,
     _config: WebViewSystemConfig,
     wake: WebViewWake,
+    /// Shared with every view's `keyDown:` (see `focus::key_entry`).
+    key_policy: Rc<Cell<WebViewKeyPolicy>>,
     /// The exclusive slot leased for this webview system. WKWebView has no
     /// arbitrary-directory data store on macOS <14; where named stores exist
     /// (14+), the store identifier is derived from this slot so two instances
@@ -71,6 +76,7 @@ impl MacPlatform {
             ephemeral_stores: HashMap::new(),
             _config: config,
             wake,
+            key_policy: Rc::new(Cell::new(WebViewKeyPolicy::default())),
             profile_slot,
             slot_error,
         }
@@ -201,11 +207,16 @@ impl Platform for MacPlatform {
             request.policy(),
             &store,
             self.wake.clone(),
+            Rc::clone(&self.key_policy),
         );
         if let Some(navigation) = request.navigation() {
             view.navigate(navigation)?;
         }
         Ok(CreateOutcome::Ready(view))
+    }
+
+    fn set_key_policy(&mut self, policy: WebViewKeyPolicy) {
+        self.key_policy.set(policy);
     }
 
     fn drain_events(&mut self) -> Vec<BackendEvent<Self::View>> {

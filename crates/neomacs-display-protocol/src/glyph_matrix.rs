@@ -2483,6 +2483,9 @@ pub struct FrameDisplayState {
     pub ns_settings: crate::NsSettings,
     #[serde(default)]
     pub ns_settings_revision: crate::NsSettingsRevision,
+    /// Published with the same revision as `ns_settings`.
+    #[serde(default)]
+    pub webview_key_policy: crate::WebViewKeyPolicy,
     /// Bounded body coverage, separate from authoritative query geometry.
     #[serde(default)]
     pub scroll_coverage: Vec<std::sync::Arc<crate::scroll_coverage::ScrollCoverage>>,
@@ -3107,6 +3110,7 @@ impl FrameDisplayState {
             scroll_input_policy: crate::ScrollInputPolicy::default(),
             ns_settings: crate::NsSettings::default(),
             ns_settings_revision: crate::NsSettingsRevision::UNORDERED,
+            webview_key_policy: crate::WebViewKeyPolicy::default(),
             scroll_coverage: Vec::new(),
             prepared_scroll_admissions: Vec::new(),
             scroll_coverage_renewals: Vec::new(),
@@ -3221,6 +3225,7 @@ impl FrameDisplayState {
         state.scroll_input_policy = buf.scroll_input_policy;
         state.ns_settings = buf.ns_settings;
         state.ns_settings_revision = buf.ns_settings_revision;
+        state.webview_key_policy = buf.webview_key_policy;
         state.frame_placement = buf.frame_placement;
         state.presented_hit_index = buf.presented_hit_index().clone();
         state.frame_pixel_width = buf.width;
@@ -3510,6 +3515,7 @@ impl FrameDisplayState {
         buf.scroll_input_policy = self.scroll_input_policy;
         buf.ns_settings = self.ns_settings;
         buf.ns_settings_revision = self.ns_settings_revision;
+        buf.webview_key_policy = self.webview_key_policy;
         buf.input_checkpoint = self.input_checkpoint.clone();
         buf.scroll_surfaces = self
             .scroll_coverage

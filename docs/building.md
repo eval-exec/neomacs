@@ -290,14 +290,14 @@ What works, as of the follow-ups to
   boundary (a redefined `xwHasFocus` returning a non-boolean, or a non-string
   message, is treated as "Emacs keeps the key"), and a probe that completes
   after the view moved to another frame, or after that frame closed, is
-  dropped rather than delivered to the old one.  Mouse input goes through the responder chain.
+  dropped rather than delivered to the old one.  While `isearch-mode` is
+  non-nil in the selected window's buffer, Emacs takes focus and the key
+  without asking the page; the evaluator publishes that with each frame,
+  because the AppKit thread cannot read a buffer-local variable.  Mouse input
+  goes through the responder chain.
 
 Known gaps:
 
-- GNU's `isearch-mode` special case (keys always go to Emacs while searching)
-  reads a buffer-local Lisp variable from the AppKit thread; the render thread
-  cannot ask Lisp synchronously, so while isearch is active a page input keeps
-  the keys.
 - GNU's script-blocked branch (a response whose `Content-Security-Policy:
   sandbox` lacks `allow-scripts` sends every key to Emacs without asking the
   page) is not ported; in such a document the focus probe fails and the key

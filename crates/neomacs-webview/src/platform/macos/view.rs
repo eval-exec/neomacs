@@ -32,7 +32,7 @@ use objc2_web_kit::{
 
 use super::focus::{
     FOCUS_PROBE, FocusProbe, GNU_XW_SCRIPT, HostEpoch, KEY_DOWN_MESSAGE_HANDLER, KeyDownMessage,
-    KeyRoute, focus_transition, key_down_message, route_key,
+    KeyEntry, KeyRoute, focus_transition, key_down_message, key_entry, route_key,
 };
 use crate::backend::{NavigationMilestone, build_js_window_find};
 use crate::load_state::{NativeNavigation, PageLoadState};
@@ -43,6 +43,7 @@ use crate::{
     WebValue, WebViewEvent, WebViewGeneration, WebViewId, WebViewModifiers, WebViewPolicy,
     WebViewWake, ZoomDelta,
 };
+use neomacs_display_protocol::WebViewKeyPolicy;
 
 /// Run a void-returning Objective-C callback without allowing a Rust panic to
 /// unwind through the foreign ABI.  The panic hook still reports the failure;
@@ -384,6 +385,9 @@ pub(crate) struct EmacsWebViewIvars {
     /// Bumped on every change of `emacs_view`, so a key probe that completes
     /// after the host changed can tell (see `HostEpoch`).
     host_epoch: Cell<HostEpoch>,
+    /// The evaluator's latest answer about `isearch-mode`, shared by every
+    /// view of the platform (nsxwidget.m:246-253 reads one current buffer).
+    key_policy: Rc<Cell<WebViewKeyPolicy>>,
 }
 
 define_class!(
@@ -406,6 +410,19 @@ define_class!(
                     let _: () = msg_send![super(self), keyDown: event];
                 }
                 return;
+            }
+            match key_entry(self.ivars().key_policy.get()) {
+                KeyEntry::ReturnFocusToEmacs => {
+                    let emacs_view = self.ivars().emacs_view.borrow().clone();
+                    if let Some(emacs_view) = emacs_view {
+                        if self.give_focus_back_to_emacs() {
+                            self.hand_text_input_to(&emacs_view);
+                        }
+                        emacs_view.keyDown(event);
+                    }
+                    return;
+                }
+                KeyEntry::ProbePage => {}
             }
             let sent = self.ivars().host_epoch.get();
             let event = event.retain();
@@ -505,10 +522,12 @@ impl EmacsWebView {
         mtm: MainThreadMarker,
         frame: NSRect,
         configuration: &WKWebViewConfiguration,
+        key_policy: Rc<Cell<WebViewKeyPolicy>>,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(EmacsWebViewIvars {
             emacs_view: RefCell::new(None),
             host_epoch: Cell::new(HostEpoch::first()),
+            key_policy,
         });
         // SAFETY: `initWithFrame:configuration:` is WKWebView's designated
         // initializer; the subclass adds only the ivars set above.
@@ -535,14 +554,40 @@ impl EmacsWebView {
             .is_some_and(|hosted| ptr::eq::<NSView>(hosted, view))
     }
 
+    /// Make `emacs_view`'s text input context the active one now.
+    ///
+    /// Moving first responder does not do this before the current event
+    /// returns.  Observed on macOS 27.3 with a focused INPUT: the Emacs view
+    /// interprets the forwarded key through the input system, the system
+    /// answers the context that is still active, and `insertText:` arrives at
+    /// the web view 1.6 ms after it resigned.  The character was inserted
+    /// into the page (`beforeinput`/`input`, no `keydown`) as well as
+    /// reaching Emacs.
+    ///
+    /// Apple documents `activate` and `deactivate` as called by the system,
+    /// not by applications.  Gecko calls them for the same purpose, to make
+    /// the input system see a focus change it has not been told about
+    /// (bugzilla.mozilla.org 875674, comment 12).
+    fn hand_text_input_to(&self, emacs_view: &NSView) {
+        if let Some(context) = self.inputContext() {
+            context.deactivate();
+        }
+        if let Some(context) = emacs_view.inputContext() {
+            context.activate();
+        }
+    }
+
     /// Hand first responder back to the Emacs view (GNU's answer to the
     /// page's "C-g", nsxwidget.m:317-321), if the view is in a window.
-    fn give_focus_back_to_emacs(&self) {
+    /// Answers whether the window moved it.
+    fn give_focus_back_to_emacs(&self) -> bool {
         if let (Some(window), Some(emacs_view)) =
             (self.window(), self.ivars().emacs_view.borrow().as_deref())
         {
             let responder: &NSResponder = emacs_view;
-            let _ = window.makeFirstResponder(Some(responder));
+            window.makeFirstResponder(Some(responder))
+        } else {
+            false
         }
     }
 }
@@ -622,7 +667,7 @@ pub(crate) struct MacWebView {
 }
 
 impl MacWebView {
-    #[allow(deprecated)]
+    #[allow(deprecated, clippy::too_many_arguments)]
     pub(crate) fn new(
         id: WebViewId,
         generation: WebViewGeneration,
@@ -631,6 +676,7 @@ impl MacWebView {
         policy: &WebViewPolicy,
         data_store: &WKWebsiteDataStore,
         wake: WebViewWake,
+        key_policy: Rc<Cell<WebViewKeyPolicy>>,
     ) -> Self {
         let frame = NSRect::new(
             NSPoint::new(0.0, 0.0),
@@ -649,7 +695,7 @@ impl MacWebView {
                 .preferences()
                 .setJavaScriptEnabled(policy.javascript());
         }
-        let web = EmacsWebView::new(mtm, frame, &configuration);
+        let web = EmacsWebView::new(mtm, frame, &configuration, key_policy);
         if policy.developer_tools() && objc2::available!(macos = 13.3) {
             unsafe { web.setInspectable(true) };
         }

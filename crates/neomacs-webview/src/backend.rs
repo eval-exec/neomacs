@@ -270,6 +270,10 @@ pub(crate) trait Platform {
         false
     }
 
+    /// Whether a native view may ask its page about keys.  Only a backend
+    /// whose views sit in the host's responder chain has anything to do.
+    fn set_key_policy(&mut self, _policy: neomacs_display_protocol::WebViewKeyPolicy) {}
+
     /// Native-overlay backends do not export DMA-BUFs. Composited backends
     /// replace their receiving-device capabilities without recreating pages.
     fn set_dma_buf_import_formats(

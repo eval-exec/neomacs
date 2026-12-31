@@ -9513,6 +9513,31 @@ impl Context {
         }
     }
 
+    /// Whether a native web view may ask its page about keys.  GNU's
+    /// `keyDown:` reads `isearch-mode` in the current buffer on the thread
+    /// that runs Lisp (`src/nsxwidget.m:246-248`); here the AppKit thread
+    /// cannot, so the answer is published with each frame.  The buffer read
+    /// is the selected window's, which is the current buffer whenever the
+    /// command loop is waiting for a key.
+    pub fn webview_key_policy(&self) -> neomacs_display_protocol::WebViewKeyPolicy {
+        let active = self
+            .frames
+            .selected_window()
+            .and_then(|window| window.buffer_id())
+            .and_then(|buffer| {
+                // `buffer-local-value` signals for a void variable; GNU's
+                // `buffer_local_value` answers `Qunbound`, which is "no".
+                buffer_local_value_in(
+                    self,
+                    Value::symbol("isearch-mode"),
+                    Value::make_buffer(buffer),
+                )
+                .ok()
+            })
+            .is_some_and(|value| value.is_truthy());
+        neomacs_display_protocol::WebViewKeyPolicy::from_isearch_active(active)
+    }
+
     /// Snapshot the NS window variables, `nsterm.m`'s C globals. Off the NS
     /// surface they do not exist, so a shared init file cannot change them.
     pub fn ns_settings(&self) -> neomacs_display_protocol::NsSettings {
