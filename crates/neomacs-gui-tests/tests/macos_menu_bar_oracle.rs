@@ -1100,13 +1100,19 @@ mod native_nsmenu_e2e {
         );
         let _ = wait_for_file(&dir.join("ready"), "editor ready");
 
-        // 1. The item is where GNU puts it, with GNU's title and key.
+        // 1. The full 10-entry application menu matches GNU (nsterm.m:6070-6099):
+        // About, sep, Preferences/Settings (⌘,), sep, Services (submenu), sep,
+        // Hide (⌘H), Hide Others (⌥⌘H), sep, Quit (⌘Q) — with no Show All item.
         let menu = send_ctrl(&dir, "app-menu");
         assert_eq!(menu["ok"], true, "app-menu failed: {menu}");
         let items = menu["items"].as_array().expect("application menu items");
+        assert_eq!(
+            items.len(),
+            10,
+            "application menu must match GNU's 10 entries (no Show All, separator after Services): {menu}"
+        );
         let shape: Vec<(&str, bool)> = items
             .iter()
-            .take(5)
             .map(|item| {
                 (
                     item["title"].as_str().unwrap_or(""),
@@ -1123,15 +1129,36 @@ mod native_nsmenu_e2e {
                     (preferences, false),
                     ("", true),
                     ("Services", false),
-                ] if about.starts_with("About ") && PREFERENCES_TITLES.contains(preferences)
+                    ("", true),
+                    (hide, false),
+                    ("Hide Others", false),
+                    ("", true),
+                    (quit, false),
+                ] if about.starts_with("About ")
+                    && PREFERENCES_TITLES.contains(preferences)
+                    && hide.starts_with("Hide ")
+                    && quit.starts_with("Quit ")
             ),
-            "application menu does not begin as GNU's does: {menu}"
+            "application menu does not match GNU's 10-item layout: {menu}"
         );
         let preferences = &items[2];
         let title = preferences["title"].as_str().expect("Preferences title");
         assert_eq!(preferences["key_equivalent"], ",", "{menu}");
         assert_eq!(preferences["command_only"], true, "{menu}");
         assert_eq!(preferences["enabled"], true, "{menu}");
+        assert_eq!(items[4]["has_submenu"], true, "Services submenu: {menu}");
+        assert_eq!(items[6]["key_equivalent"], "h", "Hide shortcut: {menu}");
+        assert_eq!(items[6]["command_only"], true, "Hide modifiers: {menu}");
+        assert_eq!(
+            items[7]["key_equivalent"], "h",
+            "Hide Others shortcut: {menu}"
+        );
+        assert_eq!(
+            items[7]["command_option"], true,
+            "Hide Others modifiers: {menu}"
+        );
+        assert_eq!(items[9]["key_equivalent"], "q", "Quit shortcut: {menu}");
+        assert_eq!(items[9]["command_only"], true, "Quit modifiers: {menu}");
         assert_eq!(
             items
                 .iter()

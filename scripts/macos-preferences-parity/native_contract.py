@@ -94,11 +94,29 @@ def run(args):
         for mode in ("default", "rebound"):
             ready, menu, result = observe(root, artifacts, driver, editor, binary, mode)
             item = menu["items"][menu["chosen_index"]]
-            # The application's own name is in About, Hide and Quit; the
-            # compared shape is what surrounds Preferences.
-            head = [(row["separator"], row["title"] if index else "About")
-                    for index, row in enumerate(menu["items"][:5])]
-            observed[editor, mode] = (head, menu["chosen_index"], item, result)
+            # The application's own name appears in About (0), Hide (6), and
+            # Quit (9); normalize those prefixes and compare the full 10-item
+            # GNU application-menu shape (nsterm.m:6070-6099).
+            def normalize_title(index, title):
+                if index == 0 and title.startswith("About "):
+                    return "About"
+                if index == 6 and title.startswith("Hide "):
+                    return "Hide"
+                if index == 9 and title.startswith("Quit "):
+                    return "Quit"
+                return title
+
+            shape = [
+                (
+                    row["separator"],
+                    normalize_title(index, row["title"]),
+                    row["key_equivalent"],
+                    row["command_only"],
+                    row["has_submenu"],
+                )
+                for index, row in enumerate(menu["items"])
+            ]
+            observed[editor, mode] = (shape, menu["chosen_index"], item, result)
             print("RESULT", editor, mode, "READY", ready, "MENU", json.dumps(menu["items"]),
                   "CHOSEN", menu["chosen_index"], "KEY_DOWN", menu["current_event_key_down"],
                   "LISP", result, flush=True)
