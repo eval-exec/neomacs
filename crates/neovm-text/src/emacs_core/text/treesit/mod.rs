@@ -1269,6 +1269,11 @@ impl TreeSitterManager {
     }
 
     #[doc(hidden)]
+    pub fn cancel_buffer_edit(&mut self, buffer_id: BufferId) {
+        self.pending_edits.remove(&buffer_id);
+    }
+
+    #[doc(hidden)]
     pub fn finish_buffer_edit(
         &mut self,
         buffer_id: BufferId,
