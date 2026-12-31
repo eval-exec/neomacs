@@ -197,9 +197,11 @@ fn find_operation_coding_system_preserves_match_data_and_case_sensitivity() {
           (find-operation-coding-system 'write-region 1 2 "/tmp/demo.el")
           (find-operation-coding-system 'write-region 1 2 "/tmp/demo.EL")))
       (match-data t)
-      (let ((path (make-temp-file "neomacs-md-" nil ".el")))
+      (let ((path (make-temp-file "neomacs-md-" nil ".el"))
+            (coding-system-for-write nil))
         (unwind-protect
-            (progn
+            (with-temp-buffer
+              (setq-local buffer-file-coding-system nil)
               (write-region "hello\n" nil path nil 'silent)
               (match-data t))
           (ignore-errors (delete-file path)))))))"#;

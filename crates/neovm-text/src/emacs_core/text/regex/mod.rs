@@ -6228,6 +6228,34 @@ pub fn string_search_start_with_case_fold_source_lisp_pattern_posix_syntax(
     syntax: &dyn SyntaxLookup,
 ) -> Result<Option<EmacsBytePos>, String> {
     let mut quit_ctrl = RegexQuitControl::default();
+    string_search_start_with_case_fold_source_lisp_pattern_posix_syntax_with_quit(
+        pattern,
+        string,
+        start,
+        case_fold,
+        posix,
+        translation_table,
+        syntax,
+        &mut quit_ctrl,
+    )
+}
+
+/// Same as [`string_search_start_with_case_fold_source_lisp_pattern_posix_syntax`],
+/// threading an explicit [`RegexQuitControl`] so callers running inside
+/// `run_with_tty_escape_retry` observe `C-g` aborts instead of mistaking an
+/// interrupted match for "no match".
+#[allow(clippy::too_many_arguments)] // matching options remain explicit at the GNU-regexp boundary
+#[doc(hidden)]
+pub fn string_search_start_with_case_fold_source_lisp_pattern_posix_syntax_with_quit(
+    pattern: &LispString,
+    string: &neovm_value::heap_types::LispString,
+    start: usize,
+    case_fold: bool,
+    posix: bool,
+    translation_table: Option<neovm_value::value::Value>,
+    syntax: &dyn SyntaxLookup,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<EmacsBytePos>, String> {
     Ok(string_search_engine(
         pattern,
         string,
@@ -6237,7 +6265,7 @@ pub fn string_search_start_with_case_fold_source_lisp_pattern_posix_syntax(
         translation_table,
         None,
         syntax,
-        &mut quit_ctrl,
+        quit_ctrl,
     )?
     .map(|bytes| engine_match_byte_start(&bytes)))
 }

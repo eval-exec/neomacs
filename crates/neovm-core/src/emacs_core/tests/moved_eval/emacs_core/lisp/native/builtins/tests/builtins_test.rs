@@ -12904,7 +12904,9 @@ fn dispatch_builtin_pure_handles_internal_labeled_and_modified_tick_placeholders
     let buckets = dispatch_builtin_pure("internal--obarray-buckets", vec![obarray])
         .expect("internal--obarray-buckets should resolve")
         .expect("internal--obarray-buckets should evaluate");
-    assert!(buckets.is_nil() || buckets.is_cons());
+    let bucket_list =
+        crate::emacs_core::value::list_to_vec(&buckets).expect("obarray buckets must be a list");
+    assert_eq!(bucket_list.len(), 8);
 
     let tick = dispatch_builtin_pure(
         "internal--set-buffer-modified-tick",

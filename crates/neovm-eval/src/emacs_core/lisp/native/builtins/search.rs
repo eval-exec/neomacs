@@ -452,6 +452,62 @@ impl FastStringMatchSyntax {
         })
     }
 
+    /// Same as [`Self::search_start`], propagating an explicit
+    /// [`super::regex::RegexQuitControl`] for quit-aware callers.
+    #[allow(clippy::too_many_arguments)] // matching options stay explicit at the GNU-regexp boundary
+    #[doc(hidden)]
+    pub fn search_start_with_quit(
+        &self,
+        vars: VariableView<'_>,
+        buffers: &neovm_edit::buffer::BufferManager,
+        pattern: &neovm_value::heap_types::LispString,
+        string: &neovm_value::heap_types::LispString,
+        start: usize,
+        case_fold: bool,
+        quit_ctrl: &mut super::regex::RegexQuitControl,
+    ) -> Result<Option<neovm_edit::buffer::EmacsBytePos>, FastStringMatchError> {
+        self.search_with(vars, buffers, string, None, |syntax| {
+            super::regex::string_search_start_with_case_fold_source_lisp_pattern_posix_syntax_with_quit(
+                pattern, string, start, case_fold, false, None, syntax, quit_ctrl,
+            )
+        })
+    }
+}
+
+/// GNU `fast_string_match` (`src/search.c:485`): case-sensitive regexp match
+/// over `target` starting at 0 without modifying Lisp `match-data`, while
+/// honoring pending `C-g` quits and controlling-TTY emergency escape retries.
+pub(crate) fn fast_string_match(
+    eval: &mut super::eval::Context,
+    syntax: &FastStringMatchSyntax,
+    pattern: Value,
+    target: Value,
+) -> Result<bool, Flow> {
+    let result = run_with_tty_escape_retry(eval, false, &[pattern, target], |eval, quit_ctrl| {
+        let Some(pattern_str) = pattern.as_lisp_string() else {
+            return Ok(Value::NIL);
+        };
+        let Some(target_str) = target.as_lisp_string() else {
+            return Ok(Value::NIL);
+        };
+        let matched = syntax
+            .search_start_with_quit(
+                eval.variables(),
+                &eval.edit.buffers,
+                pattern_str,
+                target_str,
+                0,
+                false,
+                quit_ctrl,
+            )
+            .map_err(FastStringMatchError::into_signal)?
+            .is_some();
+        Ok(Value::bool_val(matched))
+    })?;
+    Ok(!result.is_nil())
+}
+
+impl FastStringMatchSyntax {
     /// The syntax-source setup shared by every string engine entry: resolve
     /// the current buffer's syntax/category tables and the searched string's
     /// syntax properties once, then run `search` against that lookup.
