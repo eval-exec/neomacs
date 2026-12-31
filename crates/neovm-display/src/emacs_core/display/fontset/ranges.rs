@@ -156,7 +156,7 @@ impl FromIterator<RangeEntry> for FontsetRanges {
 }
 
 /// Merge overlapping and touching targets, ascending by start.
-fn coalesce(targets: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+pub(super) fn coalesce(targets: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
     let mut coalesced: Vec<(u32, u32)> = Vec::with_capacity(targets.len());
     for (from, to) in targets {
         match coalesced.last_mut() {

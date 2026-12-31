@@ -35,7 +35,7 @@ use crate::font_backend::{
 };
 use neovm_core::emacs_core::fontset::{
     CapturedFontsetStageGroups, FontSpecEntry, FontsetRenderingEntry, FontsetRenderingGroups,
-    FontsetRenderingSpec, StoredFontScript, StoredFontSize, StoredFontSpec, StoredOtfSpec,
+    FontsetRenderingSpec, OpenedFontsetFonts, RealizedFontGroupScope, StoredFontSpec,
     native_font_name, repertory_charset_matches,
 };
 use neovm_core::emacs_core::intern::SymId;
@@ -60,20 +60,6 @@ pub(crate) struct RealizedFontsetKey {
     pub(crate) fontset_generation: u64,
 }
 
-/// Independent font-group scope mirroring GNU's per-char-table-range /
-/// per-stage `font_group` vector (`src/fontset.c:553, 689-729`).
-///
-/// Two disjoint character ranges (or different stages) do not share realized
-/// `RFONT-DEF` opened-font lists even when their `font-spec` values are equal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(crate) enum RealizedFontGroupScope {
-    BaseSpecific(Option<(u32, u32)>),
-    DefaultSpecific(Option<(u32, u32)>),
-    BaseFallback,
-    DefaultFallback,
-    GenericFallback,
-}
-
 /// Complete identity of one `FONT-DEF` inside a [`RealizedFontsetKey`].
 ///
 /// Unlike the legacy `OpenedFallbackKey`, every native-selection property
@@ -84,15 +70,7 @@ pub(crate) enum RealizedFontGroupScope {
 pub(crate) struct RealizedFontDefKey {
     group: RealizedFontGroupScope,
     repertory_charset: Option<SymId>,
-    family: Option<String>,
-    registry: Option<String>,
-    lang: Option<String>,
-    script: Option<StoredFontScript>,
-    weight: Option<u16>,
-    slant: Option<u16>,
-    width: Option<u16>,
-    otf: Option<StoredOtfSpec>,
-    size: Option<StoredFontSize>,
+    spec: FontsetRenderingSpec,
 }
 
 impl RealizedFontDefKey {
@@ -104,15 +82,7 @@ impl RealizedFontDefKey {
         Self {
             group,
             repertory_charset,
-            family: spec.family.as_deref().map(str::to_owned),
-            registry: spec.registry.as_deref().map(str::to_owned),
-            lang: spec.lang.as_deref().map(str::to_owned),
-            script: spec.script.clone(),
-            weight: spec.weight.map(|weight| weight.css_weight()),
-            slant: spec.slant.map(FontSlant::gnu_numeric),
-            width: spec.width.map(FontWidth::gnu_numeric),
-            otf: spec.otf.clone(),
-            size: spec.size,
+            spec: spec.clone(),
         }
     }
 }
@@ -247,6 +217,57 @@ impl RealizedFontsetTable {
             let promoted = fonts.remove(pos);
             fonts.insert(0, promoted);
         }
+    }
+
+    /// The fonts that the realized fontsets of FRAME opened for the entries of
+    /// their fontsets, by face and in the order of the search. NAME spells a
+    /// font opened at a layout pixel size.
+    pub(crate) fn opened_fonts(
+        &self,
+        frame: u64,
+        fontset_generation: u64,
+        name: impl Fn(&PlatformFontMatch, f32) -> String,
+    ) -> Vec<OpenedFontsetFonts> {
+        let Ok(guard) = self.fontsets.lock() else {
+            return Vec::new();
+        };
+        let mut realized: Vec<_> = guard
+            .iter()
+            .filter(|(key, _)| {
+                key.fontset.frame == frame && key.fontset_generation == fontset_generation
+            })
+            .collect();
+        realized.sort_by_key(|(key, _)| {
+            (
+                key.fontset.face_epoch,
+                key.fontset.face,
+                key.size.device_px_26_6(),
+            )
+        });
+        let mut opened = Vec::new();
+        for (key, defs) in realized {
+            for (def, state) in defs {
+                let RealizedFontDefState::Opened(fonts) = state else {
+                    continue;
+                };
+                if fonts.is_empty() || def.group == RealizedFontGroupScope::GenericFallback {
+                    continue;
+                }
+                opened.push(OpenedFontsetFonts {
+                    fontset: key.fontset_name.clone(),
+                    group: def.group,
+                    spec: def.spec.clone(),
+                    names: fonts
+                        .iter()
+                        .map(|font| {
+                            let size = font.open_layout_px.unwrap_or(key.size.layout_px());
+                            name(&font.matched, size)
+                        })
+                        .collect(),
+                });
+            }
+        }
+        opened
     }
 
     pub(crate) fn clear(&self) {

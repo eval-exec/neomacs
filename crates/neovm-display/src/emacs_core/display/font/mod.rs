@@ -4495,6 +4495,45 @@ fn render_xlfd_from_fields(elems: FontValueFields<'_>, fold_wildcards: bool) -> 
     }
 }
 
+/// `Ffont_xlfd_name (font_spec, Qnil, Qt)` for a font spec with FIELDS.
+pub(crate) fn requested_xlfd(fields: FontValueFields<'_>) -> SymId {
+    intern(&render_xlfd_from_fields(fields, false))
+}
+
+/// The XLFD of the font spec that GNU `font_parse_family_registry`
+/// (`src/font.c`) makes of a `(FAMILY . REGISTRY)` pair: FAMILY may start with
+/// the foundry, and a REGISTRY without an encoding gets a wildcard for it.
+pub(crate) fn family_registry_xlfd(family: &Value, registry: &Value) -> SymId {
+    let mut elems = vec![Value::keyword(FONT_SPEC_TAG)];
+    if let Some(name) = font_value_text(family) {
+        // MS-Windows has families whose name ends in such a suffix.
+        let suffixed = cfg!(windows)
+            && name
+                .split_once('-')
+                .is_some_and(|(_, rest)| matches!(rest, "ExtB" | "R" | "B" | "SB"));
+        let (foundry, family) = match name.split_once('-') {
+            Some((foundry, family)) if !suffixed => (Some(foundry), family),
+            _ => (None, name.as_str()),
+        };
+        if let Some(foundry) = foundry.filter(|name| !name.is_empty() && !name.starts_with('*')) {
+            font_parse_set(&mut elems, "foundry", Value::from_sym_id(intern(foundry)));
+        }
+        font_parse_set(&mut elems, "family", Value::from_sym_id(intern(family)));
+    }
+    if let Some(mut registry) = font_value_text(registry) {
+        if !registry.contains('-') {
+            registry.push_str(if registry.ends_with('*') { "-*" } else { "*-*" });
+        }
+        let registry = registry.to_ascii_lowercase();
+        font_parse_set(
+            &mut elems,
+            "registry",
+            Value::from_sym_id(intern(&registry)),
+        );
+    }
+    requested_xlfd(FontValueFields::from(&elems))
+}
+
 /// `(font-xlfd-name FONT &optional FOLD-WILDCARDS)` -- render font-spec fields
 /// into an XLFD string; wildcard folding is supported in compatibility mode.
 pub(crate) fn font_xlfd_name(args: &[Value]) -> EvalResult {

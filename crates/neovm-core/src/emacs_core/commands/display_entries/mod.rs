@@ -713,15 +713,20 @@ pub(crate) fn builtin_new_fontset(eval: &mut super::eval::Context, args: &[Value
     let charset_script_alist = eval.builtin_var_value_by_name("charset-script-alist");
     let font_encoding_alist = eval.builtin_var_value_by_name("font-encoding-alist");
     let script_representative_chars = eval.builtin_var_value_by_name("script-representative-chars");
-    let registered = crate::emacs_core::fontset::new_fontset_with_scripts(
+    let quoting = eval.effective_text_quoting_style();
+    let made = crate::emacs_core::fontset::new_fontset_with_scripts(
         &name,
         &args[1],
         char_script_table.as_ref(),
         charset_script_alist.as_ref(),
         font_encoding_alist.as_ref(),
         script_representative_chars.as_ref(),
+        quoting,
     )?;
-    Ok(Value::string(registered))
+    if let Some(change) = made.ascii_change {
+        crate::emacs_core::fontset::apply_fontset_ascii_change(eval, &change)?;
+    }
+    Ok(Value::string(made.name))
 }
 
 pub(crate) fn builtin_set_fontset_font(

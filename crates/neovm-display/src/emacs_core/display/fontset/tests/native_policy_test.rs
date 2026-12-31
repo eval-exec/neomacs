@@ -171,6 +171,7 @@ fn shared_capture_does_not_clone_informational_repertory() {
         unreachable!()
     };
     original.definition = Some(FontDefinitionMetadata {
+        name: intern("test-font"),
         encoding: intern("ascii"),
         repertory: Some(FontRepertory::CharTableRanges(vec![(0, 100); 1024])),
     });
@@ -313,6 +314,7 @@ fn encoded_entry(family: &str, encoding: &str) -> FontSpecEntry {
         width: None,
         otf: None,
         definition: Some(FontDefinitionMetadata {
+            name: intern("test-font"),
             encoding: intern(encoding),
             repertory: None,
         }),
@@ -393,6 +395,7 @@ fn shared_capture_keeps_an_otf_spec_ahead_of_a_penalized_encoding() {
                 gpos: None,
             }),
             definition: Some(FontDefinitionMetadata {
+                name: intern("test-font"),
                 encoding: intern("chinese-gb2312"),
                 repertory: None,
             }),
@@ -844,6 +847,7 @@ fn repertory_matching_explicit_charset_property_is_tried_first_and_stops_at_expl
         unreachable!()
     };
     spec.definition = Some(FontDefinitionMetadata {
+        name: intern("test-font"),
         encoding: intern("ascii"),
         repertory: Some(FontRepertory::Charset(intern("ascii"))),
     });
@@ -858,6 +862,7 @@ fn repertory_matching_explicit_charset_property_is_tried_first_and_stops_at_expl
         unreachable!()
     };
     spec.definition = Some(FontDefinitionMetadata {
+        name: intern("test-font"),
         encoding: intern("ascii"),
         repertory: Some(FontRepertory::Charset(intern("ascii"))),
     });
@@ -972,6 +977,7 @@ fn repertory_without_charset_text_property_does_not_override_ascii_matched_unico
         otf: None,
         size: None,
         definition: Some(FontDefinitionMetadata {
+            name: intern("test-font"),
             encoding: intern("unicode-bmp"),
             repertory: None,
         }),
@@ -994,6 +1000,7 @@ fn repertory_without_charset_text_property_does_not_override_ascii_matched_unico
         otf: None,
         size: None,
         definition: Some(FontDefinitionMetadata {
+            name: intern("test-font"),
             encoding: intern("iso-8859-1"),
             repertory: Some(FontRepertory::Charset(intern("iso-8859-1"))),
         }),
@@ -1183,6 +1190,7 @@ fn captured_chain_rendering_stage_groups_for_charset_matches_canonical() {
         otf: None,
         size: None,
         definition: Some(FontDefinitionMetadata {
+            name: intern("test-font"),
             encoding: intern("unicode-bmp"),
             repertory: Some(FontRepertory::Charset(intern("unicode-bmp"))),
         }),
@@ -1198,6 +1206,7 @@ fn captured_chain_rendering_stage_groups_for_charset_matches_canonical() {
         otf: None,
         size: None,
         definition: Some(FontDefinitionMetadata {
+            name: intern("test-font"),
             encoding: intern("iso-8859-1"),
             repertory: Some(FontRepertory::Charset(intern("iso-8859-1"))),
         }),

@@ -743,6 +743,15 @@ impl neovm_core::emacs_core::font::FontDriver for RedisplayFontDriver {
         let runtime = display_runtime(eval)?;
         runtime.realized_fontset_for_lisp_pos(eval, frame_id, window_id, lisp_pos)
     }
+
+    fn opened_fontset_fonts(
+        &mut self,
+        eval: &mut Context,
+        frame_id: FrameId,
+    ) -> Vec<neovm_core::emacs_core::fontset::OpenedFontsetFonts> {
+        with_display_runtime(eval, |runtime| runtime.opened_fontset_fonts(frame_id))
+            .unwrap_or_default()
+    }
 }
 
 /// Install the frontend font driver vtable (`font->driver->shape`,

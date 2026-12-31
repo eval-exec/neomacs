@@ -446,6 +446,7 @@ impl WindowTreeHooks {
 pub struct FontsetHooks {
     alias_alist_startup_value: fn() -> Value,
     list_value: fn() -> Value,
+    info: fn(&mut Context, Value, Value) -> EvalResult,
     reset: fn(),
     snapshot: fn() -> FontsetRegistrySnapshot,
     restore: fn(FontsetRegistrySnapshot),
@@ -456,6 +457,7 @@ impl FontsetHooks {
     pub const fn new(
         alias_alist_startup_value: fn() -> Value,
         list_value: fn() -> Value,
+        info: fn(&mut Context, Value, Value) -> EvalResult,
         reset: fn(),
         snapshot: fn() -> FontsetRegistrySnapshot,
         restore: fn(FontsetRegistrySnapshot),
@@ -463,6 +465,7 @@ impl FontsetHooks {
         Self {
             alias_alist_startup_value,
             list_value,
+            info,
             reset,
             snapshot,
             restore,
@@ -477,6 +480,11 @@ impl FontsetHooks {
     #[doc(hidden)]
     pub fn list_value(&self) -> fn() -> Value {
         self.list_value
+    }
+
+    #[doc(hidden)]
+    pub fn info(&self) -> fn(&mut Context, Value, Value) -> EvalResult {
+        self.info
     }
 
     #[doc(hidden)]
@@ -1471,6 +1479,11 @@ pub fn fontset_alias_alist_startup_value() -> Value {
 /// The current `fontset-list` value.
 pub fn fontset_list_value() -> Value {
     (lifecycle_hooks().fontset().list_value())()
+}
+
+/// `(fontset-info FONTSET FRAME)`.
+pub fn fontset_info(ctx: &mut Context, fontset: Value, frame: Value) -> EvalResult {
+    (lifecycle_hooks().fontset().info())(ctx, fontset, frame)
 }
 
 /// Reset the fontset registry at carrier park.

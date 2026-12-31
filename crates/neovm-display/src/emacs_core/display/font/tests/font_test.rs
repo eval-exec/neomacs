@@ -97,6 +97,14 @@ impl FontDriver for StubFontDriver {
             .as_mut()
             .and_then(|f| f(eval, frame_id, window_id, lisp_pos))
     }
+
+    fn opened_fontset_fonts(
+        &mut self,
+        _eval: &mut Context,
+        _frame_id: FrameId,
+    ) -> Vec<crate::emacs_core::fontset::OpenedFontsetFonts> {
+        Vec::new()
+    }
 }
 
 #[test]

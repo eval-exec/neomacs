@@ -168,6 +168,7 @@ fn query_charset_ranges_follow_gnu_registry_uniquifiers_when_registry_is_present
         width: None,
         otf: None,
         definition: Some(neovm_core::emacs_core::fontset::FontDefinitionMetadata {
+            name: font_sym("test-font"),
             encoding: font_sym("unicode"),
             repertory: Some(FontRepertory::CharTableRanges(vec![(0x4E00, 0x9FFF)])),
         }),
@@ -192,6 +193,7 @@ fn query_charset_ranges_do_not_treat_repertory_metadata_as_glyph_coverage() {
         width: None,
         otf: None,
         definition: Some(neovm_core::emacs_core::fontset::FontDefinitionMetadata {
+            name: font_sym("test-font"),
             encoding: font_sym("unicode"),
             repertory: Some(FontRepertory::CharTableRanges(vec![(0x4E00, 0x9FFF)])),
         }),

@@ -24,13 +24,14 @@ pub(crate) use super::types::{
 use super::types::{DumpScriptRepresentativeChars, DumpStoredFontMatchProps, DumpStoredFontScript};
 
 const RUNTIME_MANAGERS_MAGIC: [u8; 16] = *b"NEORUNTIME\0\0\0\0\0\0";
+// Version 5 keeps the requested XLFD name of a font definition.
 // Version 4 adds FONTSET_ASCII (Option<FontNameSpelling>) per fontset and each
 // fontset spec's `font_match_p` properties (foundry, adstyle, script with its
 // representative characters).
 // Version 3 appends the font-spec :size tag after the definition flag.
 // Version 2 preserves font definition encoding independently of repertory.
 // Version 1 discarded encoding and cannot be reconstructed losslessly.
-const RUNTIME_MANAGERS_FORMAT_VERSION: u32 = 4;
+const RUNTIME_MANAGERS_FORMAT_VERSION: u32 = 5;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -765,6 +766,7 @@ fn write_stored_font_spec(out: &mut Vec<u8>, spec: &DumpStoredFontSpec) -> Resul
     match &spec.definition {
         Some(definition) => {
             write_bool(out, true);
+            write_sym(out, definition.name);
             write_sym(out, definition.encoding);
             write_opt_font_repertory(out, definition.repertory.as_ref())?;
         }
@@ -901,6 +903,7 @@ fn read_stored_font_spec(cursor: &mut Cursor<'_>) -> Result<DumpStoredFontSpec, 
         otf: read_opt_stored_otf_spec(cursor)?,
         definition: if cursor.read_bool("font definition metadata present")? {
             Some(DumpFontDefinitionMetadata {
+                name: read_sym(cursor)?,
                 encoding: read_sym(cursor)?,
                 repertory: read_opt_font_repertory(cursor)?,
             })

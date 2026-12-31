@@ -9,6 +9,7 @@
 use neovm_value::display_vocab::{FontSlant, FontWeight, FontWidth};
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::SymId;
+use std::sync::Arc;
 
 /// `:size` as `font-spec` stored it.
 ///
@@ -127,6 +128,54 @@ pub struct StoredOtfFeatures {
     pub forbidden: Vec<String>,
 }
 
+/// What a font must have to serve an entry of a fontset. Encoding and
+/// repertory remain informational owner data. Spellings are owned before
+/// detachment; workers never resolve Lisp symbols.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FontsetRenderingSpec {
+    pub family: Option<Arc<str>>,
+    pub registry: Option<Arc<str>>,
+    pub lang: Option<Arc<str>>,
+    pub weight: Option<FontWeight>,
+    pub slant: Option<FontSlant>,
+    pub width: Option<FontWidth>,
+    /// GNU `:otf` requirement; a detached worker must reject fonts that fail it.
+    pub otf: Option<StoredOtfSpec>,
+    /// GNU `:script` requirement with its `script-representative-chars` entry
+    /// (`src/ftfont.c:785-799`, `:889-899`).
+    pub script: Option<StoredFontScript>,
+    /// GNU `:size` carried to the detached opener. Integer pixels and point
+    /// sizes stay distinct until the resolver applies `font_pixel_size`.
+    pub size: Option<StoredFontSize>,
+}
+
+/// Which font group of a realized fontset an entry belongs to: GNU's `vec` of
+/// `fontset_find_font` (`src/fontset.c:553, 689-729`), by the range of
+/// characters in the char-table or the fallback slot.
+///
+/// Two disjoint character ranges (or different stages) do not share opened
+/// fonts even when their font specs are equal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum RealizedFontGroupScope {
+    BaseSpecific(Option<(u32, u32)>),
+    DefaultSpecific(Option<(u32, u32)>),
+    BaseFallback,
+    DefaultFallback,
+    /// The last search of Neomacs, which belongs to no fontset.
+    GenericFallback,
+}
+
+/// The fonts that one realized fontset opened for one of its entries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedFontsetFonts {
+    /// The base fontset, or `None` for the default fontset.
+    pub fontset: Option<String>,
+    pub group: RealizedFontGroupScope,
+    pub spec: FontsetRenderingSpec,
+    /// The XLFD names of the fonts, in the order of the search.
+    pub names: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FontSpecEntry {
     Font(StoredFontSpec),
@@ -139,11 +188,17 @@ pub enum FontRepertory {
     CharTableRanges(Vec<(u32, u32)>),
 }
 
-/// GNU's font definition records encoding and optional repertory separately.
+/// GNU's font definition (`font_def_new`, `src/fontset.c`): the font spec, its
+/// encoding and its optional repertory.
+///
 /// Encoding determines informational pattern queries; neither field proves
 /// that an opened font contains a glyph.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FontDefinitionMetadata {
+    /// The XLFD of the spec as it was requested, which `fontset-info` reports.
+    /// It keeps what a rendering request does not need: the foundry, the style
+    /// under the name the user gave it, the spacing and the average width.
+    pub name: SymId,
     pub encoding: SymId,
     pub repertory: Option<FontRepertory>,
 }

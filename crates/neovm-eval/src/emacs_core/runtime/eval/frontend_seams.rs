@@ -624,6 +624,17 @@ impl FontDriver for FontDriverForwarder {
         })
         .flatten()
     }
+
+    fn opened_fontset_fonts(
+        &mut self,
+        eval: &mut Context,
+        frame_id: FrameId,
+    ) -> Vec<super::data::fontset_state::OpenedFontsetFonts> {
+        lend(eval, font_driver, |eval, driver| {
+            driver.opened_fontset_fonts(eval, frame_id)
+        })
+        .unwrap_or_default()
+    }
 }
 
 /// The World redisplay marker held by one owner's outermost redisplay.

@@ -5338,6 +5338,7 @@ fn dump_stored_font_spec(spec: StoredFontSpec) -> DumpStoredFontSpec {
         definition: spec
             .definition
             .map(|definition| DumpFontDefinitionMetadata {
+                name: dump_sym_id(definition.name),
                 encoding: dump_sym_id(definition.encoding),
                 repertory: definition.repertory.map(dump_font_repertory),
             }),
@@ -7930,6 +7931,7 @@ fn load_font_spec_entry(entry: &DumpFontSpecEntry) -> FontSpecEntry {
                 .definition
                 .as_ref()
                 .map(|definition| FontDefinitionMetadata {
+                    name: load_sym_id(&definition.name),
                     encoding: load_sym_id(&definition.encoding),
                     repertory: definition.repertory.as_ref().map(load_font_repertory),
                 }),

@@ -2170,17 +2170,6 @@ pub(crate) fn builtin_get_unicode_property_internal(args: &[Value]) -> EvalResul
 pub(crate) const FACE_ATTRIBUTES_VECTOR_LEN: usize = 20;
 
 #[doc(hidden)]
-pub fn builtin_fontset_info(args: &[Value]) -> EvalResult {
-    expect_args_range("fontset-info", &args, 1, 2)?;
-    Err(signal(
-        "error",
-        vec![Value::string(
-            "Window system is not in use or not initialized",
-        )],
-    ))
-}
-
-#[doc(hidden)]
 pub fn builtin_fontset_list(args: &[Value]) -> EvalResult {
     expect_args("fontset-list", &args, 0)?;
     Ok(crate::emacs_core::eval::lifecycle::fontset_list_value())

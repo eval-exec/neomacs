@@ -1,9 +1,9 @@
 use super::font::FontNameSpelling;
 use crate::face::{FontSlant, FontWeight, FontWidth};
 pub use neovm_eval::emacs_core::eval::data::fontset_state::{
-    FontDefinitionMetadata, FontRepertory, FontSpecEntry, ScriptRepresentativeChars,
-    StoredFontMatchProps, StoredFontScript, StoredFontSize, StoredFontSpec, StoredOtfFeatures,
-    StoredOtfLangsys, StoredOtfSpec,
+    FontDefinitionMetadata, FontRepertory, FontSpecEntry, FontsetRenderingSpec, OpenedFontsetFonts,
+    RealizedFontGroupScope, ScriptRepresentativeChars, StoredFontMatchProps, StoredFontScript,
+    StoredFontSize, StoredFontSpec, StoredOtfFeatures, StoredOtfLangsys, StoredOtfSpec,
 };
 use neovm_eval::emacs_core::eval::data::fontset_state::{
     FontsetDataSnapshot, FontsetRangeEntrySnapshot, FontsetRegistrySnapshot,
@@ -21,17 +21,18 @@ use neovm_value::value::*;
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
+mod info;
 mod native_policy;
 mod ranges;
 mod rescale;
 mod script_ranges;
+pub use info::fontset_info;
 pub(crate) use native_policy::publish_charset_preference;
 pub use native_policy::{
     AsciiFontProbe, CapturedFontsetChain, CapturedFontsetStageGroups, FontSelectionRevision,
-    FontsetCaptureError, FontsetRenderingEntry, FontsetRenderingSpec,
-    capture_default_fontset_chain, capture_fontset_chain, entry_matches_preferred_charset,
-    entry_repertory_charset, native_font_name, repertory_charset_matches,
-    stored_spec_matches_ascii_font,
+    FontsetCaptureError, FontsetRenderingEntry, capture_default_fontset_chain,
+    capture_fontset_chain, entry_matches_preferred_charset, entry_repertory_charset,
+    native_font_name, repertory_charset_matches, stored_spec_matches_ascii_font,
 };
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
 use ranges::{FontsetRanges, RangeEntry};
@@ -178,21 +179,14 @@ impl FontsetRegistry {
         self.auto_by_font.retain(|_, fontset| fontset != name);
     }
 
-    fn replace_rules(
-        &mut self,
-        name: &FontNameSpelling,
-        rules: Vec<(FontsetTarget, Vec<FontSpecEntry>)>,
-    ) {
+    /// GNU `Fnew_fontset`'s `Fset_char_table_range (fontset, Qt, Qnil)`: no
+    /// character has a font of its own, while the fallback fonts and
+    /// `FONTSET_ASCII` stay in the extra slots.
+    fn clear_ranges(&mut self, name: &FontNameSpelling) {
         self.ensure_fontset(name);
-        let mut data = FontsetData::default();
-        // GNU's existing-fontset arm clears the rules but leaves extras[2].
-        data.ascii = self.fontsets.get(name).and_then(|data| data.ascii.clone());
-        for (target, entries) in rules {
-            for entry in entries {
-                data.update_target(target.clone(), entry, FontsetAddMode::Append);
-            }
+        if let Some(data) = self.fontsets.get_mut(name) {
+            data.ranges = FontsetRanges::default();
         }
-        self.fontsets.insert(name.clone(), data);
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -585,6 +579,7 @@ impl FontsetData {
         )
     }
 
+    #[cfg(test)]
     fn update_target(&mut self, target: FontsetTarget, entry: FontSpecEntry, add: FontsetAddMode) {
         self.update_targets(vec![target], entry, add);
     }
@@ -911,14 +906,7 @@ pub fn char_script_table_generation() -> u64 {
 /// Owned numeric ranges keep the layout/font service independent of Lisp heap
 /// lifetimes while preserving user changes to the live table.
 pub fn symbol_script_ranges(char_script_table: Option<&Value>) -> Vec<(u32, u32)> {
-    expand_script_symbol("symbol", char_script_table)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|target| match target {
-            FontsetTarget::Range(from, to) => Some((from, to)),
-            FontsetTarget::Fallback => None,
-        })
-        .collect()
+    script_target_ranges("symbol", char_script_table).unwrap_or_default()
 }
 
 #[doc(hidden)]
@@ -1422,9 +1410,23 @@ pub fn new_fontset(
         charset_script_alist,
         font_encoding_alist,
         None,
+        neovm_text::emacs_core::coding::TextQuotingStyle::Grave,
     )
+    .map(|made| made.name)
 }
 
+/// What `new-fontset` made.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct NewFontset {
+    pub name: String,
+    /// The rule that gave the fontset its ASCII font. There is at most one:
+    /// the rules append, and an appended font is not the first for ASCII.
+    pub ascii_change: Option<FontsetAsciiChange>,
+}
+
+/// GNU `Fnew_fontset` (`src/fontset.c`): each font of FONTLIST goes through
+/// `set-fontset-font` with `append`.
 #[doc(hidden)]
 pub fn new_fontset_with_scripts(
     name: &str,
@@ -1433,7 +1435,8 @@ pub fn new_fontset_with_scripts(
     charset_script_alist: Option<&Value>,
     font_encoding_alist: Option<&Value>,
     script_representative_chars: Option<&Value>,
-) -> Result<String, Flow> {
+    quoting: neovm_text::emacs_core::coding::TextQuotingStyle,
+) -> Result<NewFontset, Flow> {
     let requested_name = normalize_fontset_name(name);
     let canonical_name =
         query_fontset_registry(&requested_name, false).unwrap_or_else(|| requested_name.clone());
@@ -1450,45 +1453,82 @@ pub fn new_fontset_with_scripts(
         )
     };
 
-    let mut rules = Vec::new();
-    for entry in list_to_vec(fontlist) {
-        let parts = list_to_vec(&entry);
-        if parts.is_empty() {
-            continue;
-        }
-        let targets = expand_target(&parts[0], char_script_table, charset_script_alist, false)?;
-        let mut entries = Vec::new();
-        for spec in parts.iter().skip(1) {
-            entries.push(parse_font_spec_entry_with_scripts(
-                spec,
-                font_encoding_alist,
-                script_representative_chars,
-            )?);
-        }
-        for target in targets {
-            rules.push((target, entries.clone()));
-        }
-    }
-
     // GNU `Fnew_fontset` (`src/fontset.c:1740-1749`) derives the ASCII font
     // from the XLFD with `FONT_REGISTRY_INDEX` replaced by `iso8859-1`.
     let existed = query_fontset_registry(&requested_name, false).is_some();
     let ascii = fontset_ascii_xlfd_for_new_fontset(&canonical_name);
-    let mut slot = registry().write().map_err(|_| {
-        signal(
-            "error",
-            vec![Value::string("Fontset registry lock poisoned")],
-        )
-    })?;
-    let registered = slot.register_fontset(
-        fontset_name_spelling(&canonical_name),
-        alias.as_deref().map(fontset_name_spelling),
-    );
-    slot.replace_rules(&registered, rules);
-    if !existed {
-        slot.set_ascii(&registered, ascii);
+    let registered = {
+        let mut slot = registry().write().map_err(|_| {
+            signal(
+                "error",
+                vec![Value::string("Fontset registry lock poisoned")],
+            )
+        })?;
+        let registered = slot.register_fontset(
+            fontset_name_spelling(&canonical_name),
+            alias.as_deref().map(fontset_name_spelling),
+        );
+        slot.clear_ranges(&registered);
+        if !existed {
+            slot.set_ascii(&registered, ascii);
+        }
+        fontset_name_runtime(&registered)
+    };
+
+    let fontset = Value::string(&registered);
+    let mut ascii_change = None;
+    let mut rules = *fontlist;
+    while rules.is_cons() {
+        let (target, fonts) = split_fontlist_rule(&rules.cons_car())?;
+        for font in fonts {
+            let change = set_fontset_font_quoted_with_scripts(
+                &fontset,
+                &target,
+                &font,
+                Some(&Value::symbol("append")),
+                char_script_table,
+                charset_script_alist,
+                font_encoding_alist,
+                script_representative_chars,
+                quoting,
+            )?;
+            ascii_change = ascii_change.or(change);
+        }
+        rules = rules.cons_cdr();
     }
-    Ok(fontset_name_runtime(&registered))
+    // GNU `CHECK_LIST_END (tail, fontlist)`.
+    if !rules.is_nil() {
+        return Err(not_a_list(fontlist));
+    }
+    Ok(NewFontset {
+        name: registered,
+        ascii_change,
+    })
+}
+
+fn not_a_list(value: &Value) -> Flow {
+    signal(
+        LispCondition::WrongTypeArgument,
+        vec![Value::symbol("listp"), *value],
+    )
+}
+
+/// The target and the fonts of one rule of `new-fontset`: `(TARGET FONT ...)`,
+/// or `(TARGET . FONT)`, where FONT may be a `(FAMILY . REGISTRY)` pair.
+fn split_fontlist_rule(rule: &Value) -> Result<(Value, Vec<Value>), Flow> {
+    // GNU takes the parts with `Fcar` and `Fcdr`.
+    let (target, fonts) = match rule.kind() {
+        ValueKind::Nil => (Value::NIL, Value::NIL),
+        ValueKind::Cons => (rule.cons_car(), rule.cons_cdr()),
+        _ => return Err(not_a_list(rule)),
+    };
+    let is_list = fonts.is_cons() && (fonts.cons_cdr().is_nil() || fonts.cons_cdr().is_cons());
+    let fonts = if is_list {
+        list_to_vec(&fonts)
+    } else {
+        vec![fonts]
+    };
+    Ok((target, fonts))
 }
 
 /// The frame-visible effect of a `set-fontset-font` that changed a fontset's
@@ -1586,7 +1626,17 @@ pub fn set_fontset_font_quoted_with_scripts(
         font_encoding_alist,
         script_representative_chars,
     )?;
-    let targets = expand_target(characters, char_script_table, charset_script_alist, true)?;
+    let charset_ascii = if ascii_changed {
+        CharsetAscii::Included
+    } else {
+        CharsetAscii::LeftAlone
+    };
+    let targets = expand_target(
+        characters,
+        char_script_table,
+        charset_script_alist,
+        charset_ascii,
+    )?;
 
     let mut slot = registry().write().map_err(|_| {
         signal(
@@ -1723,7 +1773,8 @@ fn parse_font_spec_entry_with_scripts(
                 definition: None,
                 ascii_match: StoredFontMatchProps::default(),
             };
-            spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
+            let name = crate::emacs_core::font::family_registry_xlfd(&pair_car, &pair_cdr);
+            spec.definition = Some(resolve_font_definition(&spec, name, font_encoding_alist));
             Ok(FontSpecEntry::Font(spec))
         }
         // GNU `Fset_fontset_font`: `font_spec = Ffont_spec (:name FONTNAME)`.
@@ -1741,11 +1792,10 @@ fn parse_font_spec_entry_with_scripts(
                     ))],
                 ));
             }
-            let mut spec = parse_font_vector(
-                crate::emacs_core::font::FontValueFields::from(&elems),
-                script_representative_chars,
-            );
-            spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
+            let fields = crate::emacs_core::font::FontValueFields::from(&elems);
+            let mut spec = parse_font_vector(fields, script_representative_chars);
+            let name = crate::emacs_core::font::requested_xlfd(fields);
+            spec.definition = Some(resolve_font_definition(&spec, name, font_encoding_alist));
             Ok(FontSpecEntry::Font(spec))
         }
         ValueKind::Veclike(VecLikeType::FontSpec | VecLikeType::FontEntity | VecLikeType::Font)
@@ -1754,7 +1804,8 @@ fn parse_font_spec_entry_with_scripts(
             let fields = crate::emacs_core::font::font_value_fields(value)
                 .expect("validated font exposes fields");
             let mut spec = parse_font_vector(fields, script_representative_chars);
-            spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
+            let name = crate::emacs_core::font::requested_xlfd(fields);
+            spec.definition = Some(resolve_font_definition(&spec, name, font_encoding_alist));
             Ok(FontSpecEntry::Font(spec))
         }
         _ => Err(signal(
@@ -1975,8 +2026,26 @@ fn intern_font_name_value(value: &Value) -> Option<neovm_value::intern::SymId> {
     }
 }
 
+/// The encoding and the repertory of a font, from `font-encoding-alist`.
+struct FontEncoding {
+    encoding: SymId,
+    repertory: Option<FontRepertory>,
+}
+
+impl FontEncoding {
+    /// GNU defaults both slots to Qascii when no encoding pattern matches.
+    fn ascii() -> Self {
+        let encoding = intern("ascii");
+        Self {
+            encoding,
+            repertory: Some(FontRepertory::Charset(encoding)),
+        }
+    }
+}
+
 fn resolve_font_definition(
     spec: &StoredFontSpec,
+    name: SymId,
     font_encoding_alist: Option<&Value>,
 ) -> FontDefinitionMetadata {
     let symbol_utf8 = |symbol: Option<SymId>| {
@@ -1985,29 +2054,23 @@ fn resolve_font_definition(
             .map(|name| name.as_utf8_str())
             .unwrap_or(Some(""))
     };
-    let (Some(family), Some(registry)) = (symbol_utf8(spec.family), symbol_utf8(spec.registry))
-    else {
-        return default_ascii_definition();
+    let found = match (symbol_utf8(spec.family), symbol_utf8(spec.registry)) {
+        (Some(family), Some(registry)) => font_encoding_alist
+            .and_then(|alist| lookup_font_encoding(alist, &format!("{family}-{registry}"))),
+        _ => None,
     };
-    let font_name = format!("{family}-{registry}");
-    font_encoding_alist
-        .and_then(|alist| lookup_font_encoding(alist, &font_name))
-        // GNU defaults both slots to Qascii when no encoding pattern matches.
-        .unwrap_or_else(default_ascii_definition)
-}
-
-fn default_ascii_definition() -> FontDefinitionMetadata {
-    let encoding = intern("ascii");
-    FontDefinitionMetadata {
+    let FontEncoding {
         encoding,
-        repertory: Some(FontRepertory::Charset(encoding)),
+        repertory,
+    } = found.unwrap_or_else(FontEncoding::ascii);
+    FontDefinitionMetadata {
+        name,
+        encoding,
+        repertory,
     }
 }
 
-fn lookup_font_encoding(
-    font_encoding_alist: &Value,
-    font_name: &str,
-) -> Option<FontDefinitionMetadata> {
+fn lookup_font_encoding(font_encoding_alist: &Value, font_name: &str) -> Option<FontEncoding> {
     for entry in list_to_vec(font_encoding_alist) {
         if !entry.is_cons() {
             continue;
@@ -2027,12 +2090,12 @@ fn lookup_font_encoding(
     None
 }
 
-fn font_encoding_definition(value: &Value) -> Option<FontDefinitionMetadata> {
+fn font_encoding_definition(value: &Value) -> Option<FontEncoding> {
     match value.kind() {
         // GNU stores the encoding as a charset id (`CHARSET_SYMBOL_ID`), so an
         // alias is resolved here, once, rather than at every lookup.
         ValueKind::Symbol(encoding) => {
-            charset_exists(resolve_sym(encoding)).then(|| FontDefinitionMetadata {
+            charset_exists(resolve_sym(encoding)).then(|| FontEncoding {
                 encoding: charset_canonical_name(encoding),
                 repertory: Some(FontRepertory::Charset(encoding)),
             })
@@ -2044,7 +2107,7 @@ fn font_encoding_definition(value: &Value) -> Option<FontDefinitionMetadata> {
             }
             let encoding = charset_canonical_name(encoding);
             let repertory = value.cons_cdr();
-            Some(FontDefinitionMetadata {
+            Some(FontEncoding {
                 encoding,
                 repertory: if repertory.is_nil() {
                     None
@@ -2075,17 +2138,35 @@ fn font_repertory_value(value: &Value) -> Option<FontRepertory> {
     }
 }
 
+/// GNU's `ASCII` argument of `set_fontset_font` (`src/fontset.c`): whether the
+/// ASCII characters of a charset get the font too. They do only when the call
+/// gives the fontset its ASCII font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CharsetAscii {
+    Included,
+    LeftAlone,
+}
+
+impl CharsetAscii {
+    fn limit(self, (from, to): (u32, u32)) -> Option<(u32, u32)> {
+        match self {
+            Self::Included => Some((from, to)),
+            Self::LeftAlone => (to >= 0x80).then_some((from.max(0x80), to)),
+        }
+    }
+}
+
 fn expand_target(
     target: &Value,
     char_script_table: Option<&Value>,
     charset_script_alist: Option<&Value>,
-    enforce_ascii_rules: bool,
+    charset_ascii: CharsetAscii,
 ) -> Result<Vec<FontsetTarget>, Flow> {
     match target.kind() {
         ValueKind::Nil => Ok(vec![FontsetTarget::Fallback]),
         ValueKind::Fixnum(ch) => {
             let code = ch as u32;
-            if enforce_ascii_rules && code < 0x80 {
+            if code < 0x80 {
                 return Err(signal(
                     "error",
                     vec![Value::string("Can’t set a font for partial ASCII range")],
@@ -2101,7 +2182,7 @@ fn expand_target(
             if from > to {
                 return Ok(vec![FontsetTarget::Range(to, from)]);
             }
-            if enforce_ascii_rules && from < 0x80 && !(from == 0 && to >= 0x7F) {
+            if from < 0x80 && !(from == 0 && to >= 0x7F) {
                 return Err(signal(
                     "error",
                     vec![Value::string("Can’t set a font for partial ASCII range")],
@@ -2110,31 +2191,39 @@ fn expand_target(
             Ok(vec![FontsetTarget::Range(from, to)])
         }
         ValueKind::Symbol(id) => {
-            let symbol_name = resolve_sym(id).to_string();
-            let targets = expand_script_symbol(&symbol_name, char_script_table)
-                .or_else(|| {
-                    charset_target_ranges(resolve_sym(id)).map(|ranges| {
-                        ranges
+            let symbol_name = resolve_sym(id);
+            let script = script_target_ranges(symbol_name, char_script_table);
+            let charset = charset_target_ranges(symbol_name);
+            // GNU sets the characters of the script and those of the charset
+            // when one name, such as `symbol`, stands for both.
+            let ranges = match (script, charset) {
+                (None, None) => charset_script_alist
+                    .and_then(|alist| lookup_charset_script(alist, symbol_name))
+                    .and_then(|script| script_target_ranges(&script, char_script_table)),
+                (script, charset) => {
+                    let mut ranges = script.unwrap_or_default();
+                    ranges.extend(
+                        charset
+                            .unwrap_or_default()
                             .into_iter()
-                            .map(|(from, to)| FontsetTarget::Range(from, to))
-                            .collect()
-                    })
-                })
-                .or_else(|| {
-                    charset_script_alist
-                        .and_then(|alist| lookup_charset_script(alist, &symbol_name))
-                        .and_then(|script| expand_script_symbol(&script, char_script_table))
-                })
-                .unwrap_or_default();
-            if targets.is_empty() {
+                            .filter_map(|range| charset_ascii.limit(range)),
+                    );
+                    ranges.sort_unstable();
+                    Some(ranges::coalesce(ranges))
+                }
+            };
+            let Some(ranges) = ranges else {
                 return Err(signal(
                     "error",
                     vec![Value::string(format!(
                         "Invalid script or charset name: {symbol_name}"
                     ))],
                 ));
-            }
-            Ok(targets)
+            };
+            Ok(ranges
+                .into_iter()
+                .map(|(from, to)| FontsetTarget::Range(from, to))
+                .collect())
         }
         _ => Err(signal(
             "error",
@@ -2145,18 +2234,9 @@ fn expand_target(
     }
 }
 
-fn expand_script_symbol(
-    name: &str,
-    char_script_table: Option<&Value>,
-) -> Option<Vec<FontsetTarget>> {
-    let table = char_script_table?;
-    let ranges = script_ranges::script_ranges(table, Value::from_sym_id(intern(name)));
-    (!ranges.is_empty()).then(|| {
-        ranges
-            .iter()
-            .map(|&(from, to)| FontsetTarget::Range(from, to))
-            .collect()
-    })
+fn script_target_ranges(name: &str, char_script_table: Option<&Value>) -> Option<Vec<(u32, u32)>> {
+    let ranges = script_ranges::script_ranges(char_script_table?, Value::from_sym_id(intern(name)));
+    (!ranges.is_empty()).then(|| ranges.to_vec())
 }
 
 fn lookup_charset_script(alist: &Value, charset_name: &str) -> Option<String> {
@@ -2367,7 +2447,7 @@ pub fn install_frame_fontset_for_font(
         &Value::from_sym_id(intern(&target_name)),
         char_script_table,
         charset_script_alist,
-        false,
+        CharsetAscii::Included,
     )
     .ok()?;
     if specific.is_empty() {
