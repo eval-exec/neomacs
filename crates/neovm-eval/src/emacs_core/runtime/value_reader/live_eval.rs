@@ -230,13 +230,16 @@ impl<'a> LiveEvalHost<'a> {
                 .get()
                 .saturating_add(consumed_stream_chars),
         );
-        let _ = marker.with_marker_data_mut(|data| {
-            if data.buffer_id() == Some(anchor.buffer_id) {
-                data.bytepos = new_byte;
-                data.charpos = new_char;
-                data.set_last_position_valid(true);
-            }
-        });
+        let new_anchor = neovm_edit::buffer::position::TextPositionAnchor::new(new_char, new_byte);
+        if !buf.move_marker_value_to_anchor(marker, new_anchor) {
+            let _ = marker.with_marker_data_mut(|data| {
+                if data.buffer_id() == Some(anchor.buffer_id) {
+                    data.bytepos = new_byte;
+                    data.charpos = new_char;
+                    data.set_last_position_valid(true);
+                }
+            });
+        }
         self.marker_anchor.set(Some(MarkerSegmentAnchor {
             buffer_id: anchor.buffer_id,
             start_byte: new_byte,

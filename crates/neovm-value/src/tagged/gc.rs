@@ -43,7 +43,30 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::alloc::{self, Layout};
 use std::cell::Cell;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+/// Monotonic epoch bumped whenever `TaggedHeap::unchain_dead_markers`
+/// splices at least one dead `MarkerObj` out of any buffer's marker chain.
+///
+/// Buffer-local marker position indices compare their observed epoch against
+/// [`current_marker_unchain_epoch`] before dereferencing cached `MarkerObj`
+/// pointers; a mismatch guarantees a full rebuild from the live `markers_head`
+/// chain before any swept pointer can ever be touched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct MarkerUnchainEpoch(u64);
+
+static MARKER_UNCHAIN_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Read the current global marker-unchain epoch.
+#[inline]
+pub fn current_marker_unchain_epoch() -> MarkerUnchainEpoch {
+    MarkerUnchainEpoch(MARKER_UNCHAIN_EPOCH.load(Ordering::Acquire))
+}
+
+#[inline]
+pub(super) fn bump_marker_unchain_epoch() {
+    MARKER_UNCHAIN_EPOCH.fetch_add(1, Ordering::Release);
+}
 
 pub(crate) mod function_write_hooks;
 #[doc(hidden)]
