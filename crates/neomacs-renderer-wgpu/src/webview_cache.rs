@@ -15,7 +15,9 @@ use std::time::Instant;
 use neomacs_display_protocol::types::WebViewId;
 
 use crate::external_buffer::DmaBufBuffer;
-use crate::submission_retirement::{RetainedSubmission, SubmissionRetirementQueue};
+use crate::submission_retirement::{
+    RetainedSubmission, RetirementFence, SubmissionRetirementQueue,
+};
 
 /// Where a cached WebView texture gets its memory.
 enum CachedTexture {
@@ -75,7 +77,7 @@ pub struct WgpuWebViewCache {
     /// Kept to order foreign-buffer release after the GPU work that may still
     /// sample the texture.
     queue: wgpu::Queue,
-    retirement: SubmissionRetirementQueue<wgpu::SubmissionIndex>,
+    retirement: SubmissionRetirementQueue<RetirementFence<wgpu::SubmissionIndex>>,
 }
 
 impl WgpuWebViewCache {
@@ -133,25 +135,16 @@ impl WgpuWebViewCache {
         self.retire_all([entry]);
     }
 
-    /// Release several entries behind one ordering submission.
+    /// Release several entries behind one ordering fence.
     fn retire_all(&self, entries: impl IntoIterator<Item = CachedWebView>) {
         let entries: Vec<_> = entries.into_iter().collect();
         if entries.is_empty() {
             return;
         }
-        match self.queue.submit(std::iter::empty::<wgpu::CommandBuffer>()) {
-            Some(submission) => {
-                for entry in entries {
-                    self.retirement.retire_after(submission.clone(), entry);
-                }
-            }
-            None => {
-                // `Queue::submit` with an empty iterator returns `None` when
-                // no new command buffer or staging write is pending; still
-                // defer dropping entries until all prior GPU work finishes.
-                self.queue.on_submitted_work_done(move || drop(entries));
-            }
-        }
+        let fence = RetirementFence::from_submission(
+            self.queue.submit(std::iter::empty::<wgpu::CommandBuffer>()),
+        );
+        self.retirement.retire_after(fence, entries);
     }
 
     /// Immutable import support belonging to this cache's receiving device.
