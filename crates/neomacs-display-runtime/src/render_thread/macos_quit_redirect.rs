@@ -48,11 +48,17 @@ static PENDING_REQUESTS: PendingApplicationRequests = PendingApplicationRequests
 // explicit native mirror resync, as with the other scalar DisplayHost mirrors.
 static CONFIRM_QUIT: AtomicBool = AtomicBool::new(false);
 static TERMINATE_INPUT: OnceLock<Sender<InputEvent>> = OnceLock::new();
+static SELECTED_GUI_FRAME: AtomicU64 = AtomicU64::new(0);
 static SELECTED_GUI_ROOT: AtomicU64 = AtomicU64::new(0);
 
-/// The evaluator publishes only a native-root ID, never a Lisp/native object.
-pub(super) fn set_selected_gui_frame(frame: Option<u64>) {
-    SELECTED_GUI_ROOT.store(frame.unwrap_or(0), Ordering::Release);
+/// The evaluator publishes only scalar frame IDs, never Lisp/native objects:
+/// `selected_frame` is `SELECTED_FRAME ()` (child or root, for Preferences
+/// event targeting) and `selected_root` is its top-level native window root
+/// (for looking up winit's `NSView` in `frame_views` during key-equivalent
+/// forwarding).
+pub(super) fn set_selected_gui_frame(selected_frame: Option<u64>, selected_root: Option<u64>) {
+    SELECTED_GUI_FRAME.store(selected_frame.unwrap_or(0), Ordering::Release);
+    SELECTED_GUI_ROOT.store(selected_root.unwrap_or(0), Ordering::Release);
 }
 
 /// Refresh only at native window creation, adoption and destruction edges.
@@ -94,7 +100,14 @@ pub(super) fn set_confirm_quit(enabled: bool) {
 }
 
 fn queue_application_action(action: ApplicationAction, input_tx: &Sender<InputEvent>) {
-    match PENDING_REQUESTS.send(action, input_tx) {
+    // GNU `showPreferencesWindow:` captures `SELECTED_FRAME ()` when the action
+    // runs (`src/nsterm.m:6375-6385`); zero leaves the evaluator to resolve its
+    // selected frame.
+    let emacs_frame_id = match action {
+        ApplicationAction::Quit => 0,
+        ApplicationAction::ShowPreferences => SELECTED_GUI_FRAME.load(Ordering::Acquire),
+    };
+    match PENDING_REQUESTS.send(action, input_tx, emacs_frame_id) {
         ApplicationRequestDelivery::Delivered => {}
         ApplicationRequestDelivery::Deferred => {
             tracing::warn!(
@@ -448,6 +461,33 @@ mod tests {
             assert_eq!(flush_pending_files(&mut pending, &tx), more);
         }
         assert!(rx.is_empty());
+    }
+
+    #[test]
+    fn application_preferences_targets_selected_child_frame_not_parent_root() {
+        struct RestoreSelection(u64, u64);
+        impl Drop for RestoreSelection {
+            fn drop(&mut self) {
+                SELECTED_GUI_FRAME.store(self.0, Ordering::Release);
+                SELECTED_GUI_ROOT.store(self.1, Ordering::Release);
+            }
+        }
+        let _restore = RestoreSelection(
+            SELECTED_GUI_FRAME.load(Ordering::Acquire),
+            SELECTED_GUI_ROOT.load(Ordering::Acquire),
+        );
+
+        let child_frame_id = 42;
+        let parent_root_id = 7;
+        set_selected_gui_frame(Some(child_frame_id), Some(parent_root_id));
+        assert_eq!(SELECTED_GUI_ROOT.load(Ordering::Acquire), parent_root_id);
+
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        queue_application_action(ApplicationAction::ShowPreferences, &tx);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(InputEvent::ApplicationShowPreferences { emacs_frame_id: 42 })
+        ));
     }
 }
 

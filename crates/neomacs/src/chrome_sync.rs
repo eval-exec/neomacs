@@ -6,16 +6,22 @@ use neovm_core::window::FrameId;
 
 std::cfg_select! {
     target_os = "macos" => {
-        /// Publish the selected GUI root frame to AppKit even when the
-        /// visible-frame forest is empty (e.g., after iconifying every frame).
+        /// Publish the selected GUI frame (which may be a child frame) and its
+        /// native top-level root frame to AppKit even when the visible-frame
+        /// forest is empty (e.g., after iconifying every frame).
         pub(super) fn sync_selected_gui_frame(eval: &Context) {
             let frames = eval.frame_manager();
-            let selected_root = frames
+            let selected_gui_frame = frames
                 .selected_frame()
-                .filter(|frame| frame.effective_window_system().is_some())
+                .filter(|frame| frame.effective_window_system().is_some());
+            let selected_frame = selected_gui_frame.map(|frame| frame.id.0);
+            let selected_root = selected_gui_frame
                 .and_then(|frame| frames.root_frame_id(frame.id))
                 .map(|frame| frame.0);
-            neomacs_display_runtime::render_thread::set_selected_gui_frame(selected_root);
+            neomacs_display_runtime::render_thread::set_selected_gui_frame(
+                selected_frame,
+                selected_root,
+            );
         }
 
         /// Update the global macOS menu bar snapshot for `frame_id` when the
