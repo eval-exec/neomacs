@@ -13890,7 +13890,7 @@ fn fractional_image_box_inset_preserves_the_realized_image_extent() {
             row.glyphs[GlyphArea::Text.index()].push(glyph);
             state.window_matrices.push(WindowMatrixEntry {
                 window_id: DisplayWindowId::new(1),
-                matrix,
+                matrix: matrix.seal(),
                 pixel_bounds: Rect::new(10.0, 20.0, 320.0, expected_slot_h),
                 text_pixel_bounds: Rect::new(10.0, 20.0, 320.0, expected_slot_h),
                 text_clip_bounds: None,

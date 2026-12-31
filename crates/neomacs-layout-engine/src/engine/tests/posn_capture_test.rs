@@ -34,7 +34,7 @@ fn completed_state() -> FrameDisplayState {
     matrix.rows[6] = MatrixRow::new(surplus);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(3),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(40.0, 20.0, 12.0, 8.0),
         text_pixel_bounds: Rect::new(42.0, 20.0, 8.0, 8.0),
         text_clip_bounds: Some(Rect::new(42.0, 22.0, 8.0, 4.0)),
@@ -89,8 +89,10 @@ fn terminal_tail_owns_same_cells_for_default_and_nondefault_source_faces() {
         &state.window_matrices[0],
         neovm_core::encoding::char_width,
     );
-    let row = MatrixRow::make_mut(&mut state.window_matrices[0].matrix.rows[2]);
+    let mut edit = state.window_matrices[0].matrix.edit();
+    let row = MatrixRow::make_mut(&mut edit.rows[2]);
     row.glyphs[GlyphArea::Text.index()][0].face_id = FaceId::new(42);
+    drop(edit);
     let after = PosnMatrixSnapshot::from_terminal_window(
         &state,
         &state.window_matrices[0],
@@ -100,7 +102,7 @@ fn terminal_tail_owns_same_cells_for_default_and_nondefault_source_faces() {
     assert_eq!(after.at(2, 7, GlyphArea::Text).dimensions(), (1, 0));
     // A reserved right-border cell changes the TEXT fill boundary; it is
     // separately materialized in the right area, not counted as text glyph.
-    MatrixRow::make_mut(&mut state.window_matrices[0].matrix.rows[2]).glyphs
+    MatrixRow::make_mut(&mut state.window_matrices[0].matrix.edit().rows[2]).glyphs
         [GlyphArea::RightMargin.index()]
     .push(Glyph::char('|', FaceId::new(0), 0));
     let bordered = PosnMatrixSnapshot::from_terminal_window(

@@ -978,7 +978,7 @@ impl PreparedViewports {
         )
         .ok()?;
         let mut content = original.clone();
-        content.matrix = matrix;
+        content.matrix = matrix.seal();
         content.text_clip_bounds = Some(bounds);
         let mut fonts = FrameDisplayState::new(0, 0, state.char_width, state.char_height);
         fonts.font_catalog_generation = state.font_catalog_generation;

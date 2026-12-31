@@ -2097,7 +2097,7 @@ fn asynchronous_preparation_coalesces_bursts_and_preserves_frame_identity() {
         .window_matrices
         .push(neomacs_display_protocol::glyph_matrix::WindowMatrixEntry {
             window_id: DisplayWindowId::new(1),
-            matrix,
+            matrix: matrix.seal(),
             pixel_bounds: bounds,
             text_pixel_bounds: bounds,
             text_clip_bounds: None,

@@ -328,6 +328,7 @@ impl ScrollCoverage {
             admission
                 .retained
                 .matrix
+                .edit()
                 .rows
                 .resize_with(needed_matrix_rows, || {
                     let mut row = neomacs_display_protocol::glyph_matrix::GlyphRow::new(
@@ -349,7 +350,7 @@ impl ScrollCoverage {
             &admission.directions,
         )?;
         let mut rows = body.glyph_rows.into_iter();
-        for (index, row) in admission.retained.matrix.rows.iter_mut().enumerate() {
+        for (index, row) in admission.retained.matrix.edit().rows.iter_mut().enumerate() {
             if index < admission.row_base || RetainedWindowMatrix::is_chrome_role(row.role) {
                 continue;
             }
@@ -1134,7 +1135,7 @@ impl LayoutEngine {
         matrix.header_line = retained.matrix.header_line;
         matrix.tab_line = retained.matrix.tab_line;
         let mut retained = RetainedWindowMatrix {
-            matrix,
+            matrix: matrix.seal(),
             key: key.clone(),
             gnu_accuracy: None,
             validity: retained.validity,

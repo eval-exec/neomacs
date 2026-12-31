@@ -28,7 +28,7 @@ fn three_row_state() -> FrameDisplayState {
     }
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(WINDOW),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 32.0, 68.0),
         text_pixel_bounds: Rect::new(0.0, 20.0, 32.0, 48.0),
         text_clip_bounds: None,

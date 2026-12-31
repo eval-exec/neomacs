@@ -66,7 +66,7 @@ fn golden_state() -> FrameDisplayState {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 128.0, 32.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 128.0, 16.0),
         text_clip_bounds: None,
@@ -142,7 +142,7 @@ fn render_text_faces_lists_runs_with_hex_colors() {
 fn render_text_skips_disabled_rows_and_falls_back_without_window_info() {
     let mut state = golden_state();
     state.window_infos.clear();
-    crate::glyph_matrix::MatrixRow::make_mut(&mut state.window_matrices[0].matrix.rows[1])
+    crate::glyph_matrix::MatrixRow::make_mut(&mut state.window_matrices[0].matrix.edit().rows[1])
         .enabled = false;
     let out = state.render_text();
     assert!(
@@ -167,10 +167,11 @@ fn face_run_name_falls_back_to_basic_face_and_raw_id() {
         .faces
         .insert(FaceId::new(99), Face::new(FaceId::new(99)));
     let text_area = GlyphArea::Text as usize;
-    let row =
-        crate::glyph_matrix::MatrixRow::make_mut(&mut state.window_matrices[0].matrix.rows[1]);
+    let mut edit = state.window_matrices[0].matrix.edit();
+    let row = crate::glyph_matrix::MatrixRow::make_mut(&mut edit.rows[1]);
     row.glyphs[text_area].push(Glyph::char('m', FaceId::new(1), 10));
     row.glyphs[text_area].push(Glyph::char('d', FaceId::new(99), 11));
+    drop(edit);
     let out = state.render_text_faces();
     assert!(
         out.contains("mode-line-active fg=#"),

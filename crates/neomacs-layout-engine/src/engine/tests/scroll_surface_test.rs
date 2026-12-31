@@ -264,7 +264,7 @@ fn exported_scroll_surface_rejects_non_contiguous_or_foreign_hit_geometry() {
     let original = state.scroll_coverage[0].clone();
     let mut broken = (*original).clone();
     neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(
-        &mut broken.content.matrix.rows[1],
+        &mut broken.content.matrix.edit().rows[1],
     )
     .pixel_y += 1.0;
     assert!(std::sync::Arc::new(broken).materialize(state).is_none());

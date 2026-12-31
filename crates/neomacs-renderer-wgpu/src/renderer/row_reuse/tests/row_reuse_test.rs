@@ -340,7 +340,7 @@ fn frame_damage_is_derived_from_each_authoritative_row() {
     let mut state = FrameDisplayState::new(1, 1, 8.0, 16.0);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(10),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 8.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 8.0, 16.0),
         text_clip_bounds: None,

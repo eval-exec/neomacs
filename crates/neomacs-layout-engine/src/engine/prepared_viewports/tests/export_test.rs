@@ -401,7 +401,11 @@ fn conflicting_worker_paragraph_does_not_revoke_other_prepared_rows() {
     let mut conflicting = worker.retained.matrix.rows[index].as_ref().clone();
     conflicting.end_charpos -= 1;
     conflicting.continued = true;
-    Rc::make_mut(&mut worker.payload).retained.matrix.rows[index] = MatrixRow::new(conflicting);
+    Rc::make_mut(&mut worker.payload)
+        .retained
+        .matrix
+        .edit()
+        .rows[index] = MatrixRow::new(conflicting);
     engine.layout_frame_rust(&mut eval, frame);
     let state = engine.last_frame_display_state.as_ref().unwrap();
     let coverage = state
@@ -1222,7 +1226,7 @@ fn rejected_coverage_retries_full_export_until_admissible_presentation_is_activa
         bitmap_index: missing_bitmap,
         face_id,
     });
-    Rc::make_mut(&mut page.payload).retained.matrix.rows[row_index] = MatrixRow::new(broken);
+    Rc::make_mut(&mut page.payload).retained.matrix.edit().rows[row_index] = MatrixRow::new(broken);
     let rejected_payload = Rc::clone(&page.payload);
 
     for _ in 0..2 {
