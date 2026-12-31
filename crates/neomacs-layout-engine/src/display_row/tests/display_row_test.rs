@@ -660,7 +660,7 @@ fn display_row_render_item_preserves_media_as_one_row_item() {
     let source = DisplayItem::new(
         crate::display_item::SourceSpan::synthetic(1, 0, 1),
         RenderFaceRef::FaceId(FaceId::new(7)),
-        DisplayItemKind::MediaReplacement(media),
+        DisplayItemKind::MediaReplacement(media.clone()),
     );
     let render_item = DisplayRowRenderItem::from_source_item(source.clone());
 
@@ -4829,14 +4829,14 @@ fn measured_display_row_content_policy_ignores_allocated_row_height() {
         ..Default::default()
     };
     let image_margins = row
-        .intern_image_margins(neomacs_display_protocol::ImageMargins::default())
+        .intern_image(neomacs_display_protocol::ImageMargins::default().into())
         .expect("image-margin token");
     let mut image = Glyph::stretch(4, face.id).with_pixel_geometry(32.0, 24.0, 24.0);
     image.glyph_type = GlyphType::Image {
         source_rect: neomacs_display_protocol::ImageSourceRect::FULL,
         image_id: 77,
         width_cols: 4,
-        margins: image_margins,
+        row_image: image_margins,
         opaque_background: neomacs_display_protocol::ImageOpaqueBackground::default(),
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
     };

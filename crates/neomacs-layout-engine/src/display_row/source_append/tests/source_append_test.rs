@@ -11637,6 +11637,7 @@ fn display_replacement_media_append_item_names_display_and_cursor_extents() {
         vertical_margin: 0.0,
         opaque_background: None,
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+        shown: None,
     });
 
     let ordinary = DisplayReplacementMediaSourceItem::new(
@@ -11661,6 +11662,7 @@ fn display_replacement_media_append_item_names_display_and_cursor_extents() {
         vertical_margin: 0.0,
         opaque_background: None,
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+        shown: None,
     });
     let xwidget_cursor = DisplayReplacementMediaSourceItem::new(
         xwidget_media,
@@ -11684,6 +11686,7 @@ fn positive_image_box_width_expands_layout_and_insets_content() {
         vertical_margin: 0.0,
         opaque_background: None,
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+        shown: None,
     })
     .with_box_lines(
         neomacs_display_protocol::face::BoxLineWidth::from_gnu(2)
@@ -11719,6 +11722,7 @@ fn positive_image_box_width_respects_slice_and_terminal_boundaries() {
         vertical_margin: 0.0,
         opaque_background: None,
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+        shown: None,
     })
     .with_box_lines(
         neomacs_display_protocol::face::BoxLineWidth::from_gnu(2)
@@ -11822,6 +11826,7 @@ fn display_replacement_media_append_item_names_row_extent_policy() {
             vertical_margin: 0.0,
             opaque_background: None,
             presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+            shown: None,
         }),
         active_face.metrics().row_height(),
         active_face.metrics().ascent(),
@@ -12488,6 +12493,7 @@ fn display_replacement_append_context_installs_image_replacements() {
             vertical_margin: 0.0,
             opaque_background: None,
             presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+            shown: None,
         }),
         active_face.metrics().row_height(),
         active_face.metrics().ascent(),
@@ -12653,6 +12659,7 @@ fn display_replacement_append_context_crops_an_image_wider_than_the_text_area() 
             vertical_margin: 0.0,
             opaque_background: None,
             presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+            shown: None,
         }),
         active_face.metrics().row_height(),
         active_face.metrics().ascent(),
@@ -12816,6 +12823,7 @@ fn display_replacement_row_render_reports_an_image_the_row_refuses() {
             vertical_margin: 0.0,
             opaque_background: None,
             presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+            shown: None,
         }),
         active_face.metrics().row_height(),
         active_face.metrics().ascent(),
@@ -12892,6 +12900,7 @@ fn display_replacement_row_render_reports_an_image_the_row_refuses() {
                     vertical_margin: 0.0,
                     opaque_background: None,
                     presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+                    shown: None,
                 }),
                 active_face.metrics().row_height(),
                 active_face.metrics().ascent(),
@@ -13796,6 +13805,7 @@ fn fractional_image_box_inset_preserves_the_realized_image_extent() {
                 vertical_margin: 0.0,
                 opaque_background: None,
                 presentation: ImageGlyphPresentation::Texture,
+                shown: None,
             })
             .with_box_lines(
                 neomacs_display_protocol::face::BoxLineWidth::from_gnu(1).logical_geometry(
@@ -13867,14 +13877,14 @@ fn fractional_image_box_inset_preserves_the_realized_image_extent() {
             row.height_px = expected_slot_h;
             row.ascent_px = expected_ascent;
             let margins_id = row
-                .intern_image_margins(stored)
+                .intern_image(stored.into())
                 .expect("intern fractional image margins");
             let mut glyph = Glyph::stretch(1, FaceId::new(0));
             glyph.glyph_type = GlyphType::Image {
                 image_id: 42,
                 width_cols: 1,
                 source_rect: ImageSourceRect::FULL,
-                margins: margins_id,
+                row_image: margins_id,
                 opaque_background: ImageOpaqueBackground::default(),
                 presentation: ImageGlyphPresentation::Texture,
             };

@@ -74,6 +74,7 @@ fn display_item_inline_media_slots_are_source_neutral() {
             vertical_margin: 0.0,
             opaque_background: None,
             presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+            shown: None,
         })),
     );
     let video = DisplayItem::new(
@@ -109,6 +110,7 @@ fn display_item_inline_media_slots_are_source_neutral() {
             vertical_margin: 0.0,
             opaque_background: None,
             presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+            shown: None,
         }))
     );
     assert_eq!(
@@ -338,11 +340,11 @@ fn cropping_an_xwidgets_advance_keeps_its_content_extent() {
         other => panic!("still an xwidget, got {other:?}"),
     };
     assert_eq!(xwidget.width, 600.0);
-    assert_eq!(content(xwidget).width_px(), 600.0);
-    assert_eq!(content(xwidget).height_px(), 40.0);
+    assert_eq!(content(xwidget.clone()).width_px(), 600.0);
+    assert_eq!(content(xwidget.clone()).height_px(), 40.0);
 
     let cropped = xwidget
-        .into_xwidget()
+        .clone().into_xwidget()
         .expect("typed xwidget replacement")
         .apply_overflow(
             crate::display_source_overflow::DisplayXwidgetOverflowAction::CropAdvanceToVisibleWidth {
@@ -397,6 +399,7 @@ fn cropping_an_image_crops_its_advance_and_its_source_slice_together() {
         vertical_margin: 0.0,
         opaque_background: None,
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+        shown: None,
     });
     let source_rect = |media: DisplayMediaReplacement| match media.kind {
         DisplayMediaReplacementKind::Image { source_rect, .. } => source_rect,
@@ -408,6 +411,7 @@ fn cropping_an_image_crops_its_advance_and_its_source_slice_together() {
             .expect("positive finite advance")
     };
     let cropped = image
+        .clone()
         .into_image()
         .expect("typed image replacement")
         .crop_to_visible_width(crop(720.0))
@@ -435,6 +439,7 @@ fn cropping_an_image_crops_its_advance_and_its_source_slice_together() {
         vertical_margin: 0.0,
         opaque_background: None,
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+        shown: None,
     });
     assert_eq!(margined.width, 320.0);
     let cropped_margined = margined
@@ -454,6 +459,7 @@ fn cropping_an_image_crops_its_advance_and_its_source_slice_together() {
     // Cropping cannot widen, and it cannot leave nothing to sample.
     assert!(
         image
+            .clone()
             .into_image()
             .unwrap()
             .crop_to_visible_width(crop(900.0))
@@ -465,6 +471,7 @@ fn cropping_an_image_crops_its_advance_and_its_source_slice_together() {
     // crop that cannot be applied at all.
     assert!(
         image
+            .clone()
             .into_image()
             .unwrap()
             .crop_to_visible_width(crop(0.01))

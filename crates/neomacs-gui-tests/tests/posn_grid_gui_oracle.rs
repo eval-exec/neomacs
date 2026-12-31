@@ -2,7 +2,7 @@
 //!
 //! GNU answers it and a mouse event with one function (`make_lispy_position`,
 //! src/keyboard.c), and so does Neomacs. The fixture covers the text area in
-//! buffers of sixteen shapes, the fringes and margins beside them, and the
+//! buffers of many shapes, the fringes and margins beside them, and the
 //! scroll bars, borders and dividers of split windows.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 

@@ -1451,7 +1451,7 @@ impl DisplayPropertyReplacementAtomicAppendPlanItem {
 impl DisplayReplacementMediaSourceItem {
     #[cfg(test)]
     pub(crate) fn row_extents_after_append(
-        self,
+        &self,
         progress: &DisplayRowAppendProgress,
     ) -> Option<(f32, f32)> {
         if progress.is_complete_with_positive_width() {

@@ -356,10 +356,8 @@ fn decorate(row: &mut GlyphRow) {
             GlyphStringBufferRange::new(101, 104),
         ))
         .expect("small native string side table");
-    row.intern_image_margins(neomacs_display_protocol::ImageMargins::asymmetric(
-        1.0, 2.0, 3.0, 4.0,
-    ))
-    .expect("small native margin side table");
+    row.intern_image(neomacs_display_protocol::ImageMargins::asymmetric(1.0, 2.0, 3.0, 4.0).into())
+        .expect("small native margin side table");
     for (index, glyph) in row.glyphs[GlyphArea::Text.index()].iter_mut().enumerate() {
         glyph.pixel_width = 8.0 + index as f32 / 4.0;
         glyph.pixel_height = 15.0 + index as f32 / 8.0;
@@ -388,7 +386,7 @@ fn assert_legacy_row(input: &GlyphRow, physical: Option<u16>) -> (GlyphRow, Opti
     let appearance = actual.appearance_id();
     let sidecar_allocations = (
         actual.pointer_appearances().as_ptr(),
-        actual.image_margins_table().as_ptr(),
+        actual.images().as_ptr(),
         actual.string_sources().as_ptr(),
         actual.pointer_runs().as_ptr(),
     );
@@ -427,7 +425,7 @@ fn assert_legacy_row(input: &GlyphRow, physical: Option<u16>) -> (GlyphRow, Opti
     assert_eq!(
         (
             actual.pointer_appearances().as_ptr(),
-            actual.image_margins_table().as_ptr(),
+            actual.images().as_ptr(),
             actual.string_sources().as_ptr(),
             actual.pointer_runs().as_ptr(),
         ),
@@ -510,13 +508,13 @@ fn bidi_identity_preserves_media_gaps_orphan_padding_and_empty_composite() {
     let mut row = GlyphRow::new(GlyphRowRole::Text);
     let mut media = Glyph::char('?', FaceId::new(1), 101);
     let margins = row
-        .intern_image_margins(neomacs_display_protocol::ImageMargins::new(2.0, 3.0))
+        .intern_image(neomacs_display_protocol::ImageMargins::new(2.0, 3.0).into())
         .expect("native image margin fixture");
     media.glyph_type = GlyphType::Image {
         image_id: 31,
         width_cols: 2,
         source_rect: neomacs_display_protocol::ImageSourceRect::FULL,
-        margins,
+        row_image: margins,
         opaque_background: neomacs_display_protocol::ImageOpaqueBackground::new(Some(0x123456)),
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
     };

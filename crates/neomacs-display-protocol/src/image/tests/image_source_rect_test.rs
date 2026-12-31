@@ -27,7 +27,7 @@ fn window_clip_coordinates_are_mapped_inside_the_image_slice() {
 fn image_geometry_and_optional_background_remain_compact_and_unambiguous() {
     assert_eq!(std::mem::size_of::<ImageSourceRect>(), 8);
     assert_eq!(std::mem::size_of::<ImageMargins>(), 16);
-    assert_eq!(std::mem::size_of::<crate::GlyphImageMarginsId>(), 2);
+    assert_eq!(std::mem::size_of::<crate::RowImageId>(), 2);
     assert_eq!(std::mem::size_of::<ImageOpaqueBackground>(), 4);
     assert_eq!(ImageOpaqueBackground::new(None).get(), None);
     assert_eq!(ImageOpaqueBackground::new(Some(0)).get(), Some(0));

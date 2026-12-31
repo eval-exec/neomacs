@@ -1329,17 +1329,21 @@ pub(crate) struct DisplayStretch {
     pub(crate) ascent: Option<DisplayLength>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DisplayImageItem {
     pub(crate) image_id: i32,
     pub(crate) source_rect: neomacs_display_protocol::ImageSourceRect,
     pub(crate) width: f32,
     pub(crate) height: f32,
+    /// GNU's `image_ascent`: from the top of the margin above, if the slice has
+    /// one, down to the baseline.
     pub(crate) ascent: f32,
     pub(crate) horizontal_margin: f32,
     pub(crate) vertical_margin: f32,
     pub(crate) opaque_background: Option<u32>,
     pub(crate) presentation: neomacs_display_protocol::ImageGlyphPresentation,
+    /// The Lisp image, for positions on it.
+    pub(crate) shown: Option<neomacs_display_protocol::ShownImage>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1365,7 +1369,7 @@ pub(crate) struct DisplaySurfaceItem {
     pub(crate) height: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DisplayMediaReplacement {
     pub(crate) kind: DisplayMediaReplacementKind,
     pub(crate) width: f32,
@@ -1375,7 +1379,7 @@ pub(crate) struct DisplayMediaReplacement {
     box_lines: Option<BoxLineGeometry>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum DisplayMediaReplacementKind {
     Image {
         image_id: u32,
@@ -1386,6 +1390,7 @@ pub(crate) enum DisplayMediaReplacementKind {
         margin_bottom: f32,
         opaque_background: Option<u32>,
         presentation: neomacs_display_protocol::ImageGlyphPresentation,
+        shown: Option<neomacs_display_protocol::ShownImage>,
     },
     /// A valid image replacement whose GNU slice resolves to no pixels. The
     /// source text is still consumed, but no placeholder or drawable glyph is
@@ -1413,11 +1418,11 @@ pub(crate) enum DisplayMediaReplacementKind {
 /// capability from the generic media enum makes applying that policy a typed
 /// operation instead of relying on a debug-only assertion that the caller did
 /// not accidentally crop an image, video, or shader surface.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DisplayXwidgetReplacement(DisplayMediaReplacement);
 
 impl DisplayXwidgetReplacement {
-    pub(crate) fn layout_advance(self) -> XwidgetLayoutAdvance {
+    pub(crate) fn layout_advance(&self) -> XwidgetLayoutAdvance {
         XwidgetLayoutAdvance::new(Px(self.0.width))
             .expect("an xwidget replacement always has a positive finite advance")
     }
@@ -1435,7 +1440,7 @@ impl DisplayXwidgetReplacement {
         self
     }
 
-    pub(crate) const fn into_media(self) -> DisplayMediaReplacement {
+    pub(crate) fn into_media(self) -> DisplayMediaReplacement {
         self.0
     }
 }
@@ -1449,13 +1454,13 @@ impl DisplayXwidgetReplacement {
 /// this type, so a caller cannot shrink the advance without shrinking the
 /// slice -- which would stretch the whole image into the narrower box instead
 /// of showing the left part of it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DisplayImageReplacement(DisplayMediaReplacement);
 
 impl DisplayImageReplacement {
     /// GNU's `it->pixel_width` for this image: the image's own width plus its
     /// horizontal margins, i.e. the row advance before any crop.
-    pub(crate) const fn layout_advance_px(self) -> f32 {
+    pub(crate) const fn layout_advance_px(&self) -> f32 {
         self.0.width
     }
 
@@ -1478,7 +1483,7 @@ impl DisplayImageReplacement {
     /// the glyph uncropped and lets the row's overflow policy decide, the same
     /// limitation [`DisplayXwidgetOverflowAction`] documents.
     pub(crate) fn crop_to_visible_width(
-        self,
+        &self,
         visible_advance: ImageLayoutAdvance,
     ) -> Option<DisplayMediaReplacement> {
         let total_px = self.0.width;
@@ -1487,50 +1492,35 @@ impl DisplayImageReplacement {
         if crop_px <= 0.0 {
             return None;
         }
+        let mut cropped = self.0.clone();
         let DisplayMediaReplacementKind::Image {
-            image_id,
             source_rect,
             margin_left,
             margin_right,
-            margin_top,
-            margin_bottom,
-            opaque_background,
-            presentation,
-        } = self.0.kind
+            ..
+        } = &mut cropped.kind
         else {
             return None;
         };
         // GNU's `slice.width`: the advance minus the margins GNU folded in
         // (`it->pixel_width += img->hmargin` on each side, :32458-32461).  The
         // crop comes off this content width, not off the margins.
-        let painted_px = total_px - margin_left - margin_right;
+        let painted_px = total_px - *margin_left - *margin_right;
         if painted_px <= 0.0 || crop_px >= painted_px {
             return None;
         }
-        Some(DisplayMediaReplacement {
-            kind: DisplayMediaReplacementKind::Image {
-                image_id,
-                source_rect: source_rect
-                    .crop_right_to_fraction((painted_px - crop_px) / painted_px)?,
-                margin_left,
-                margin_right,
-                margin_top,
-                margin_bottom,
-                opaque_background,
-                presentation,
-            },
-            width: visible_px,
-            ..self.0
-        })
+        *source_rect = source_rect.crop_right_to_fraction((painted_px - crop_px) / painted_px)?;
+        cropped.width = visible_px;
+        Some(cropped)
     }
 
-    pub(crate) const fn into_media(self) -> DisplayMediaReplacement {
+    pub(crate) fn into_media(self) -> DisplayMediaReplacement {
         self.0
     }
 }
 
 impl DisplayMediaReplacement {
-    pub(crate) fn replacement_stretch(self) -> DisplayStretch {
+    pub(crate) fn replacement_stretch(&self) -> DisplayStretch {
         DisplayStretch {
             width: DisplayStretchWidth::Length(DisplayLength::Pixels(self.width)),
             height: Some(DisplayLength::Pixels(self.height)),
@@ -1541,20 +1531,28 @@ impl DisplayMediaReplacement {
     pub(crate) fn image(image: DisplayImageItem) -> Self {
         let horizontal_margin = display_replacement_margin(image.horizontal_margin);
         let vertical_margin = display_replacement_margin(image.vertical_margin);
+        // GNU's `produce_image_glyph` (src/xdisp.c) adds a margin only on the
+        // sides where the slice reaches the edge of the image.
+        let edges = image.source_rect.edges_reached();
+        let beside = |reached: bool| if reached { horizontal_margin } else { 0.0 };
+        let above = |reached: bool| if reached { vertical_margin } else { 0.0 };
+        let (margin_left, margin_right) = (beside(edges.left), beside(edges.right));
+        let (margin_top, margin_bottom) = (above(edges.top), above(edges.bottom));
         Self {
             kind: DisplayMediaReplacementKind::Image {
                 image_id: image.image_id.max(0) as u32,
                 source_rect: image.source_rect,
-                margin_left: horizontal_margin,
-                margin_right: horizontal_margin,
-                margin_top: vertical_margin,
-                margin_bottom: vertical_margin,
+                margin_left,
+                margin_right,
+                margin_top,
+                margin_bottom,
                 opaque_background: image.opaque_background,
                 presentation: image.presentation,
+                shown: image.shown,
             },
-            width: display_replacement_dimension(image.width) + 2.0 * horizontal_margin,
-            height: display_replacement_dimension(image.height) + 2.0 * vertical_margin,
-            ascent: display_replacement_ascent(image.ascent) + vertical_margin,
+            width: display_replacement_dimension(image.width) + margin_left + margin_right,
+            height: display_replacement_dimension(image.height) + margin_top + margin_bottom,
+            ascent: display_replacement_ascent(image.ascent),
             box_lines: None,
         }
     }
@@ -1585,12 +1583,10 @@ impl DisplayMediaReplacement {
             ..
         } = &mut self.kind
         {
-            const EDGE_EPSILON: f32 = 1.0 / 65_536.0;
-            let left = source_rect.x() <= EDGE_EPSILON && edges.owns_left();
-            let right =
-                source_rect.x() + source_rect.width() >= 1.0 - EDGE_EPSILON && edges.owns_right();
-            let top = source_rect.y() <= EDGE_EPSILON;
-            let bottom = source_rect.y() + source_rect.height() >= 1.0 - EDGE_EPSILON;
+            let reached = source_rect.edges_reached();
+            let left = reached.left && edges.owns_left();
+            let right = reached.right && edges.owns_right();
+            let (top, bottom) = (reached.top, reached.bottom);
             if left {
                 *margin_left += beside;
                 self.width += beside;

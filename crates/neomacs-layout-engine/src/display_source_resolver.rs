@@ -1,3 +1,6 @@
+use neomacs_display_protocol::displayed_object::DisplayedObjectRef;
+use neovm_core::emacs_core::eval::data::image_map::ImageSpecRoot;
+
 use crate::display_face_layout::{DisplayHeightFaceBasis, height_adjusted_face};
 use crate::display_face_policy::BaseFacePolicy;
 use crate::display_face_ref::render_face_ref_id;
@@ -1811,7 +1814,9 @@ pub(crate) fn resolve_display_media_property(
     })?;
 
     match parsed {
-        ParsedMediaProperty::Image(spec) => resolve_parsed_image_display_property(spec, params),
+        ParsedMediaProperty::Image(spec) => {
+            resolve_parsed_image_display_property(*display_prop, spec, params)
+        }
         ParsedMediaProperty::Video(spec) => resolve_parsed_video_display_property(spec, params),
         ParsedMediaProperty::Webkit(spec) => resolve_parsed_webkit_display_property(spec, params),
         ParsedMediaProperty::Surface(spec) => resolve_parsed_surface_display_property(spec, params),
@@ -1819,6 +1824,7 @@ pub(crate) fn resolve_display_media_property(
 }
 
 fn resolve_parsed_image_display_property(
+    image: Value,
     spec: crate::display_spec::DisplayImageLayout,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
@@ -1861,7 +1867,6 @@ fn resolve_parsed_image_display_property(
         effective_margin,
         opaque_background,
         presentation,
-        truncate_ascent,
     ) = match lookup {
         neovm_core::emacs_core::image_catalog::ImageLookup::Failed(failed) => {
             // GNU `lookup_image` (`src/image.c:3573-3614`) uses fixnum
@@ -1882,7 +1887,6 @@ fn resolve_parsed_image_display_property(
                 crate::display_spec::DisplayImageMargin::default(),
                 None,
                 neomacs_display_protocol::ImageGlyphPresentation::FailedPlaceholder,
-                true,
             )
         }
         other => {
@@ -1898,7 +1902,6 @@ fn resolve_parsed_image_display_property(
                 margin,
                 opaque_background,
                 neomacs_display_protocol::ImageGlyphPresentation::Texture,
-                false,
             )
         }
     };
@@ -1915,18 +1918,18 @@ fn resolve_parsed_image_display_property(
             full_height,
         ),
     };
+    // GNU's `image_ascent` (src/image.c) counts the margin above the image,
+    // when the slice reaches it, and not the margin below.
+    let margin_above = if source_rect.edges_reached().top {
+        effective_margin.vertical.max(0.0)
+    } else {
+        0.0
+    };
     let resolved_ascent = effective_ascent.resolve(
-        height,
+        height + margin_above,
         params.fallback_metrics.row_height(),
         params.fallback_metrics.ascent(),
     );
-    // GNU `image_ascent` (`src/image.c:1921`) truncates `height * (50 / 100.0)`
-    // to `int` (e.g. 31 -> ascent 15, descent 16).
-    let resolved_ascent = if truncate_ascent {
-        resolved_ascent.trunc()
-    } else {
-        resolved_ascent
-    };
     Some(DisplayMediaReplacement::image(DisplayImageItem {
         image_id: display_media_id(image_id.get()),
         source_rect,
@@ -1937,6 +1940,13 @@ fn resolve_parsed_image_display_property(
         vertical_margin: effective_margin.vertical,
         opaque_background,
         presentation,
+        shown: ImageSpecRoot::of_displayed_image(image).map(|spec| {
+            neomacs_display_protocol::ShownImage {
+                spec: DisplayedObjectRef::new(spec),
+                width: full_width,
+                height: full_height,
+            }
+        }),
     }))
 }
 

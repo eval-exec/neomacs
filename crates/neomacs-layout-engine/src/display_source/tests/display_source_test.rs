@@ -1151,6 +1151,7 @@ impl DisplayItemFaceResolver for ResolvedDisplayPropertyResolver {
                 vertical_margin: 0.0,
                 opaque_background: None,
                 presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+                shown: None,
             }))
         } else {
             None
@@ -1304,7 +1305,7 @@ fn display_property_source_replacement_resolves_direct_media_item() {
     let mut context = DisplaySourceContext::empty();
     let classification = crate::display_property::DisplayPropertyClassification::new_for_test(
         Some(crate::display_property::DisplayReplacementProperty::Media(
-            crate::display_property::DisplayMediaReplacementProperty::Xwidget(media),
+            crate::display_property::DisplayMediaReplacementProperty::Xwidget(media.clone()),
         )),
         Value::NIL,
         Default::default(),

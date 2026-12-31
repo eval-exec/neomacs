@@ -442,3 +442,14 @@ fn image_dimensions_use_opened_em_size_without_changing_character_units() {
         }
     }
 }
+
+/// GNU's `image_ascent` (src/image.c) answers in whole pixels.
+#[test]
+fn the_ascent_of_an_image_is_a_whole_number_of_pixels() {
+    let ascent = |policy: DisplayImageAscentPolicy, height| policy.resolve(height, 14.0, 11.0);
+    assert_eq!(ascent(DisplayImageAscentPolicy::Percent(50.0), 43.0), 21.0);
+    assert_eq!(ascent(DisplayImageAscentPolicy::Percent(70.0), 30.0), 21.0);
+    // (43 + 11 - 3 + 1) / 2 and (42 + 11 - 3 + 1) / 2
+    assert_eq!(ascent(DisplayImageAscentPolicy::Center, 43.0), 26.0);
+    assert_eq!(ascent(DisplayImageAscentPolicy::Center, 42.0), 25.0);
+}

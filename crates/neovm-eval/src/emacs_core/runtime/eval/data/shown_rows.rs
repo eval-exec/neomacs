@@ -15,12 +15,14 @@
 
 use std::sync::Arc;
 
+use neomacs_display_protocol::glyph_matrix::GlyphType;
 use neomacs_display_protocol::glyph_matrix::{
     Glyph, GlyphArea, GlyphProvenance, GlyphRow, MatrixRow, TextGeometryUnits,
 };
 use neovm_edit::buffer::LispCharPos1;
 use neovm_value::tagged::transport::SharedRoot;
 
+use super::image_map::ImageSpecRoot;
 use super::window_state::{
     DisplayPointSnapshot, DisplayRowEndSource, FringePlacement, MarginBlanks,
     PresentedDisplayStringGlyph, ScrolledLineStart, TextAreaCoordinate, WindowDisplaySnapshot,
@@ -152,19 +154,19 @@ impl ShownRows {
             .find(|row| row.enabled && row.role == role)
     }
 
-    /// GNU `mode_line_string` glyph walk (`src/dispnew.c:6464-6498`): returns
-    /// `(col, dx, width, height)` for `window_x` in a chrome row.
+    /// GNU `mode_line_string` glyph walk (`src/dispnew.c:6464-6498`) for
+    /// `window_x` in a chrome row.
     ///
     /// Reads each displayed glyph's actual advance and height from the laid-out
     /// [`GlyphRow`] instead of assuming fixed-width cells, so variable-pitch
     /// faces, stretch spaces, wide characters, and terminal cells all match
     /// GNU's current-matrix lookup.
-    pub(crate) fn chrome_glyph_metrics(
+    pub(crate) fn chrome_glyph_at<'a>(
         &self,
-        row: &GlyphRow,
+        row: &'a GlyphRow,
         window_x: i64,
         row_height: i64,
-    ) -> (i64, i64, i64, i64) {
+    ) -> ChromeGlyphHit<'a> {
         let mut x = window_x as f32;
         let mut col = 0i64;
         // The number of cells of a trailing fill.
@@ -199,7 +201,13 @@ impl ShownRows {
                     0
                 };
                 x -= cells as f32 * self.column_width;
-                (col + cells, px(x), px(self.column_width), 0)
+                ChromeGlyphHit {
+                    col: col + cells,
+                    dx: px(x),
+                    width: px(self.column_width),
+                    height: 0,
+                    image: None,
+                }
             }
             Some(glyph) => {
                 // Neomacs compresses the trailing face fill of a chrome row
@@ -224,17 +232,78 @@ impl ShownRows {
                     } else {
                         self.column_width
                     };
-                    (col + cell, px(x - cell_x), px(cell_width), height)
+                    ChromeGlyphHit {
+                        col: col + cell,
+                        dx: px(x - cell_x),
+                        width: px(cell_width),
+                        height,
+                        image: None,
+                    }
                 } else {
-                    let width = px(glyph.materialized_pixel_advance(self.column_width));
-                    (col, px(x), width, height)
+                    ChromeGlyphHit {
+                        col,
+                        dx: px(x),
+                        width: px(glyph.materialized_pixel_advance(self.column_width)),
+                        height,
+                        image: ImageGlyph::of(row, glyph),
+                    }
                 }
             }
             None => {
                 let extra = (x / self.column_width) as i64;
-                (col + extra, px(x), 0, row_height)
+                ChromeGlyphHit {
+                    col: col + extra,
+                    dx: px(x),
+                    width: 0,
+                    height: row_height,
+                    image: None,
+                }
             }
         }
+    }
+}
+
+/// The glyph of a chrome row that is under a click, and where in it.
+pub(crate) struct ChromeGlyphHit<'a> {
+    pub(crate) col: i64,
+    pub(crate) dx: i64,
+    pub(crate) width: i64,
+    pub(crate) height: i64,
+    pub(crate) image: Option<ImageGlyph<'a>>,
+}
+
+/// An image that a glyph shows, or shows a slice of.
+#[derive(Clone, Copy)]
+pub(crate) struct ImageGlyph<'a> {
+    pub(crate) spec: &'a ImageSpecRoot,
+    /// The size of the whole image, without its margins.
+    width: i64,
+    height: i64,
+    /// What takes a click from the left end of the glyph and the top of its
+    /// row to the image: the start of the slice, and the room the row leaves
+    /// above the glyph.
+    pub(crate) dx: i64,
+    pub(crate) dy: i64,
+}
+
+impl<'a> ImageGlyph<'a> {
+    fn of(row: &'a GlyphRow, glyph: &Glyph) -> Option<Self> {
+        let GlyphType::Image {
+            row_image,
+            source_rect,
+            ..
+        } = &glyph.glyph_type
+        else {
+            return None;
+        };
+        let shown = row.image(*row_image)?.shown.as_ref()?;
+        Some(Self {
+            spec: ImageSpecRoot::of_glyph(&shown.spec)?,
+            width: px(shown.width),
+            height: px(shown.height),
+            dx: px(source_rect.x() * shown.width),
+            dy: px(source_rect.y() * shown.height) - px(row.ascent_px - glyph.pixel_ascent),
+        })
     }
 }
 
@@ -262,6 +331,8 @@ pub struct WindowPosn<'a> {
     pub height: i64,
     /// The display string under a text click, and the index in it.
     pub string: Option<(&'a SharedRoot, u32)>,
+    /// The image under the click, which `dx` and `dy` are relative to.
+    pub image: Option<&'a ImageSpecRoot>,
     /// The entry of the window's matrix whose size GNU reports: the output
     /// row, and the index in its text area.
     pub matrix_entry: (i64, i64),
@@ -875,15 +946,22 @@ impl WindowDisplaySnapshot {
                 _ => self.element_source(row, walked.row, &last, &walked),
             },
         };
+        // `buffer_posn_from_coords` reports the whole image, also for a slice.
+        let image = match stop {
+            Stop::On(element) => ImageGlyph::of(row, element.glyph),
+            Stop::LineEnd { .. } | Stop::RowEnd(_) => None,
+        };
+        let (width, height) = image.map_or((width, height), |image| (image.width, image.height));
         Some(WindowPosn {
             point,
             col: hpos + past_end,
             row: body_row,
-            dx: px(to_x - stop_x),
-            dy: at.text_area_y() - body_y,
+            dx: px(to_x - stop_x) + image.map_or(0, |image| image.dx),
+            dy: at.text_area_y() - body_y + image.map_or(0, |image| image.dy),
             width,
             height,
             string,
+            image: image.map(|image| image.spec),
             matrix_entry: (walked.row, hpos),
         })
     }
@@ -950,7 +1028,7 @@ impl WindowDisplaySnapshot {
     /// GNU `marginal_area_string`.
     fn margin_posn<'a>(
         &'a self,
-        shown: &ShownRows,
+        shown: &'a ShownRows,
         part: WindowPart,
         window_x: i64,
         at: TextAreaCoordinate,
@@ -968,6 +1046,8 @@ impl WindowDisplaySnapshot {
             x += self.regions.left_scroll_bar.map_or(0.0, |bar| bar.width);
         }
         let y = at.text_area_y();
+        // The image of the text area stays when the margin shows none.
+        let mut image = None;
         let text_rows = || {
             self.rows
                 .iter()
@@ -1012,6 +1092,7 @@ impl WindowDisplaySnapshot {
                 }
                 found
             });
+            image = under.and_then(|glyph| ImageGlyph::of(row, glyph));
             posn.string = under.and_then(|glyph| {
                 let (source, index) = glyph.provenance.string_index()?;
                 let string = self.display_strings.margin_string(metrics.row, source)?;
@@ -1071,6 +1152,11 @@ impl WindowDisplaySnapshot {
             posn.height = line_height;
         }
         posn.dx = px(x);
+        if let Some(image) = image {
+            posn.image = Some(image.spec);
+            posn.dx += image.dx;
+            posn.dy += image.dy;
+        }
     }
 }
 

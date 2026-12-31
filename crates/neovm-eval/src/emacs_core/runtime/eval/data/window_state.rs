@@ -7395,6 +7395,7 @@ impl WindowDisplaySnapshot {
                 width: 0,
                 height: 0,
                 string: None,
+                image: None,
             };
         };
         let row_height = published.height.max(1);
@@ -7408,10 +7409,16 @@ impl WindowDisplaySnapshot {
         // variable-width faces, stretch spaces, and wide characters resolve
         // from drawn glyphs rather than fixed-width column division.
         let string = self.chrome_string_at(line.area(), window_x);
+        let mut dy = window_y - published.y;
+        let mut image = None;
         let (col, dx, width, height) = if let Some(shown) = self.shown_rows.as_ref()
             && let Some(glyph_row) = shown.chrome_row(line.glyph_row_role())
         {
-            shown.chrome_glyph_metrics(glyph_row, window_x, row_height)
+            let hit = shown.chrome_glyph_at(glyph_row, window_x, row_height);
+            let dx = hit.image.map_or(0, |image| image.dx);
+            dy += hit.image.map_or(0, |image| image.dy);
+            image = hit.image.map(|image| image.spec);
+            (hit.col, hit.dx + dx, hit.width, hit.height)
         } else if let Some(ChromeStringHit { glyph, .. }) = string {
             (glyph.col, window_x - glyph.x, glyph.width, glyph_height)
         } else if window_x < published.end_x {
@@ -7435,10 +7442,11 @@ impl WindowDisplaySnapshot {
             col,
             row,
             dx,
-            dy: window_y - published.y,
+            dy,
             width,
             height,
             string,
+            image,
         }
     }
 
@@ -8145,7 +8153,7 @@ pub enum WindowSnapshotRowAtY<'a> {
 ///
 /// There is no buffer position among these: GNU sets `textpos = -1` for the
 /// chrome branch (src/keyboard.c:5900) and the posn's `posn-point` is nil.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct ChromeLineHit<'a> {
     /// The index of the glyph under X, extended past the row's last glyph by
     /// whole columns.
@@ -8159,6 +8167,8 @@ pub struct ChromeLineHit<'a> {
     pub height: i64,
     /// GNU's return value: the string whose glyph is under X.
     pub string: Option<ChromeStringHit<'a>>,
+    /// The image under X, which `dx` and `dy` are relative to.
+    pub image: Option<&'a super::image_map::ImageSpecRoot>,
 }
 
 /// A string of a chrome line and the one of its glyphs that was hit.
@@ -8536,6 +8546,25 @@ impl WindowChromeLine {
             Self::TabLine => WindowPart::TabLine,
             Self::HeaderLine => WindowPart::HeaderLine,
             Self::ModeLine => WindowPart::ModeLine,
+        }
+    }
+
+    /// The chrome line that PART is.
+    pub const fn of_part(part: WindowPart) -> Option<Self> {
+        match part {
+            WindowPart::TabLine => Some(Self::TabLine),
+            WindowPart::HeaderLine => Some(Self::HeaderLine),
+            WindowPart::ModeLine => Some(Self::ModeLine),
+            WindowPart::Text
+            | WindowPart::VerticalBorder
+            | WindowPart::LeftFringe
+            | WindowPart::RightFringe
+            | WindowPart::LeftMargin
+            | WindowPart::RightMargin
+            | WindowPart::VerticalScrollBar
+            | WindowPart::HorizontalScrollBar
+            | WindowPart::RightDivider
+            | WindowPart::BottomDivider => None,
         }
     }
 

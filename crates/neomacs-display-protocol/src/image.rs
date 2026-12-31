@@ -1,5 +1,6 @@
 //! Immutable image geometry shared by layout, async decoding, and rendering.
 
+use crate::displayed_object::DisplayedObjectRef;
 use crate::types::{ImageId, ImageLoadToken};
 use std::collections::HashSet;
 use std::marker::PhantomData;
@@ -144,6 +145,18 @@ pub struct ImageSourceRect {
     y_end: u16,
 }
 
+/// The edges of the whole image that a part of it reaches.
+///
+/// The margins and the box of an image stand outside its edges, so a part of
+/// the image has them only where it reaches an edge.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ImageEdgesReached {
+    pub left: bool,
+    pub right: bool,
+    pub top: bool,
+    pub bottom: bool,
+}
+
 impl ImageSourceRect {
     const NORMALIZED_MAX: f32 = u16::MAX as f32;
 
@@ -198,6 +211,16 @@ impl ImageSourceRect {
     #[must_use]
     pub fn height(self) -> f32 {
         f32::from(self.y_end - self.y_start) / Self::NORMALIZED_MAX
+    }
+
+    #[must_use]
+    pub fn edges_reached(self) -> ImageEdgesReached {
+        ImageEdgesReached {
+            left: self.x_start == 0,
+            right: self.x_end == u16::MAX,
+            top: self.y_start == 0,
+            bottom: self.y_end == u16::MAX,
+        }
     }
 
     /// Map UV coordinates produced by frame/window clipping into this image
@@ -263,7 +286,7 @@ impl ImageLayoutAdvance {
 /// Non-negative finite logical-pixel margins for an inline image glyph.
 ///
 /// Stored out-of-line in `GlyphRow`'s interned side table (referenced from
-/// `GlyphType::Image` by a 2-byte `GlyphImageMarginsId`), so preserving exact
+/// `GlyphType::Image` by a 2-byte `RowImageId`), so preserving exact
 /// fractional logical pixels (such as `1.0 / device_scale` positive box-stroke
 /// insets at fractional scales) adds zero bytes to `Glyph`.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -352,6 +375,38 @@ impl std::hash::Hash for ImageMargins {
         Self::canonical_bits(self.top).hash(state);
         Self::canonical_bits(self.bottom).hash(state);
     }
+}
+
+/// An image as one row shows it: the geometry the renderer draws with, and
+/// what a mouse position answers about it.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RowImage {
+    pub margins: ImageMargins,
+    /// Absent when no Lisp object names the image.
+    #[serde(skip)]
+    pub shown: Option<ShownImage>,
+}
+
+impl From<ImageMargins> for RowImage {
+    fn from(margins: ImageMargins) -> Self {
+        Self {
+            margins,
+            shown: None,
+        }
+    }
+}
+
+/// The Lisp image a glyph shows, and the size of the whole image without its
+/// margins, of which the glyph may show a slice.
+///
+/// Images that look the same share one [`ImageId`], also when their
+/// specifications differ in a property that draws nothing, such as `:map`. So
+/// the glyph's row keeps the specification, not a table by [`ImageId`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownImage {
+    pub spec: DisplayedObjectRef,
+    pub width: f32,
+    pub height: f32,
 }
 
 /// Optional opaque image background packed into one word. Decoded image

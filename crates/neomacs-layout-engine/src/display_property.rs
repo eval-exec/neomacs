@@ -226,14 +226,14 @@ pub(crate) enum DisplayMediaReplacementProperty {
 impl DisplayMediaReplacementProperty {
     pub(crate) fn direct_replacement(&self) -> Option<DisplayMediaReplacement> {
         match self {
-            Self::Xwidget(media) | Self::Surface(media) => Some(*media),
+            Self::Xwidget(media) | Self::Surface(media) => Some(media.clone()),
             Self::Image | Self::Video | Self::Webkit | Self::SurfaceSource => None,
         }
     }
 
     pub(crate) fn accepts_media_replacement(&self, media: &DisplayMediaReplacement) -> bool {
         matches!(
-            (self, media.kind),
+            (self, &media.kind),
             (
                 Self::Image,
                 crate::display_item::DisplayMediaReplacementKind::Image { .. }

@@ -75,7 +75,7 @@ fn rich_rendered(role: GlyphRowRole, faces: Vec<RealizedFrameFace>) -> RenderedD
         })
         .expect("pointer appearance");
     let margins = row
-        .intern_image_margins(ImageMargins::asymmetric(1.0, 2.0, 3.0, 4.0))
+        .intern_image(ImageMargins::asymmetric(1.0, 2.0, 3.0, 4.0).into())
         .expect("image margins");
     row.glyphs[GlyphArea::LeftMargin.index()].push(Glyph::char('<', face, 7));
     row.glyphs[GlyphArea::RightMargin.index()].push(Glyph::char('>', face, 11));
@@ -99,7 +99,7 @@ fn rich_rendered(role: GlyphRowRole, faces: Vec<RealizedFrameFace>) -> RenderedD
         image_id: 12,
         width_cols: 3,
         source_rect: ImageSourceRect::new(0.25, 0.0, 0.5, 1.0).expect("source rectangle"),
-        margins,
+        row_image: margins,
         opaque_background: ImageOpaqueBackground::new(Some(0x12_34_56)),
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
     };
@@ -223,7 +223,7 @@ fn consuming_materializer_moves_storage_and_complete_payload_with_fresh_identity
         .map(|glyphs| (glyphs.as_ptr(), glyphs.capacity()));
     assert!(original.glyphs.iter().all(|glyphs| !glyphs.is_empty()));
     let pointer_allocation = original.pointer_appearances().as_ptr();
-    let margin_allocation = original.image_margins_table().as_ptr();
+    let margin_allocation = original.images().as_ptr();
     let source_allocation = original.string_sources().as_ptr();
     let run_allocation = original.pointer_runs().as_ptr();
     let composite_allocation = match &original.glyphs[GlyphArea::Text.index()][0].glyph_type {
@@ -245,7 +245,7 @@ fn consuming_materializer_moves_storage_and_complete_payload_with_fresh_identity
         glyph_allocations
     );
     assert_eq!(moved.pointer_appearances().as_ptr(), pointer_allocation);
-    assert_eq!(moved.image_margins_table().as_ptr(), margin_allocation);
+    assert_eq!(moved.images().as_ptr(), margin_allocation);
     assert_eq!(moved.string_sources().as_ptr(), source_allocation);
     assert_eq!(moved.pointer_runs().as_ptr(), run_allocation);
     match &moved.glyphs[GlyphArea::Text.index()][0].glyph_type {

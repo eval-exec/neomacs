@@ -473,7 +473,7 @@ fn resolve_display_replacement_returns_direct_xwidget_media() {
 
     let resolved = resolve_display_replacement(
         Value::NIL,
-        &DisplayMediaReplacementProperty::Xwidget(media),
+        &DisplayMediaReplacementProperty::Xwidget(media.clone()),
         None,
         resolver.default_face(),
         None,

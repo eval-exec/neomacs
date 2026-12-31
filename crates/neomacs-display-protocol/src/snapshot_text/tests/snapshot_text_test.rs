@@ -36,14 +36,14 @@ fn golden_state() -> FrameDisplayState {
     row0.glyphs[text_area].push(Glyph::char('i', FaceId::new(0), 2));
     row0.glyphs[text_area].push(Glyph::stretch(2, FaceId::new(0)));
     let image_margins = row0
-        .intern_image_margins(crate::ImageMargins::default())
+        .intern_image(crate::ImageMargins::default().into())
         .expect("image-margin token");
     row0.glyphs[text_area].push(Glyph {
         glyph_type: GlyphType::Image {
             source_rect: crate::ImageSourceRect::FULL,
             image_id: 7,
             width_cols: 1,
-            margins: image_margins,
+            row_image: image_margins,
             opaque_background: crate::ImageOpaqueBackground::default(),
             presentation: crate::ImageGlyphPresentation::Texture,
         },
