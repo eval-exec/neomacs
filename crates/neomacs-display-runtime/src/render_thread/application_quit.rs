@@ -3,7 +3,7 @@
 use crate::thread_comm::InputEvent;
 use crossbeam_channel::{Sender, TrySendError};
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The delegate's answer is independent of the semantic Quit input route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,10 +212,10 @@ pub(super) enum ApplicationAction {
 }
 
 impl ApplicationAction {
-    pub(super) const fn into_input_event(self) -> InputEvent {
+    pub(super) const fn into_input_event(self, emacs_frame_id: u64) -> InputEvent {
         match self {
-            Self::Quit => InputEvent::ApplicationQuit { emacs_frame_id: 0 },
-            Self::ShowPreferences => InputEvent::ApplicationShowPreferences { emacs_frame_id: 0 },
+            Self::Quit => InputEvent::ApplicationQuit { emacs_frame_id },
+            Self::ShowPreferences => InputEvent::ApplicationShowPreferences { emacs_frame_id },
         }
     }
 
@@ -235,31 +235,40 @@ pub(super) enum ApplicationRequestDelivery {
 }
 
 /// Coalesce one native application request while the bounded frontend queue has
-/// no capacity. AppKit must never block; the event loop retries after draining
-/// input (`thread_comm.rs`: both `ApplicationQuit` and
+/// no capacity, preserving the frame selected when the request was initiated
+/// (`src/nsterm.m:6375-6385`). AppKit must never block; the event loop retries
+/// after draining input (`thread_comm.rs`: both `ApplicationQuit` and
 /// `ApplicationShowPreferences` are durable non-droppable events).
 struct PendingApplicationRequest {
     action: ApplicationAction,
-    pending: AtomicBool,
+    pending_frame: Mutex<Option<u64>>,
 }
 
 impl PendingApplicationRequest {
     const fn new(action: ApplicationAction) -> Self {
         Self {
             action,
-            pending: AtomicBool::new(false),
+            pending_frame: Mutex::new(None),
         }
     }
 
-    fn is_pending(&self) -> bool {
-        self.pending.load(Ordering::Acquire)
+    fn held(&self) -> MutexGuard<'_, Option<u64>> {
+        self.pending_frame
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn send(&self, input: &Sender<InputEvent>) -> ApplicationRequestDelivery {
-        match input.try_send(self.action.into_input_event()) {
+    fn is_pending(&self) -> bool {
+        self.held().is_some()
+    }
+
+    fn send(&self, input: &Sender<InputEvent>, emacs_frame_id: u64) -> ApplicationRequestDelivery {
+        match input.try_send(self.action.into_input_event(emacs_frame_id)) {
             Ok(()) => ApplicationRequestDelivery::Delivered,
             Err(TrySendError::Full(_)) => {
-                self.pending.store(true, Ordering::Release);
+                // Requests made while one is held coalesce and preserve the
+                // first captured frame.
+                self.held().get_or_insert(emacs_frame_id);
                 ApplicationRequestDelivery::Deferred
             }
             Err(TrySendError::Disconnected(_)) => ApplicationRequestDelivery::Disconnected,
@@ -267,9 +276,8 @@ impl PendingApplicationRequest {
     }
 
     fn retry(&self, input: &Sender<InputEvent>) -> Option<ApplicationRequestDelivery> {
-        self.pending
-            .swap(false, Ordering::AcqRel)
-            .then(|| self.send(input))
+        let frame = self.held().take()?;
+        Some(self.send(input, frame))
     }
 }
 
@@ -303,8 +311,9 @@ impl PendingApplicationRequests {
         &self,
         action: ApplicationAction,
         input: &Sender<InputEvent>,
+        emacs_frame_id: u64,
     ) -> ApplicationRequestDelivery {
-        self.slot(action).send(input)
+        self.slot(action).send(input, emacs_frame_id)
     }
 
     pub(super) fn retry_all(
@@ -332,7 +341,7 @@ mod tests {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let pending = PendingApplicationRequests::new();
         assert_eq!(
-            pending.send(ApplicationAction::Quit, &tx),
+            pending.send(ApplicationAction::Quit, &tx, 0),
             ApplicationRequestDelivery::Delivered
         );
         assert!(matches!(
@@ -350,13 +359,33 @@ mod tests {
     }
 
     #[test]
+    fn preferences_carries_the_frame_selected_when_it_was_chosen() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let pending = PendingApplicationRequests::new();
+        assert_eq!(
+            pending.send(ApplicationAction::ShowPreferences, &tx, 7),
+            ApplicationRequestDelivery::Delivered
+        );
+        assert!(!pending.is_pending());
+        assert!(matches!(
+            rx.recv().unwrap(),
+            InputEvent::ApplicationShowPreferences { emacs_frame_id: 7 }
+        ));
+    }
+
+    #[test]
     fn application_show_preferences_queues_and_retries_after_queue_capacity_returns() {
         let (tx, rx) = crossbeam_channel::bounded(1);
         tx.send(InputEvent::WindowClose { emacs_frame_id: 42 })
             .unwrap();
         let pending = PendingApplicationRequests::new();
         assert_eq!(
-            pending.send(ApplicationAction::ShowPreferences, &tx),
+            pending.send(ApplicationAction::ShowPreferences, &tx, 7),
+            ApplicationRequestDelivery::Deferred
+        );
+        // A second click while one is held coalesces and keeps the first frame.
+        assert_eq!(
+            pending.send(ApplicationAction::ShowPreferences, &tx, 9),
             ApplicationRequestDelivery::Deferred
         );
         assert!(pending.is_pending());
@@ -387,7 +416,7 @@ mod tests {
         );
         assert!(matches!(
             rx.recv().unwrap(),
-            InputEvent::ApplicationShowPreferences { emacs_frame_id: 0 }
+            InputEvent::ApplicationShowPreferences { emacs_frame_id: 7 }
         ));
         assert!(!pending.is_pending());
         assert_eq!(
@@ -406,7 +435,7 @@ mod tests {
             .unwrap();
         let pending = PendingApplicationRequests::new();
         assert_eq!(
-            pending.send(ApplicationAction::Quit, &tx),
+            pending.send(ApplicationAction::Quit, &tx, 0),
             ApplicationRequestDelivery::Deferred
         );
         assert!(pending.is_pending());
@@ -449,11 +478,11 @@ mod tests {
             .unwrap();
         let pending = PendingApplicationRequests::new();
         assert_eq!(
-            pending.send(ApplicationAction::ShowPreferences, &tx),
+            pending.send(ApplicationAction::ShowPreferences, &tx, 11),
             ApplicationRequestDelivery::Deferred
         );
         assert_eq!(
-            pending.send(ApplicationAction::Quit, &tx),
+            pending.send(ApplicationAction::Quit, &tx, 0),
             ApplicationRequestDelivery::Deferred
         );
         assert!(pending.is_pending());
@@ -479,7 +508,7 @@ mod tests {
             InputEvent::ApplicationQuit { emacs_frame_id: 0 }
         ));
 
-        // Free the slot again: Preferences delivers next.
+        // Free the slot again: Preferences delivers next with its captured frame.
         assert_eq!(
             pending.retry_all(&tx),
             [
@@ -492,7 +521,7 @@ mod tests {
         );
         assert!(matches!(
             rx.recv().unwrap(),
-            InputEvent::ApplicationShowPreferences { emacs_frame_id: 0 }
+            InputEvent::ApplicationShowPreferences { emacs_frame_id: 11 }
         ));
         assert!(!pending.is_pending());
     }
@@ -504,11 +533,11 @@ mod tests {
             .unwrap();
         let pending = PendingApplicationRequests::new();
         assert_eq!(
-            pending.send(ApplicationAction::Quit, &tx),
+            pending.send(ApplicationAction::Quit, &tx, 0),
             ApplicationRequestDelivery::Deferred
         );
         assert_eq!(
-            pending.send(ApplicationAction::ShowPreferences, &tx),
+            pending.send(ApplicationAction::ShowPreferences, &tx, 7),
             ApplicationRequestDelivery::Deferred
         );
         drop(rx);
@@ -527,11 +556,11 @@ mod tests {
         );
         assert!(!pending.is_pending());
         assert_eq!(
-            pending.send(ApplicationAction::Quit, &tx),
+            pending.send(ApplicationAction::Quit, &tx, 0),
             ApplicationRequestDelivery::Disconnected
         );
         assert_eq!(
-            pending.send(ApplicationAction::ShowPreferences, &tx),
+            pending.send(ApplicationAction::ShowPreferences, &tx, 7),
             ApplicationRequestDelivery::Disconnected
         );
     }

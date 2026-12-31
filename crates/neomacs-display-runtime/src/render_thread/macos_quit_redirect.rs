@@ -94,7 +94,14 @@ pub(super) fn set_confirm_quit(enabled: bool) {
 }
 
 fn queue_application_action(action: ApplicationAction, input_tx: &Sender<InputEvent>) {
-    match PENDING_REQUESTS.send(action, input_tx) {
+    // GNU `showPreferencesWindow:` captures `SELECTED_FRAME ()` when the action
+    // runs (`src/nsterm.m:6375-6385`); zero leaves the evaluator to resolve its
+    // selected frame.
+    let emacs_frame_id = match action {
+        ApplicationAction::Quit => 0,
+        ApplicationAction::ShowPreferences => SELECTED_GUI_ROOT.load(Ordering::Acquire),
+    };
+    match PENDING_REQUESTS.send(action, input_tx, emacs_frame_id) {
         ApplicationRequestDelivery::Delivered => {}
         ApplicationRequestDelivery::Deferred => {
             tracing::warn!(
