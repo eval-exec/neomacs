@@ -23,8 +23,8 @@ use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Signature, type
 use cranelift_codegen::isa::{CallConv, unwind::UnwindInfo};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{Linkage, Module, default_libcall_names};
+use cranelift_jit::JITModule;
+use cranelift_module::{Linkage, Module};
 
 use super::ParallelCompileError;
 use super::runtime_v2::{
@@ -156,7 +156,7 @@ impl PreserveAllTrampoline {
             .map_err(|e| e.to_string())?;
         let c_conv = isa.default_call_conv();
 
-        let mut jit_builder = JITBuilder::with_isa(isa.clone(), default_libcall_names());
+        let mut jit_builder = crate::emacs_core::jit::memory::new_jit_builder_with_isa(isa.clone());
         jit_builder.symbol("nmjit_poll_slow_rust", nmjit_poll_slow_rust as *const u8);
         let mut module = JITModule::new(jit_builder);
 
@@ -498,7 +498,7 @@ impl CallTransitionTrampolines {
             .map_err(|e| e.to_string())?;
         let c_conv = isa.default_call_conv();
 
-        let mut jit_builder = JITBuilder::with_isa(isa.clone(), default_libcall_names());
+        let mut jit_builder = crate::emacs_core::jit::memory::new_jit_builder_with_isa(isa.clone());
         jit_builder.symbol(
             "nmjit_call_general_rust",
             nmjit_call_general_rust as *const u8,

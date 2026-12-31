@@ -50,7 +50,8 @@ fn selected(groups: ShimGroups) -> SelectedShimGroups {
 }
 
 fn reference_ids(choice: RegallocChoice) -> ShimIds {
-    let builder = JITBuilder::with_isa(jit_isa_for(choice).unwrap(), default_libcall_names());
+    let builder =
+        crate::emacs_core::jit::memory::new_jit_builder_with_isa(jit_isa_for(choice).unwrap());
     let mut module = JITModule::new(builder);
     let config = module.target_config();
     ShimIds::declare_selected(
@@ -196,7 +197,8 @@ fn shared_journal_off_preserves_selected_ids_and_on_appends_without_reordering()
 /// dummy bits verify declaration/remapping and linking without Lisp mutation.
 fn journal_payload(array_profile: bool, observation_gate: bool) -> split::JobPayload {
     let choice = RegallocChoice::Full;
-    let builder = JITBuilder::with_isa(jit_isa_for(choice).unwrap(), default_libcall_names());
+    let builder =
+        crate::emacs_core::jit::memory::new_jit_builder_with_isa(jit_isa_for(choice).unwrap());
     let mut module = JITModule::new(builder);
     let config = module.target_config();
     let mut main = groups(!observation_gate, false);

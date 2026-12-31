@@ -400,17 +400,31 @@ environment = os.environ.copy()
 environment["NEOMACS_RUNTIME_ROOT"] = os.path.join(
     app, "Contents", "Resources", "neomacs"
 )
-subprocess.run(
+# Exercise both startup and default-threshold JIT tier-up under the signed
+# hardened runtime (regression check for MAP_JIT / com.apple.security.cs.allow-jit).
+expr = (
+    "(let ((f (byte-compile (lambda (n) "
+    "(let ((s 0) (i 0)) (while (< i n) (setq s (+ s i) i (1+ i))) s))))) "
+    "(dotimes (_ 1500) (funcall f 100)) "
+    "(princ (funcall f 100)))"
+)
+result = subprocess.run(
     [
         os.path.join(app, "Contents", "MacOS", "neomacs"),
         "--batch",
         "--eval",
-        "(kill-emacs 0)",
+        expr,
     ],
     check=True,
+    capture_output=True,
+    text=True,
     env=environment,
     timeout=30,
 )
+if result.stdout.strip() != "4950":
+    raise SystemExit(
+        f"unexpected JIT smoke-test output: {result.stdout!r} (stderr: {result.stderr!r})"
+    )
 PY
 fi
 

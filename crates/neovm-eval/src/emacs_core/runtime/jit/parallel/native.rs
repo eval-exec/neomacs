@@ -2,8 +2,8 @@
 use super::*;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, condcodes::IntCC, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{Linkage, Module, default_libcall_names};
+use cranelift_jit::JITModule;
+use cranelift_module::{Linkage, Module};
 use neovm_value::tagged::gc::symbol_table::abi::*;
 use std::mem::{ManuallyDrop, offset_of};
 
@@ -71,7 +71,7 @@ impl NativeCompiledCode {
     /// This private child has no World or shared compiler/cache side effect.
     #[doc(hidden)]
     pub fn compile(plan: EntryPlan) -> Result<Self, ParallelCompileError> {
-        let builder = JITBuilder::new(default_libcall_names())
+        let builder = crate::emacs_core::jit::memory::new_jit_builder()
             .map_err(|error| ParallelCompileError::Module(error.to_string()))?;
         let mut memory = ExecutableMemory {
             module: ManuallyDrop::new(JITModule::new(builder)),

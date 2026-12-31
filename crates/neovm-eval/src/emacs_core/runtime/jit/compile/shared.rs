@@ -37,8 +37,8 @@ use std::cell::{Cell, RefCell};
 
 use cranelift_codegen::ir::Function;
 use cranelift_frontend::FunctionBuilderContext;
-use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
+use cranelift_jit::JITModule;
+use cranelift_module::{FuncId, Linkage, Module};
 
 use super::lowering::{RegallocChoice, active_regalloc_choice, jit_isa, jit_isa_for};
 use super::shim_refs::{Shim, ShimGroups, ShimIds};
@@ -303,7 +303,7 @@ fn define_per_leaf(
     build: impl FnOnce(&mut JitSink<'_>) -> Result<FuncId, CompileError>,
 ) -> Result<JitDefined, CompileError> {
     let setup_phase = enter_phase(CompilePhase::Setup);
-    let mut builder = JITBuilder::with_isa(jit_isa()?, default_libcall_names());
+    let mut builder = crate::emacs_core::jit::memory::new_jit_builder_with_isa(jit_isa()?);
     if register_shims {
         // Every shim, from the one table (see `shims::JIT_SHIM_TABLE`).
         super::shims::register_shims(&mut builder);
@@ -427,7 +427,8 @@ impl SharedJit {
             }
             return Ok(());
         }
-        let mut builder = JITBuilder::with_isa(jit_isa_for(choice)?, default_libcall_names());
+        let mut builder =
+            crate::emacs_core::jit::memory::new_jit_builder_with_isa(jit_isa_for(choice)?);
         super::shims::register_shims(&mut builder);
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         builder.memory_provider(Box::new(self.arena.handle()));

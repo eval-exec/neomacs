@@ -174,6 +174,11 @@ use neovm_value::intern::SymId;
 #[cfg(feature = "jit")]
 pub mod backend;
 
+/// Platform-aware JIT executable-memory provider (`MAP_JIT` on macOS Hardened
+/// Runtime) and the single `JITBuilder` constructor seam.
+#[cfg(feature = "jit")]
+pub(crate) mod memory;
+
 /// Separate bounded parallel ABI; backend absence is a typed refusal.
 pub(crate) mod parallel;
 

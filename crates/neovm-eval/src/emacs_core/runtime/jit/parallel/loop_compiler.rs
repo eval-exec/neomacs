@@ -30,8 +30,8 @@ use cranelift_codegen::ir::{
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{Linkage, Module, default_libcall_names};
+use cranelift_jit::JITModule;
+use cranelift_module::{Linkage, Module};
 
 /// Memory ordering for cons `car`/`cdr` loads emitted by `nmjit` (`#20299`
 /// Item 1).
@@ -500,7 +500,7 @@ impl CompiledLoopCode {
             .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
         let c_conv = isa.default_call_conv();
 
-        let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
+        let mut jit_builder = crate::emacs_core::jit::memory::new_jit_builder_with_isa(isa);
         jit_builder.symbol("nmjit_poll_trampoline", tramp.addr() as *const u8);
         let mut memory = LoopExecutableMemory {
             module: ManuallyDrop::new(JITModule::new(jit_builder)),
