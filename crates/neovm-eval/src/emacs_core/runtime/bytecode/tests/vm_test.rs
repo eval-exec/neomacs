@@ -8651,6 +8651,311 @@ fn vm_recent_interpreter_call_fast_path_handles_optionals_constants_and_redefini
     assert_eq!(vm.recent_interpreter_call.missing_optionals, 0);
 }
 
+#[test]
+fn vm_trivial_leaf_recent_call_covers_variants_redefinition_and_depth_limit() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
+
+    // 1. `[Op::Return]` 1-arg identity -> ReturnArg { arg_index: 0, op_count: 1 }
+    let id_sym = intern("neovm--test-trivial-leaf-id");
+    let mut id_fn = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
+    id_fn.set_lexical(true);
+    id_fn.set_ops(vec![Op::Return]);
+    id_fn.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(2));
+    eval.obarray
+        .set_symbol_function_id(id_sym, Value::make_bytecode(id_fn));
+
+    // 2. `[Op::StackRef(1), Op::Return]` 2-arg first -> ReturnArg { arg_index: 0, op_count: 2 }
+    let fst_sym = intern("neovm--test-trivial-leaf-fst");
+    let mut fst_fn = ByteCodeFunction::new(LambdaParams::simple(vec![intern("a"), intern("b")]));
+    fst_fn.set_lexical(true);
+    fst_fn.set_ops(vec![Op::StackRef(1), Op::Return]);
+    fst_fn.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(3));
+    eval.obarray
+        .set_symbol_function_id(fst_sym, Value::make_bytecode(fst_fn));
+
+    // 3. `[Op::Return]` with omitted optional -> ReturnImmediate { value: NIL }
+    let opt_sym = intern("neovm--test-trivial-leaf-opt");
+    let mut opt_fn = ByteCodeFunction::new(LambdaParams {
+        required: vec![intern("x")],
+        optional: vec![intern("y")],
+        rest: None,
+    });
+    opt_fn.set_lexical(true);
+    opt_fn.set_ops(vec![Op::Return]);
+    opt_fn.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(3));
+    eval.obarray
+        .set_symbol_function_id(opt_sym, Value::make_bytecode(opt_fn));
+
+    // 4. `[Op::Nil, Op::Return]` and `[Op::True, Op::Return]`
+    let nil_sym = intern("neovm--test-trivial-leaf-nil");
+    let mut nil_fn = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
+    nil_fn.set_lexical(true);
+    nil_fn.set_ops(vec![Op::Nil, Op::Return]);
+    nil_fn.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(2));
+    eval.obarray
+        .set_symbol_function_id(nil_sym, Value::make_bytecode(nil_fn));
+
+    let true_sym = intern("neovm--test-trivial-leaf-true");
+    let mut true_fn = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
+    true_fn.set_lexical(true);
+    true_fn.set_ops(vec![Op::True, Op::Return]);
+    true_fn.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(2));
+    eval.obarray
+        .set_symbol_function_id(true_sym, Value::make_bytecode(true_fn));
+
+    // 5. `[Op::Constant(0), Op::Return]` -> ReturnConstant { const_index: 0 }
+    let const_sym = intern("neovm--test-trivial-leaf-const");
+    let mut const_fn = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
+    const_fn.set_lexical(true);
+    const_fn.set_constants(vec![Value::fixnum(4242)].into());
+    const_fn.set_ops(vec![Op::Constant(0), Op::Return]);
+    const_fn.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(2));
+    eval.obarray
+        .set_symbol_function_id(const_sym, Value::make_bytecode(const_fn));
+
+    let make_loop_caller_1 = |sym: SymId| {
+        let mut caller = ByteCodeFunction::new(LambdaParams::simple(vec![intern("n")]));
+        caller.set_lexical(true);
+        caller.set_constants(vec![Value::from_sym_id(sym), Value::fixnum(0)].into());
+        caller.set_ops(vec![
+            Op::Nil,
+            Op::StackRef(1),
+            Op::Constant(1),
+            Op::Gtr,
+            Op::GotoIfNil(13),
+            Op::Constant(0),
+            Op::StackRef(2),
+            Op::Call(1),
+            Op::StackSet(1),
+            Op::StackRef(1),
+            Op::Sub1,
+            Op::StackSet(2),
+            Op::Goto(1),
+            Op::Return,
+        ]);
+        caller.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(4));
+        caller
+    };
+
+    let mut vm = new_vm(&mut eval);
+    #[cfg(feature = "jit")]
+    {
+        vm.bytecode_tier_policy = BytecodeTierPolicy::InterpreterOnly;
+    }
+
+    // Identity leaf returns final iteration value (1).
+    let res = vm
+        .execute(&make_loop_caller_1(id_sym), vec![Value::fixnum(5)])
+        .expect("id leaf");
+    assert_eq!(res, Value::fixnum(1));
+    assert_eq!(
+        vm.recent_interpreter_call.trivial_leaf,
+        TrivialLeafBody::ReturnArg1Op(0)
+    );
+
+    // 2-arg first leaf returns arg0 (99) while discarding arg1 (n).
+    let mut caller2 = ByteCodeFunction::new(LambdaParams::simple(vec![intern("n")]));
+    caller2.set_lexical(true);
+    caller2.set_constants(
+        vec![
+            Value::from_sym_id(fst_sym),
+            Value::fixnum(0),
+            Value::fixnum(99),
+        ]
+        .into(),
+    );
+    caller2.set_ops(vec![
+        Op::Nil,
+        Op::StackRef(1),
+        Op::Constant(1),
+        Op::Gtr,
+        Op::GotoIfNil(14),
+        Op::Constant(0),
+        Op::Constant(2),
+        Op::StackRef(3),
+        Op::Call(2),
+        Op::StackSet(1),
+        Op::StackRef(1),
+        Op::Sub1,
+        Op::StackSet(2),
+        Op::Goto(1),
+        Op::Return,
+    ]);
+    caller2.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(5));
+    let res = vm
+        .execute(&caller2, vec![Value::fixnum(4)])
+        .expect("fst leaf");
+    assert_eq!(res, Value::fixnum(99));
+    assert_eq!(
+        vm.recent_interpreter_call.trivial_leaf,
+        TrivialLeafBody::ReturnArg2Op(0)
+    );
+
+    // Omitted optional slot returns NIL.
+    let res = vm
+        .execute(&make_loop_caller_1(opt_sym), vec![Value::fixnum(3)])
+        .expect("opt leaf");
+    assert_eq!(res, Value::NIL);
+    assert_eq!(
+        vm.recent_interpreter_call.trivial_leaf,
+        TrivialLeafBody::ReturnNil1Op
+    );
+
+    // Explicit Nil / True leaves.
+    let res = vm
+        .execute(&make_loop_caller_1(nil_sym), vec![Value::fixnum(3)])
+        .expect("nil leaf");
+    assert_eq!(res, Value::NIL);
+    assert_eq!(
+        vm.recent_interpreter_call.trivial_leaf,
+        TrivialLeafBody::ReturnNil2Op
+    );
+
+    let res = vm
+        .execute(&make_loop_caller_1(true_sym), vec![Value::fixnum(3)])
+        .expect("true leaf");
+    assert_eq!(res, Value::T);
+    assert_eq!(
+        vm.recent_interpreter_call.trivial_leaf,
+        TrivialLeafBody::ReturnTrue
+    );
+
+    // Constant leaf.
+    let res = vm
+        .execute(&make_loop_caller_1(const_sym), vec![Value::fixnum(3)])
+        .expect("const leaf");
+    assert_eq!(res, Value::fixnum(4242));
+    assert_eq!(
+        vm.recent_interpreter_call.trivial_leaf,
+        TrivialLeafBody::ReturnConstant(0)
+    );
+
+    // Re-warm `id_sym` into `recent_interpreter_call` so the depth-limit test
+    // exercises the cached trivial-leaf guard directly rather than a cache miss.
+    let id_caller = make_loop_caller_1(id_sym);
+    assert_eq!(
+        vm.execute(&id_caller, vec![Value::fixnum(2)])
+            .expect("warm id leaf"),
+        Value::fixnum(1)
+    );
+    let epoch = vm.ctx.obarray.function_epoch();
+    assert!(
+        vm.recent_interpreter_call
+            .matches(Value::from_sym_id(id_sym), 1, epoch)
+    );
+    assert_eq!(
+        vm.recent_interpreter_call.trivial_leaf,
+        TrivialLeafBody::ReturnArg1Op(0)
+    );
+
+    // Depth-limit check still signals `max-lisp-eval-depth` error on cached trivial leaves.
+    let saved_depth = vm.ctx.depth;
+    let saved_max_depth = vm.ctx.max_depth;
+    vm.ctx.depth = saved_max_depth;
+    let err = vm
+        .execute(&id_caller, vec![Value::fixnum(2)])
+        .expect_err("cached trivial leaf must still enforce max-lisp-eval-depth");
+    vm.ctx.depth = saved_depth;
+    match map_flow(err) {
+        EvalError::Signal { symbol, data, .. } => {
+            assert_eq!(resolve_sym(symbol), "error");
+            assert!(
+                data.first()
+                    .and_then(|v| v.as_utf8_str())
+                    .is_some_and(|msg| msg.contains("max-lisp-eval-depth")),
+                "expected max-lisp-eval-depth error message, got {data:?}"
+            );
+        }
+        other => panic!("expected max-lisp-eval-depth signal, got {other:?}"),
+    }
+}
+
+#[test]
+fn vm_stack_ref_fused_inc_dec_and_compare_handle_overflow_and_floats() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
+
+    // Test StackRef + Sub1 + StackSet + Goto loop on fixnums, bignum boundary
+    // (`most-negative-fixnum` - 1), and float fallback.
+    let mut sub1_fn = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
+    sub1_fn.set_lexical(true);
+    sub1_fn.set_ops(vec![
+        Op::StackRef(0),
+        Op::Sub1,
+        Op::StackSet(1),
+        Op::Goto(4),
+        Op::Return,
+    ]);
+    sub1_fn.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(3));
+
+    let mut add1_fn = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
+    add1_fn.set_lexical(true);
+    add1_fn.set_ops(vec![Op::StackRef(0), Op::Add1, Op::StackSet(1), Op::Return]);
+    add1_fn.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(3));
+
+    let mut vm = new_vm(&mut eval);
+    #[cfg(feature = "jit")]
+    {
+        vm.bytecode_tier_policy = BytecodeTierPolicy::InterpreterOnly;
+    }
+
+    assert_eq!(
+        vm.execute(&sub1_fn, vec![Value::fixnum(10)]).unwrap(),
+        Value::fixnum(9)
+    );
+    // Overflow past most-negative-fixnum must promote to bignum (fallback path).
+    let min_fix = Value::fixnum(Value::MOST_NEGATIVE_FIXNUM);
+    let under = vm.execute(&sub1_fn, vec![min_fix]).unwrap();
+    assert!(
+        under.is_bignum(),
+        "expected bignum promotion, got {under:?}"
+    );
+
+    // Float fallback.
+    let flt = vm.execute(&sub1_fn, vec![Value::make_float(3.5)]).unwrap();
+    assert_eq!(flt.as_float(), Some(2.5));
+
+    // Add1 overflow past most-positive-fixnum must promote to bignum.
+    let max_fix = Value::fixnum(Value::MOST_POSITIVE_FIXNUM);
+    let over = vm.execute(&add1_fn, vec![max_fix]).unwrap();
+    assert!(over.is_bignum(), "expected bignum promotion, got {over:?}");
+
+    // StackRef + Constant + {Gtr, Lss, Leq, Geq, Eqlsign} + forward GotoIfNil
+    // (including float fallback).
+    for (op, input, expected) in [
+        (Op::Gtr, Value::fixnum(5), Value::T),
+        (Op::Gtr, Value::fixnum(0), Value::NIL),
+        (Op::Gtr, Value::make_float(0.5), Value::T),
+        (Op::Lss, Value::fixnum(-1), Value::T),
+        (Op::Lss, Value::fixnum(0), Value::NIL),
+        (Op::Leq, Value::fixnum(0), Value::T),
+        (Op::Leq, Value::fixnum(1), Value::NIL),
+        (Op::Geq, Value::fixnum(0), Value::T),
+        (Op::Geq, Value::fixnum(-1), Value::NIL),
+        (Op::Eqlsign, Value::fixnum(0), Value::T),
+        (Op::Eqlsign, Value::fixnum(1), Value::NIL),
+        (Op::Eqlsign, Value::make_float(0.0), Value::T),
+    ] {
+        let mut cmp_fn = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
+        cmp_fn.set_lexical(true);
+        cmp_fn.set_constants(vec![Value::fixnum(0)].into());
+        cmp_fn.set_ops(vec![
+            Op::StackRef(0),
+            Op::Constant(0),
+            op,
+            Op::GotoIfNil(6),
+            Op::True,
+            Op::Return,
+            Op::Nil,
+            Op::Return,
+        ]);
+        cmp_fn.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(4));
+        let got = vm.execute(&cmp_fn, vec![input]).expect("cmp_fn");
+        assert_eq!(got, expected, "op={op:?} input={input:?}");
+    }
+}
+
 #[path = "fixed_width_inline_route_test.rs"]
 mod fixed_width_inline_route_tests;
 
