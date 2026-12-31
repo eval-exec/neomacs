@@ -967,7 +967,7 @@ mod hull_admission_tests {
     use cranelift_codegen::ir::UserFuncName;
     use cranelift_codegen::settings::{self, Configurable};
     use cranelift_frontend::FunctionBuilderContext;
-    use cranelift_jit::{JITBuilder, JITModule};
+    use cranelift_jit::JITModule;
     use cranelift_module::{Linkage, Module};
     use neovm_value::tagged::gc::{
         BarrierWindow, TaggedHeap, clear_tagged_heap_if_installed, set_tagged_heap,
@@ -1008,9 +1008,8 @@ mod hull_admission_tests {
         let isa = isa_builder
             .finish(settings::Flags::new(flag_builder))
             .expect("finish ISA");
-        let mut module = JITModule::new(JITBuilder::with_isa(
+        let mut module = JITModule::new(crate::emacs_core::jit::memory::new_jit_builder_with_isa(
             isa,
-            cranelift_module::default_libcall_names(),
         ));
 
         let mut sig = module.make_signature();

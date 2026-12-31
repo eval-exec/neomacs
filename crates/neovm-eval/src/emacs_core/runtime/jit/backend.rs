@@ -20,9 +20,9 @@ use cranelift_codegen::ir::{AbiParam, Function, InstBuilder, Signature, UserFunc
 #[cfg(test)]
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 #[cfg(test)]
-use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_jit::JITModule;
 #[cfg(test)]
-use cranelift_module::{Linkage, Module, default_libcall_names};
+use cranelift_module::{Linkage, Module};
 
 /// Failures that can arise while building or finalizing native code.
 ///
@@ -61,8 +61,8 @@ impl std::error::Error for BackendError {}
 pub(crate) fn smoke_compile_add(arg: i64, addend: i64) -> Result<i64, BackendError> {
     // 1. Build the JIT module — it owns the executable-memory allocator and the
     //    native ISA selected for the host.
-    let builder = JITBuilder::new(default_libcall_names())
-        .map_err(|e| BackendError::ModuleInit(e.to_string()))?;
+    let builder =
+        super::memory::new_jit_builder().map_err(|e| BackendError::ModuleInit(e.to_string()))?;
     let mut module = JITModule::new(builder);
 
     // 2-4. Build, declare, and define the function into the module via the
