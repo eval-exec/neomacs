@@ -111,6 +111,7 @@ def run(args):
                     row["separator"],
                     normalize_title(index, row["title"]),
                     row["key_equivalent"],
+                    row["modifier_mask"],
                     row["command_only"],
                     row["has_submenu"],
                 )
