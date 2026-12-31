@@ -226,7 +226,7 @@ fn background_base_update_keeps_active_menu_on_top() {
         shape: TerminalCursorShape::Block,
     };
     rif.overlays
-        .sync_after_base_rasterize(&mut rif.desired, &mut rif.cursor);
+        .sync_after_root_rasterize(&mut rif.desired, &mut rif.cursor);
     rif.diff_and_render();
     let _ = rif.take_output();
 
@@ -315,4 +315,151 @@ fn carry_is_disabled_while_transient_overlay_is_active() {
     let _ = rif.take_output();
     assert_eq!(row_text(&rif, 0), "abcdefgh");
     assert!(rif.carry_permitted(0));
+}
+
+#[test]
+fn child_frame_layer_composites_under_tooltip_and_menu_and_restores_root() {
+    use neomacs_display_protocol::frame_glyphs::{
+        CursorStyle, DisplaySlotId, GlyphRowRole, PhysCursor,
+    };
+    use neomacs_display_protocol::glyph_matrix::{
+        FrameDisplayState, Glyph, GlyphArea, GlyphMatrix, GlyphRow, MatrixRow, WindowMatrixEntry,
+    };
+    use neomacs_display_protocol::types::{Color, FaceId, Rect};
+    use neomacs_display_protocol::{DisplayFrameId, DisplayWindowId};
+
+    let make_frame = |id: u64,
+                      parent_id: Option<u64>,
+                      x: f32,
+                      y: f32,
+                      cols: usize,
+                      rows: usize,
+                      text: &str,
+                      cursor_col: Option<f32>| {
+        let mut state = FrameDisplayState::new(cols, rows, 1.0, 1.0);
+        state.frame_placement = neomacs_display_protocol::PresentedFramePlacement::new(
+            DisplayFrameId::new(id),
+            state.presentation_id,
+            parent_id.map(DisplayFrameId::new),
+            neomacs_display_protocol::ParentFrameRect::new(x, y, cols as f32, rows as f32).unwrap(),
+            0,
+        );
+        state.background = Color::rgb(0.0, 0.0, 0.0);
+        let mut matrix = GlyphMatrix::new(rows, cols);
+        for r in 0..rows {
+            let mut row = GlyphRow::new(GlyphRowRole::Text);
+            for (i, ch) in text.chars().take(cols).enumerate() {
+                row.glyphs[GlyphArea::Text as usize].push(Glyph::char(ch, FaceId::new(0), i));
+            }
+            matrix.rows[r] = MatrixRow::new(row);
+        }
+        let window_id = DisplayWindowId::new((id + 100) as i64);
+        state.window_matrices.push(WindowMatrixEntry {
+            window_id,
+            matrix,
+            pixel_bounds: Rect::new(0.0, 0.0, cols as f32, rows as f32),
+            text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32, rows as f32),
+            text_clip_bounds: None,
+            selected: cursor_col.is_some(),
+        });
+        state.phys_cursor = cursor_col.map(|col| PhysCursor {
+            window_id,
+            charpos: 1,
+            row: 0,
+            col: col as u16,
+            slot_id: DisplaySlotId {
+                window_id,
+                row: 0,
+                col: col as u16,
+            },
+            x: col,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+            ascent: 1.0,
+            style: CursorStyle::FilledBox,
+            color: Color::WHITE,
+            cursor_fg: Color::BLACK,
+            anchor: None,
+        });
+        state
+    };
+
+    let root = make_frame(1, None, 0.0, 0.0, 12, 5, "rootrootroot", Some(0.0));
+    let child = make_frame(2, Some(1), 3.0, 2.0, 4, 1, "CHLD", Some(2.0));
+
+    let mut rif = TtyRif::new(12, 5);
+    rif.rasterize_frame_tree(&root, &[child]);
+    rif.diff_and_render();
+    let _ = rif.take_output();
+
+    assert_eq!(rif.overlays.child_frame_count(), 1);
+    assert_eq!(row_text(&rif, 1), "ro+----+root");
+    assert_eq!(row_text(&rif, 2), "ro|CHLD|root");
+    assert_eq!(row_text(&rif, 3), "ro+----+root");
+    assert_eq!(
+        rif.cursor,
+        TerminalCursorState::Visible {
+            row: 2,
+            col: 5,
+            shape: TerminalCursorShape::Block,
+        },
+        "child frame cursor must override root cursor"
+    );
+
+    // Layer Tooltip above ChildFrame: preserves child frame cursor.
+    rif.set_tooltip_overlay(tooltip_plane(2, 4, "TIP"));
+    rif.diff_and_render();
+    let _ = rif.take_output();
+    assert_eq!(row_text(&rif, 2), "ro|CTIP|root");
+    assert_eq!(
+        rif.cursor,
+        TerminalCursorState::Visible {
+            row: 2,
+            col: 5,
+            shape: TerminalCursorShape::Block,
+        }
+    );
+
+    // Layer Menu above Tooltip and ChildFrame: parks hidden cursor on menu.
+    rif.set_menu_overlay(&picture(&[(2, 5, "MM")], (2, 5)));
+    rif.diff_and_render();
+    let _ = rif.take_output();
+    assert_eq!(row_text(&rif, 2), "ro|CTMM|root");
+    assert_eq!(rif.cursor, TerminalCursorState::HiddenAt { row: 2, col: 5 });
+
+    // Closing Menu uncovers Tooltip and restores child frame cursor.
+    rif.close_menu();
+    rif.diff_and_render();
+    let _ = rif.take_output();
+    assert_eq!(row_text(&rif, 2), "ro|CTIP|root");
+    assert_eq!(
+        rif.cursor,
+        TerminalCursorState::Visible {
+            row: 2,
+            col: 5,
+            shape: TerminalCursorShape::Block,
+        }
+    );
+
+    // Clearing Tooltip uncovers ChildFrame.
+    rif.clear_tooltip_overlay();
+    rif.diff_and_render();
+    let _ = rif.take_output();
+    assert_eq!(row_text(&rif, 2), "ro|CHLD|root");
+
+    // Re-rasterizing without child frames clears the ChildFrame layer and restores root.
+    rif.rasterize_frame_tree(&root, &[]);
+    rif.diff_and_render();
+    let _ = rif.take_output();
+    assert_eq!(rif.overlays.child_frame_count(), 0);
+    assert_eq!(row_text(&rif, 2), "rootrootroot");
+    assert_eq!(
+        rif.cursor,
+        TerminalCursorState::Visible {
+            row: 0,
+            col: 0,
+            shape: TerminalCursorShape::Block,
+        }
+    );
 }

@@ -106,6 +106,16 @@ impl TtyOverlayPlane {
         }
     }
 
+    /// Build a [`TtyOverlayLayer::ChildFrame`] plane from positioned rows and
+    /// an optional cursor override (when the child frame owns the active cursor).
+    pub fn child_frame(rows: Vec<TtyOverlayRow>, cursor: Option<TerminalCursorState>) -> Self {
+        Self {
+            layer: TtyOverlayLayer::ChildFrame,
+            rows,
+            cursor,
+        }
+    }
+
     /// Build a [`TtyOverlayLayer::Tooltip`] plane from positioned rows.
     pub fn tooltip(rows: Vec<TtyOverlayRow>) -> Self {
         Self {
@@ -116,7 +126,8 @@ impl TtyOverlayPlane {
     }
 
     /// Composite this plane onto `grid`, preserving wide-character boundary
-    /// invariants whenever a cell overwrites half of an existing wide glyph.
+    /// invariants and cell metadata whenever a cell overwrites an existing
+    /// cell.
     pub fn composite_onto(&self, grid: &mut TtyGrid) {
         for span in &self.rows {
             for (offset, cell) in span.cells.iter().enumerate() {
@@ -124,13 +135,7 @@ impl TtyOverlayPlane {
                 if span.row >= grid.height || col >= grid.width {
                     break;
                 }
-                if cell.padding() {
-                    grid.set(span.row, col, cell.ch(), cell.attrs(), true);
-                } else if let Some(extenders) = cell.extenders() {
-                    grid.set_cluster(span.row, col, cell.ch(), extenders, cell.attrs(), false);
-                } else {
-                    grid.set(span.row, col, cell.ch(), cell.attrs(), false);
-                }
+                grid.write_cell(span.row, col, cell);
             }
         }
     }
@@ -177,7 +182,10 @@ fn menu_row_to_overlay_row(row: &TerminalMenuRow) -> TtyOverlayRow {
     }
 }
 
-/// Active transient overlay stack owned by [`TtyRif`].
+/// Active overlay stack owned by [`TtyRif`].
+///
+/// Layers composite strictly bottom-to-top according to [`TtyOverlayLayer`]:
+/// `ChildFrame` < `Tooltip` < `Menu`.
 #[derive(Clone, Debug, Default)]
 pub(super) struct TtyOverlayStack {
     /// Snapshot of the base frame (`root` + `ChildFrame`s) behind transient
@@ -185,6 +193,9 @@ pub(super) struct TtyOverlayStack {
     base_grid: Option<TtyGrid>,
     /// Cursor state of the base frame behind transient overlays.
     base_cursor: Option<TerminalCursorState>,
+    /// Active [`TtyOverlayLayer::ChildFrame`] planes in bottom-to-top child
+    /// z-order.
+    child_frames: Vec<TtyOverlayPlane>,
     /// Active [`TtyOverlayLayer::Tooltip`] plane, if any.
     tooltip: Option<TtyOverlayPlane>,
     /// Active [`TtyOverlayLayer::Menu`] plane, if any.
@@ -197,9 +208,37 @@ impl TtyOverlayStack {
         self.tooltip.is_some() || self.menu.is_some()
     }
 
+    #[cfg(test)]
+    #[inline]
+    pub(super) fn child_frame_count(&self) -> usize {
+        self.child_frames.len()
+    }
+
+    pub(super) fn set_child_frames(&mut self, mut planes: Vec<TtyOverlayPlane>) {
+        for plane in &mut planes {
+            plane.layer = TtyOverlayLayer::ChildFrame;
+        }
+        self.child_frames = planes;
+    }
+
+    pub(super) fn clear_child_frames(&mut self) {
+        self.child_frames.clear();
+    }
+
     pub(super) fn clear_base(&mut self) {
         self.base_grid = None;
         self.base_cursor = None;
+    }
+
+    /// Composite all [`TtyOverlayLayer::ChildFrame`] planes in bottom-to-top
+    /// order onto `target` and apply any child-frame cursor override.
+    fn composite_child_frames(&self, target: &mut TtyGrid, cursor: &mut TerminalCursorState) {
+        for plane in &self.child_frames {
+            plane.composite_onto(target);
+            if let Some(overlay_cursor) = plane.cursor {
+                *cursor = overlay_cursor;
+            }
+        }
     }
 
     /// Composite all active transient overlays (`Tooltip`, then `Menu`) in
@@ -216,14 +255,16 @@ impl TtyOverlayStack {
         }
     }
 
-    /// After redisplay rasterizes the base frame (root + child frames) into
-    /// `desired` and `cursor`, refresh the saved base snapshot and re-apply
-    /// any active transient overlays on top so they remain visible.
-    pub(super) fn sync_after_base_rasterize(
+    /// After redisplay rasterizes the root frame into `desired` and `cursor`,
+    /// composite [`TtyOverlayLayer::ChildFrame`] planes, refresh the saved
+    /// base snapshot when transient overlays are active, and re-apply
+    /// [`TtyOverlayLayer::Tooltip`] and [`TtyOverlayLayer::Menu`] on top.
+    pub(super) fn sync_after_root_rasterize(
         &mut self,
         desired: &mut TtyGrid,
         cursor: &mut TerminalCursorState,
     ) {
+        self.composite_child_frames(desired, cursor);
         if !self.has_transient_overlays() {
             self.base_grid = None;
             self.base_cursor = None;

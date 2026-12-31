@@ -371,6 +371,23 @@ impl TtyGrid {
         }
     }
 
+    /// Copy a fully populated [`TtyCell`] from a composited overlay plane into
+    /// `(row, col)`, preserving wide-character boundary neutralization and all
+    /// cell metadata (`blank_erase`, `extenders`, `terminal_advance`).
+    pub(super) fn write_cell(&mut self, row: usize, col: usize, cell: &TtyCell) {
+        if row < self.height && col < self.width {
+            if let Some(written) = self.row_written.get_mut(row) {
+                *written = true;
+            }
+            if !cell.padding() {
+                self.neutralize_overwrite(row, col);
+            }
+            let mut copied = cell.clone();
+            copied.set_materialization(CellMaterialization::Written);
+            self.cells[row * self.width + col] = copied;
+        }
+    }
+
     /// GNU's neutralize_wide_char (dispnew.c): overwriting one half of a
     /// wide base+padding pair must space-fill the surviving half, or the
     /// terminal blanks it while the model keeps it — a divergence no later
@@ -1120,25 +1137,87 @@ impl TtyRif {
         self.cursor = TerminalCursorState::Hidden;
 
         self.rasterize_state_at(root, 0, 0, false);
-        self.composite_child_frames(&children);
+        self.install_child_frame_overlays(&children);
         self.overlays
-            .sync_after_base_rasterize(&mut self.desired, &mut self.cursor);
+            .sync_after_root_rasterize(&mut self.desired, &mut self.cursor);
 
         if diagnostic_knobs::dump_tty_glyphs_enabled() {
             self.dump_tty_glyphs_to_log();
         }
     }
 
-    /// Composite the [`TtyOverlayLayer::ChildFrame`] layer in bottom-to-top
-    /// z-order over the rasterized root frame.
-    pub(super) fn composite_child_frames(&mut self, children: &[&FrameDisplayState]) {
-        for child in children {
-            let outer = child.frame_placement.outer_in_parent();
-            let origin_col = outer.x().round() as i64;
-            let origin_row = outer.y().round() as i64;
-            self.draw_child_border(child, origin_col, origin_row);
-            self.rasterize_state_at(child, origin_col, origin_row, true);
+    /// Rasterize each visible child frame into a [`TtyOverlayLayer::ChildFrame`]
+    /// plane and install them in bottom-to-top z-order on `self.overlays`.
+    pub(super) fn install_child_frame_overlays(&mut self, children: &[&FrameDisplayState]) {
+        if children.is_empty() {
+            self.overlays.clear_child_frames();
+            return;
         }
+        let planes = children
+            .iter()
+            .map(|child| self.rasterize_child_frame_plane(child))
+            .collect();
+        self.overlays.set_child_frames(planes);
+    }
+
+    /// Rasterize a single TTY child frame (plus its optional 1-cell border)
+    /// into a standalone [`layers::TtyOverlayPlane`] clipped to the root grid.
+    fn rasterize_child_frame_plane(
+        &mut self,
+        child: &FrameDisplayState,
+    ) -> layers::TtyOverlayPlane {
+        let outer = child.frame_placement.outer_in_parent();
+        let origin_col = outer.x().round() as i64;
+        let origin_row = outer.y().round() as i64;
+        let grid_width = self.desired.width;
+        let grid_height = self.desired.height;
+        let inner_rows = visible_cell_range(origin_row, child.frame_rows, grid_height);
+        let inner_cols = visible_cell_range(origin_col, child.frame_cols, grid_width);
+        if inner_rows.is_empty() || inner_cols.is_empty() {
+            return layers::TtyOverlayPlane::child_frame(Vec::new(), None);
+        }
+
+        let (min_row, max_row_excl, min_col, max_col_excl) = if child.undecorated {
+            (
+                inner_rows.start,
+                inner_rows.end,
+                inner_cols.start,
+                inner_cols.end,
+            )
+        } else {
+            let frame_rows = usize_to_i64_saturating(child.frame_rows);
+            let frame_cols = usize_to_i64_saturating(child.frame_cols);
+            let top =
+                visible_cell(origin_row.saturating_sub(1), grid_height).unwrap_or(inner_rows.start);
+            let bottom_excl = visible_cell(origin_row.saturating_add(frame_rows), grid_height)
+                .map_or(inner_rows.end, |row| row + 1);
+            let left =
+                visible_cell(origin_col.saturating_sub(1), grid_width).unwrap_or(inner_cols.start);
+            let right_excl = visible_cell(origin_col.saturating_add(frame_cols), grid_width)
+                .map_or(inner_cols.end, |col| col + 1);
+            (top, bottom_excl, left, right_excl)
+        };
+
+        let saved_desired =
+            std::mem::replace(&mut self.desired, TtyGrid::new(grid_width, grid_height));
+        let saved_cursor = std::mem::replace(&mut self.cursor, TerminalCursorState::Hidden);
+        self.draw_child_border(child, origin_col, origin_row);
+        self.rasterize_state_at(child, origin_col, origin_row, true);
+        let child_cursor = child.phys_cursor.as_ref().map(|_| self.cursor);
+        let scratch = std::mem::replace(&mut self.desired, saved_desired);
+        self.cursor = saved_cursor;
+
+        let mut rows = Vec::with_capacity(max_row_excl.saturating_sub(min_row));
+        for row in min_row..max_row_excl {
+            let start = row * grid_width + min_col;
+            let end = row * grid_width + max_col_excl;
+            rows.push(layers::TtyOverlayRow {
+                row,
+                col: min_col,
+                cells: scratch.cells[start..end].to_vec(),
+            });
+        }
+        layers::TtyOverlayPlane::child_frame(rows, child_cursor)
     }
 
     fn rasterize_state_at(
