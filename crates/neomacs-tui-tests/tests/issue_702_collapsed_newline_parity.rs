@@ -20,6 +20,9 @@ use neomacs_tui_tests::{
 };
 use std::{path::PathBuf, time::Duration};
 
+/// Rows of the window's text that the tests compare, on a terminal of 50 rows.
+const WINDOW_ROWS: u16 = 47;
+
 fn run_collapsed_newline_probe(
     binary: PathBuf,
     setup_elisp: &str,
@@ -56,11 +59,15 @@ fn run_collapsed_newline_probe(
         "ISSUE702-COLLAPSE-READY",
         TuiTerminalConfig::new("xterm-256color", 50, 200),
     );
+    // The message leaves the cursor behind its text in the echo area. The
+    // redisplay that ends the startup moves it back into the window, and only
+    // that screen is the one to compare.
     session.read_until_screen(Duration::from_secs(15), |_lines, screen| {
         screen.contents().contains("ISSUE702-COLLAPSE-READY")
+            && screen.cursor_position().0 < WINDOW_ROWS
     });
-    let snap = RawTerminalSnapshot::capture_rows(session.screen(), 0..47);
-    let rows: Vec<String> = (0..47).map(|r| session.row_text(r)).collect();
+    let snap = RawTerminalSnapshot::capture_rows(session.screen(), 0..WINDOW_ROWS);
+    let rows: Vec<String> = (0..WINDOW_ROWS).map(|r| session.row_text(r)).collect();
     session.send_key("C-x");
     session.send_key("C-c");
     let _ = session.run_to_completion(Duration::from_secs(5));
