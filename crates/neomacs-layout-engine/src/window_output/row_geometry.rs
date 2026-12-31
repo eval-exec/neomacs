@@ -59,10 +59,6 @@ impl StringRowTerminatorRole {
 }
 
 pub(super) struct WindowRowGeometry {
-    /// Numeric fixture policy, copied from the exclusively owned Frame.
-    /// Production has neither this override nor an extra selector read.
-    #[cfg(any(test, feature = "redisplay-test-policy"))]
-    pub(super) test_posn_object_extent_mode: Option<neovm_core::window::PosnObjectExtentMode>,
     pub(super) source_extent: crate::types::WindowSourceExtent,
     pub(super) content_kind: neovm_core::window::SnapshotContentKind,
     pub(super) text_row_base: i64,
@@ -107,8 +103,6 @@ pub(super) struct WindowRowGeometry {
 impl WindowRowGeometry {
     pub(super) fn new(text_row_base: usize, text_x: f32, window_top: f32) -> Self {
         Self {
-            #[cfg(any(test, feature = "redisplay-test-policy"))]
-            test_posn_object_extent_mode: None,
             source_extent: crate::types::WindowSourceExtent::Viewport,
             content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
             text_row_base: text_row_base as i64,
@@ -139,15 +133,6 @@ impl WindowRowGeometry {
             invisible_entry_starts: Vec::new(),
             last_invisible_span_end: None,
         }
-    }
-
-    #[inline]
-    fn posn_object_extent_mode(&self) -> neovm_core::window::PosnObjectExtentMode {
-        #[cfg(any(test, feature = "redisplay-test-policy"))]
-        if let Some(mode) = self.test_posn_object_extent_mode {
-            return mode;
-        }
-        neovm_core::window::posn_object_extent_mode()
     }
 
     // Integers in this conservative range remain exact through the nominal
@@ -878,13 +863,7 @@ impl WindowRowGeometry {
             return None;
         }
         self.points.push(DisplayPointSnapshot {
-            role: if self.source_extent == crate::types::WindowSourceExtent::AccessibleEnd
-                || self.posn_object_extent_mode().enabled()
-            {
-                neovm_core::window::DisplayPointRole::InsertionBoundary
-            } else {
-                neovm_core::window::DisplayPointRole::Glyph
-            },
+            role: neovm_core::window::DisplayPointRole::InsertionBoundary,
             buffer_pos: terminator.pos,
             x: progress.x,
             y: progress.y,
@@ -1082,10 +1061,7 @@ impl WindowRowGeometry {
         col: usize,
     ) {
         self.push_text_display_point(buffer_pos, x, y, width, height, row, col);
-        if (self.source_extent == crate::types::WindowSourceExtent::AccessibleEnd
-            || self.posn_object_extent_mode().enabled())
-            && let Some(point) = self.points.last_mut()
-        {
+        if let Some(point) = self.points.last_mut() {
             point.role = neovm_core::window::DisplayPointRole::InsertionBoundary;
         }
     }
@@ -1110,15 +1086,8 @@ impl WindowRowGeometry {
         if !self.content_kind.has_points() {
             return;
         }
-        let role = if self.source_extent == crate::types::WindowSourceExtent::AccessibleEnd
-            || self.posn_object_extent_mode().enabled()
-        {
-            neovm_core::window::DisplayPointRole::InsertionBoundary
-        } else {
-            neovm_core::window::DisplayPointRole::Glyph
-        };
         self.points.push(DisplayPointSnapshot {
-            role,
+            role: neovm_core::window::DisplayPointRole::InsertionBoundary,
             buffer_pos,
             x: (x - self.text_x).round() as i64,
             y: (y - self.window_top).round() as i64,

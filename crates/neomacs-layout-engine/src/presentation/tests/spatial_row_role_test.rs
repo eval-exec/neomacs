@@ -32,7 +32,7 @@ fn indexed_row_hits_preserve_eager_canonical_point_roles() {
             col: column as i64,
         })
         .collect();
-    let mut snapshot = WindowDisplaySnapshot {
+    let snapshot = WindowDisplaySnapshot {
         points: points.clone(),
         point_rows: Some(DisplayPointRows::from_points(points)),
         rows: vec![DisplayRowSnapshot {
@@ -50,9 +50,6 @@ fn indexed_row_hits_preserve_eager_canonical_point_roles() {
         }],
         ..Default::default()
     };
-    snapshot
-        .set_posn_object_extent_mode_for_test(Some(neovm_core::window::PosnObjectExtentMode::On));
-    assert!(snapshot.posn_object_extent_mode().enabled());
     let body = Rect::new(0.0, 0.0, 4.0, 1.0);
     let mut flat = snapshot.clone();
     flat.point_rows = None;

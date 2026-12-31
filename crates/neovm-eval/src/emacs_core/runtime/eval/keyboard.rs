@@ -11438,7 +11438,6 @@ impl crate::emacs_core::eval::Context {
                     let (object_width, object_height) = if part
                         == crate::emacs_core::eval::data::window_state::WindowPart::Text
                         && frame.effective_window_system().is_none()
-                        && frame.posn_object_extent_mode().enabled()
                     {
                         crate::emacs_core::eval::data::posn_object_extent::retained_posn_extent(
                             Some(snapshot),
@@ -11767,7 +11766,6 @@ impl crate::emacs_core::eval::Context {
                 );
                 if region.kind() == neomacs_display_protocol::PresentedRegionKind::TextBody
                     && frame.effective_window_system().is_none()
-                    && frame.posn_object_extent_mode().enabled()
                 {
                     let output_row = snapshot
                         .body_rows
@@ -11804,8 +11802,7 @@ impl crate::emacs_core::eval::Context {
             }
             (crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(snapshot), None)
                 if region.kind() == neomacs_display_protocol::PresentedRegionKind::TextBody
-                    && frame.effective_window_system().is_none()
-                    && frame.posn_object_extent_mode().enabled() =>
+                    && frame.effective_window_system().is_none() =>
             {
                 let extent = walked_from_blank(snapshot)
                     .map_or(

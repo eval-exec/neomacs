@@ -30,14 +30,8 @@ pub(crate) fn position_buffer_rows(
     window_bounds: neomacs_display_protocol::types::Rect,
     matrix_ncols: usize,
     directions: &crate::row_directions::RowDirections,
-    #[cfg(any(test, feature = "redisplay-test-policy"))]
-    mode: neovm_core::window::PosnObjectExtentMode,
 ) -> Result<PreparedBody, RowProgramError> {
     let mut geometry = WindowRowGeometry::new(text_row_base, text_x, window_top);
-    #[cfg(any(test, feature = "redisplay-test-policy"))]
-    {
-        geometry.test_posn_object_extent_mode = Some(mode);
-    }
     let mut glyph_rows = Vec::with_capacity(computed.len());
     let mut display_string_glyphs = Vec::new();
     let mut y = body_y;

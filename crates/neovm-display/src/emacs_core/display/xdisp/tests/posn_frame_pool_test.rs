@@ -1,8 +1,8 @@
 //! Accepted producer -> split -> query lifecycle for GNU's immutable frame pool.
 use super::*;
 use crate::window::{
-    DisplayPointRole, DisplayPointSnapshot, DisplayRowSnapshot, PosnObjectExtentMode,
-    SplitDirection, SplitPlacement, WindowDisplaySnapshot, WindowPresentationSnapshot,
+    DisplayPointRole, DisplayPointSnapshot, DisplayRowSnapshot, SplitDirection, SplitPlacement,
+    WindowDisplaySnapshot, WindowPresentationSnapshot,
 };
 use neomacs_display_protocol::glyph_matrix::{
     FrameDisplayState, GlyphMatrix, GlyphRow, MatrixRow, WindowMatrixEntry,
@@ -83,7 +83,6 @@ fn tty_posn_split_without_local_output_reads_the_accepted_frame_pool() {
         ..Default::default()
     });
     {
-        let _on = PosnExtentFixtureGuard::set(PosnObjectExtentMode::On);
         eval.frame_manager_mut()
             .get_mut(frame_id)
             .unwrap()
@@ -224,23 +223,7 @@ fn tty_posn_split_without_local_output_reads_the_accepted_frame_pool() {
         (3, 0, "(0 . 0)"),
         (7, 1, "(1 . 0)"),
     ] {
-        let off = {
-            let _off = PosnExtentFixtureGuard::set(PosnObjectExtentMode::Off);
-            query(&mut eval, x, y)
-        };
-        let on = {
-            let _on = PosnExtentFixtureGuard::set(PosnObjectExtentMode::On);
-            query(&mut eval, x, y)
-        };
-        assert_eq!(
-            on[..8],
-            off[..8],
-            "source and geometry remain the existing live query contract"
-        );
-        assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&off[9]),
-            "(1 . 1)"
-        );
+        let on = query(&mut eval, x, y);
         assert_eq!(
             neovm_eval::emacs_core::print::print_value(&on[9]),
             expected,
@@ -253,9 +236,8 @@ fn tty_posn_split_without_local_output_reads_the_accepted_frame_pool() {
         frame.redisplay_snapshot(child).is_none(),
         "query-only rows cannot publish current matrix state"
     );
-    assert_eq!(calls.get(), 8);
+    assert_eq!(calls.get(), 4);
     // A refused identity is no publication authority either.
-    let _on = PosnExtentFixtureGuard::set(PosnObjectExtentMode::On);
     assert!(
         eval.frame_manager_mut()
             .get_mut(frame_id)

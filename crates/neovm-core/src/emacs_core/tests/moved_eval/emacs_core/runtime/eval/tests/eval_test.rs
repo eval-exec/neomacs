@@ -5833,7 +5833,6 @@ fn read_char_mouse_press_uses_clicked_window_geometry() {
             line_number_cols: 0,
             line_number_pixel_width: 0,
             line_number_row_capacity: 0,
-            test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
                 buffer_pos: neovm_edit::buffer::LispCharPos1::new(77),
@@ -5895,7 +5894,8 @@ fn read_char_mouse_press_uses_clicked_window_geometry() {
     );
     assert_eq!(
         position_slots[9],
-        Value::cons(Value::fixnum(8), Value::fixnum(16))
+        Value::cons(Value::fixnum(0), Value::fixnum(0)),
+        "no terminal matrix has been drawn"
     );
 }
 
@@ -5986,7 +5986,6 @@ fn read_key_sequence_uses_clicked_window_local_map_for_mouse_event() {
             line_number_cols: 0,
             line_number_pixel_width: 0,
             line_number_row_capacity: 0,
-            test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
                 buffer_pos: neovm_edit::buffer::LispCharPos1::new(77),
@@ -6141,7 +6140,6 @@ fn read_key_sequence_drops_unbound_down_mouse_before_bound_click() {
             line_number_cols: 0,
             line_number_pixel_width: 0,
             line_number_row_capacity: 0,
-            test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
                 buffer_pos: neovm_edit::buffer::LispCharPos1::new(77),
@@ -6867,7 +6865,6 @@ fn read_key_sequence_uses_clicked_window_buffer_local_minor_mode_maps() {
             line_number_cols: 0,
             line_number_pixel_width: 0,
             line_number_row_capacity: 0,
-            test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
                 buffer_pos: neovm_edit::buffer::LispCharPos1::new(77),
@@ -7018,7 +7015,6 @@ fn read_key_sequence_prefixes_mode_line_mouse_click_for_lookup() {
             line_number_cols: 0,
             line_number_pixel_width: 0,
             line_number_row_capacity: 0,
-            test_posn_object_extent_mode: None,
             points: Vec::new(),
             rows: Vec::new(),
         }],

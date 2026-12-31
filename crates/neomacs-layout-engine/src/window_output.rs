@@ -3361,14 +3361,6 @@ impl WindowOutputEmitter {
         );
     }
 
-    #[cfg(any(test, feature = "redisplay-test-policy"))]
-    pub(crate) fn set_posn_object_extent_mode_for_test(
-        &mut self,
-        mode: neovm_core::window::PosnObjectExtentMode,
-    ) {
-        self.geometry.test_posn_object_extent_mode = Some(mode);
-    }
-
     pub(crate) fn set_source_extent(&mut self, extent: crate::types::WindowSourceExtent) {
         self.geometry.source_extent = extent;
     }
@@ -3584,10 +3576,6 @@ impl WindowOutputEmitter {
         let chrome_strings = self.chrome_strings.finish(evaluator);
         let display_strings = self.display_strings.finish(evaluator);
         let snapshot = WindowDisplaySnapshot {
-            #[cfg(any(test, feature = "redisplay-test-policy"))]
-            test_posn_object_extent_mode: Some(
-                evaluator.frame_manager().posn_object_extent_mode(frame_id),
-            ),
             posn_matrix: None,
             shown_rows: None,
             window_id,

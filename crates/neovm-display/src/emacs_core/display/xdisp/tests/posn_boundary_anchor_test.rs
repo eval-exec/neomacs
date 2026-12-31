@@ -2,9 +2,7 @@
 //! Live GNU expectation is also checked by the unchanged actual SGR oracle.
 use super::*;
 use crate::window::DisplayFrameTestExt;
-use crate::window::{
-    DisplayPointRole, DisplayPointSnapshot, DisplayRowSnapshot, PosnObjectExtentMode,
-};
+use crate::window::{DisplayPointRole, DisplayPointSnapshot, DisplayRowSnapshot};
 use neomacs_display_protocol::posn_object_extent::{PosnMatrixRow, PosnMatrixSnapshot};
 
 #[test]
@@ -86,21 +84,6 @@ fn tty_extent_on_retains_canonical_eol_and_synthetic_tail_offsets() {
         )
         .expect("canonical terminal query")
     };
-    {
-        let _off = PosnExtentFixtureGuard::set(PosnObjectExtentMode::Off);
-        // `TextAreaClick::apply` now always computes GNU `buffer_posn_from_coords`
-        // `(dx . dy)` offsets (`src/dispnew.c:6347-6348`): EOL x=6 -> click 39
-        // gives `(33 . 0)`, empty EOB x=0 -> click 1 gives `(1 . 0)`.
-        assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&query(&mut eval, 39, 0)),
-            "(#<window 1> 7 (39 . 0) 0 nil 7 (39 . 0) nil (33 . 0) (1 . 1))"
-        );
-        assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&query(&mut eval, 1, 1)),
-            "(#<window 1> 8 (1 . 1) 0 nil 8 (1 . 1) nil (1 . 0) (1 . 1))"
-        );
-    }
-    let _on = PosnExtentFixtureGuard::set(PosnObjectExtentMode::On);
     // Exact baseline-red anchors from live GNU31.1 after common menu0 setup:
     // EOLx6 -> click39 gives dx33; empty EOBx0 -> click1 gives dx1.
     assert_eq!(
@@ -276,21 +259,7 @@ fn tty_extent_on_empty_hscrolled_eob_offsets_preserve_off_geometry() {
         neovm_value::value::list_to_vec(&posn).expect("full posn")
     };
     for (x, y, dx, dy) in [(0, 1, 9, 0), (3, 6, 12, 5)] {
-        let baseline = {
-            let _off = PosnExtentFixtureGuard::set(PosnObjectExtentMode::Off);
-            query(&mut eval, x, y)
-        };
-        let current = {
-            let _on = PosnExtentFixtureGuard::set(PosnObjectExtentMode::On);
-            query(&mut eval, x, y)
-        };
-        // Legacy source/XY/column/visibility is outside this sidecar change.
-        for cell in [0, 1, 2, 3, 4, 5, 6, 7] {
-            assert_eq!(
-                neovm_eval::emacs_core::print::print_value(&current[cell]),
-                neovm_eval::emacs_core::print::print_value(&baseline[cell])
-            );
-        }
+        let current = query(&mut eval, x, y);
         assert_eq!(
             neovm_eval::emacs_core::print::print_value(&current[8]),
             format!("({dx} . {dy})")
@@ -300,19 +269,16 @@ fn tty_extent_on_empty_hscrolled_eob_offsets_preserve_off_geometry() {
             "(1 . 0)"
         );
     }
-    {
-        let _on = PosnExtentFixtureGuard::set(PosnObjectExtentMode::On);
-        let ordinary_tab = query(&mut eval, 1, 0);
-        assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&ordinary_tab[8]),
-            "(0 . 0)"
-        );
-        let ordinary_newline = query(&mut eval, 7, 0);
-        assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&ordinary_newline[8]),
-            "(3 . 0)"
-        );
-    }
+    let ordinary_tab = query(&mut eval, 1, 0);
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&ordinary_tab[8]),
+        "(0 . 0)"
+    );
+    let ordinary_newline = query(&mut eval, 7, 0);
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&ordinary_newline[8]),
+        "(3 . 0)"
+    );
     assert_eq!(
         eval.frame_manager()
             .get(frame_id)

@@ -669,12 +669,6 @@ impl TextWindowBeginRequest {
             self.text_area_left,
             self.window_top,
         );
-        #[cfg(any(test, feature = "redisplay-test-policy"))]
-        output_emitter.set_posn_object_extent_mode_for_test(
-            evaluator
-                .frame_manager()
-                .posn_object_extent_mode(self.frame_id),
-        );
         output_emitter.set_source_extent(self.source_extent);
         output_emitter.set_content_kind(self.content_kind);
         if let Some(origin) = self.text_origin {
