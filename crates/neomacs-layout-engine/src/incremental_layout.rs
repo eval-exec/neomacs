@@ -2938,13 +2938,10 @@ impl RetainedWindowMatrix {
                     .collect(),
             }
         });
-        let reused_display_strings =
-            self.display_snapshot
-                .display_strings
-                .filter_map_glyphs(|mut glyph| {
-                    glyph.row = *remap.get(&glyph.row)?;
-                    Some(glyph)
-                });
+        let reused_display_strings = self
+            .display_snapshot
+            .display_strings
+            .map_rows(|row| remap.get(&row).copied());
         let mut exposed_row_count = body.len().saturating_sub(reused_count);
         if extend_exposed_tail_count {
             let remaining_rows = ((visible_bottom - exposed_text_y) / curr.char_height.max(1.0))
@@ -3571,7 +3568,7 @@ impl RetainedWindowMatrix {
         let mut reused_display_strings = self
             .display_snapshot
             .display_strings
-            .filter_map_glyphs(|glyph| above_indices.contains(&glyph.row).then_some(glyph));
+            .map_rows(|row| above_indices.contains(&row).then_some(row));
         let dirty_row = body[first_dirty].1;
         // The dirty SPAN: every body row whose OLD extent intersects
         // `[dirty_start, dirty_end_old)` must be relaid — with property changes
@@ -3839,13 +3836,10 @@ impl RetainedWindowMatrix {
                 let below_display_strings = self
                     .display_snapshot
                     .display_strings
-                    .filter_map_glyphs(|mut glyph| {
-                        if !below_indices.contains(&glyph.row) {
-                            return None;
-                        }
-                        glyph.buffer_pos = shift(glyph.buffer_pos);
-                        Some(glyph)
-                    });
+                    .map_rows_and_positions(
+                        |row| below_indices.contains(&row).then_some(row),
+                        &shift,
+                    );
                 reused_display_strings = reused_display_strings.merge(&below_display_strings);
                 let span_end_row = body[span_last].1;
                 return Some(ScrollReplay {

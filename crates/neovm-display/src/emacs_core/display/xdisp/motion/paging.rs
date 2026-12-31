@@ -1631,10 +1631,7 @@ pub(super) fn build_spliced_carried_snapshot<'a>(
     let mut spliced_rows = Vec::new();
     let mut spliced_body_rows = Vec::new();
     let mut spliced_points = Vec::new();
-    let mut spliced_strings: Vec<neovm_value::tagged::transport::SharedRoot> = Vec::new();
-    let mut spliced_string_glyphs: Vec<crate::window::PresentedDisplayStringGlyph> = Vec::new();
-    let mut string_index_remap: std::collections::HashMap<(usize, u32), u32> =
-        std::collections::HashMap::new();
+    let mut spliced_strings = Vec::new();
     let mut last_eob_motion = base.eob_overlay_motion;
     let mut content_kind = base.content_kind;
     let mut combined_display_when: Option<crate::window::SnapshotDisplayWhenStatus> = None;
@@ -1669,46 +1666,13 @@ pub(super) fn build_spliced_carried_snapshot<'a>(
                 pt.y = pt.y.saturating_add(dy);
                 spliced_points.push(pt);
             }
-            if !source_snap.display_strings.is_empty() {
-                let glyphs = source_snap.display_strings.glyphs();
-                let start = glyphs.partition_point(|g| g.row < row.row);
-                let source_key = source_snap as *const WindowDisplaySnapshot as usize;
-                let source_strings = source_snap.display_strings.strings();
-                for glyph in &glyphs[start..] {
-                    if glyph.row != row.row {
-                        break;
-                    }
-                    let new_string_index = if let Some(&mapped) =
-                        string_index_remap.get(&(source_key, glyph.string_index))
-                    {
-                        mapped
-                    } else if let Some(root) = source_strings.get(glyph.string_index as usize)
-                        && let Ok(mapped) = u32::try_from(spliced_strings.len())
-                    {
-                        spliced_strings.push(root.clone());
-                        string_index_remap.insert((source_key, glyph.string_index), mapped);
-                        mapped
-                    } else {
-                        continue;
-                    };
-                    spliced_string_glyphs.push(crate::window::PresentedDisplayStringGlyph {
-                        row: new_row_idx,
-                        x: glyph.x,
-                        col: glyph.col,
-                        buffer_pos: glyph.buffer_pos,
-                        string_index: new_string_index,
-                        charpos: glyph.charpos,
-                    });
-                }
-            }
+            spliced_strings.push((&source_snap.display_strings, row.row, new_row_idx));
         } else {
             // Only a contiguous suffix of rows with complete points can be
             // indexed via `full_points_from_row`.
             full_points_start = None;
             spliced_points.clear();
             spliced_strings.clear();
-            spliced_string_glyphs.clear();
-            string_index_remap.clear();
         }
         last_eob_motion = source_snap.eob_overlay_motion;
     }
@@ -1720,14 +1684,10 @@ pub(super) fn build_spliced_carried_snapshot<'a>(
         full_points_start
     } else {
         spliced_points.clear();
-        spliced_string_glyphs.clear();
+        spliced_strings.clear();
         None
     };
-    let display_strings = if spliced_string_glyphs.is_empty() {
-        crate::window::PresentedWindowDisplayStrings::default()
-    } else {
-        crate::window::PresentedWindowDisplayStrings::new(spliced_strings, spliced_string_glyphs)
-    };
+    let display_strings = crate::window::PresentedWindowDisplayStrings::spliced(&spliced_strings);
     WindowDisplaySnapshot {
         window_id,
         content_kind,

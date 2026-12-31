@@ -13177,13 +13177,20 @@ fn make_window_part_position(
         crate::window::WindowPart::LeftFringe | crate::window::WindowPart::RightFringe => 0,
         _ => metrics.col,
     };
+    // Only a margin shows strings (`marginal_area_string`, src/dispnew.c).
+    let string = match part {
+        crate::window::WindowPart::LeftMargin | crate::window::WindowPart::RightMargin => {
+            metrics.posn_string
+        }
+        _ => Value::NIL,
+    };
     let (object_width, object_height) = metrics.object_dimensions();
     Value::list(vec![
         Value::make_window(window_id.0),
         Value::symbol(area),
         Value::cons(Value::fixnum(metrics.x), Value::fixnum(metrics.y)),
         Value::fixnum(0),
-        Value::NIL,
+        string,
         Value::fixnum(metrics.point.as_i64()),
         Value::cons(Value::fixnum(col), Value::fixnum(metrics.row)),
         Value::NIL,

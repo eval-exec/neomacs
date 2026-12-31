@@ -73,6 +73,24 @@
                        (- (nth 2 outside) left 20)))
         (posn-grid-ask (concat name "-edge") x y left top)))))
 
+(defun posn-grid-margins (name)
+  "Ask all over both margins, on every line and below the text."
+  (let* ((width (frame-char-width))
+         (height (frame-char-height))
+         (inside (window-inside-pixel-edges))
+         (outside (window-pixel-edges))
+         (left (nth 0 outside))
+         (right (nth 2 inside))
+         (room (- (nth 2 outside) right)))
+    (dolist (line '(0 1 2 3 9))
+      (dotimes (step 24)
+        (let ((x (* step (/ width 2)))
+              (y (+ (* line height) 4)))
+          (posn-grid-ask (concat name "-left") x y left (nth 1 inside))
+          (when (< x room)
+            (posn-grid-ask (concat name "-right") x y right
+                           (nth 1 inside))))))))
+
 (defun posn-grid-points (name)
   "Ask where every position is, and where columns lead from each line."
   (dotimes (index (point-max))
@@ -163,6 +181,30 @@
                   (lambda ()
                     (insert "abcdef\nghi\n")
                     (set-window-margins nil 3 2)))
+  (posn-grid-text "margin-strings"
+                  (lambda ()
+                    (insert "abcdef\nghi\nj\nk\n")
+                    (set-window-margins nil 6 5)
+                    (put-text-property 1 2 'display '((margin left-margin) "MM"))
+                    (put-text-property 3 4 'display '((margin right-margin) "RR"))
+                    (put-text-property
+                     9 10 'display
+                     (list '(margin left-margin)
+                           (concat "a" (propertize "bc" 'face 'bold)
+                                   (propertize "X" 'display "in") "d")))
+                    (overlay-put (make-overlay 12 12) 'before-string
+                                 (propertize " " 'display '((margin right-margin) "OV")))))
+  (posn-grid-margins "margin-strings")
+  ;; Redisplay keeps the rows that an edit below them did not touch, and moves
+  ;; those below an edit above them.
+  (goto-char (point-max))
+  (insert "z")
+  (posn-grid-settle)
+  (posn-grid-margins "margin-strings-below")
+  (goto-char 5)
+  (insert "\n")
+  (posn-grid-settle)
+  (posn-grid-margins "margin-strings-above")
   (posn-grid-text "header"
                   (lambda ()
                     (setq header-line-format "HEAD")

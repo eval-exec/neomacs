@@ -714,11 +714,7 @@ impl EditSyncPlan {
                     })
                     .collect(),
             });
-        let display_strings = self.display_strings.filter_map_glyphs(|mut glyph| {
-            let new_row = *kept.get(&glyph.row)?;
-            glyph.row = new_row;
-            Some(glyph)
-        });
+        let display_strings = self.display_strings.map_rows(|row| kept.get(&row).copied());
         EditSyncInstall {
             rows,
             row_snapshots,
@@ -845,13 +841,7 @@ pub(crate) fn shifted_snapshots(
     let display_strings = prev
         .display_snapshot
         .display_strings
-        .filter_map_glyphs(|mut glyph| {
-            if !indices.contains(&glyph.row) {
-                return None;
-            }
-            glyph.buffer_pos = shift(glyph.buffer_pos);
-            Some(glyph)
-        });
+        .map_rows_and_positions(|row| indices.contains(&row).then_some(row), &shift);
     (rows, points, point_rows, display_strings)
 }
 

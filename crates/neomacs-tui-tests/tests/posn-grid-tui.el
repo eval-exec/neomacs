@@ -108,6 +108,23 @@
      . ,(lambda ()
           (insert "abcdef\nghi\n")
           (set-window-margins nil 3 2)))
+    ("margin-strings"
+     . ,(lambda ()
+          (insert "abcdef\nghi\nj\nk\n")
+          (set-window-margins nil 6 5)
+          (put-text-property 1 2 'display '((margin left-margin) "MM"))
+          (put-text-property
+           9 10 'display
+           (list '(margin left-margin)
+                 (concat "a" (propertize "bc" 'face 'bold)
+                         (propertize "X" 'display "in") "d")))
+          ;; The border of a window beside another one takes the place of the
+          ;; strings in its right margin, which is a different subject.
+          (when (window-full-width-p)
+            (put-text-property 3 4 'display '((margin right-margin) "R漢"))
+            (overlay-put
+             (make-overlay 12 12) 'before-string
+             (propertize " " 'display '((margin right-margin) "OV"))))))
     ("header"
      . ,(lambda ()
           (setq header-line-format "HEAD")

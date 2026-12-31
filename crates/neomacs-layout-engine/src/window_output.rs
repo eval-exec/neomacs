@@ -60,7 +60,8 @@ use crate::window_layout::WindowChromeMetrics;
 use neomacs_display_protocol::effect_config::EffectsConfig;
 use neomacs_display_protocol::frame_glyphs::{CursorStyle, DisplaySlotId, PhysCursor};
 use neomacs_display_protocol::glyph_matrix::{
-    CursorAnchor, CursorItemRole, Glyph, GlyphArea, GlyphRow, GlyphType, TextGeometryUnits,
+    CursorAnchor, CursorItemRole, Glyph, GlyphArea, GlyphRow, GlyphStringSourceId, GlyphType,
+    TextGeometryUnits,
 };
 use neomacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 use neovm_core::buffer::{CharPos0, EmacsBytePos, LispCharPos1, TextPositionAnchor};
@@ -68,9 +69,9 @@ use neovm_core::emacs_core::Context;
 use neovm_core::window::geometry::CellOrigin;
 use neovm_core::window::{
     DisplayPointSnapshot, DisplayRowSnapshot, MatrixRow0, PresentedDisplayStringGlyph,
-    PresentedWindowChromeArea, PresentedWindowChromeString, PresentedWindowChromeStrings,
-    PresentedWindowDisplayStrings, PresentedWindowRegions, WindowCursorKind, WindowCursorPos,
-    WindowCursorSnapshot, WindowDisplaySnapshot,
+    PresentedMarginString, PresentedWindowChromeArea, PresentedWindowChromeString,
+    PresentedWindowChromeStrings, PresentedWindowDisplayStrings, PresentedWindowRegions,
+    WindowCursorKind, WindowCursorPos, WindowCursorSnapshot, WindowDisplaySnapshot,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -835,7 +836,7 @@ pub(crate) struct RowOutputProgressCheckpoint {
     row_position: crate::display_row::builder::DisplayRowPosition,
     hscroll_projection: Option<CanonicalHscrollProjection>,
     hscroll_glyphless_advance_len: usize,
-    display_string_glyph_len: Option<usize>,
+    display_string_lengths: Option<CurrentRowStringLengths>,
 }
 
 impl RowOutputProgressCheckpoint {
@@ -850,7 +851,7 @@ impl RowOutputProgressCheckpoint {
             row_position,
             hscroll_projection: None,
             hscroll_glyphless_advance_len: 0,
-            display_string_glyph_len: None,
+            display_string_lengths: None,
         }
     }
 
@@ -1637,18 +1638,61 @@ impl DisplayStringGlyphPos {
     }
 }
 
+/// The strings and string glyphs of the window rows laid out so far.
+#[derive(Debug, Default)]
+struct DisplayStringBuilder {
+    strings: Vec<neovm_core::tagged::transport::SharedRoot>,
+    /// Lisp `eq` identity (`Value::bits`) of each entry in `strings`, so
+    /// registration dedupes by object in O(1) instead of scanning.
+    string_index: rustc_hash::FxHashMap<usize, u32>,
+    committed_glyphs: Vec<PresentedDisplayStringGlyph>,
+    committed_margins: Vec<PresentedMarginString>,
+    current_row_glyphs: Vec<(usize, PresentedDisplayStringGlyph)>,
+    current_row_margins: Vec<CurrentRowMarginString>,
+}
+
+/// A string that the margins of the row being laid out show. The row gets its
+/// output number when it is finished.
+#[derive(Clone, Copy, Debug)]
+struct CurrentRowMarginString {
+    source: GlyphStringSourceId,
+    string_index: u32,
+}
+
+/// How much of the current row's string bookkeeping a checkpoint keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct CurrentRowStringLengths {
+    glyphs: usize,
+    margins: usize,
+}
+
+impl DisplayStringBuilder {
+    fn continuing(previous: &PresentedWindowDisplayStrings) -> Self {
+        let strings = previous.strings().to_vec();
+        let mut string_index = rustc_hash::FxHashMap::default();
+        for (index, root) in strings.iter().enumerate() {
+            if let (Some(value), Ok(index)) =
+                (root.value_on_current_mutator(), u32::try_from(index))
+            {
+                string_index.entry(value.bits()).or_insert(index);
+            }
+        }
+        Self {
+            strings,
+            string_index,
+            committed_glyphs: previous.glyphs().to_vec(),
+            committed_margins: previous.margins().to_vec(),
+            current_row_glyphs: Vec::new(),
+            current_row_margins: Vec::new(),
+        }
+    }
+}
+
 /// Per-window accumulator for `'display` replacement string objects and their
 /// emitted glyph coordinates, mirroring [`WindowChromeStringState`].
 #[derive(Debug)]
 enum WindowDisplayStringState {
-    Building {
-        strings: Vec<neovm_core::tagged::transport::SharedRoot>,
-        /// Lisp `eq` identity (`Value::bits`) of each entry in `strings`, so
-        /// registration dedupes by object in O(1) instead of scanning.
-        string_index: rustc_hash::FxHashMap<usize, u32>,
-        committed_glyphs: Vec<PresentedDisplayStringGlyph>,
-        current_row_glyphs: Vec<(usize, PresentedDisplayStringGlyph)>,
-    },
+    Building(DisplayStringBuilder),
     ReusedFrozen(PresentedWindowDisplayStrings),
 }
 
@@ -1657,114 +1701,91 @@ static_assertions::assert_not_impl_any!(WindowDisplayStringState: Copy);
 
 impl WindowDisplayStringState {
     fn empty() -> Self {
-        Self::Building {
-            strings: Vec::new(),
-            string_index: rustc_hash::FxHashMap::default(),
-            committed_glyphs: Vec::new(),
-            current_row_glyphs: Vec::new(),
-        }
+        Self::Building(DisplayStringBuilder::default())
     }
 
-    fn ensure_building(
-        &mut self,
-    ) -> (
-        &mut Vec<neovm_core::tagged::transport::SharedRoot>,
-        &mut rustc_hash::FxHashMap<usize, u32>,
-        &mut Vec<PresentedDisplayStringGlyph>,
-        &mut Vec<(usize, PresentedDisplayStringGlyph)>,
-    ) {
+    fn ensure_building(&mut self) -> &mut DisplayStringBuilder {
         if let Self::ReusedFrozen(previous) = self {
-            let strings = previous.strings().to_vec();
-            let mut string_index = rustc_hash::FxHashMap::default();
-            for (index, root) in strings.iter().enumerate() {
-                if let (Some(value), Ok(index)) =
-                    (root.value_on_current_mutator(), u32::try_from(index))
-                {
-                    string_index.entry(value.bits()).or_insert(index);
-                }
-            }
-            let committed_glyphs = previous.glyphs().to_vec();
-            *self = Self::Building {
-                strings,
-                string_index,
-                committed_glyphs,
-                current_row_glyphs: Vec::new(),
-            };
+            *self = Self::Building(DisplayStringBuilder::continuing(previous));
         }
         match self {
-            Self::Building {
-                strings,
-                string_index,
-                committed_glyphs,
-                current_row_glyphs,
-            } => (strings, string_index, committed_glyphs, current_row_glyphs),
+            Self::Building(builder) => builder,
             Self::ReusedFrozen(_) => unreachable!(),
         }
     }
 
     fn register_string(&mut self, evaluator: &Context, value: neovm_core::Value) -> Option<u32> {
-        let (strings, string_index, _, _) = self.ensure_building();
+        let builder = self.ensure_building();
         // Dedupe by Lisp `eq` (GNU stores `glyph->object = it->object`,
         // `src/xdisp.c:32224`), never by `equal`: two same-text strings with
         // different properties are distinct objects.
-        if let Some(&index) = string_index.get(&value.bits()) {
+        if let Some(&index) = builder.string_index.get(&value.bits()) {
             return Some(index);
         }
         // SAFETY: `value` belongs to `evaluator`'s installed mutator and is
         // rooted by the buffer/overlay display property during layout.
         let mut roots = unsafe { evaluator.share_values(&[value]) }.ok()?;
         let root = roots.pop()?;
-        let index = u32::try_from(strings.len()).ok()?;
-        strings.push(root);
-        string_index.insert(value.bits(), index);
+        let index = u32::try_from(builder.strings.len()).ok()?;
+        builder.strings.push(root);
+        builder.string_index.insert(value.bits(), index);
         Some(index)
     }
 
     fn push_current_row_glyph(&mut self, point_idx: usize, glyph: PresentedDisplayStringGlyph) {
-        let (_, _, _, current_row_glyphs) = self.ensure_building();
-        current_row_glyphs.push((point_idx, glyph));
+        self.ensure_building()
+            .current_row_glyphs
+            .push((point_idx, glyph));
+    }
+
+    fn push_current_row_margin(&mut self, margin: CurrentRowMarginString) {
+        self.ensure_building().current_row_margins.push(margin);
     }
 
     fn push_committed_glyph(&mut self, glyph: PresentedDisplayStringGlyph) {
-        let (_, _, committed_glyphs, _) = self.ensure_building();
-        committed_glyphs.push(glyph);
+        self.ensure_building().committed_glyphs.push(glyph);
     }
 
-    fn current_row_glyph_len(&self) -> usize {
+    fn current_row_lengths(&self) -> CurrentRowStringLengths {
         match self {
-            Self::Building {
-                current_row_glyphs, ..
-            } => current_row_glyphs.len(),
-            Self::ReusedFrozen(_) => 0,
+            Self::Building(builder) => CurrentRowStringLengths {
+                glyphs: builder.current_row_glyphs.len(),
+                margins: builder.current_row_margins.len(),
+            },
+            Self::ReusedFrozen(_) => CurrentRowStringLengths::default(),
         }
     }
 
-    fn truncate_current_row_glyphs(&mut self, len: usize) {
-        if let Self::Building {
-            current_row_glyphs, ..
-        } = self
-        {
-            current_row_glyphs.truncate(len);
+    fn truncate_current_row(&mut self, lengths: CurrentRowStringLengths) {
+        if let Self::Building(builder) = self {
+            builder.current_row_glyphs.truncate(lengths.glyphs);
+            builder.current_row_margins.truncate(lengths.margins);
         }
     }
 
-    fn commit_current_row(&mut self) {
-        if let Self::Building {
-            committed_glyphs,
-            current_row_glyphs,
-            ..
-        } = self
-        {
-            committed_glyphs.extend(current_row_glyphs.drain(..).map(|(_, glyph)| glyph));
+    /// Finish the current row, which is OUTPUT_ROW of the window.
+    fn commit_current_row(&mut self, output_row: i64) {
+        if let Self::Building(builder) = self {
+            builder
+                .committed_glyphs
+                .extend(builder.current_row_glyphs.drain(..).map(|(_, glyph)| glyph));
+            builder
+                .committed_margins
+                .extend(builder.current_row_margins.drain(..).map(|margin| {
+                    PresentedMarginString {
+                        row: output_row,
+                        source: margin.source,
+                        string_index: margin.string_index,
+                    }
+                }));
         }
     }
 
     fn truncate_current_row_points(&mut self, len: usize) {
-        if let Self::Building {
-            current_row_glyphs, ..
-        } = self
-        {
-            current_row_glyphs.retain(|(point_idx, _)| *point_idx < len);
+        if let Self::Building(builder) = self {
+            builder
+                .current_row_glyphs
+                .retain(|(point_idx, _)| *point_idx < len);
         }
     }
 
@@ -1772,8 +1793,8 @@ impl WindowDisplayStringState {
         if sources.is_empty() {
             return;
         }
-        let (strings, string_index, committed_glyphs, _) = self.ensure_building();
-        let Ok(base) = u32::try_from(strings.len()) else {
+        let builder = self.ensure_building();
+        let Ok(base) = u32::try_from(builder.strings.len()) else {
             return;
         };
         for (offset, root) in sources.strings().iter().enumerate() {
@@ -1783,26 +1804,40 @@ impl WindowDisplayStringState {
                     .ok()
                     .and_then(|offset| base.checked_add(offset)),
             ) {
-                string_index.entry(value.bits()).or_insert(index);
+                builder.string_index.entry(value.bits()).or_insert(index);
             }
         }
-        strings.extend(sources.strings().iter().cloned());
-        committed_glyphs.extend(sources.glyphs().iter().copied().map(|mut glyph| {
-            glyph.string_index = glyph.string_index.saturating_add(base);
-            glyph
-        }));
+        builder.strings.extend(sources.strings().iter().cloned());
+        builder
+            .committed_glyphs
+            .extend(sources.glyphs().iter().copied().map(|mut glyph| {
+                glyph.string_index = glyph.string_index.saturating_add(base);
+                glyph
+            }));
+        builder
+            .committed_margins
+            .extend(sources.margins().iter().copied().map(|mut margin| {
+                margin.string_index = margin.string_index.saturating_add(base);
+                margin
+            }));
     }
 
     fn finish(self, evaluator: &Context) -> PresentedWindowDisplayStrings {
         match self {
-            Self::Building {
-                mut strings,
-                string_index: _,
-                mut committed_glyphs,
-                current_row_glyphs,
-            } => {
+            Self::Building(builder) => {
+                let DisplayStringBuilder {
+                    mut strings,
+                    string_index: _,
+                    mut committed_glyphs,
+                    committed_margins,
+                    current_row_glyphs,
+                    // Only a finished row has a place in the window.
+                    current_row_margins: _,
+                } = builder;
                 committed_glyphs.extend(current_row_glyphs.into_iter().map(|(_, glyph)| glyph));
-                if strings.is_empty() || committed_glyphs.is_empty() {
+                if strings.is_empty()
+                    || (committed_glyphs.is_empty() && committed_margins.is_empty())
+                {
                     return PresentedWindowDisplayStrings::default();
                 }
                 if let Err(error) =
@@ -1810,7 +1845,11 @@ impl WindowDisplayStringState {
                 {
                     tracing::error!(?error, "failed to coalesce window display-string roots");
                 }
-                PresentedWindowDisplayStrings::new(strings, committed_glyphs)
+                PresentedWindowDisplayStrings::with_margins(
+                    strings,
+                    committed_glyphs,
+                    committed_margins,
+                )
             }
             Self::ReusedFrozen(sources) => sources,
         }
@@ -2736,6 +2775,16 @@ impl WindowOutputEmitter {
         self.display_strings.register_string(evaluator, value)
     }
 
+    /// The glyphs of SOURCE in a margin of the current row show the string
+    /// registered as STRING_INDEX.
+    pub(crate) fn note_margin_string(&mut self, source: GlyphStringSourceId, string_index: u32) {
+        self.display_strings
+            .push_current_row_margin(CurrentRowMarginString {
+                source,
+                string_index,
+            });
+    }
+
     pub(crate) fn set_active_display_string_index(&mut self, index: Option<u32>) -> Option<u32> {
         std::mem::replace(&mut self.active_display_string_index, index)
     }
@@ -2831,7 +2880,7 @@ impl WindowOutputEmitter {
                 .canonical_graphical_hscroll
                 .as_ref()
                 .map_or(0, |clip| clip.glyphless_advances.len()),
-            display_string_glyph_len: Some(self.display_strings.current_row_glyph_len()),
+            display_string_lengths: Some(self.display_strings.current_row_lengths()),
         }
     }
 
@@ -2843,10 +2892,10 @@ impl WindowOutputEmitter {
             clip.glyphless_advances
                 .truncate(checkpoint.hscroll_glyphless_advance_len);
         }
-        if let Some(len) = checkpoint.display_string_glyph_len {
+        if let Some(lengths) = checkpoint.display_string_lengths {
             self.geometry
                 .truncate_display_points(checkpoint.display_point_len);
-            self.display_strings.truncate_current_row_glyphs(len);
+            self.display_strings.truncate_current_row(lengths);
         } else {
             self.truncate_display_points(checkpoint.display_point_len);
         }
@@ -3445,7 +3494,13 @@ impl WindowOutputEmitter {
         self.previous_automatic_mini_row_end = self.current_automatic_mini_row_end;
         self.current_automatic_mini_row_end = AutomaticMiniRowEnd::Ordinary;
         let emitted_display_string_end = self.geometry.push_text_row(metrics);
-        self.display_strings.commit_current_row();
+        let output_row = self
+            .geometry
+            .rows()
+            .last()
+            .expect("the row was pushed just now")
+            .row;
+        self.display_strings.commit_current_row(output_row);
         if let (Some((row, x, col, buffer_pos)), Some(string_pos)) = (
             emitted_display_string_end,
             self.pending_display_string_row_end.take(),

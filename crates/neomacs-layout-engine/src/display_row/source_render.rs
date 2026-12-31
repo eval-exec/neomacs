@@ -60,7 +60,10 @@ use crate::window_output::{
     DisplayTextRowGeometryTransition, DisplayTextRowTransition, TextWindowOutputTarget,
     WindowOutputEmitter, transition_text_window_row_with_limit,
 };
-use neomacs_display_protocol::glyph_matrix::{FringeBitmapInfo, GlyphArea, GlyphRow, GlyphType};
+use neomacs_display_protocol::glyph_matrix::{
+    FringeBitmapInfo, GlyphArea, GlyphProvenance, GlyphRow, GlyphStringId, GlyphStringSourceId,
+    GlyphType,
+};
 use neomacs_display_protocol::types::Color;
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::emacs_core::Context;
@@ -160,6 +163,39 @@ impl DisplayCurrentRowMutation for TakeGlyphAreaMutation {
 
     fn apply(self, row: &mut GlyphRow) -> Self::Output {
         std::mem::take(&mut row.glyphs[self.area.index()])
+    }
+}
+
+/// The source id of the string that a `(margin ...)` display shows.
+const MARGIN_STRING_ID: GlyphStringId = GlyphStringId::new(0x6d61_7267);
+
+/// The string sources a row has from the FIRSTth on.
+struct StringSourcesFromMutation {
+    first: usize,
+}
+
+impl DisplayCurrentRowMutation for StringSourcesFromMutation {
+    type Output = Vec<(GlyphStringSourceId, GlyphStringId)>;
+
+    fn apply(self, row: &mut GlyphRow) -> Self::Output {
+        row.string_sources()
+            .iter()
+            .enumerate()
+            .skip(self.first)
+            .filter_map(|(index, source)| {
+                Some((GlyphStringSourceId::from_index(index)?, source.string()))
+            })
+            .collect()
+    }
+}
+
+struct CountStringSourcesMutation;
+
+impl DisplayCurrentRowMutation for CountStringSourcesMutation {
+    type Output = usize;
+
+    fn apply(self, row: &mut GlyphRow) -> Self::Output {
+        row.string_sources().len()
     }
 }
 
@@ -303,6 +339,8 @@ impl DisplayCurrentRowMutation for FillMarginLaneToCapacityMutation {
                 remaining_columns.min(u16::MAX as usize) as u16,
                 self.face_id,
             )
+            // GNU gives the fill no object and no position.
+            .with_provenance(GlyphProvenance::line_end())
             .with_pixel_width(remaining_width),
         );
         true
@@ -1828,6 +1866,39 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         }
     }
 
+    /// Name the string behind every string source that a margin display made
+    /// from FIRST_SOURCE on: VALUE itself, or one PUSHED by a `display`
+    /// property inside it.
+    fn note_margin_strings(
+        &mut self,
+        first_source: usize,
+        value: Value,
+        pushed: &[crate::display_source::PushedLispString],
+    ) {
+        let sources = self
+            .output_render
+            .current_row_output()
+            .apply_current_row_mutation(StringSourcesFromMutation {
+                first: first_source,
+            })
+            .unwrap_or_default();
+        for (source, string) in sources {
+            let shown = if string == MARGIN_STRING_ID {
+                Some(value)
+            } else {
+                pushed
+                    .iter()
+                    .find(|pushed| pushed.source_id == string)
+                    .map(|pushed| pushed.value)
+            };
+            if let Some(string_index) = shown.and_then(|shown| self.register_display_string(shown))
+            {
+                self.output_emitter()
+                    .note_margin_string(source, string_index);
+            }
+        }
+    }
+
     fn render_margin_emission(
         &mut self,
         emission: DisplayMarginEmission,
@@ -1889,23 +1960,31 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         match emission.content() {
             DisplayMarginEmissionContent::String(value) => {
                 if let Some(mut source) = LispStringSourceCursor::new(
-                    0x6d61_7267,
+                    MARGIN_STRING_ID.get(),
                     *value,
                     RenderFaceRef::FaceId(margin_face_id),
                     LispStringSourceOrigin::MarginDisplayReplacement,
                     self.string_source_root_scope(),
-                ) {
+                )
+                .map(LispStringSourceCursor::keeping_pushed_strings)
+                {
+                    let first_source = self
+                        .output_render
+                        .current_row_output()
+                        .apply_current_row_mutation(CountStringSourcesMutation)
+                        .unwrap_or(0);
                     let _ = self.render_natural_fragment_into_current_row(
                         fragment,
                         &mut source,
                         &mut source_state,
                         face_ids,
                     );
+                    self.note_margin_strings(first_source, *value, &source.take_pushed_strings());
                 }
             }
             DisplayMarginEmissionContent::Item(kind) => {
                 let item = DisplayItem::new(
-                    SourceSpan::synthetic(0x6d61_7267, 0, 1),
+                    SourceSpan::synthetic(MARGIN_STRING_ID.get(), 0, 1),
                     RenderFaceRef::FaceId(margin_face_id),
                     kind.clone(),
                 );

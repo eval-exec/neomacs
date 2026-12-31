@@ -178,13 +178,7 @@ pub(super) fn plan(
     let display_strings = prev
         .display_snapshot
         .display_strings
-        .filter_map_glyphs(|mut glyph| {
-            if !indices.contains(glyph.row) {
-                return None;
-            }
-            glyph.buffer_pos = shift(glyph.buffer_pos);
-            Some(glyph)
-        });
+        .map_rows_and_positions(|row| indices.contains(row).then_some(row), &shift);
     #[cfg(test)]
     super::dense_index_test_support::note_dense_plan();
     Some(EditSyncPlan {
@@ -274,11 +268,7 @@ pub(super) fn install(
                 })
                 .collect(),
         });
-    let display_strings = plan.display_strings.filter_map_glyphs(|mut glyph| {
-        let new_row = kept.at(glyph.row)?;
-        glyph.row = new_row;
-        Some(glyph)
-    });
+    let display_strings = plan.display_strings.map_rows(|row| kept.at(row));
     #[cfg(test)]
     super::dense_index_test_support::note_dense_install();
     EditSyncInstall {

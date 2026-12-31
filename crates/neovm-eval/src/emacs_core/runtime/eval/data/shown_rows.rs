@@ -934,14 +934,14 @@ impl WindowDisplaySnapshot {
             .map(|root| (root, glyph.charpos))
     }
 
-    /// GNU `marginal_area_string`, for everything but the string.
-    fn margin_posn(
-        &self,
+    /// GNU `marginal_area_string`.
+    fn margin_posn<'a>(
+        &'a self,
         shown: &ShownRows,
         part: WindowPart,
         window_x: i64,
         at: TextAreaCoordinate,
-        posn: &mut WindowPosn<'_>,
+        posn: &mut WindowPosn<'a>,
     ) {
         let (area, margin) = match part {
             WindowPart::LeftMargin => (GlyphArea::LeftMargin, self.regions.left_margin),
@@ -960,12 +960,10 @@ impl WindowDisplaySnapshot {
                 .iter()
                 .filter(|row| shown.row(row.row).is_some_and(|row| !row.role.is_chrome()))
         };
-        let is_filler = |glyph: &Glyph| {
-            shown.units == TextGeometryUnits::TerminalCells
-                && matches!(
-                    glyph.provenance,
-                    GlyphProvenance::Mark | GlyphProvenance::LineEnd
-                )
+        let is_filler = |glyph: &Glyph| match glyph.provenance {
+            GlyphProvenance::LineEnd => true,
+            GlyphProvenance::Mark => shown.units == TextGeometryUnits::TerminalCells,
+            _ => false,
         };
         // On a terminal the border beside the window is one more glyph of the
         // right margin (`fake_current_matrices`, src/dispnew.c).
@@ -998,6 +996,11 @@ impl WindowDisplaySnapshot {
                     col += shown.elements_in(width);
                 }
                 found
+            });
+            posn.string = under.and_then(|glyph| {
+                let (source, index) = glyph.provenance.string_index()?;
+                let string = self.display_strings.margin_string(metrics.row, source)?;
+                Some((string, u32::try_from(index).ok()?))
             });
             (posn.col, posn.width, posn.height) = match under {
                 Some(_) if shown.units == TextGeometryUnits::TerminalCells => {
