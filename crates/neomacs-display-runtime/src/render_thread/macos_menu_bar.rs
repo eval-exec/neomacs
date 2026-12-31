@@ -1074,6 +1074,18 @@ impl MacosMenuBarHost {
                     Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
                 }
             }
+            Some("app-menu") => serde_json::json!({
+                "ok": true,
+                "items": application_menu_items(mtm),
+            })
+            .to_string(),
+            Some("trigger-app") => {
+                let title = parts.get(1).copied().unwrap_or("");
+                match trigger_application_menu_item(mtm, title) {
+                    Ok(()) => r#"{"ok":true}"#.to_owned(),
+                    Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+                }
+            }
             Some("trigger_stale") => {
                 let generation = parts
                     .get(1)
@@ -1226,6 +1238,51 @@ impl MacosMenuBarHost {
         })
         .to_string()
     }
+}
+
+/// The application menu, which is the first item of `[NSApp mainMenu]`.
+#[cfg(feature = "gui-test-control")]
+fn application_menu(mtm: MainThreadMarker) -> Option<Retained<NSMenu>> {
+    NSApplication::sharedApplication(mtm)
+        .mainMenu()?
+        .itemAtIndex(0)?
+        .submenu()
+}
+
+/// The application menu's items in order, with their key equivalents.
+#[cfg(feature = "gui-test-control")]
+fn application_menu_items(mtm: MainThreadMarker) -> Vec<serde_json::Value> {
+    let Some(menu) = application_menu(mtm) else {
+        return Vec::new();
+    };
+    (0..menu.numberOfItems())
+        .filter_map(|idx| menu.itemAtIndex(idx))
+        .map(|item| {
+            let separator = item.isSeparatorItem();
+            serde_json::json!({
+                "title": if separator { String::new() } else { item.title().to_string() },
+                "separator": separator,
+                "enabled": item.isEnabled(),
+                "key_equivalent": item.keyEquivalent().to_string(),
+                "command_only": item.keyEquivalentModifierMask()
+                    == NSEventModifierFlags::Command,
+            })
+        })
+        .collect()
+}
+
+/// Run one application-menu item's target and action, as a click on it does.
+#[cfg(feature = "gui-test-control")]
+fn trigger_application_menu_item(mtm: MainThreadMarker, title: &str) -> Result<(), String> {
+    let menu = application_menu(mtm).ok_or("no application menu")?;
+    let index = (0..menu.numberOfItems())
+        .find(|&idx| {
+            menu.itemAtIndex(idx)
+                .is_some_and(|item| !item.isSeparatorItem() && item.title().to_string() == title)
+        })
+        .ok_or_else(|| format!("application menu item not found: {title}"))?;
+    menu.performActionForItemAtIndex(index);
+    Ok(())
 }
 
 /// The submenu of the top-level slot titled `pane_title` on `[NSApp mainMenu]`.

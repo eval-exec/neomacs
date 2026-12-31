@@ -5,9 +5,10 @@
 //! reads only a scalar mirrored from completed Lisp variable writes.
 
 use super::application_quit::{
-    ALERT_FIRST_BUTTON_RETURN, KeyboardView, PendingApplicationQuit, QuitDelivery, QuitRoute,
-    QuitTrigger, TERMINATE_CANCEL_RAW, TERMINATE_NOW_RAW, alert_accepted, native_reply,
-    reply as termination_reply, route as menu_quit_route, select_keyboard_view,
+    ALERT_FIRST_BUTTON_RETURN, AppMenuInsertion, KeyboardView, MenuRoute, MenuTrigger,
+    PendingApplicationQuit, QuitDelivery, TERMINATE_CANCEL_RAW, TERMINATE_NOW_RAW, alert_accepted,
+    native_reply, preferences_insertions, reply as termination_reply, route as menu_action_route,
+    select_keyboard_view,
 };
 use crate::thread_comm::InputEvent;
 use crossbeam_channel::{Sender, TrySendError};
@@ -16,9 +17,9 @@ use objc2::runtime::{AnyObject, Imp, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSApplicationDelegate,
-    NSApplicationTerminateReply, NSEventModifierFlags, NSEventType, NSMenuItem, NSView,
+    NSApplicationTerminateReply, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSView,
 };
-use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString, NSURL};
+use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString, NSURL, ns_string};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
@@ -94,6 +95,20 @@ fn queue_quit(input_tx: &Sender<InputEvent>) {
         QuitDelivery::Deferred => tracing::warn!("application Quit deferred: input queue is full"),
         QuitDelivery::Disconnected => {
             tracing::warn!("application Quit dropped: input queue is disconnected")
+        }
+    }
+}
+
+/// Unlike Quit, a Preferences click the bounded queue cannot take is dropped:
+/// the item stays in the menu, and nothing is lost by choosing it again.
+fn queue_show_preferences(input_tx: &Sender<InputEvent>) {
+    match input_tx.try_send(InputEvent::ApplicationShowPreferences { emacs_frame_id: 0 }) {
+        Ok(()) => {}
+        Err(TrySendError::Full(_)) => {
+            tracing::warn!("application Preferences dropped: input queue is full")
+        }
+        Err(TrySendError::Disconnected(_)) => {
+            tracing::warn!("application Preferences dropped: input queue is disconnected")
         }
     }
 }
@@ -221,54 +236,67 @@ define_class!(
     impl QuitRedirect {
         #[unsafe(method(neomacsQuit:))]
         fn quit(&self, _sender: Option<&NSMenuItem>) {
-            let app = NSApplication::sharedApplication(self.mtm());
-            let event = app.currentEvent();
-            let trigger = match event.as_ref() {
-                Some(event) if event.r#type() == NSEventType::KeyDown => {
-                    if event.modifierFlags().contains(NSEventModifierFlags::Command) {
-                        QuitTrigger::CommandKeyDown
-                    } else {
-                        QuitTrigger::OtherKeyDown
-                    }
-                }
-                _ => QuitTrigger::NonKey,
-            };
-            match menu_quit_route(trigger) {
-                QuitRoute::ApplicationQuit => queue_quit(&self.ivars().input_tx),
-                QuitRoute::Keyboard => {
-                    // GNU EmacsMenu::performKeyEquivalent: calls the selected
-                    // frame's keyDown: (nsmenu.m:519-525). Winit's initial
-                    // first responder is its keyboard view, inside a plain
-                    // content-view container (window_delegate.rs:893-904).
-                    // Let that view emit the real modifiers and key event;
-                    // Lisp's ns-command-modifier policy then applies normally.
-                    let key = app
-                        .keyWindow()
-                        .and_then(|window| window.initialFirstResponder());
-                    let main = app
-                        .mainWindow()
-                        .and_then(|window| window.initialFirstResponder());
-                    let selected = selected_frame_view();
-                    let view = match select_keyboard_view(
-                        key.is_some(), main.is_some(), selected.is_some(),
-                    ) {
-                        Some(KeyboardView::KeyWindow) => key,
-                        Some(KeyboardView::MainWindow) => main,
-                        Some(KeyboardView::SelectedFrame) => selected,
-                        None => None,
-                    };
-                    if let (Some(view), Some(event)) = (view, event) {
-                        view.keyDown(&event);
-                    }
-                    // As in GNU, no selected view means the key equivalent
-                    // is consumed; it must not become a quit request.
-                }
-            }
+            self.menu_action(|input_tx| queue_quit(input_tx));
+        }
+
+        #[unsafe(method(neomacsShowPreferences:))]
+        fn show_preferences(&self, _sender: Option<&NSMenuItem>) {
+            self.menu_action(|input_tx| queue_show_preferences(input_tx));
         }
     }
 );
 
 impl QuitRedirect {
+    /// Run an application-menu item GNU also has: its key equivalent goes to
+    /// the keyboard, and any other trigger takes the item's native action.
+    fn menu_action(&self, native_action: impl FnOnce(&Sender<InputEvent>)) {
+        let app = NSApplication::sharedApplication(self.mtm());
+        let event = app.currentEvent();
+        let trigger = match event.as_ref() {
+            Some(event) if event.r#type() == NSEventType::KeyDown => {
+                if event
+                    .modifierFlags()
+                    .contains(NSEventModifierFlags::Command)
+                {
+                    MenuTrigger::CommandKeyDown
+                } else {
+                    MenuTrigger::OtherKeyDown
+                }
+            }
+            _ => MenuTrigger::NonKey,
+        };
+        match menu_action_route(trigger) {
+            MenuRoute::Native => native_action(&self.ivars().input_tx),
+            MenuRoute::Keyboard => {
+                // GNU EmacsMenu::performKeyEquivalent: calls the selected
+                // frame's keyDown: (nsmenu.m:519-525). Winit's initial
+                // first responder is its keyboard view, inside a plain
+                // content-view container (window_delegate.rs:893-904).
+                // Let that view emit the real modifiers and key event;
+                // Lisp's ns-command-modifier policy then applies normally.
+                let key = app
+                    .keyWindow()
+                    .and_then(|window| window.initialFirstResponder());
+                let main = app
+                    .mainWindow()
+                    .and_then(|window| window.initialFirstResponder());
+                let selected = selected_frame_view();
+                let view =
+                    match select_keyboard_view(key.is_some(), main.is_some(), selected.is_some()) {
+                        Some(KeyboardView::KeyWindow) => key,
+                        Some(KeyboardView::MainWindow) => main,
+                        Some(KeyboardView::SelectedFrame) => selected,
+                        None => None,
+                    };
+                if let (Some(view), Some(event)) = (view, event) {
+                    view.keyDown(&event);
+                }
+                // As in GNU, no selected view means the key equivalent
+                // is consumed; it must not become the native action.
+            }
+        }
+    }
+
     fn new(
         mtm: objc2::MainThreadMarker,
         input_tx: Sender<InputEvent>,
@@ -403,6 +431,58 @@ mod tests {
     }
 }
 
+/// Add GNU's Preferences item (nsterm.m:6075-6078) to winit's application
+/// menu, and say whether it was added. Idempotent: the Quit installation
+/// below can run more than once.
+fn install_preferences_item(app_menu: &NSMenu, target: &Retained<QuitRedirect>) -> bool {
+    let mut about_index = None;
+    for index in 0..app_menu.numberOfItems() {
+        let Some(action) = app_menu.itemAtIndex(index).and_then(|item| item.action()) else {
+            continue;
+        };
+        if action == sel!(neomacsShowPreferences:) {
+            return false;
+        }
+        if action == sel!(orderFrontStandardAboutPanel:) && about_index.is_none() {
+            about_index = Some(index);
+        }
+    }
+    let separator_follows_about = about_index
+        .and_then(|about| app_menu.itemAtIndex(about + 1))
+        .is_some_and(|item| item.isSeparatorItem());
+    let (first, insertions) = preferences_insertions(
+        about_index.and_then(|about| usize::try_from(about).ok()),
+        separator_follows_about,
+    );
+    let mtm = target.mtm();
+    for (offset, insertion) in insertions.iter().enumerate() {
+        let item = match insertion {
+            AppMenuInsertion::Separator => NSMenuItem::separatorItem(mtm),
+            AppMenuInsertion::Preferences => {
+                // SAFETY: the selector is defined on QuitRedirect above with
+                // this one-argument signature; main-thread TLS retains the
+                // target, which the item references weakly.
+                unsafe {
+                    let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                        mtm.alloc(),
+                        ns_string!("Preferences..."),
+                        Some(sel!(neomacsShowPreferences:)),
+                        ns_string!(","),
+                    );
+                    let target_object: Retained<AnyObject> = target.clone().into();
+                    item.setTarget(Some(&target_object));
+                    item
+                }
+            }
+        };
+        let Ok(index) = isize::try_from(first + offset) else {
+            return false;
+        };
+        app_menu.insertItem_atIndex(&item, index);
+    }
+    true
+}
+
 /// Install the existing Quit menu and termination routing when winit resumes.
 pub(super) fn install_quit_menu(input_tx: &Sender<InputEvent>) {
     if INSTALLED.with(Cell::get) {
@@ -420,6 +500,16 @@ pub(super) fn install_quit_menu(input_tx: &Sender<InputEvent>) {
     let Some(app_menu) = main_menu.itemAtIndex(0).and_then(|item| item.submenu()) else {
         return;
     };
+    if install_preferences_item(&app_menu, &target) {
+        // AppKit retitles the application menu's Preferences item to the
+        // system's current name for it when a main menu is installed, which
+        // is how GNU's "Preferences..." reads "Settings…" on current
+        // systems. Winit installed this menu before the item existed, and
+        // AppKit ignores a menu that is already the main menu, so take it
+        // out and install it again.
+        app.setMainMenu(None);
+        app.setMainMenu(Some(&main_menu));
+    }
     for index in 0..app_menu.numberOfItems() {
         let Some(item) = app_menu.itemAtIndex(index) else {
             continue;

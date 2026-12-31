@@ -168,6 +168,15 @@ pub enum InputEvent {
         /// Emacs frame associated with the native application-menu action.
         emacs_frame_id: u64,
     },
+    /// Application-menu Preferences, independent of a physical keyboard chord.
+    ///
+    /// GNU's NS backend posts KEY_NS_SHOW_PREFS on the selected frame
+    /// (`nsterm.m:6375-6385`), which `ns-win.el:189,202` reads as the non-key
+    /// `ns-show-prefs` event.
+    ApplicationShowPreferences {
+        /// Emacs frame associated with the native application-menu action.
+        emacs_frame_id: u64,
+    },
     /// A local document URL opened by the operating system.
     ApplicationOpenFile {
         path: String,
@@ -1770,6 +1779,7 @@ impl RenderComms {
                 | InputEvent::WindowClose { .. }
                 | InputEvent::DisplayDisconnected
                 | InputEvent::ApplicationQuit { .. }
+                | InputEvent::ApplicationShowPreferences { .. }
                 | InputEvent::WindowFocus { .. }
                 | InputEvent::MonitorsChanged { .. }
                 | InputEvent::NativeMenuBarSelection { .. }
@@ -1791,6 +1801,7 @@ impl RenderComms {
             InputEvent::RawTtyBytes { .. } => "raw-tty-bytes",
             InputEvent::Key { .. } => "key",
             InputEvent::ApplicationQuit { .. } => "application-quit",
+            InputEvent::ApplicationShowPreferences { .. } => "application-show-preferences",
             InputEvent::ApplicationOpenFile { .. } => "application-open-file",
             InputEvent::PositionedPointer(PositionedPointerInput { action, .. }) => match action {
                 PointerAction::Button { .. } => "positioned-pointer-button",

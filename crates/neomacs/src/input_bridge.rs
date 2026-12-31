@@ -531,6 +531,12 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             kind: keyboard::NativeNonKeyKind::PowerOff,
             emacs_frame_id: *emacs_frame_id,
         }),
+        DisplayEvent::ApplicationShowPreferences { emacs_frame_id } => {
+            Some(KbInputEvent::NativeNonKey {
+                kind: keyboard::NativeNonKeyKind::ShowPrefs,
+                emacs_frame_id: *emacs_frame_id,
+            })
+        }
         DisplayEvent::Key {
             key,
             modifiers,
