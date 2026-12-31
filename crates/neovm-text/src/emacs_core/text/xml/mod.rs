@@ -286,9 +286,11 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
     let mut has_top_level_comments = false;
     let mut scopes = NamespaceScopes::default();
     let mut pending = PendingText::default();
+    let mut entities = EntityDeclarations::Predefined;
 
     loop {
         match reader.read_event() {
+            Ok(Event::DocType(_)) => entities = EntityDeclarations::MaybeInDtd,
             Ok(Event::Start(ref e)) => {
                 pending.flush(&mut stack, false)?;
                 if stack.is_empty() {
@@ -307,7 +309,7 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                     .last()
                     .map_or(XmlSpaceMode::Auto, |frame| frame.space_mode);
                 let (attrs, space_mode) =
-                    parse_xml_attributes(e.attributes(), &scopes, inherited_space)?;
+                    parse_xml_attributes(e.attributes(), &scopes, inherited_space, entities)?;
                 stack.push(XmlElementFrame::new(tag, attrs, space_mode));
             }
             Ok(Event::Empty(ref e)) => {
@@ -326,7 +328,8 @@ fn parse_xml_region(data: &[u8], discard_comments: bool) -> Option<Value> {
                 let inherited_space = stack
                     .last()
                     .map_or(XmlSpaceMode::Auto, |frame| frame.space_mode);
-                let (attrs, _) = parse_xml_attributes(e.attributes(), &scopes, inherited_space)?;
+                let (attrs, _) =
+                    parse_xml_attributes(e.attributes(), &scopes, inherited_space, entities)?;
                 scopes.frames.pop();
                 let node = make_element_node(&tag, attrs, Vec::new());
                 if let Some(frame) = stack.last_mut() {
@@ -448,6 +451,39 @@ fn collect_ns_declarations(
     Some(decls)
 }
 
+/// Where the entities that a document refers to can be declared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EntityDeclarations {
+    /// The document has no DTD, so only the five entities of XML itself exist.
+    Predefined,
+    /// The document has a DTD, which is not read.
+    MaybeInDtd,
+}
+
+/// The value of ATTRIBUTE, or `None` when XML does not allow it: a character
+/// that XML does not have, a reference that names no character, a lone `&`, or
+/// an entity that cannot be declared anywhere.  A reference to an entity that
+/// the DTD may declare stays as it is written.
+fn attribute_value(
+    attribute: &quick_xml::events::attributes::Attribute<'_>,
+    entities: EntityDeclarations,
+) -> Option<String> {
+    use quick_xml::escape::EscapeError;
+
+    let value = match (
+        attribute.normalized_value(quick_xml::XmlVersion::Implicit1_0),
+        entities,
+    ) {
+        (Ok(value), _) => value.into_owned(),
+        (
+            Err(quick_xml::Error::Escape(EscapeError::UnrecognizedEntity(..))),
+            EntityDeclarations::MaybeInDtd,
+        ) => std::str::from_utf8(&attribute.value).ok()?.to_owned(),
+        (Err(_), _) => return None,
+    };
+    value.chars().all(is_xml_character).then_some(value)
+}
+
 /// Parse XML attributes into a list of dotted pairs. Namespace-declaration
 /// attributes (`xmlns`, `xmlns:*`) are dropped, and any remaining attribute
 /// name carrying a declared namespace prefix is resolved to its local name —
@@ -457,6 +493,7 @@ fn parse_xml_attributes(
     attrs: quick_xml::events::attributes::Attributes<'_>,
     scopes: &NamespaceScopes,
     inherited_space: XmlSpaceMode,
+    entities: EntityDeclarations,
 ) -> Option<(Vec<Value>, XmlSpaceMode)> {
     let mut result = Vec::new();
     let mut space_mode = inherited_space;
@@ -468,14 +505,7 @@ fn parse_xml_attributes(
             continue;
         }
         let raw_key = std::str::from_utf8(key).ok()?;
-        let val = attr
-            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-            .map(|value| value.into_owned())
-            .or_else(|_| std::str::from_utf8(&attr.value).map(str::to_owned))
-            .ok()?;
-        if !val.chars().all(is_xml_character) {
-            return None;
-        }
+        let val = attribute_value(&attr, entities)?;
         if key == b"xml:space" {
             match val.as_str() {
                 "preserve" => space_mode = XmlSpaceMode::Preserve,

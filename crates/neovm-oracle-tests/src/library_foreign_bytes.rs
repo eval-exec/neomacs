@@ -92,6 +92,25 @@ fn xml_with_characters_xml_does_not_have_is_refused() {
     );
 }
 
+/// A reference must name a character or an entity, also in an attribute.
+#[test]
+fn xml_with_references_to_nothing_is_refused() {
+    check(
+        r##"(mapcar
+  (lambda (reference)
+    (mapcar (lambda (document)
+              (with-temp-buffer
+                (insert (format document reference))
+                (libxml-parse-xml-region (point-min) (point-max))))
+            '("<a>%s</a>" "<a b=\"%s\"/>")))
+  '("&#0;" "&#xD800;" "&#x110000;" "&#99999999999;" "&#;" "&foo;" "x & y" "&"
+    "&#65;&#x42;&amp;&lt;&quot;"))"##,
+        expect![[
+            r#""OK ((nil nil) (nil nil) (nil nil) (nil nil) (nil nil) (nil nil) (nil nil) (nil nil) ((a nil \"u:AB&<\\\"\") (a ((b . \"u:AB&<\\\"\")))))""#
+        ]],
+    );
+}
+
 /// GNU walks the whole account database, which can have more than
 /// `/etc/passwd` and `/etc/group`: this user is always in it.
 #[test]
@@ -323,19 +342,21 @@ fn a_hook_that_decodes_the_last_message_runs_before_the_process_is_removed() {
 fn a_throw_while_the_last_message_is_decoded_keeps_the_process() {
     for (kill, expected) in [
         (
-            r#"(start-process "lfb-throw" nil "/bin/sh" "-c" "kill -9 $$")"#,
-            expect![[r#""OK (thrown 1 signal)""#]],
+            "(signal-process process 'KILL)",
+            expect![[r#""OK (thrown 1 0 signal)""#]],
         ),
         (
-            r#"(delete-process (start-process "lfb-throw" nil "/bin/sh" "-c" "sleep 60"))"#,
-            expect![[r#""OK (thrown 1 signal)""#]],
+            "(delete-process process)",
+            expect![[r#""OK (thrown 1 0 signal)""#]],
         ),
     ] {
         check(
             &format!(
-                r#"(let ((delete-exited-processes t) (calls 0) (tries 0) result)
+                r#"(let ((delete-exited-processes t) (calls 0) (notified 0) (tries 0) result
+      (process (start-process "lfb-throw" nil "/bin/sh" "-c" "sleep 60")))
   {HOOKED_LOCALE}
   (fset 'hook (lambda (_) (setq calls (1+ calls)) (throw 'lfb 'thrown)))
+  (set-process-sentinel process (lambda (_ _) (setq notified (1+ notified))))
   (let ((locale-coding-system 'lfb-hooked))
     (setq result (catch 'lfb
                    {kill}
@@ -343,7 +364,7 @@ fn a_throw_while_the_last_message_is_decoded_keeps_the_process() {
                      (accept-process-output nil 0.1))))
     (accept-process-output nil 0.1)
     (accept-process-output nil 0.1))
-  (list result calls
+  (list result calls notified
         (let ((process (get-process "lfb-throw")))
           (and process (process-status process)))))"#
             ),

@@ -1483,6 +1483,13 @@ fn libxml_parse_xml_region_refuses_what_is_not_xml_text() {
         b"<a>\0</a>",
         b"<a>&#1;</a>",
         b"<a b=\"&#1;\"/>",
+        b"<a>&#0;</a>",
+        b"<a b=\"&#0;\"/>",
+        b"<a b=\"&#xD800;\"/>",
+        b"<a b=\"&#x110000;\"/>",
+        b"<a b=\"&#;\"/>",
+        b"<a b=\"&foo;\"/>",
+        b"<a b=\"x & y\"/>",
         b"<a>\xef\xbf\xbe</a>",
     ];
     for document in refused {
