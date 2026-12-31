@@ -2718,18 +2718,6 @@ impl PreparedRecentCall {
     }
 }
 
-/// The most recently proven symbol-bound Tier-0 call.
-///
-/// Real bytecode is strongly monomorphic at an individual call site.  This
-/// one-entry cache sits in front of the wider symbol cache so the ordinary
-/// repeated call can compare the raw tagged designator before decoding its
-/// kind or hashing its `SymId`.  `function_epoch` invalidates every function
-/// cell mutation, while `nargs` keeps the `setup_frame` proof exact.
-///
-/// Entries are populated only for bare-symbol designators whose live obarray
-/// function cell roots `callee_value` for the duration of `function_epoch`,
-/// guaranteeing `function`, `ops_ptr`, and `constants_ptr` cannot dangle or
-/// suffer GC slot-reuse ABA while the epoch matches.
 /// Closed classification of a verified, env-less, iterative-eligible
 /// bytecode body that performs no calls, allocations, bindings, or signals
 /// before returning immediately.
@@ -2794,6 +2782,18 @@ impl TrivialLeafBody {
     }
 }
 
+/// The most recently proven symbol-bound Tier-0 call.
+///
+/// Real bytecode is strongly monomorphic at an individual call site.  This
+/// one-entry cache sits in front of the wider symbol cache so the ordinary
+/// repeated call can compare the raw tagged designator before decoding its
+/// kind or hashing its `SymId`.  `function_epoch` invalidates every function
+/// cell mutation, while `nargs` keeps the `setup_frame` proof exact.
+///
+/// Entries are populated only for bare-symbol designators whose live obarray
+/// function cell roots `callee_value` for the duration of `function_epoch`,
+/// guaranteeing `function`, `ops_ptr`, and `constants_ptr` cannot dangle or
+/// suffer GC slot-reuse ABA while the epoch matches.
 #[derive(Clone, Copy)]
 struct RecentInterpreterCall {
     function_epoch: CachedFunctionEpoch,

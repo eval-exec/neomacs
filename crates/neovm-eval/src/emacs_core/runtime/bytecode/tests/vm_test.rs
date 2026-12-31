@@ -8831,13 +8831,31 @@ fn vm_trivial_leaf_recent_call_covers_variants_redefinition_and_depth_limit() {
         TrivialLeafBody::ReturnConstant(0)
     );
 
-    // Depth-limit check still signals `excessive-lisp-nesting` on trivial leaves!
+    // Re-warm `id_sym` into `recent_interpreter_call` so the depth-limit test
+    // exercises the cached trivial-leaf guard directly rather than a cache miss.
+    let id_caller = make_loop_caller_1(id_sym);
+    assert_eq!(
+        vm.execute(&id_caller, vec![Value::fixnum(2)])
+            .expect("warm id leaf"),
+        Value::fixnum(1)
+    );
+    let epoch = vm.ctx.obarray.function_epoch();
+    assert!(
+        vm.recent_interpreter_call
+            .matches(Value::from_sym_id(id_sym), 1, epoch)
+    );
+    assert_eq!(
+        vm.recent_interpreter_call.trivial_leaf,
+        TrivialLeafBody::ReturnArg1Op(0)
+    );
+
+    // Depth-limit check still signals `max-lisp-eval-depth` error on cached trivial leaves.
     let saved_depth = vm.ctx.depth;
     let saved_max_depth = vm.ctx.max_depth;
     vm.ctx.depth = saved_max_depth;
     let err = vm
-        .execute(&make_loop_caller_1(id_sym), vec![Value::fixnum(2)])
-        .expect_err("trivial leaf must still enforce max-lisp-eval-depth");
+        .execute(&id_caller, vec![Value::fixnum(2)])
+        .expect_err("cached trivial leaf must still enforce max-lisp-eval-depth");
     vm.ctx.depth = saved_depth;
     match map_flow(err) {
         EvalError::Signal { symbol, data, .. } => {
