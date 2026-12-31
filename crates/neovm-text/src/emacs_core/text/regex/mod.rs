@@ -361,7 +361,7 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
                 && let Some(entry) =
                     crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
                         prop,
-                        code as u8 as char,
+                        c,
                         self.symbol_mode(),
                     )
             {
@@ -369,7 +369,7 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
             }
             return self.ascii.classes[code as usize];
         }
-        crate::emacs_core::syntax::regexp_syntax_class_for_emacs_char_at_buffer_byte(
+        crate::emacs_core::syntax::regexp_syntax_class_at_emacs_byte_with_symbols(
             self.buffer,
             &self.base.syntax_table,
             c,
@@ -408,7 +408,7 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
                 && let Some(entry) =
                     crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
                         prop,
-                        c,
+                        c.into(),
                         self.symbol_mode(),
                     )
             {
@@ -419,7 +419,7 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
         crate::emacs_core::syntax::regexp_syntax_class_at_emacs_byte_with_symbols(
             self.buffer,
             &self.base.syntax_table,
-            c,
+            c.into(),
             abs,
             &self.property_lookup,
             self.symbol_mode(),
@@ -632,7 +632,7 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
                 && let Some(entry) =
                     crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
                         prop,
-                        code as u8 as char,
+                        c,
                         self.symbol_mode(),
                     )
             {
@@ -640,7 +640,7 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
             }
             return self.ascii.classes[code as usize];
         }
-        crate::emacs_core::syntax::regexp_syntax_class_for_emacs_char_at_string_byte(
+        crate::emacs_core::syntax::regexp_syntax_class_at_string_byte_with_symbols(
             &self.base.syntax_table,
             c,
             input_pos,
@@ -686,7 +686,7 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
                 && let Some(entry) =
                     crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
                         prop,
-                        c,
+                        c.into(),
                         self.symbol_mode(),
                     )
             {
@@ -696,7 +696,7 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
         }
         crate::emacs_core::syntax::regexp_syntax_class_at_string_byte_with_symbols(
             &self.base.syntax_table,
-            c,
+            c.into(),
             input_pos,
             &self.property_lookup,
             self.symbol_mode(),

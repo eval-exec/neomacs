@@ -262,9 +262,7 @@ impl TextMeasurement {
                     vec![Value::string("Measurement buffer was deleted")],
                 )
             })?;
-            let origin_is_newline = source
-                .char_code_after_emacs_byte_pos(source.lisp_pos_to_emacs_byte_pos(from))
-                == Some('\n' as u32);
+            let origin_is_newline = source.is_at_newline(source.lisp_pos_to_emacs_byte_pos(from));
 
             // N1 / R3-1: Mirror GNU `src/xdisp.c:11920` (`if (FETCH_BYTE (start_bpos) == '\n')
             // it.current_x = 0`): when `FROM` is a plain (or non-replacing) newline,
@@ -314,8 +312,7 @@ impl TextMeasurement {
                 for row in &tail_snapshot.rows {
                     if row.start_buffer_pos == Some(end)
                         && end > tail_start
-                        && source.char_before_emacs_byte_pos(source.lisp_pos_to_emacs_byte_pos(end))
-                            == Some('\n')
+                        && source.is_after_newline(source.lisp_pos_to_emacs_byte_pos(end))
                     {
                         break;
                     }
@@ -438,8 +435,7 @@ impl TextMeasurement {
                 for row in &tail_snapshot.rows {
                     if row.start_buffer_pos == Some(end)
                         && end > tail_start
-                        && source.char_before_emacs_byte_pos(source.lisp_pos_to_emacs_byte_pos(end))
-                            == Some('\n')
+                        && source.is_after_newline(source.lisp_pos_to_emacs_byte_pos(end))
                     {
                         break;
                     }
@@ -485,8 +481,7 @@ impl TextMeasurement {
             for row in snapshot.rows.iter().filter(|row| row.row >= origin_row) {
                 if row.start_buffer_pos == Some(end)
                     && end > from
-                    && source.char_before_emacs_byte_pos(source.lisp_pos_to_emacs_byte_pos(end))
-                        == Some('\n')
+                    && source.is_after_newline(source.lisp_pos_to_emacs_byte_pos(end))
                 {
                     break;
                 }
@@ -600,9 +595,7 @@ impl TextMeasurement {
                 vec![Value::string("Measurement buffer was deleted")],
             )
         })?;
-        let origin_is_newline = source
-            .char_code_after_emacs_byte_pos(source.lisp_pos_to_emacs_byte_pos(from))
-            == Some('\n' as u32);
+        let origin_is_newline = source.is_at_newline(source.lisp_pos_to_emacs_byte_pos(from));
         let mut rows = 0;
         let mut width = 0i64;
         let mut height = 0i64;
@@ -610,8 +603,7 @@ impl TextMeasurement {
             // A trailing newline does not contribute the empty EOB row.
             if row.start_buffer_pos == Some(end)
                 && end > from
-                && source.char_before_emacs_byte_pos(source.lisp_pos_to_emacs_byte_pos(end))
-                    == Some('\n')
+                && source.is_after_newline(source.lisp_pos_to_emacs_byte_pos(end))
             {
                 break;
             }

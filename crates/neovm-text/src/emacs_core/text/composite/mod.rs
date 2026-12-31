@@ -8,6 +8,7 @@ use super::chartable::make_char_table_value;
 use crate::emacs_core::text_host::TextHost;
 use neomacs_display_protocol::glyph_matrix::{TerminalComposition, TerminalCompositionCell};
 use neovm_edit::buffer::{CharLen, CharPos0, CharRange, EmacsByteRange};
+use neovm_value::emacs_char::EmacsChar;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_args_range, expect_max_args};
@@ -1107,7 +1108,8 @@ impl BufferCursor {
 
     #[inline]
     fn char_code_at(self, buf: &neovm_edit::buffer::Buffer) -> Option<u32> {
-        buf.char_code_after_emacs_byte_pos(self.byte_pos)
+        buf.char_after_emacs_byte_pos(self.byte_pos)
+            .map(EmacsChar::code)
     }
 
     #[inline]
@@ -1910,7 +1912,10 @@ fn find_automatic_composition_in_buffer_rooted<H: TextHost>(
         let pos_cursor = BufferCursor::at_char_pos(buf, pos);
         let mut head_cursor = pos_cursor;
         while head_cursor.byte_pos > begv_byte {
-            match buf.char_code_before_emacs_byte_pos(head_cursor.byte_pos) {
+            match buf
+                .char_before_emacs_byte_pos(head_cursor.byte_pos)
+                .map(EmacsChar::code)
+            {
                 Some(0x0A) | None => break,
                 Some(_) => {
                     if !head_cursor.step_back(buf, begv_byte) {
@@ -2046,7 +2051,10 @@ fn find_automatic_composition_in_buffer_rooted<H: TextHost>(
                             }
                             let mut line_end_byte = check.byte_pos;
                             while line_end_byte < zv_byte {
-                                match buf.char_code_after_emacs_byte_pos(line_end_byte) {
+                                match buf
+                                    .char_after_emacs_byte_pos(line_end_byte)
+                                    .map(EmacsChar::code)
+                                {
                                     Some(0x0A) | None => break,
                                     Some(code) if char::from_u32(code).is_none() => break,
                                     Some(_) => {
@@ -2310,8 +2318,9 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
                 buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(first_pos_1));
             let mut head_byte = first_byte;
             while head_byte > begv_byte {
-                match buf.char_code_before_emacs_byte_pos(head_byte) {
-                    Some(0x0A) | None => break,
+                match buf.char_before_emacs_byte_pos(head_byte) {
+                    None => break,
+                    Some(ch) if ch == '\n' => break,
                     Some(_) => {
                         let Some(len) = buf.char_before_emacs_byte_len(head_byte) else {
                             break;
@@ -2322,8 +2331,9 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
             }
             let mut end_byte = first_byte;
             while end_byte < zv_byte {
-                match buf.char_code_after_emacs_byte_pos(end_byte) {
-                    Some(0x0A) | None => break,
+                match buf.char_after_emacs_byte_pos(end_byte) {
+                    None => break,
+                    Some(ch) if ch == '\n' => break,
                     Some(_) => {
                         let Some(len) = buf.char_after_emacs_byte_len(end_byte) else {
                             break;
@@ -2909,7 +2919,7 @@ fn extract_gstring_codes<H: TextHost>(
         let mut cursor = byte_range.start();
         let end_byte = byte_range.end();
         while cursor < end_byte {
-            let Some(code) = buf.char_code_after_emacs_byte_pos(cursor) else {
+            let Some(code) = buf.char_after_emacs_byte_pos(cursor).map(EmacsChar::code) else {
                 break;
             };
             codes.push(code);

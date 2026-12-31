@@ -298,14 +298,14 @@ fn skip_to_next_form_in_buffer(
         if pos >= end_byte {
             return false;
         }
-        let Some(ch) = buffer.char_at_emacs_byte_pos(pos) else {
+        let Some(ch) = buffer.char_after_emacs_byte_pos(pos) else {
             return false;
         };
         let Some(len) = buffer.char_after_emacs_byte_len(pos) else {
             return false;
         };
-        match ch {
-            ';' => {
+        match ch.as_rust_char() {
+            Some(';') => {
                 buffer.goto_emacs_byte_pos(pos.add_len(len));
                 // `while ((c = readchar (&source)) != '\n' && c != -1);`
                 loop {
@@ -314,7 +314,7 @@ fn skip_to_next_form_in_buffer(
                         return false;
                     }
                     let (Some(ch), Some(len)) = (
-                        buffer.char_at_emacs_byte_pos(pos),
+                        buffer.char_after_emacs_byte_pos(pos),
                         buffer.char_after_emacs_byte_len(pos),
                     ) else {
                         return false;
@@ -327,9 +327,10 @@ fn skip_to_next_form_in_buffer(
             }
             // The exact set GNU treats as inter-form whitespace, NO-BREAK SPACE
             // included (src/lread.c:2285-2286).
-            ' ' | '\t' | '\n' | '\u{c}' | '\r' | '\u{a0}' => {
+            Some(' ' | '\t' | '\n' | '\u{c}' | '\r' | '\u{a0}') => {
                 buffer.goto_emacs_byte_pos(pos.add_len(len));
             }
+            // Any other character starts a form, a raw byte, too.
             _ => return true,
         }
     }

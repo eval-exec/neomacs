@@ -4,6 +4,7 @@
 //! character position, computes line breaks, positions glyphs on a fixed-width
 //! grid, and publishes `FrameDisplayState` snapshots for render backends.
 
+use neovm_core::emacs_core::emacs_char::EmacsChar;
 use neovm_core::emacs_core::image::ImageContextExt;
 use neovm_core::emacs_core::neo::scroll::ScrollContextExt;
 use neovm_core::emacs_core::xdisp::XdispContextExt;
@@ -10469,11 +10470,10 @@ impl LayoutEngine {
                         let byte = buffer.char_pos_to_emacs_byte_pos_clamped(
                             neovm_core::buffer::CharPos0::new(cp as usize),
                         );
-                        match buffer.char_at_emacs_byte_pos(byte) {
-                            Some('\n') => true,
-                            Some(c) => c.is_ascii_graphic() || c == ' ',
-                            None => false,
-                        }
+                        buffer
+                            .char_after_emacs_byte_pos(byte)
+                            .and_then(EmacsChar::as_rust_char)
+                            .is_some_and(|c| matches!(c, '\n' | ' '..='~'))
                     });
                 let structure_range = neovm_core::buffer::CharRange::new(
                     neovm_core::buffer::CharPos0::new(dirty_start.max(0) as usize),
@@ -10534,11 +10534,10 @@ impl LayoutEngine {
                     let byte = buffer.char_pos_to_emacs_byte_pos_clamped(
                         neovm_core::buffer::CharPos0::new(cp as usize),
                     );
-                    match buffer.char_at_emacs_byte_pos(byte) {
-                        Some('\n') => true,
-                        Some(c) => c.is_ascii_graphic() || c == ' ',
-                        None => false,
-                    }
+                    buffer
+                        .char_after_emacs_byte_pos(byte)
+                        .and_then(EmacsChar::as_rust_char)
+                        .is_some_and(|c| matches!(c, '\n' | ' '..='~'))
                 });
             // Part 2: no structure-affecting text property may cover the span.
             // Face-class props (`face`, `font-lock-face`, `fontified`) only recolor
@@ -10665,7 +10664,7 @@ impl LayoutEngine {
                             let byte = buffer.char_pos_to_emacs_byte_pos_clamped(
                                 neovm_core::buffer::CharPos0::new(cp as usize),
                             );
-                            buffer.char_at_emacs_byte_pos(byte) == Some('\n')
+                            buffer.is_at_newline(byte)
                         })
                     },
                 ),

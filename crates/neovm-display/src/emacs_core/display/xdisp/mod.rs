@@ -10602,7 +10602,7 @@ impl DisplayVectorRewalk {
         let buffer = eval.edit.buffers.get(buffer_id)?;
         let byte = buffer.lisp_pos_to_emacs_byte_pos(pos);
         let ch = buffer.char_after_emacs_byte_pos(byte)?;
-        let after_newline = buffer.char_before_emacs_byte_pos(byte) == Some('\n');
+        let after_newline = buffer.is_after_newline(byte);
         let vars = eval.variables();
         let table = neovm_value::chartab::DisplayTable::select(
             Some(eval.frame_manager().window_display_table(window_id)),
@@ -10619,11 +10619,12 @@ impl DisplayVectorRewalk {
         let glyphless = vars
             .value_in_buffer_by_name(Some(buffer), "glyphless-char-display")
             .is_some_and(|table| glyphless_method_p(table, ch, graphical));
-        let displayed_by_vector = match table.and_then(|table| table.char_vector(ch as i64)) {
+        let displayed_by_vector = match table.and_then(|table| table.char_vector(ch.code().into()))
+        {
             Some(entry) => entry
                 .as_vector_data()
                 .is_some_and(|glyphs| !glyphs.is_empty()),
-            None => !glyphless && ((ch < ' ' && ch != '\t' && ch != '\n') || ch == '\u{7f}'),
+            None => !glyphless && matches!(ch.code(), 0..=0x1f | 0x7f) && ch != '\t' && ch != '\n',
         };
         if !displayed_by_vector {
             return None;
@@ -10739,7 +10740,7 @@ impl PreviousPoint {
 /// glyphless method in TABLE: the table needs an extra slot, a (GUI . TTY)
 /// entry is split by frame kind, and only a known method or a string
 /// counts (`acronym' only as a string); anything else falls back to nil.
-fn glyphless_method_p(table: Value, ch: char, graphical: bool) -> bool {
+fn glyphless_method_p(table: Value, ch: EmacsChar, graphical: bool) -> bool {
     if !table.is_char_table()
         || table
             .as_char_table_obj()
@@ -10747,7 +10748,7 @@ fn glyphless_method_p(table: Value, ch: char, graphical: bool) -> bool {
     {
         return false;
     }
-    let Ok(mut method) = neovm_value::chartab::ct_lookup(&table, ch as i64) else {
+    let Ok(mut method) = neovm_value::chartab::ct_lookup(&table, ch.code().into()) else {
         return false;
     };
     if method.is_cons() {
@@ -10947,9 +10948,8 @@ fn live_position_visibility_with_snapshot(
     let start = *window_start;
     let beg = buffer.point_min_lisp_char_pos();
     let end = buffer.point_max_lisp_char_pos();
-    let ends_with_newline = beg < end
-        && buffer.char_before_emacs_byte_pos(buffer.accessible_emacs_byte_region().end())
-            == Some('\n');
+    let ends_with_newline =
+        beg < end && buffer.is_after_newline(buffer.accessible_emacs_byte_region().end());
     let graphical = frame.effective_window_system().is_some();
     let default_ascent = frame.font_cell_ascent().round() as i64;
     let window_hscroll = *hscroll as i64;

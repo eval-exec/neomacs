@@ -15,6 +15,8 @@ use buffer_list_cursor::{BufferListCursor, BufferListLinks, BufferOrderChange};
 use std::cell::{RefCell, UnsafeCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+
+use neovm_value::emacs_char::EmacsChar;
 use std::marker::PhantomData;
 use std::mem;
 use std::ops::Deref;
@@ -4232,14 +4234,8 @@ impl Buffer {
             .emacs_byte_at_pos(self.clamped_emacs_byte_pos(pos))
     }
 
-    pub fn char_at_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<char> {
-        self.text
-            .char_at_emacs_byte_pos(self.clamped_emacs_byte_pos(pos))
-    }
-
     /// Emacs character *code* (u32, including codes outside the Unicode range
-    /// for raw bytes) at a byte position.  Unlike `char_at_emacs_byte_pos` this
-    /// does not lose raw-byte chars to Rust's `char` range.
+    /// for raw bytes) at a byte position.
     pub fn char_code_at_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<u32> {
         self.text
             .char_code_at_emacs_byte_pos(self.clamped_emacs_byte_pos(pos))
@@ -5330,20 +5326,33 @@ impl Buffer {
     }
 
     /// Character at Emacs byte position `pos`, or `None` if out of range.
-    pub fn char_after_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<char> {
-        self.char_code_after_emacs_byte_pos(pos)
-            .and_then(char::from_u32)
-    }
-
-    /// Emacs character code at Emacs byte position `pos`, or `None` if out of range.
-    pub fn char_code_after_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<u32> {
+    ///
+    /// `None` means the end of the text and nothing else. A raw byte is a
+    /// character of the buffer like any other, but no `char`, so the result
+    /// is an [`EmacsChar`] and each caller says what a raw byte means to it.
+    pub fn char_after_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<EmacsChar> {
         if pos >= self.total_emacs_byte_end_pos() {
             return None;
         }
         if !self.get_multibyte() {
-            return Some(u32::from(self.text.byte_at_emacs_byte_pos(pos)));
+            let byte = self.text.byte_at_emacs_byte_pos(pos);
+            return EmacsChar::from_code(u32::from(byte));
         }
-        self.text.char_code_at_emacs_byte_pos(pos)
+        self.text
+            .char_code_at_emacs_byte_pos(pos)
+            .and_then(EmacsChar::from_code)
+    }
+
+    /// Whether the character at `pos` is a newline.
+    pub fn is_at_newline(&self, pos: EmacsBytePos) -> bool {
+        self.char_after_emacs_byte_pos(pos)
+            .is_some_and(|ch| ch == '\n')
+    }
+
+    /// Whether the character that ends at `pos` is a newline.
+    pub fn is_after_newline(&self, pos: EmacsBytePos) -> bool {
+        self.char_before_emacs_byte_pos(pos)
+            .is_some_and(|ch| ch == '\n')
     }
 
     /// Single-borrow Emacs character code at point within `[BEGV, ZV)`, or `None`.
@@ -5409,7 +5418,7 @@ impl Buffer {
         }
         let lead = self.text.byte_at_emacs_byte_pos(pos);
         if !self.get_multibyte() || (lead & 0xC0) != 0x80 {
-            return self.char_code_after_emacs_byte_pos(pos);
+            return self.char_after_emacs_byte_pos(pos).map(EmacsChar::code);
         }
         self.decode_foreign_marker_bytes(pos, end)
     }
@@ -5432,16 +5441,13 @@ impl Buffer {
         )
     }
 
-    /// Character immediately before Emacs byte position `pos`, or `None`.
-    pub fn char_before_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<char> {
-        self.char_code_before_emacs_byte_pos(pos)
-            .and_then(char::from_u32)
-    }
-
-    /// Emacs character code immediately before Emacs byte position `pos`, or `None`.
-    pub fn char_code_before_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<u32> {
+    /// Character immediately before Emacs byte position `pos`, or `None` at
+    /// the start of the text. See [`Self::char_after_emacs_byte_pos`].
+    pub fn char_before_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<EmacsChar> {
         let prior_byte = self.prior_char_start_emacs_byte_pos(pos)?;
-        self.text.char_code_at_emacs_byte_pos(prior_byte)
+        self.text
+            .char_code_at_emacs_byte_pos(prior_byte)
+            .and_then(EmacsChar::from_code)
     }
 
     /// Byte position where the character ending at `pos` starts: step back

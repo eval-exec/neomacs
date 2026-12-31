@@ -6,6 +6,7 @@
 use super::*;
 
 use neovm_edit::buffer::buffer::Buffer;
+use neovm_value::emacs_char::EmacsChar;
 use neovm_value::heap_types::byte_positions::EmacsByteLen;
 use neovm_value::heap_types::byte_positions::EmacsBytePos;
 use neovm_value::value::Value;
@@ -96,7 +97,13 @@ fn the_ascii_char_before_is_the_general_answer() {
                 let len = buf
                     .char_before_emacs_byte_len(pos)
                     .map(|len| len.max(EmacsByteLen::new(1)))
-                    .unwrap_or_else(|| EmacsByteLen::new(ch.len_utf8().max(1)));
+                    .unwrap_or_else(|| EmacsByteLen::new(1));
+                // GNU `FETCH_CHAR_AS_MULTIBYTE`: a high byte is a raw byte.
+                let ch = if buf.get_multibyte() {
+                    ch
+                } else {
+                    EmacsChar::from_unibyte_byte(u8::try_from(ch.code()).expect("a byte"))
+                };
                 (ch, pos.saturating_sub_len(len).get(), pos.get())
             });
             assert_eq!(got, want, "round {round} byte {byte}");

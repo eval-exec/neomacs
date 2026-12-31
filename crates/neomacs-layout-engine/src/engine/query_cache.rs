@@ -4,6 +4,7 @@ use super::position_chrome::{PositionBodyPartition, PositionQueryPartition};
 use super::rows_lifetime::{CertifiedRowsHit, PublicationCandidate, StoredRows};
 use crate::buffer_source::render_attempt::{QueryRowCoverage, QueryTranslationProof};
 use crate::neovm_bridge::{ForwardScrollMeasurement, RustBufferAccess};
+use neovm_core::emacs_core::emacs_char::EmacsChar;
 use neovm_core::window::display::{
     FontificationSpan, SnapshotFontificationStatus, WindowDisplayContextExt,
     layout_query_plists_are_current, snapshot_fontification_status_for_span,
@@ -95,7 +96,7 @@ fn span_has_no_rtl_or_bidi_controls(
     }
     let mut pos = start_byte;
     while pos < end_byte {
-        let Some(code) = buffer.char_code_after_emacs_byte_pos(pos) else {
+        let Some(code) = buffer.char_after_emacs_byte_pos(pos).map(EmacsChar::code) else {
             return false;
         };
         if code > 0x10FFFF
@@ -1244,7 +1245,7 @@ fn is_valid_intermediate_hop_boundary(
     let next_byte = buffer.lisp_pos_to_emacs_byte_pos(boundary);
     next_source > 0
         && !window_display_table_active
-        && buffer.char_before_emacs_byte_pos(next_byte) == Some('\n')
+        && buffer.is_after_newline(next_byte)
         && RustBufferAccess::new(buffer).forward_scroll_measurement(next_source - 1, next_source)
             == ForwardScrollMeasurement::SourceLineEstimate
 }

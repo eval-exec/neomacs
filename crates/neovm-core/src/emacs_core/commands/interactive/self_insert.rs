@@ -249,7 +249,10 @@ fn overwrite_plan(
         if reached > target {
             // This deletes too many columns. Fill them with spaces, so that
             // the rest of the text does not move, but keep a tab whole.
-            if buf.char_before_emacs_byte_pos(buf.point_emacs_byte_pos()) == Some('\t') {
+            if buf
+                .char_before_emacs_byte_pos(buf.point_emacs_byte_pos())
+                .is_some_and(|ch| ch == '\t')
+            {
                 plan.chars_to_delete = plan.chars_to_delete.saturating_sub(1);
             } else {
                 plan.spaces_to_insert = usize::try_from(reached - target).unwrap_or(0);

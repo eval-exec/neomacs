@@ -10,6 +10,7 @@
 
 use crate::emacs_core::text_host::TextHost;
 use neovm_edit::buffer::{EmacsBytePos, LispCharPos1};
+use neovm_value::emacs_char::EmacsChar;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_max_args, expect_min_args};
@@ -4827,7 +4828,10 @@ pub fn builtin_charset_after<H: TextHost>(h: &mut H, args: &[Value]) -> EvalResu
     // Read the raw Emacs character codepoint (u32), not Rust `char`, so
     // raw-byte characters (`0x3FFF80..=0x3FFFFF`) in multibyte buffers report
     // `eight-bit` instead of `nil` (matching GNU `Fcharset_after`).
-    let Some(cp) = buf.char_code_after_emacs_byte_pos(target_byte) else {
+    let Some(cp) = buf
+        .char_after_emacs_byte_pos(target_byte)
+        .map(EmacsChar::code)
+    else {
         return Ok(Value::NIL);
     };
     // GNU `Fcharset_after` returns `CHAR_CHARSET (ch)`, which canonicalizes

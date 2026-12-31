@@ -4701,7 +4701,7 @@ pub fn builtin_char_after_1(
             return Ok(Value::NIL);
         }
         let code = if location.buffer() == buf.id {
-            buf.char_code_after_emacs_byte_pos(byte_pos)
+            buf.char_after_emacs_byte_pos(byte_pos).map(EmacsChar::code)
         } else {
             buf.char_code_after_foreign_marker_byte_pos(byte_pos)
         };
@@ -4752,7 +4752,7 @@ pub fn builtin_char_before_1(
         }
         Some(buf.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(pos)))
     };
-    match byte_pos.and_then(|pos| buf.char_code_before_emacs_byte_pos(pos)) {
+    match byte_pos.and_then(|pos| buf.char_before_emacs_byte_pos(pos).map(EmacsChar::code)) {
         Some(code) => Ok(Value::fixnum(code as i64)),
         None => Ok(Value::NIL),
     }
@@ -4906,7 +4906,7 @@ pub fn builtin_get_byte<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult
     }
 
     if !buf.get_multibyte() {
-        let code = match buf.char_code_after_emacs_byte_pos(byte_pos) {
+        let code = match buf.char_after_emacs_byte_pos(byte_pos).map(EmacsChar::code) {
             Some(code) => code,
             None => return Ok(Value::fixnum(0)),
         };
@@ -4917,7 +4917,7 @@ pub fn builtin_get_byte<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult
         return Ok(Value::fixnum(code as i64));
     }
 
-    let code = match buf.char_code_after_emacs_byte_pos(byte_pos) {
+    let code = match buf.char_after_emacs_byte_pos(byte_pos).map(EmacsChar::code) {
         Some(code) => code,
         None => return Ok(Value::fixnum(0)),
     };

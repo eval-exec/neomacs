@@ -70,6 +70,21 @@ impl From<char> for EmacsChar {
     }
 }
 
+impl From<EmacsChar> for u32 {
+    fn from(character: EmacsChar) -> Self {
+        character.code()
+    }
+}
+
+/// Every `char` is an `EmacsChar`, so the comparison loses nothing. A raw
+/// byte equals no `char`.
+impl PartialEq<char> for EmacsChar {
+    #[inline]
+    fn eq(&self, other: &char) -> bool {
+        self.0 == *other as u32
+    }
+}
+
 impl EmacsChar {
     /// Largest valid code (`MAX_CHAR`, 22-bit).
     pub const MAX: u32 = MAX_CHAR;
@@ -110,6 +125,12 @@ impl EmacsChar {
     #[inline]
     pub fn code(self) -> u32 {
         self.0
+    }
+
+    /// Whether this is an ASCII character (`ASCII_CHAR_P`).
+    #[inline]
+    pub fn is_ascii(self) -> bool {
+        self.0 < 0x80
     }
 
     /// Whether this is an eight-bit raw-byte character (`CHAR_BYTE8_P`).

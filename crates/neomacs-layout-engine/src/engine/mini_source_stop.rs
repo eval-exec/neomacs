@@ -32,8 +32,7 @@ pub(super) fn condition_end_boundary(
     };
     let last = CharPos0::new(fontify_end.saturating_sub(1) as usize);
     let byte = buffer.layout_char_pos_to_emacs_byte_pos(last);
-    if buffer.char_at_emacs_byte_pos(byte) != Some('\n') || buffer_has_active_display_table(buffer)
-    {
+    if !buffer.is_at_newline(byte) || buffer_has_active_display_table(buffer) {
         return inclusive;
     }
     // Effective character lookup includes category, alias/default and the

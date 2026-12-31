@@ -221,7 +221,7 @@ pub(crate) trait OneLineBufferProbe {
     /// GNU `overlay_touches_p`: an overlay starts or ends exactly at `pos`.
     fn overlay_touches(&self, pos: i64) -> bool;
     /// The character at `pos`, if any.
-    fn char_at(&self, pos: i64) -> Option<char>;
+    fn is_newline_at(&self, pos: i64) -> bool;
     /// `BEGV` and `ZV`, 0-based.
     fn accessible(&self) -> (i64, i64);
 }
@@ -307,8 +307,8 @@ pub(crate) fn decide_after_edit(
     // (xdisp.c:17631-17636).
     let (begv, zv) = buffer.accessible();
     if line_start > begv
-        && buffer.char_at(line_start - 1) != Some('\n')
-        && (line_start == zv || buffer.char_at(line_start) == Some('\n'))
+        && !buffer.is_newline_at(line_start - 1)
+        && (line_start == zv || buffer.is_newline_at(line_start))
     {
         return evaluate(Why::ContinuationLineVanished);
     }
@@ -358,13 +358,13 @@ impl OneLineBufferProbe for neovm_core::buffer::Buffer {
             })
     }
 
-    fn char_at(&self, pos: i64) -> Option<char> {
+    fn is_newline_at(&self, pos: i64) -> bool {
         if pos < 0 {
-            return None;
+            return false;
         }
         let byte = self
             .char_pos_to_emacs_byte_pos_clamped(neovm_core::buffer::CharPos0::new(pos as usize));
-        self.char_at_emacs_byte_pos(byte)
+        self.is_at_newline(byte)
     }
 
     fn accessible(&self) -> (i64, i64) {

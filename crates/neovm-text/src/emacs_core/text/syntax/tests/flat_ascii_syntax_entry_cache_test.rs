@@ -16,7 +16,7 @@ fn repeated_ascii_lookups_decode_the_table_once_per_write_tick() {
     for _ in 0..50 {
         let run = SyntaxPropByteRun::new(SyntaxProperties::Ignore);
         for &c in b"abc(); \t\ndefun-let" {
-            let _ = run.ascii_entry(&table, c as char);
+            let _ = run.ascii_entry(&table, (c as char).into());
         }
     }
     assert_eq!(
@@ -29,7 +29,7 @@ fn repeated_ascii_lookups_decode_the_table_once_per_write_tick() {
     for &c in b"a(); \tX9_-" {
         assert_eq!(
             flat_ascii_syntax_entry(&table, c),
-            syntax_entry_from_table(&table, c as char),
+            syntax_entry_from_table(&table, (c as char).into()),
             "flat ASCII cache must agree with a direct decode for {}",
             c as char
         );
@@ -169,7 +169,7 @@ fn more_tables_than_cache_slots_never_cross_contaminate() {
             for c in 0..128u8 {
                 assert_eq!(
                     flat_ascii_syntax_entry(table, c),
-                    syntax_entry_from_table(table, c as char),
+                    syntax_entry_from_table(table, (c as char).into()),
                     "evicted/refilled slot must match a direct decode for {}",
                     c as char
                 );
@@ -206,7 +206,7 @@ fn syntax_prop_caches_are_compact_and_share_flat_ascii_for_strings_and_positione
     let expected: Vec<SyntaxClass> = text
         .as_bytes()
         .iter()
-        .map(|&b| syntax_entry_from_table(&table, b as char).class)
+        .map(|&b| syntax_entry_from_table(&table, (b as char).into()).class)
         .collect();
     let _ = flat_ascii_syntax_table(&table);
     reset_syntax_table_decodes_for_test();
@@ -230,7 +230,11 @@ fn syntax_prop_caches_are_compact_and_share_flat_ascii_for_strings_and_positione
                 text.as_bytes().iter().zip(expected.iter()).enumerate()
             {
                 let class = regexp_syntax_class_at_string_byte_with_symbols(
-                    &table, b as char, pos, &run, mode,
+                    &table,
+                    (b as char).into(),
+                    pos,
+                    &run,
+                    mode,
                 );
                 assert_eq!(class, expected_class);
             }
@@ -277,8 +281,8 @@ fn in_place_setcar_and_setcdr_on_syntax_entry_invalidate_flat_ascii_caches() {
         SyntaxClass::Word
     );
     assert_eq!(
-        flat_ascii_syntax_entry(&table, b'(').matching_char,
-        Some(')')
+        flat_ascii_syntax_entry(&table, b'(').matching_char(),
+        Some(')'.into())
     );
 
     // Mutating a proper list's cdr must NOT invalidate the syntax cache.
@@ -310,7 +314,7 @@ fn in_place_setcar_and_setcdr_on_syntax_entry_invalidate_flat_ascii_caches() {
     // Mutating the matching delimiter via setcdr must also be immediately visible.
     entry_open.set_cdr(Value::fixnum(i64::from(b']')));
     assert_eq!(
-        flat_ascii_syntax_entry(&table, b'(').matching_char,
-        Some(']')
+        flat_ascii_syntax_entry(&table, b'(').matching_char(),
+        Some(']'.into())
     );
 }

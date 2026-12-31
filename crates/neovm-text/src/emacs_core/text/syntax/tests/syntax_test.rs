@@ -109,7 +109,7 @@ fn string_to_syntax_whitespace() {
     crate::test_utils::init_test_tracing();
     let entry = string_to_syntax(" ").unwrap();
     assert_eq!(entry.class, SyntaxClass::Whitespace);
-    assert_eq!(entry.matching_char, None);
+    assert_eq!(entry.matching_char(), None);
     assert!(entry.flags.is_empty());
 }
 
@@ -125,7 +125,7 @@ fn string_to_syntax_open_paren() {
     crate::test_utils::init_test_tracing();
     let entry = string_to_syntax("()").unwrap();
     assert_eq!(entry.class, SyntaxClass::Open);
-    assert_eq!(entry.matching_char, Some(')'));
+    assert_eq!(entry.matching_char(), Some(')'.into()));
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn string_to_syntax_close_paren() {
     crate::test_utils::init_test_tracing();
     let entry = string_to_syntax(")(").unwrap();
     assert_eq!(entry.class, SyntaxClass::Close);
-    assert_eq!(entry.matching_char, Some('('));
+    assert_eq!(entry.matching_char(), Some('('.into()));
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn string_to_syntax_with_flags() {
     crate::test_utils::init_test_tracing();
     let entry = string_to_syntax(". 12").unwrap();
     assert_eq!(entry.class, SyntaxClass::Punctuation);
-    assert_eq!(entry.matching_char, None);
+    assert_eq!(entry.matching_char(), None);
     assert!(entry.flags.contains(SyntaxFlags::COMMENT_START_FIRST));
     assert!(entry.flags.contains(SyntaxFlags::COMMENT_START_SECOND));
 }
@@ -639,7 +639,7 @@ fn syntax_entry_to_value_with_flags() {
     crate::test_utils::init_test_tracing();
     let entry = SyntaxEntry {
         class: SyntaxClass::Punctuation,
-        matching_char: None,
+        matching: MatchingChar::new(None),
         flags: SyntaxFlags::COMMENT_START_FIRST | SyntaxFlags::COMMENT_START_SECOND,
     };
     let val = syntax_entry_to_value(&entry);
