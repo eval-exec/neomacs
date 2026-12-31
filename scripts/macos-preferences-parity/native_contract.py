@@ -95,15 +95,24 @@ def run(args):
             ready, menu, result = observe(root, artifacts, driver, editor, binary, mode)
             item = menu["items"][menu["chosen_index"]]
             # The application's own name appears in About (0), Hide (6), and
-            # Quit (9); normalize those prefixes and compare the full 10-item
-            # GNU application-menu shape (nsterm.m:6070-6099).
+            # Quit (9); validate that all three share the same non-empty app
+            # name before normalizing, then compare the full 10-item GNU
+            # application-menu shape (nsterm.m:6070-6099).
+            about_title = menu["items"][0]["title"] if menu["items"] else ""
+            app_name = (
+                about_title.removeprefix("About ")
+                if about_title.startswith("About ")
+                else ""
+            )
+
             def normalize_title(index, title):
-                if index == 0 and title.startswith("About "):
-                    return "About"
-                if index == 6 and title.startswith("Hide "):
-                    return "Hide"
-                if index == 9 and title.startswith("Quit "):
-                    return "Quit"
+                if app_name:
+                    if index == 0 and title == f"About {app_name}":
+                        return "About"
+                    if index == 6 and title == f"Hide {app_name}":
+                        return "Hide"
+                    if index == 9 and title == f"Quit {app_name}":
+                        return "Quit"
                 return title
 
             shape = [

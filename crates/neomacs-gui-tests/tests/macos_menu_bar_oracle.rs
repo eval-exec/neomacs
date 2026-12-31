@@ -1134,10 +1134,14 @@ mod native_nsmenu_e2e {
                     ("Hide Others", false),
                     ("", true),
                     (quit, false),
-                ] if about.starts_with("About ")
-                    && PREFERENCES_TITLES.contains(preferences)
-                    && hide.starts_with("Hide ")
-                    && quit.starts_with("Quit ")
+                ] if PREFERENCES_TITLES.contains(preferences)
+                    && about
+                        .strip_prefix("About ")
+                        .filter(|app| !app.is_empty())
+                        .is_some_and(|app| {
+                            hide.strip_prefix("Hide ") == Some(app)
+                                && quit.strip_prefix("Quit ") == Some(app)
+                        })
             ),
             "application menu does not match GNU's 10-item layout: {menu}"
         );
