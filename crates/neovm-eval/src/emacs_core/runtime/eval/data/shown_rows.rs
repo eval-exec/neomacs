@@ -481,7 +481,7 @@ impl<'row> TextLine<'row> {
             return last;
         }
         let hidden = self.row.hidden_line_end;
-        let pixel_width = if self.row.ends_at_zv {
+        let pixel_width = if self.row.ends_at_zv && !self.row.ends_in_newline_from_string {
             self.text()
                 .last()
                 .map(|last| last.width)
@@ -774,7 +774,7 @@ impl WindowDisplaySnapshot {
             shown,
         );
         let ending = match metrics.map(|row| row.end_source) {
-            _ if row.ends_at_zv => LineEnding::Ends,
+            _ if row.ends_at_zv || row.ends_in_newline_from_string => LineEnding::Ends,
             None
             | Some(
                 DisplayRowEndSource::BufferNewline | DisplayRowEndSource::DisplayStringNewline,
@@ -844,20 +844,27 @@ impl WindowDisplaySnapshot {
                 ),
                 _ => self.element_source(row, walked.row, &element, &walked),
             },
-            Stop::LineEnd { .. } => (
-                line_end
-                    .as_ref()
-                    .map_or(walked.buffer_pos, |end| end.buffer_pos),
-                None,
-            ),
+            Stop::LineEnd { .. } => {
+                if row.ends_in_newline_from_string
+                    && let Some(last) = line
+                        .text()
+                        .last()
+                        .filter(|el| matches!(el.glyph.provenance, GlyphProvenance::Str { .. }))
+                {
+                    let (point, string) = self.element_source(row, walked.row, last, &walked);
+                    (point, string.map(|(string, index)| (string, index + 1)))
+                } else {
+                    (
+                        line_end
+                            .as_ref()
+                            .map_or(walked.buffer_pos, |end| end.buffer_pos),
+                        None,
+                    )
+                }
+            }
             Stop::RowEnd(last) => match last.glyph.provenance {
                 GlyphProvenance::Buffer { charpos } => {
                     (LispCharPos1::new(charpos as i64 + 2), None)
-                }
-                // The iterator is at the string's newline.
-                GlyphProvenance::Str { .. } if row.ends_in_newline_from_string => {
-                    let (point, string) = self.element_source(row, walked.row, &last, &walked);
-                    (point, string.map(|(string, index)| (string, index + 1)))
                 }
                 _ => self.element_source(row, walked.row, &last, &walked),
             },

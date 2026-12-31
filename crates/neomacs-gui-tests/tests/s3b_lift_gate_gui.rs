@@ -376,13 +376,19 @@ fn s3b_lift_gate_6a_worker_layout_on_real_main_native_pump() {
                       (car cr)
                       (cdr cr)
                       (posn-point p)))))))
+     (defun s3b-task-ids ()
+       (let (ids)
+         (dolist (name (directory-files "/proc/self/task"))
+           (unless (or (string= name ".") (string= name ".."))
+             (setq ids (cons name ids))))
+         (vconcat ids)))
      ;; 1. Baseline layout measurement on main.
-     (let* ((before-tasks (length (directory-files "/proc/self/task")))
+     (let* ((before-tasks (s3b-task-ids))
             (main-layout (funcall measure-layout))
             (pump-entered nil)
             (pump-exited nil)
             (pump-still-active-after-layout nil)
-            (inside-tasks 0)
+            (inside-tasks [])
             (worker-layout nil)
             ;; Part A: w-pump enters a blocking host-service turn (read-event),
             ;; putting main's OS thread inside `MainNativePump::run` with the
@@ -395,7 +401,7 @@ fn s3b_lift_gate_6a_worker_layout_on_real_main_native_pump() {
             ;; S3B_LAYOUT_DONE.
             (w-pump (make-thread
                      (lambda ()
-                       (setq inside-tasks (length (directory-files "/proc/self/task")))
+                       (setq inside-tasks (s3b-task-ids))
                        (setq pump-entered t)
                        (let ((ev nil))
                          (while (not (eql ev ?k))
@@ -561,8 +567,10 @@ fn s3b_lift_gate_6a_worker_layout_on_real_main_native_pump() {
     wait_for_exit(&cap, "6(a) editor exit", &artifacts, &mut editor);
 
     let data = read_json_file(&result_path);
+    let before = data["before_tasks"].as_array().expect("before_tasks ids");
+    let inside = data["inside_tasks"].as_array().expect("inside_tasks ids");
     assert!(
-        data["inside_tasks"].as_u64().unwrap() > data["before_tasks"].as_u64().unwrap(),
+        inside.iter().any(|tid| !before.contains(tid)),
         "hosted Green lift must spawn a carrier OS thread (got {data})"
     );
     assert_eq!(
@@ -642,7 +650,13 @@ fn s3b_lift_gate_6b_worker_font_at_matches_main() {
     (erase-buffer)
     (insert "Hello world ABC 123\n"))
   (redisplay t)
-  (let* ((before-tasks (length (directory-files "/proc/self/task")))
+  (defun s3b-task-ids ()
+    (let (ids)
+      (dolist (name (directory-files "/proc/self/task"))
+        (unless (or (string= name ".") (string= name ".."))
+          (setq ids (cons name ids))))
+      (vconcat ids)))
+  (let* ((before-tasks (s3b-task-ids))
          (desc (lambda (f)
                  (list (if (fontp f) t :false)
                        (format "%s" (font-get f :family))
@@ -653,7 +667,7 @@ fn s3b_lift_gate_6b_worker_font_at_matches_main() {
          (w-out (thread-join
                  (make-thread
                   (lambda ()
-                    (let ((inside-tasks (length (directory-files "/proc/self/task")))
+                    (let ((inside-tasks (s3b-task-ids))
                           (worker-desc (with-current-buffer "*scratch*"
                                          (funcall desc (font-at 1)))))
                       (list inside-tasks worker-desc)))
@@ -685,8 +699,10 @@ fn s3b_lift_gate_6b_worker_font_at_matches_main() {
     wait_for_exit(&cap, "6(b) editor exit", &artifacts, &mut editor);
 
     let data = read_json_file(&result_path);
+    let before = data["before_tasks"].as_array().expect("before_tasks ids");
+    let inside = data["inside_tasks"].as_array().expect("inside_tasks ids");
     assert!(
-        data["inside_tasks"].as_u64().unwrap() > data["before_tasks"].as_u64().unwrap(),
+        inside.iter().any(|tid| !before.contains(tid)),
         "hosted Green lift must spawn a carrier OS thread (got {data})"
     );
     assert_eq!(data["main_font"][0], JsonValue::Bool(true), "{data}");
@@ -711,13 +727,19 @@ fn s3b_lift_gate_6f_worker_font_catalog_matches_main() {
         r#";; -*- lexical-binding: t; -*-
 (progn
   (redisplay t)
-  (let* ((before-tasks (length (directory-files "/proc/self/task")))
+  (defun s3b-task-ids ()
+    (let (ids)
+      (dolist (name (directory-files "/proc/self/task"))
+        (unless (or (string= name ".") (string= name ".."))
+          (setq ids (cons name ids))))
+      (vconcat ids)))
+  (let* ((before-tasks (s3b-task-ids))
          (main-fams (font-family-list))
          (main-sys (font-get-system-font))
          (w-out (thread-join
                  (make-thread
                   (lambda ()
-                    (let* ((inside-tasks (length (directory-files "/proc/self/task")))
+                    (let* ((inside-tasks (s3b-task-ids))
                            (wfams (font-family-list))
                            (wsys (font-get-system-font))
                            (_ (clear-font-cache))
@@ -761,8 +783,10 @@ fn s3b_lift_gate_6f_worker_font_catalog_matches_main() {
     wait_for_exit(&cap, "6(f) editor exit", &artifacts, &mut editor);
 
     let data = read_json_file(&result_path);
+    let before = data["before_tasks"].as_array().expect("before_tasks ids");
+    let inside = data["inside_tasks"].as_array().expect("inside_tasks ids");
     assert!(
-        data["inside_tasks"].as_u64().unwrap() > data["before_tasks"].as_u64().unwrap(),
+        inside.iter().any(|tid| !before.contains(tid)),
         "hosted Green lift must spawn a carrier OS thread (got {data})"
     );
     assert!(data["main_count"].as_u64().unwrap() > 0, "{data}");
