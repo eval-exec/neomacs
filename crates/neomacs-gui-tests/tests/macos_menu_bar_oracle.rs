@@ -1024,6 +1024,166 @@ mod native_nsmenu_e2e {
         }
     }
 
+    const APP_MENU_PREFERENCES_EL: &str = r#";;; -*- lexical-binding: t; -*-
+(setq inhibit-startup-screen t
+      initial-scratch-message nil)
+(defvar mac-prefs-dir (getenv "NEOMACS_MAC_E2E_DIR"))
+(defvar mac-prefs-log nil)
+(defun mac-prefs-write (name text)
+  (let ((tmp (expand-file-name (concat name ".tmp") mac-prefs-dir)))
+    (with-temp-file tmp (insert text))
+    (rename-file tmp (expand-file-name name mac-prefs-dir) t)))
+(defun mac-prefs-item ()
+  (interactive)
+  (push (list 'item last-command-event) mac-prefs-log))
+(defun mac-prefs-key ()
+  (interactive)
+  (push (list 'key last-command-event) mac-prefs-log))
+(defun mac-prefs-poll ()
+  (let ((cmd-file (expand-file-name "lisp-cmd" mac-prefs-dir)))
+    (when (file-exists-p cmd-file)
+      (let ((cmd (with-temp-buffer
+                   (insert-file-contents cmd-file)
+                   (string-trim (buffer-string)))))
+        (delete-file cmd-file)
+        (cond
+         ((string= cmd "report")
+          (mac-prefs-write
+           "lisp-reply"
+           (format "item=%S key=%S customize=%S log=%S"
+                   (key-binding [ns-show-prefs])
+                   (key-binding [?\s-,])
+                   (and (get-buffer "*Customize Group: Emacs*") t)
+                   (reverse mac-prefs-log))))
+         ((string= cmd "rebind")
+          (global-set-key [ns-show-prefs] #'mac-prefs-item)
+          (global-set-key [?\s-,] #'mac-prefs-key)
+          (mac-prefs-write "lisp-reply" "rebound"))
+         ((string= cmd "quit")
+          (kill-emacs 0)))))))
+(run-with-timer 0.05 0.03 #'mac-prefs-poll)
+(run-at-time 0.4 nil (lambda ()
+                       (redisplay t)
+                       (mac-prefs-write "ready" "ok")))
+"#;
+
+    /// GNU names the item `Preferences...` (`src/nsterm.m:6075`). AppKit shows
+    /// that item under the system's current name for it, which the attested
+    /// oracle reports as `Settings…` on macOS 27.
+    const PREFERENCES_TITLES: [&str; 2] = ["Settings…", "Preferences..."];
+
+    /// GNU's application menu begins About, separator, `Preferences...` with
+    /// the key equivalent `,`, separator, Services (`src/nsterm.m:6070-6084`).
+    /// Choosing the item posts the non-key `ns-show-prefs` event
+    /// (`src/nsterm.m:6375-6385`, `lisp/term/ns-win.el:189`), which is bound
+    /// to `customize` separately from `s-,` (`lisp/term/ns-win.el:101,202`).
+    #[test]
+    fn macos_application_menu_preferences_item_posts_ns_show_prefs() {
+        let root = neomacs_infra::workspace_root();
+        let dir = neomacs_test_env::TestScratchDir::new("gui-macos-app-menu-preferences")
+            .expect("create owned GUI scratch");
+        let script = dir.join("prefs.el");
+        fs::write(&script, APP_MENU_PREFERENCES_EL).expect("write Preferences probe");
+
+        let binary = neo_binary(&root);
+        let mut editor = ChildGuard(
+            Command::new(&binary)
+                .args(["-Q", "-l"])
+                .arg(&script)
+                .env("NEOMACS_MAC_E2E_DIR", &dir)
+                .env("NEOMACS_MACOS_MENU_TEST_CONTROL", &dir)
+                .stdout(fs::File::create(dir.join("stdout.log")).unwrap())
+                .stderr(fs::File::create(dir.join("stderr.log")).unwrap())
+                .stdin(Stdio::null())
+                .spawn()
+                .expect("spawn neomacs"),
+        );
+        let _ = wait_for_file(&dir.join("ready"), "editor ready");
+
+        // 1. The item is where GNU puts it, with GNU's title and key.
+        let menu = send_ctrl(&dir, "app-menu");
+        assert_eq!(menu["ok"], true, "app-menu failed: {menu}");
+        let items = menu["items"].as_array().expect("application menu items");
+        let shape: Vec<(&str, bool)> = items
+            .iter()
+            .take(5)
+            .map(|item| {
+                (
+                    item["title"].as_str().unwrap_or(""),
+                    item["separator"].as_bool().unwrap_or(false),
+                )
+            })
+            .collect();
+        assert!(
+            matches!(
+                shape.as_slice(),
+                [
+                    (about, false),
+                    ("", true),
+                    (preferences, false),
+                    ("", true),
+                    ("Services", false),
+                ] if about.starts_with("About ") && PREFERENCES_TITLES.contains(preferences)
+            ),
+            "application menu does not begin as GNU's does: {menu}"
+        );
+        let preferences = &items[2];
+        let title = preferences["title"].as_str().expect("Preferences title");
+        assert_eq!(preferences["key_equivalent"], ",", "{menu}");
+        assert_eq!(preferences["command_only"], true, "{menu}");
+        assert_eq!(preferences["enabled"], true, "{menu}");
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item["key_equivalent"] == ",")
+                .count(),
+            1,
+            "one Preferences item: {menu}"
+        );
+
+        // 2. With GNU's default bindings, choosing it opens Customize.
+        let before = send_lisp(&dir, "report");
+        assert_eq!(
+            before, "item=customize key=customize customize=nil log=nil",
+            "default Preferences bindings"
+        );
+        let chosen = send_ctrl(&dir, &format!("trigger-app\t{title}"));
+        assert_eq!(chosen["ok"], true, "trigger Preferences failed: {chosen}");
+        let cap = HangCap::from_secs(20);
+        loop {
+            let report = send_lisp(&dir, "report");
+            if report.contains("customize=t") {
+                break;
+            }
+            cap.assert_not_expired(format!("waiting for Customize to open: {report}"));
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        // 3. The item runs the `ns-show-prefs` binding, not the `s-,` one.
+        assert_eq!(send_lisp(&dir, "rebind"), "rebound");
+        let chosen = send_ctrl(&dir, &format!("trigger-app\t{title}"));
+        assert_eq!(chosen["ok"], true, "trigger Preferences failed: {chosen}");
+        let cap = HangCap::from_secs(10);
+        let report = loop {
+            let report = send_lisp(&dir, "report");
+            if !report.ends_with("log=nil") {
+                break report;
+            }
+            cap.assert_not_expired(format!("waiting for the Preferences event: {report}"));
+            thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(
+            report,
+            "item=mac-prefs-item key=mac-prefs-key customize=t log=((item ns-show-prefs))"
+        );
+
+        let _ = fs::write(dir.join("lisp-cmd"), "quit");
+        let cap = HangCap::from_secs(5);
+        while !cap.is_expired() && editor.0.try_wait().ok().flatten().is_none() {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn macos_native_nsmenu_stale_pane_click_does_not_run_other_pane_command() {
         let root = neomacs_infra::workspace_root();

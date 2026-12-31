@@ -1688,6 +1688,7 @@ impl TtyInputTarget {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeNonKeyKind {
     PowerOff,
+    ShowPrefs,
     ToggleToolbar,
     OpenFile(String),
 }
@@ -1696,6 +1697,7 @@ impl NativeNonKeyKind {
     pub(crate) fn to_emacs_event_value(&self) -> Value {
         match self {
             Self::PowerOff => Value::symbol(WellKnown::NsPowerOff.id()),
+            Self::ShowPrefs => Value::symbol("ns-show-prefs"),
             Self::ToggleToolbar => Value::symbol("ns-toggle-toolbar"),
             Self::OpenFile(_) => Value::symbol("ns-open-file"),
         }

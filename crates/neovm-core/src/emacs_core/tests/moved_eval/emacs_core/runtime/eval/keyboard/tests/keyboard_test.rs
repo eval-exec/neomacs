@@ -1998,6 +1998,67 @@ fn native_nonkey_read_event_returns_the_plain_symbol() {
 }
 
 #[test]
+fn native_show_prefs_read_event_returns_the_plain_symbol() {
+    // GNU -[EmacsApp showPreferencesWindow:] posts NS_NONKEY_EVENT with
+    // KEY_NS_SHOW_PREFS (nsterm.m:6375-6385), which ns-win.el:189 names.
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let tx = HostInputPublisher::install(&mut eval);
+    tx.send(InputEvent::NativeNonKey {
+        kind: NativeNonKeyKind::ShowPrefs,
+        emacs_frame_id: 0,
+    })
+    .expect("queue native Preferences event");
+    let event = eval
+        .eval_str("(read-event)")
+        .expect("read native Preferences event");
+    assert_eq!(event.as_bare_symbol_name(), Some("ns-show-prefs"));
+}
+
+#[test]
+fn native_show_prefs_runs_the_ns_show_prefs_binding_not_super_comma() {
+    // The menu item and Command-comma are separate bindings in GNU
+    // (ns-win.el:101,202): rebinding the key must not redirect the item.
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let buffer = eval.buffer_manager_mut().create_buffer("native-show-prefs");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("native-show-prefs", 800, 600, buffer);
+    assert!(eval.frame_manager_mut().select_frame(frame));
+    eval.set_variable("noninteractive", Value::NIL);
+    eval.command_loop_mut().recursive_depth = 1;
+    eval.command_loop_mut().running = true;
+    eval.eval_str(
+        r#"(progn
+          (make-non-key-event 'ns-show-prefs)
+          (defvar native-prefs-observed nil)
+          (defun native-prefs-probe ()
+            (interactive)
+            (setq native-prefs-observed (list 'item last-command-event))
+            (exit-recursive-edit))
+          (defun native-prefs-key-probe ()
+            (interactive)
+            (setq native-prefs-observed (list 'key last-command-event))
+            (exit-recursive-edit))
+          (global-set-key [ns-show-prefs] #'native-prefs-probe)
+          (global-set-key [?\s-,] #'native-prefs-key-probe))"#,
+    )
+    .expect("install native Preferences probe");
+    let tx = HostInputPublisher::install(&mut eval);
+    tx.send(InputEvent::NativeNonKey {
+        kind: NativeNonKeyKind::ShowPrefs,
+        emacs_frame_id: 0,
+    })
+    .expect("queue native Preferences event");
+    drop(tx);
+    eval.recursive_edit_inner()
+        .expect("run the Preferences binding");
+    let observed = eval
+        .eval_str("(format \"%S\" native-prefs-observed)")
+        .expect("read the observation");
+    assert_eq!(observed.as_utf8_str(), Some("(item ns-show-prefs)"));
+}
+
+#[test]
 fn application_open_file_read_event_queues_paths_in_lisp_order() {
     let mut eval = crate::test_utils::runtime_startup_context();
     eval.set_variable("ns-input-file", Value::NIL);

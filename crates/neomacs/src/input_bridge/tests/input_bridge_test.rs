@@ -534,6 +534,28 @@ fn application_quit_preserves_native_nonkey_provenance_and_source_frame() {
 }
 
 #[test]
+fn application_show_preferences_preserves_native_nonkey_provenance_and_source_frame() {
+    // GNU -[EmacsApp showPreferencesWindow:] posts NS_NONKEY_EVENT with
+    // KEY_NS_SHOW_PREFS on its source frame (nsterm.m:6375-6385). The menu
+    // item must not be read through the separately bound Super-comma.
+    for frame in [0, 42, 0x1_0000_0000] {
+        let event = convert_display_event(&DisplayEvent::ApplicationShowPreferences {
+            emacs_frame_id: frame,
+        });
+        match event {
+            Some(KbInputEvent::NativeNonKey {
+                kind,
+                emacs_frame_id,
+            }) => {
+                assert_eq!(kind, keyboard::NativeNonKeyKind::ShowPrefs);
+                assert_eq!(emacs_frame_id, frame);
+            }
+            other => panic!("application Preferences lost its non-key event: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn application_open_file_preserves_path_and_native_nonkey_provenance() {
     let path = "/tmp/文 #%.txt".to_owned();
     let event = convert_display_event(&DisplayEvent::ApplicationOpenFile { path: path.clone() });

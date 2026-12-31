@@ -43,25 +43,52 @@ pub(super) fn reply(confirm_enabled: bool, ask: impl FnOnce() -> bool) -> Termin
 
 /// Provenance extracted from the native event, independently of its text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum QuitTrigger {
+pub(super) enum MenuTrigger {
     CommandKeyDown,
     OtherKeyDown,
     NonKey,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum QuitRoute {
+pub(super) enum MenuRoute {
     Keyboard,
-    ApplicationQuit,
+    Native,
 }
 
 /// GNU forwards menu key equivalents to keyDown: without comparing characters
 /// (nsmenu.m:519-525). A menu click or native Quit action posts KEY_NS_POWER_OFF
-/// (nsterm.m:6588-6604). Caps Lock and input-layout text cannot change the route.
-pub(super) fn route(trigger: QuitTrigger) -> QuitRoute {
+/// (nsterm.m:6588-6604), and a Preferences click posts KEY_NS_SHOW_PREFS
+/// (nsterm.m:6375-6385). Caps Lock and input-layout text cannot change the route.
+pub(super) fn route(trigger: MenuTrigger) -> MenuRoute {
     match trigger {
-        QuitTrigger::CommandKeyDown => QuitRoute::Keyboard,
-        QuitTrigger::OtherKeyDown | QuitTrigger::NonKey => QuitRoute::ApplicationQuit,
+        MenuTrigger::CommandKeyDown => MenuRoute::Keyboard,
+        MenuTrigger::OtherKeyDown | MenuTrigger::NonKey => MenuRoute::Native,
+    }
+}
+
+/// One item this backend adds to the application menu winit built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AppMenuInsertion {
+    Preferences,
+    Separator,
+}
+
+/// Where Preferences goes, as the first index and the items inserted from it.
+///
+/// GNU's application menu begins About, separator, Preferences, separator,
+/// Services (nsterm.m:6070-6084). Winit's begins About, separator, Services,
+/// so Preferences and one separator follow the separator it already has. A
+/// menu without that separator, or without About, still gets a Preferences
+/// item that is set apart from its neighbors.
+pub(super) fn preferences_insertions(
+    about_index: Option<usize>,
+    separator_follows_about: bool,
+) -> (usize, &'static [AppMenuInsertion]) {
+    use AppMenuInsertion::{Preferences, Separator};
+    match (about_index, separator_follows_about) {
+        (Some(about), true) => (about + 2, &[Preferences, Separator]),
+        (Some(about), false) => (about + 1, &[Separator, Preferences, Separator]),
+        (None, _) => (0, &[Preferences, Separator]),
     }
 }
 
@@ -221,13 +248,43 @@ mod tests {
         // Caps Lock Q, a non-Latin character, and Command-QWERTY all carry
         // Command+KeyDown provenance. Characters are intentionally absent
         // from the policy input: GNU forwards the original native event.
-        assert_eq!(route(QuitTrigger::CommandKeyDown), QuitRoute::Keyboard);
+        assert_eq!(route(MenuTrigger::CommandKeyDown), MenuRoute::Keyboard);
     }
 
     #[test]
     fn menu_quit_non_command_keydown_and_non_key_actions_request_application_quit() {
-        assert_eq!(route(QuitTrigger::OtherKeyDown), QuitRoute::ApplicationQuit);
-        assert_eq!(route(QuitTrigger::NonKey), QuitRoute::ApplicationQuit);
+        assert_eq!(route(MenuTrigger::OtherKeyDown), MenuRoute::Native);
+        assert_eq!(route(MenuTrigger::NonKey), MenuRoute::Native);
+    }
+
+    #[test]
+    fn preferences_follows_about_and_its_separator_as_in_gnu() {
+        use AppMenuInsertion::{Preferences, Separator};
+        // Winit: About, separator, Services. GNU (nsterm.m:6070-6084):
+        // About, separator, Preferences, separator, Services.
+        assert_eq!(
+            preferences_insertions(Some(0), true),
+            (2, &[Preferences, Separator][..])
+        );
+    }
+
+    #[test]
+    fn preferences_is_set_apart_when_the_menu_is_not_winits() {
+        use AppMenuInsertion::{Preferences, Separator};
+        assert_eq!(
+            preferences_insertions(Some(0), false),
+            (1, &[Separator, Preferences, Separator][..])
+        );
+        assert_eq!(
+            preferences_insertions(Some(3), true),
+            (5, &[Preferences, Separator][..])
+        );
+        for separator_follows_about in [false, true] {
+            assert_eq!(
+                preferences_insertions(None, separator_follows_about),
+                (0, &[Preferences, Separator][..])
+            );
+        }
     }
 
     #[test]
@@ -246,7 +303,7 @@ mod tests {
 
     #[test]
     fn command_keydown_without_any_frame_view_is_consumed_without_quitting() {
-        assert_eq!(route(QuitTrigger::CommandKeyDown), QuitRoute::Keyboard);
+        assert_eq!(route(MenuTrigger::CommandKeyDown), MenuRoute::Keyboard);
         assert_eq!(select_keyboard_view(false, false, false), None);
     }
 
