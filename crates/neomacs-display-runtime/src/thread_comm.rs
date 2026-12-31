@@ -568,15 +568,18 @@ pub enum WindowCommand {
         frame: FrameRef,
         icon: WindowIconCommand,
     },
-    /// The NS window variables at a point in the command order, ahead of a
-    /// command that depends on them. Frames carry them otherwise.
+    /// The NS window variables at a point in the command order, stamped with a
+    /// monotonic revision so stale frames cannot overwrite newer values.
     #[cfg(target_os = "macos")]
-    SetNsSettings(neomacs_display_protocol::NsSettings),
+    SetNsSettings(neomacs_display_protocol::NsSettingsSnapshot),
     /// Set fullscreen/maximized state for a GUI frame window.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
+    /// `style` carries the `ns-use-native-fullscreen` preference captured when
+    /// Lisp requested fullscreen so an older frame cannot race with it.
     SetWindowFullscreen {
         frame: FrameRef,
         mode: WindowFullscreenMode,
+        style: neomacs_display_protocol::NsFullscreenStyle,
     },
     /// Show or hide the window manager's title bar and border -- the
     /// `undecorated` frame parameter.

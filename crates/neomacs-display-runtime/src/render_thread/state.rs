@@ -1574,9 +1574,12 @@ pub(super) struct RenderApp {
     /// winit's aggregate answer to "which modifiers are down", kept so a
     /// key event can be re-cooked with its own GNU kind at send time.
     pub(super) modifier_state: winit::keyboard::ModifiersState,
-    /// The click that activated a window was dropped, so its release must be.
+    /// Window and button of an activating click swallowed because
+    /// `ns-click-through` was nil (`src/nsterm.m:7183`), cleared only when
+    /// that exact button is released on that window.
     #[cfg(target_os = "macos")]
-    pub(super) activation_click_ignored: bool,
+    pub(super) ignored_activation_click:
+        Option<(winit::window::WindowId, winit::event::ButtonSource)>,
     /// Per-side down/up tracking for the command/option/control families,
     /// which winit's aggregate `ModifiersState` cannot express; updated
     /// from the physical modifier keys' own key events.
@@ -1609,9 +1612,12 @@ pub(super) struct RenderApp {
     pub(super) frame_windows: GuiFrameWindowManager,
     #[cfg(target_os = "macos")]
     pub(super) macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost,
-    /// The NS window variables as last published by the evaluator.
+    /// The NS window variables as last published by the evaluator, paired with
+    /// the newest revision adopted so older deferred frames cannot roll them back.
     #[cfg(target_os = "macos")]
     pub(super) ns_settings: neomacs_display_protocol::NsSettings,
+    #[cfg(target_os = "macos")]
+    pub(super) ns_settings_revision: neomacs_display_protocol::NsSettingsRevision,
     #[cfg(target_os = "macos")]
     pub(super) macos_menu_bar_visibility:
         crate::platform::macos::menu_bar_hiding::MenuBarVisibility,
@@ -1833,7 +1839,7 @@ impl RenderApp {
             modifier_policy: neomacs_display_protocol::ModifierPolicy::gnu_ns_default(),
             modifier_state: winit::keyboard::ModifiersState::empty(),
             #[cfg(target_os = "macos")]
-            activation_click_ignored: false,
+            ignored_activation_click: None,
             modifier_sides: super::modifier_sides::ModifierSides::default(),
             file_drops: super::file_drop::FileDropState::default(),
             image_metadata,
@@ -1860,6 +1866,8 @@ impl RenderApp {
             macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost::default(),
             #[cfg(target_os = "macos")]
             ns_settings: neomacs_display_protocol::NsSettings::default(),
+            #[cfg(target_os = "macos")]
+            ns_settings_revision: neomacs_display_protocol::NsSettingsRevision::UNORDERED,
             #[cfg(target_os = "macos")]
             macos_menu_bar_visibility: Default::default(),
             #[cfg(target_os = "macos")]

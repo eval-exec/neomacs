@@ -627,6 +627,15 @@ pub(crate) struct RedisplaySignature {
     /// keeps `Option<RedisplaySignature>` at its exact 288-byte footprint and
     /// shifts zero `Context` offsets).
     has_active_minibuffer_window: bool,
+    /// Presence tag for `minibuffer_selected_window` (packed alongside the
+    /// other bool flags so `scroll_delta_factor_bits: u64` stores all 64
+    /// IEEE-754 bits while keeping `Option<RedisplaySignature>` at 288 bytes).
+    has_minibuffer_selected_window: bool,
+    /// Exact bitpack of `NsSettings` (4 bits) + `ScrollInputPolicy` platform
+    /// tag & booleans (4 bits).
+    platform_policy_flags: u8,
+    /// Exact IEEE-754 bits of the active backend's scroll delta factor.
+    scroll_delta_factor_bits: u64,
     input_checkpoint: Vec<neomacs_display_protocol::input_progress::InputCheckpoint>,
     selected_frame: Option<u64>,
     selected_window: Option<u64>,
@@ -634,7 +643,8 @@ pub(crate) struct RedisplaySignature {
     current_message: Option<neovm_value::heap_types::LispString>,
     /// `0` when `has_active_minibuffer_window == false`.
     active_minibuffer_window: u64,
-    minibuffer_selected_window: Option<u64>,
+    /// `0` when `has_minibuffer_selected_window == false`.
+    minibuffer_selected_window: u64,
     face_change_count: u64,
     redisplay_generation: u64,
     frame: Option<RedisplayFrameSignature>,
@@ -700,6 +710,11 @@ impl RedisplaySignature {
         }
         field!(compositor_scrolling_enabled);
         field!(compositor_pixel_scroll);
+        if (self.platform_policy_flags, self.scroll_delta_factor_bits)
+            != (other.platform_policy_flags, other.scroll_delta_factor_bits)
+        {
+            moved.push("platform_policy".to_string());
+        }
         field!(input_checkpoint);
         field!(selected_frame);
         field!(selected_window);
@@ -714,7 +729,15 @@ impl RedisplaySignature {
         ) {
             moved.push("active_minibuffer_window".to_string());
         }
-        field!(minibuffer_selected_window);
+        if (
+            self.has_minibuffer_selected_window,
+            self.minibuffer_selected_window,
+        ) != (
+            other.has_minibuffer_selected_window,
+            other.minibuffer_selected_window,
+        ) {
+            moved.push("minibuffer_selected_window".to_string());
+        }
         field!(face_change_count);
         field!(redisplay_generation);
         match (&self.frame, &other.frame) {
@@ -3100,6 +3123,10 @@ pub struct GuiFrameHostRequest {
     pub visibility: neovm_value::display_vocab::FrameVisibility,
     pub decorated: bool,
     pub fullscreen: Option<FrameFullscreen>,
+    /// Captured `ns-use-native-fullscreen` preference for this realization so
+    /// the fullscreen request cannot race with an older frame or nested Lisp
+    /// minibuffer creation.
+    pub fullscreen_style: neomacs_display_protocol::NsFullscreenStyle,
     /// GNU's `x-no-window-manager`: create a new top-level window
     /// override-redirect so a window manager never adopts Emacs's own frames
     /// (notably EXWM, which otherwise tiles its floating frames as clients).
@@ -3132,12 +3159,22 @@ impl GuiFrameHostRequest {
             fullscreen: frame
                 .known_parameter(neovm_value::display_vocab::FrameParam::Fullscreen)
                 .and_then(|value| FrameFullscreen::from_symbol_value(&value)),
+            fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
             // Override-redirect is a creation-time X property already applied
             // when the window was created; finalizing a live frame does not
             // recreate the native window.
             override_redirect: false,
             background: InitialFrameBackground::from_frame(frame),
         }
+    }
+
+    #[must_use]
+    pub const fn with_fullscreen_style(
+        mut self,
+        fullscreen_style: neomacs_display_protocol::NsFullscreenStyle,
+    ) -> Self {
+        self.fullscreen_style = fullscreen_style;
+        self
     }
 }
 

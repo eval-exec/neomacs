@@ -2562,6 +2562,7 @@ fn reconcile_gui_frame_host_parent(
                 let override_redirect = eval
                     .visible_variable_value_or_nil("x-no-window-manager")
                     .is_truthy();
+                let fullscreen_style = eval.ns_settings().fullscreen_style();
                 let Some((visible, mut request)) =
                     eval.frame_manager().get(fid).and_then(|frame| {
                         frame.effective_window_system()?;
@@ -2572,7 +2573,8 @@ fn reconcile_gui_frame_host_parent(
                             frame.visibility.is_visible(),
                             neovm_eval::emacs_core::eval::GuiFrameHostRequest::for_frame(
                                 frame, grid,
-                            ),
+                            )
+                            .with_fullscreen_style(fullscreen_style),
                         ))
                     })
                 else {
@@ -3454,10 +3456,11 @@ fn modify_frame_parameters_rooted(
                                         });
                                     if is_top_level_gui {
                                         eval.sync_pending_resize_events();
-                                        eval.publish_ns_settings()?;
+                                        let style = eval.ns_settings().fullscreen_style();
                                         eval.frame_host(neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Fullscreen {
                                             frame: fid.0,
                                             fullscreen: neovm_eval::emacs_core::eval::frame_host::fullscreen_mode(fullscreen),
+                                            style,
                                         })?;
                                         if previous != Some(pair_cdr) {
                                             fullscreen_changed = true;
@@ -4302,6 +4305,7 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             visibility,
             decorated,
             fullscreen: None,
+            fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
             // A resize never recreates the native window.
             override_redirect: false,
             background: None,

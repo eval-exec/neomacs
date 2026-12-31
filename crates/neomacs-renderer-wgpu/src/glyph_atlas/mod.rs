@@ -715,6 +715,21 @@ enum RasterContent {
     Color,
 }
 
+impl RasterGlyphImage {
+    /// Quantize an 8-bit outline coverage mask to bi-level `{0, 255}` when
+    /// `ns-antialias-text` is nil on a Swash outline fallback (e.g. an
+    /// ordinary outline glyph inside a font that also carries a `COLR`/`SVG `
+    /// table). Color artwork (`RasterContent::Color`) is never altered.
+    fn into_aliased_mask(mut self) -> Self {
+        if self.content == RasterContent::Mask {
+            for alpha in &mut self.data {
+                *alpha = if *alpha >= 128 { 255 } else { 0 };
+            }
+        }
+        self
+    }
+}
+
 fn raster_has_ink(
     width: u32,
     height: u32,
@@ -1911,8 +1926,18 @@ impl WgpuGlyphAtlas {
         let native_image = None;
 
         native_or_swash(native_image, || {
+            #[cfg(target_os = "macos")]
+            let disable_antialias = self.native_rasterizer.antialias() == TextAntialias::Off;
+            #[cfg(not(target_os = "macos"))]
+            let disable_antialias = false;
+            // GNU leaves synthetic bold out of text that is not antialiased
+            // (`src/macfont.m:3023`), including outline fallbacks from faces
+            // that also carry color/bitmap tables.
+            let allow_synthetic_bold = synthesis.bold() && !disable_antialias;
+
             // A synthetic bold strokes the real instance (GNU macfont), so the
-            // requested weight must not also move a variable `wght` axis.
+            // requested weight must not also move a variable `wght` axis (even
+            // when `ns-antialias-text` suppresses the synthetic stroke itself).
             let variable_width = font
                 .as_swash()
                 .variations()
@@ -1968,13 +1993,20 @@ impl WgpuGlyphAtlas {
                 // GNU macfont strokes a synthetic bold glyph with a line
                 // `synthetic_bold_factor * size` wide (`src/macfont.m:112`,
                 // `:3038-3045`).
-                .embolden(if synthesis.bold() {
+                .embolden(if allow_synthetic_bold {
                     SYNTHETIC_BOLD_FACTOR * f32::from_bits(cache_key.font_size_bits)
                 } else {
                     0.0
                 })
                 .render(&mut scaler, cache_key.glyph_id)
-                .map(RasterGlyphImage::from_swash)
+                .map(|image| {
+                    let raster = RasterGlyphImage::from_swash(image);
+                    if disable_antialias {
+                        raster.into_aliased_mask()
+                    } else {
+                        raster
+                    }
+                })
         })
     }
 

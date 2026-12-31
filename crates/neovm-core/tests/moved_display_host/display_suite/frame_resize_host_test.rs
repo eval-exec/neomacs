@@ -1286,6 +1286,7 @@ impl ChromeResizeFixture {
                     visibility,
                     decorated: true,
                     fullscreen: None,
+                    fullscreen_style: neomacs_display_protocol::NsFullscreenStyle::Native,
                     override_redirect: false,
                     background: None,
                 })

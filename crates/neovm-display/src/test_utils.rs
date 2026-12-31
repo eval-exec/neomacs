@@ -240,7 +240,7 @@ pub mod window_cmds_host {
                 .push(RecordedHostEvent::Realize(request.frame_id));
             self.native_fullscreen_at_request
                 .borrow_mut()
-                .push(self.ns_settings.get().native_fullscreen);
+                .push(request.fullscreen_style.is_native());
             if self.fail_realize.get() {
                 return Err("realize rejected".into());
             }
@@ -350,7 +350,7 @@ pub mod window_cmds_host {
                 .push(RecordedHostEvent::Realize(request.frame_id));
             self.native_fullscreen_at_request
                 .borrow_mut()
-                .push(self.ns_settings.get().native_fullscreen);
+                .push(request.fullscreen_style.is_native());
             if self.fail_realize.get() {
                 return Err("realize rejected".into());
             }
@@ -377,9 +377,9 @@ pub mod window_cmds_host {
 
         fn set_ns_settings(
             &mut self,
-            settings: neomacs_display_protocol::NsSettings,
+            snapshot: neomacs_display_protocol::NsSettingsSnapshot,
         ) -> Result<(), String> {
-            self.ns_settings.set(settings);
+            self.ns_settings.set(snapshot.settings);
             Ok(())
         }
 
@@ -387,10 +387,11 @@ pub mod window_cmds_host {
             &mut self,
             frame_id: crate::window::FrameId,
             fullscreen: FrameFullscreen,
+            style: neomacs_display_protocol::NsFullscreenStyle,
         ) -> Result<(), String> {
             self.native_fullscreen_at_request
                 .borrow_mut()
-                .push(self.ns_settings.get().native_fullscreen);
+                .push(style.is_native());
             self.fullscreen_changes
                 .borrow_mut()
                 .push((frame_id, fullscreen));

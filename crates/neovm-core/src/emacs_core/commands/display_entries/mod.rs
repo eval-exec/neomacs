@@ -321,10 +321,14 @@ pub(crate) fn builtin_frame_after_make_frame(
     }
     if args[1].is_truthy() {
         let grid = eval.resize_grid();
+        let fullscreen_style = eval.ns_settings().fullscreen_style();
         let request = eval.frame_manager().get(frame_id).and_then(|frame| {
             (frame.effective_window_system().is_some()
                 && frame.parent_frame.as_frame_id().is_none())
-            .then(|| crate::emacs_core::eval::GuiFrameHostRequest::for_frame(frame, grid))
+            .then(|| {
+                crate::emacs_core::eval::GuiFrameHostRequest::for_frame(frame, grid)
+                    .with_fullscreen_style(fullscreen_style)
+            })
         });
         if let Some(request) = request {
             eval.routed_host_hop(&args[1], |eval| {

@@ -1105,11 +1105,17 @@ fn render_command_set_window_fullscreen() {
         let cmd = RenderCommand::Window(WindowCommand::SetWindowFullscreen {
             frame: FrameRef::Frame(99),
             mode,
+            style: neomacs_display_protocol::NsFullscreenStyle::Native,
         });
         match cmd {
-            RenderCommand::Window(WindowCommand::SetWindowFullscreen { frame, mode: m }) => {
+            RenderCommand::Window(WindowCommand::SetWindowFullscreen {
+                frame,
+                mode: m,
+                style,
+            }) => {
                 assert_eq!(frame, FrameRef::Frame(99));
                 assert_eq!(m, mode);
+                assert_eq!(style, neomacs_display_protocol::NsFullscreenStyle::Native);
             }
             other => panic!("Expected SetWindowFullscreen, got {:?}", other),
         }

@@ -49,3 +49,63 @@ fn unchanged_unit_runtime_redisplay_signatures_compare_equal() {
     assert_eq!(first.fontset_generation, 0);
     assert_eq!(first, second);
 }
+
+#[test]
+fn platform_policy_variable_changes_invalidate_redisplay_signature() {
+    // Regression for #1665 / #1668: settings-only changes (for example from a
+    // timer or process filter while idle) must change `RedisplaySignature` so
+    // `Context::redisplay` publishes the updated NS settings / scroll policy.
+    crate::test_support::authority::with_platform_surface_for_test("ns", &mut || {
+        let mut context = Context::new(crate::test_utils::unit_runtime());
+        context
+            .eval_str(
+                "(progn
+                   (defvar ns-use-native-fullscreen t)
+                   (defvar ns-auto-hide-menu-bar nil)
+                   (defvar ns-click-through t)
+                   (defvar ns-antialias-text t)
+                   (defvar ns-use-mwheel-momentum t)
+                   (defvar ns-use-mwheel-acceleration t)
+                   (defvar ns-scroll-event-delta-factor 1.0))",
+            )
+            .expect("define NS policy vars");
+        for form in [
+            "(setq ns-use-native-fullscreen nil)",
+            "(setq ns-auto-hide-menu-bar t)",
+            "(setq ns-click-through nil)",
+            "(setq ns-antialias-text nil)",
+            "(setq ns-use-mwheel-momentum nil)",
+            "(setq ns-use-mwheel-acceleration nil)",
+            "(setq ns-scroll-event-delta-factor 2.000000000001818)",
+            "(setq ns-scroll-event-delta-factor 2.5)",
+        ] {
+            let before = context.redisplay_signature();
+            context.eval_str(form).expect("update NS policy var");
+            let after = context.redisplay_signature();
+            assert_ne!(
+                before, after,
+                "NS policy mutation {form} must change RedisplaySignature"
+            );
+            assert!(
+                before
+                    .moved_fields(&after)
+                    .iter()
+                    .any(|f| f == "platform_policy"),
+                "NS policy mutation {form} must report platform_policy diff"
+            );
+        }
+    });
+
+    crate::test_support::authority::with_platform_surface_for_test("x11", &mut || {
+        let mut context = Context::new(crate::test_utils::unit_runtime());
+        let before = context.redisplay_signature();
+        context
+            .eval_str("(setq x-scroll-event-delta-factor 0.5)")
+            .expect("update x-scroll-event-delta-factor");
+        let after = context.redisplay_signature();
+        assert_ne!(
+            before, after,
+            "x-scroll-event-delta-factor mutation must change RedisplaySignature"
+        );
+    });
+}

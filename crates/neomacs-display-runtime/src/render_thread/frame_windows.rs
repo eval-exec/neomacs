@@ -1263,7 +1263,7 @@ impl ActivePresentationTransition {
 
 /// Frame-owned render, input, overlay, and transient visual state.
 pub(crate) struct GuiFrameRenderState {
-    font_raster_options: crate::display_raster::DisplayRasterOptions,
+    pub(in crate::render_thread) font_raster_options: crate::display_raster::DisplayRasterOptions,
     /// The Emacs frame_id that owns this window (used for routing).
     pub emacs_frame_id: u64,
     /// Chromeless glyph composition and rendering state.
@@ -1877,6 +1877,9 @@ impl GuiFrameRenderState {
     }
 
     fn set_font_raster_options(&mut self, options: crate::display_raster::DisplayRasterOptions) {
+        if self.font_raster_options != options {
+            self.compositor.retained_scroll = None;
+        }
         self.font_raster_options = options;
         if let Some(atlas) = self.compositor.glyph_atlas.as_mut() {
             options.apply(atlas);
@@ -4462,7 +4465,7 @@ pub(super) struct RemovedChildFrameOutcome {
 
 /// Manages top-level GUI frame windows in the render thread.
 pub(crate) struct GuiFrameWindowManager {
-    font_raster_options: crate::display_raster::DisplayRasterOptions,
+    pub(in crate::render_thread) font_raster_options: crate::display_raster::DisplayRasterOptions,
     /// All top-level frame windows, keyed by [`FrameKey`].
     pub windows: HashMap<FrameKey, GuiFrameWindowState>,
     /// Winit WindowId → Emacs frame_id (reverse mapping for event dispatch)

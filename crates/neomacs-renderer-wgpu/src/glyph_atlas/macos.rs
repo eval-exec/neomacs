@@ -158,6 +158,10 @@ impl TextAntialias {
 }
 
 impl NativeRasterizer {
+    pub(super) fn antialias(&self) -> TextAntialias {
+        self.antialias
+    }
+
     /// Returns whether masks made so far are out of date.
     pub(super) fn set_antialias(&mut self, antialias: TextAntialias) -> bool {
         std::mem::replace(&mut self.antialias, antialias) != antialias

@@ -138,6 +138,7 @@ fn retained_scroll_paint_key_distinguishes_desktop_options_without_catalog_chang
         defaults: [frame.char_width, frame.char_height, frame.font_pixel_size],
         font_catalog: frame.font_catalog_generation,
         desktop_font_render_options: options,
+        font_raster_options: crate::display_raster::DisplayRasterOptions::default(),
         scale: DeviceScale::new(1.0).unwrap(),
         size: SnapshotSize::new(60, 60).unwrap(),
         origin: (10.0, 10.0),

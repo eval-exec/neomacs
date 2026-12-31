@@ -422,11 +422,12 @@ pub enum FrameHostRequest {
         frame: u64,
         style: neomacs_display_protocol::bell::BellStyle,
     },
-    /// The NS window variables, ahead of a request that depends on them.
-    SetNsSettings(neomacs_display_protocol::NsSettings),
+    /// The NS window variables, stamped with a monotonic publication revision.
+    SetNsSettings(neomacs_display_protocol::NsSettingsSnapshot),
     Fullscreen {
         frame: u64,
         fullscreen: FrameFullscreenMode,
+        style: neomacs_display_protocol::NsFullscreenStyle,
     },
     Visibility {
         frame: u64,
@@ -684,6 +685,7 @@ pub struct GuiFrameResize {
     /// Only meaningful for creation (`Realize`/`FinishGuiFrameCreation`).
     pub override_redirect: bool,
     pub fullscreen: Option<FrameFullscreenMode>,
+    pub fullscreen_style: neomacs_display_protocol::NsFullscreenStyle,
     /// Optional initial sRGB RGBA background carried on realization requests.
     pub background: Option<[u8; 4]>,
     /// Opening-frame claim token proving this creator won the host's single
