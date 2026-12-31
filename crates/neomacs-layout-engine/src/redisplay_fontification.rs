@@ -207,13 +207,11 @@ impl VisibleFontificationCoverage {
                 let stop_char = row_end.min(CharPos0::new(accessible_end.get().saturating_sub(1)));
                 let mut pos = row_start;
                 while pos <= stop_char {
-                    let bytepos = buffer.layout_char_pos_to_emacs_byte_pos(pos);
                     let already_fontified = buffer
-                        .layout_text_prop_at_emacs_byte_pos(bytepos, fontified)
+                        .layout_text_prop_at_char_pos(pos, fontified)
                         .is_some_and(|value| !value.is_nil());
                     let next_char = buffer
-                        .layout_next_text_prop_boundary_after_emacs_byte_pos(bytepos)
-                        .map(|b| buffer.layout_emacs_byte_pos_to_char_pos(b))
+                        .layout_next_text_prop_boundary_after_char_pos(pos)
                         .unwrap_or(accessible_end)
                         .min(CharPos0::new(stop_char.get().saturating_add(1)));
                     let run_end = next_char.max(CharPos0::new(pos.get().saturating_add(1)));

@@ -757,7 +757,7 @@ impl DisplayReplacementItemAppendTemplate {
     fn from_media_resolution(item: DisplayReplacementMediaSourceResolution) -> Self {
         match item {
             DisplayReplacementMediaSourceResolution::Media(media_item) => Self::display_box(
-                DisplayItemKind::MediaReplacement(media_item.media()),
+                DisplayItemKind::media_replacement(media_item.media()),
                 media_item.display_height_px(),
                 media_item.display_ascent_px(),
                 DisplayReplacementItemRowGeometryUpdate::AfterAppendGlyphMetrics {
@@ -1464,7 +1464,7 @@ impl DisplayReplacementMediaSourceItem {
     #[cfg(test)]
     fn append_request(self, position: DisplayRowPosition) -> DisplayReplacementItemAppendRequest {
         DisplayReplacementItemAppendRequest::display_box(
-            DisplayItemKind::MediaReplacement(self.media()),
+            DisplayItemKind::media_replacement(self.media()),
             self.display_height_px(),
             self.display_ascent_px(),
             position,

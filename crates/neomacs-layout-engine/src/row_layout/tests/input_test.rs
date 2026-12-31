@@ -26,7 +26,7 @@ fn non_text_input_returns_unchanged_for_synchronous_processing() {
     let item = DisplayItem::new(
         SourceSpan::synthetic(2, 0, 1),
         RenderFaceRef::Inherit,
-        DisplayItemKind::Stretch(DisplayStretch {
+        DisplayItemKind::stretch(DisplayStretch {
             width: DisplayStretchWidth::Length(DisplayLength::Pixels(12.0)),
             height: None,
             ascent: None,

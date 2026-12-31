@@ -295,7 +295,7 @@ fn a_stretch_step_item_becomes_a_buffer_stamped_stretch_element() {
     // from_item at the scan position the walk holds.
     let stretch_item = item(
         buffer_span(3, 4),
-        DisplayItemKind::Stretch(DisplayStretch {
+        DisplayItemKind::stretch(DisplayStretch {
             width: DisplayStretchWidth::Length(DisplayLength::Pixels(16.0)),
             height: None,
             ascent: None,

@@ -902,13 +902,65 @@ impl WindowRowGeometry {
         self.points.push(DisplayPointSnapshot {
             role: neovm_core::window::DisplayPointRole::Glyph,
             buffer_pos,
-            x: (glyph_x - self.text_x).round() as i64,
-            y: (glyph_y - self.window_top).round() as i64,
-            width: width.max(0.0).round() as i64,
-            height: height.max(1.0).round() as i64,
+            x: crate::glyph_advance::round_signed_px_i64(glyph_x - self.text_x),
+            y: crate::glyph_advance::round_signed_px_i64(glyph_y - self.window_top),
+            width: crate::glyph_advance::round_non_negative_px_i64(width.max(0.0)),
+            height: crate::glyph_advance::round_non_negative_px_i64(height.max(1.0)),
             row,
             col: col as i64,
         });
+    }
+
+    /// Record a contiguous ASCII text run of `count` uniform-advance glyphs
+    /// starting at `start_buffer_pos` on `row`, hoisting constant geometry
+    /// projections and returning in O(1) when display points are omitted.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn push_contiguous_text_display_points(
+        &mut self,
+        start_buffer_pos: LispCharPos1,
+        start_x: f32,
+        glyph_y: f32,
+        char_width: f32,
+        height: f32,
+        row: usize,
+        start_col: usize,
+        count: usize,
+    ) {
+        if count == 0 {
+            return;
+        }
+        self.note_display_buffer_pos(start_buffer_pos);
+        if count > 1 {
+            let last_pos =
+                LispCharPos1::new(start_buffer_pos.as_i64().saturating_add((count - 1) as i64));
+            self.note_display_buffer_pos(last_pos);
+        }
+        self.note_query_y(glyph_y);
+        self.note_query_metrics(height, 0.0);
+        if !self.content_kind.has_points() {
+            return;
+        }
+        let output_row = self.text_row_base + row as i64;
+        let base_col = start_col.saturating_add(self.current_row_line_number_cols) as i64;
+        let y = crate::glyph_advance::round_signed_px_i64(glyph_y - self.window_top);
+        let width = crate::glyph_advance::round_non_negative_px_i64(char_width.max(0.0));
+        let height = crate::glyph_advance::round_non_negative_px_i64(height.max(1.0));
+        let start_buf = start_buffer_pos.as_i64();
+        self.points.reserve(count);
+        let mut x_px = start_x;
+        for i in 0..count {
+            self.points.push(DisplayPointSnapshot {
+                role: neovm_core::window::DisplayPointRole::Glyph,
+                buffer_pos: LispCharPos1::new(start_buf + i as i64),
+                x: crate::glyph_advance::round_signed_px_i64(x_px - self.text_x),
+                y,
+                width,
+                height,
+                row: output_row,
+                col: base_col + i as i64,
+            });
+            x_px += char_width;
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -3409,7 +3409,7 @@ fn unused_matrix_rows_share_storage_but_writes_are_isolated() {
     let mut matrix = GlyphMatrix::new(1200, 80);
     let retained = matrix.clone();
     assert!(
-        std::sync::Arc::ptr_eq(&matrix.rows[0].0, &matrix.rows[1199].0),
+        matrix.rows[0].is_same_row(&matrix.rows[1199]),
         "pixel-bounded capacity must not allocate an empty GlyphRow per slot"
     );
     let row = MatrixRow::make_mut(&mut matrix.rows[17]);
@@ -3420,14 +3420,11 @@ fn unused_matrix_rows_share_storage_but_writes_are_isolated() {
     assert!(!matrix.rows[18].enabled);
     assert!(!retained.rows[17].enabled);
     assert_ne!(retained.rows[17].height_px, 42.0);
-    assert!(std::sync::Arc::ptr_eq(
-        &matrix.rows[16].0,
-        &matrix.rows[18].0
-    ));
-    assert!(!std::sync::Arc::ptr_eq(
-        &matrix.rows[17].0,
-        &retained.rows[17].0
-    ));
+    assert!(matrix.rows[16].is_same_row(&matrix.rows[18]));
+    assert!(!matrix.rows[17].is_same_row(&retained.rows[17]));
+    matrix.share_rows();
+    let sealed_copy = matrix.clone();
+    assert!(matrix.rows[17].is_same_row(&sealed_copy.rows[17]));
     assert!(GlyphMatrix::new(0, 80).rows.is_empty());
 }
 #[test]

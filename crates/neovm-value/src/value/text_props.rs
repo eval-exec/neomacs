@@ -6855,6 +6855,21 @@ impl TextPropertyTable {
         self.get_property_raw(pos, name)
     }
 
+    /// Direct interval property lookup for callers that already proved `name`
+    /// may exist in this immutable table view, skipping the redundant
+    /// `can_prove_name_absent_without_plist_read` hash-table probe.
+    #[inline]
+    pub fn get_property_at_char_pos_known_possible(
+        &self,
+        pos: CharPos0,
+        name: Value,
+    ) -> Option<Value> {
+        let (_, node) = self.find_interval(pos)?;
+        let ctx = self.spine_read_context();
+        let key_flag = WatchedPropFlags::for_key(name);
+        plist_value_get_node(node, name, key_flag, ctx)
+    }
+
     /// The plist of the interval covering `pos`, or `None` when no interval
     /// does -- GNU `interval_of` (src/textprop.c), whose NULL result means the
     /// character has no properties at all.

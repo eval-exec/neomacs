@@ -2208,7 +2208,7 @@ fn buffer_text_source_consumption_state_rejects_replacement_items() {
             ),
         ),
         RenderFaceRef::Inherit,
-        DisplayItemKind::Stretch(crate::display_item::DisplayStretch {
+        DisplayItemKind::stretch(crate::display_item::DisplayStretch {
             width: crate::display_item::DisplayStretchWidth::Length(
                 crate::display_item::DisplayLength::Pixels(8.0),
             ),
@@ -6784,7 +6784,7 @@ fn buffer_text_source_render_request_appends_plain_text_run_with_cursor_inside()
     );
 
     let continue_buffer_walk = BufferSourceRenderRequest::new(
-        loop_context,
+        &loop_context,
         text,
         &params,
         &active_face,
@@ -6942,7 +6942,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_trailing_enabled
     );
 
     let continue_buffer_walk = BufferSourceRenderRequest::new(
-        loop_context,
+        &loop_context,
         text,
         &params,
         &active_face,
@@ -7107,7 +7107,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_word_wrap_enable
     );
 
     let continue_buffer_walk = BufferSourceRenderRequest::new(
-        loop_context,
+        &loop_context,
         text,
         &params,
         &active_face,
@@ -7274,7 +7274,7 @@ fn buffer_text_source_render_request_renders_fit_prefix_before_overflow() {
     );
 
     let continue_buffer_walk = BufferSourceRenderRequest::new(
-        loop_context,
+        &loop_context,
         text,
         &params,
         &active_face,
@@ -11698,14 +11698,12 @@ fn positive_image_box_width_expands_layout_and_insets_content() {
     assert_eq!(media.height, 22.0);
     assert_eq!(media.ascent, 16.0);
     assert!(matches!(
-        media.kind,
-        DisplayMediaReplacementKind::Image {
-            margin_left: 2.0,
-            margin_right: 2.0,
-            margin_top: 2.0,
-            margin_bottom: 2.0,
-            ..
-        }
+        &media.kind,
+        DisplayMediaReplacementKind::Image(img)
+            if img.margin_left == 2.0
+                && img.margin_right == 2.0
+                && img.margin_top == 2.0
+                && img.margin_bottom == 2.0
     ));
 }
 
@@ -11734,14 +11732,12 @@ fn positive_image_box_width_respects_slice_and_terminal_boundaries() {
     assert_eq!(media.height, 11.0, "only the touched top side expands");
     assert_eq!(media.ascent, 9.0);
     assert!(matches!(
-        media.kind,
-        DisplayMediaReplacementKind::Image {
-            margin_left: 0.0,
-            margin_right: 2.0,
-            margin_top: 2.0,
-            margin_bottom: 0.0,
-            ..
-        }
+        &media.kind,
+        DisplayMediaReplacementKind::Image(img)
+            if img.margin_left == 0.0
+                && img.margin_right == 2.0
+                && img.margin_top == 2.0
+                && img.margin_bottom == 0.0
     ));
 }
 
@@ -11996,7 +11992,7 @@ fn display_replacement_append_context_uses_face_fallback() {
             ),
             &mut face_ids,
             replacement_source,
-            DisplayItemKind::Stretch(DisplayStretch {
+            DisplayItemKind::stretch(DisplayStretch {
                 width: DisplayStretchWidth::Length(DisplayLength::Pixels(13.0)),
                 height: Some(DisplayLength::Pixels(16.0)),
                 ascent: Some(DisplayLength::Pixels(12.0)),
@@ -12513,7 +12509,7 @@ fn display_replacement_append_context_installs_image_replacements() {
             ),
             &mut face_ids,
             replacement_source,
-            DisplayItemKind::MediaReplacement(media_item.media()),
+            DisplayItemKind::media_replacement(media_item.media()),
             DisplayRowPosition::new(16.0, 2),
         )
         .expect("append progress");
@@ -12679,7 +12675,7 @@ fn display_replacement_append_context_crops_an_image_wider_than_the_text_area() 
             ),
             &mut face_ids,
             replacement_source,
-            DisplayItemKind::MediaReplacement(media_item.media()),
+            DisplayItemKind::media_replacement(media_item.media()),
             DisplayRowPosition::new(16.0, 2),
         )
         .expect("append progress");
@@ -13023,7 +13019,7 @@ fn display_replacement_append_context_installs_video_replacements() {
             ),
             &mut face_ids,
             replacement_source,
-            DisplayItemKind::MediaReplacement(media_item.media()),
+            DisplayItemKind::media_replacement(media_item.media()),
             DisplayRowPosition::new(16.0, 2),
         )
         .expect("append progress");
@@ -13400,7 +13396,7 @@ fn display_property_live_render_outcome(
         );
 
         let cont = BufferSourceRenderRequest::new(
-            loop_context,
+            &loop_context,
             text_bytes,
             &params,
             &active_face,
@@ -13762,7 +13758,7 @@ fn independent_width_probe_matches_full_row_with_modifiers_and_context() {
                     )
                     .unwrap();
                 let measured = context
-                    .measure_width_naturally(&mut state, item, pen, kind)
+                    .measure_width_naturally(&mut state, &item, pen, kind)
                     .unwrap();
                 assert_eq!(
                     measured, expected,
@@ -13815,16 +13811,15 @@ fn fractional_image_box_inset_preserves_the_realized_image_extent() {
                 ),
             )
             .apply_box_expansion(BoxVerticalEdges::Both);
-            let DisplayMediaReplacementKind::Image {
-                margin_left,
-                margin_right,
-                margin_top,
-                margin_bottom,
-                ..
-            } = media.kind
-            else {
+            let DisplayMediaReplacementKind::Image(img) = media.kind else {
                 panic!("image");
             };
+            let (margin_left, margin_right, margin_top, margin_bottom) = (
+                img.margin_left,
+                img.margin_right,
+                img.margin_top,
+                img.margin_bottom,
+            );
             // Exact fractional inset per edge (1 device pixel in logical coords,
             // never rounded up to a whole logical pixel).
             assert_eq!(

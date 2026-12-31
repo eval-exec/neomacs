@@ -3122,35 +3122,10 @@ fn visible_cell_range(start: i64, extent: usize, limit: usize) -> std::ops::Rang
 /// of the actual cells is always verified before a match is trusted, so a
 /// collision can cost time but never correctness.
 fn row_hash(row: &[TtyCell]) -> u64 {
-    use std::hash::{Hash, Hasher};
+    use std::hash::Hasher;
     let mut h = rustc_hash::FxHasher::default();
     for c in row {
-        h.write_u32(c.ch() as u32);
-        c.attrs().fg.hash(&mut h);
-        c.attrs().bg.hash(&mut h);
-        h.write_u8(
-            (c.attrs().bold as u8)
-                | ((c.attrs().italic as u8) << 1)
-                | ((c.attrs().strikethrough as u8) << 2)
-                | ((c.attrs().inverse as u8) << 3)
-                | ((c.padding() as u8) << 4),
-        );
-        h.write_u8(match c.blank_erase() {
-            BlankErase::DefaultFace => 0,
-            BlankErase::Explicit => 1,
-        });
-        h.write_u8(match c.materialization() {
-            CellMaterialization::Erased => 0,
-            CellMaterialization::Written => 1,
-        });
-        h.write_u8(match c.terminal_advance() {
-            TerminalAdvance::OneColumn => 0,
-            TerminalAdvance::TerminalResolved => 1,
-        });
-        h.write_u8(c.attrs().underline);
-        if let Some(e) = c.extenders() {
-            h.write(e.as_bytes());
-        }
+        c.hash_into(&mut h);
     }
     h.finish()
 }

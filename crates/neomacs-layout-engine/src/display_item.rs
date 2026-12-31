@@ -450,9 +450,19 @@ pub(crate) enum DisplayItemKind {
     SourceMappedText(DisplaySourceMappedText),
     ControlChar { ch: char },
     Glyphless(DisplayGlyphless),
-    Stretch(DisplayStretch),
-    MediaReplacement(DisplayMediaReplacement),
+    Stretch(Box<DisplayStretch>),
+    MediaReplacement(Box<DisplayMediaReplacement>),
     RowBreak(DisplayRowBreak),
+}
+
+impl DisplayItemKind {
+    pub(crate) fn stretch(stretch: DisplayStretch) -> Self {
+        Self::Stretch(Box::new(stretch))
+    }
+
+    pub(crate) fn media_replacement(media: DisplayMediaReplacement) -> Self {
+        Self::MediaReplacement(Box::new(media))
+    }
 }
 
 /// The named GNU face merged over an item's source face because of the
@@ -477,7 +487,7 @@ impl DisplayItemFaceOverlay {
 }
 
 impl DisplayItemKind {
-    pub(crate) const fn semantic_face_overlay(&self) -> Option<DisplayItemFaceOverlay> {
+    pub(crate) fn semantic_face_overlay(&self) -> Option<DisplayItemFaceOverlay> {
         match self {
             Self::ControlChar { .. } => Some(DisplayItemFaceOverlay::EscapeGlyph),
             Self::Glyphless(DisplayGlyphless {
@@ -657,7 +667,7 @@ impl DisplayPropertyReplacementDescriptor {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BufferDisplayPropertyReplacementItem {
-    descriptor: DisplayPropertyReplacementDescriptor,
+    descriptor: Box<DisplayPropertyReplacementDescriptor>,
     start_byte_pos: EmacsBytePos,
     end_byte_pos: EmacsBytePos,
     covered: ReplacementCoveredSpan,
@@ -687,12 +697,12 @@ impl BufferDisplayPropertyReplacementItem {
         covered: ReplacementCoveredSpan,
     ) -> Self {
         Self {
-            descriptor: DisplayPropertyReplacementDescriptor::new(
+            descriptor: Box::new(DisplayPropertyReplacementDescriptor::new(
                 value,
                 classification,
                 replacement_source,
                 covered,
-            ),
+            )),
             start_byte_pos,
             end_byte_pos,
             covered,
@@ -839,16 +849,23 @@ impl BufferDisplayPropertyReplacementAnchor {
 pub(crate) struct DisplayTextRun {
     pub(crate) text: Box<str>,
     pub(crate) composition: DisplayTextComposition,
+}
+
+/// Cold payload for an automatic composition selected by `composition-function-table`.
+/// Boxed inside [`DisplayTextComposition::Automatic`] so ordinary text runs stay compact.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DisplayAutomaticComposition {
+    pub(crate) terminal: TerminalComposition,
     /// GNU `composition_gstring_width` for an automatic composition, in
     /// frame pixels: the sum of the shaped gstring's LGLYPH_WIDTH slots,
     /// using LGLYPH_WADJUST when a glyph carries an adjustment vector
     /// (src/composite.c).  `None` falls back to measuring the composed text
     /// through the font service, which cannot see a rule's spacing
     /// adjustment.
-    pub(crate) automatic_advance_px: Option<f32>,
+    pub(crate) advance_px: Option<f32>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum DisplayTextComposition {
     #[default]
     UnicodeFallback,
@@ -856,7 +873,7 @@ pub(crate) enum DisplayTextComposition {
     /// composition.  Zero-width characters remain independent display
     /// elements instead of being heuristically merged by Unicode width.
     Independent,
-    Automatic(TerminalComposition),
+    Automatic(Box<DisplayAutomaticComposition>),
 }
 
 impl DisplayTextRun {
@@ -867,7 +884,6 @@ impl DisplayTextRun {
         Self {
             text: text.into(),
             composition,
-            automatic_advance_px: None,
         }
     }
 
@@ -893,9 +909,10 @@ impl DisplayTextRun {
         let terminal = neovm_core::emacs_core::composite::automatic_composition_for_terminal(&text);
         Self {
             text,
-            composition: DisplayTextComposition::Automatic(terminal),
-            automatic_advance_px: advance_px
-                .filter(|advance| advance.is_finite() && *advance >= 0.0),
+            composition: DisplayTextComposition::Automatic(Box::new(DisplayAutomaticComposition {
+                terminal,
+                advance_px: advance_px.filter(|advance| advance.is_finite() && *advance >= 0.0),
+            })),
         }
     }
 }
@@ -915,13 +932,15 @@ impl DisplaySourceMappedFaceRun {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DisplaySourceMappedText {
-    pub(crate) text: Box<str>,
+/// Optional metadata carried by specialized [`DisplaySourceMappedText`] items
+/// (display-table vectors, escape-glyph overlays, or string-valued `'display`
+/// replacements). Boxed so [`DisplayItemKind`] stays compact for common text runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct DisplaySourceMappedTextExtra {
     /// The canonical replacement policy measures advances with the underlying
     /// buffer face, independently of the string's paint and vertical metrics.
     /// Detached capture resolves that iterator state into an owned face ID.
-    pub(crate) measurement_face: Option<neomacs_display_protocol::types::FaceId>,
+    measurement_face: Option<neomacs_display_protocol::types::FaceId>,
     /// A semantic face introduced by the mapping itself rather than by a text
     /// property. Octal escapes own `escape-glyph` here so the source character
     /// need not be representable as a Rust `char` downstream.
@@ -930,7 +949,7 @@ pub(crate) struct DisplaySourceMappedText {
     /// intentionally different (a string-valued `display` replacement).
     /// `None` retains the covered-start rule used by escape/composition
     /// expansions.
-    pub(crate) glyph_string_start: Option<DisplaySourcePosition>,
+    glyph_string_start: Option<DisplaySourcePosition>,
     /// Per-glyph GNU Lisp face identities carried by a display-table vector,
     /// run-length encoded in text-character coordinates. `None` means ordinary
     /// mapped text; `Some([])` is an empty display vector; a run whose face is
@@ -942,23 +961,62 @@ pub(crate) struct DisplaySourceMappedText {
     dpvec_start_index: Option<usize>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DisplaySourceMappedText {
+    pub(crate) text: Box<str>,
+    extra: Option<Box<DisplaySourceMappedTextExtra>>,
+}
+
 impl DisplaySourceMappedText {
+    fn extra_mut(&mut self) -> &mut DisplaySourceMappedTextExtra {
+        self.extra
+            .get_or_insert_with(|| Box::new(DisplaySourceMappedTextExtra::default()))
+    }
+
+    pub(crate) fn measurement_face(&self) -> Option<neomacs_display_protocol::types::FaceId> {
+        self.extra.as_deref().and_then(|e| e.measurement_face)
+    }
+
+    pub(crate) fn set_measurement_face(
+        &mut self,
+        face: Option<neomacs_display_protocol::types::FaceId>,
+    ) {
+        if face.is_some() || self.extra.is_some() {
+            self.extra_mut().measurement_face = face;
+        }
+    }
+
+    pub(crate) fn glyph_string_start(&self) -> Option<&DisplaySourcePosition> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.glyph_string_start.as_ref())
+    }
+
+    pub(crate) fn into_mapped_parts(
+        self,
+    ) -> (
+        Box<str>,
+        Option<neomacs_display_protocol::types::FaceId>,
+        Option<DisplaySourcePosition>,
+    ) {
+        match self.extra {
+            Some(extra) => (self.text, extra.measurement_face, extra.glyph_string_start),
+            None => (self.text, None, None),
+        }
+    }
+
     pub(crate) fn with_measurement_face(
         mut self,
         face: Option<neomacs_display_protocol::types::FaceId>,
     ) -> Self {
-        self.measurement_face = face;
+        self.set_measurement_face(face);
         self
     }
 
     pub(crate) fn new(text: impl Into<Box<str>>) -> Self {
         Self {
             text: text.into(),
-            measurement_face: None,
-            semantic_face_overlay: None,
-            glyph_string_start: None,
-            lisp_face_runs: None,
-            dpvec_start_index: None,
+            extra: None,
         }
     }
 
@@ -972,11 +1030,10 @@ impl DisplaySourceMappedText {
         ));
         Self {
             text: text.into(),
-            measurement_face: None,
-            semantic_face_overlay: None,
-            glyph_string_start: Some(glyph_string_start),
-            lisp_face_runs: None,
-            dpvec_start_index: None,
+            extra: Some(Box::new(DisplaySourceMappedTextExtra {
+                glyph_string_start: Some(glyph_string_start),
+                ..DisplaySourceMappedTextExtra::default()
+            })),
         }
     }
 
@@ -991,41 +1048,46 @@ impl DisplaySourceMappedText {
                     == self.text.chars().count(),
             "display-source face runs must cover the mapped text exactly"
         );
-        self.lisp_face_runs = Some(face_runs);
-        self.dpvec_start_index = Some(self.dpvec_start_index.unwrap_or(0));
+        let extra = self.extra_mut();
+        extra.lisp_face_runs = Some(face_runs);
+        extra.dpvec_start_index = Some(extra.dpvec_start_index.unwrap_or(0));
         self
     }
 
     pub(crate) fn with_dpvec_start_index(mut self, index: usize) -> Self {
-        self.dpvec_start_index = Some(index);
+        self.extra_mut().dpvec_start_index = Some(index);
         self
     }
 
     pub(crate) fn with_semantic_face_overlay(mut self, overlay: DisplayItemFaceOverlay) -> Self {
-        self.semantic_face_overlay = Some(overlay);
+        self.extra_mut().semantic_face_overlay = Some(overlay);
         self
     }
 
-    pub(crate) const fn semantic_face_overlay(&self) -> Option<DisplayItemFaceOverlay> {
-        self.semantic_face_overlay
+    pub(crate) fn semantic_face_overlay(&self) -> Option<DisplayItemFaceOverlay> {
+        self.extra.as_deref().and_then(|e| e.semantic_face_overlay)
     }
 
     pub(crate) fn face_segment(
         text: impl Into<Box<str>>,
         glyph_string_start: Option<DisplaySourcePosition>,
     ) -> Self {
+        let extra = glyph_string_start.map(|start| {
+            Box::new(DisplaySourceMappedTextExtra {
+                glyph_string_start: Some(start),
+                ..DisplaySourceMappedTextExtra::default()
+            })
+        });
         Self {
             text: text.into(),
-            measurement_face: None,
-            semantic_face_overlay: None,
-            glyph_string_start,
-            lisp_face_runs: None,
-            dpvec_start_index: None,
+            extra,
         }
     }
 
-    pub(crate) const fn is_display_table_vector(&self) -> bool {
-        self.lisp_face_runs.is_some()
+    pub(crate) fn is_display_table_vector(&self) -> bool {
+        self.extra
+            .as_deref()
+            .is_some_and(|e| e.lisp_face_runs.is_some())
     }
 
     /// True when this mapped text should emit per-glyph hit slots rather than
@@ -1033,25 +1095,27 @@ impl DisplaySourceMappedText {
     /// segment, an escape/nobreak substitution, or a replacing `'display`
     /// string carrying `glyph_string_start`, matching GNU
     /// `row->glyphs[TEXT_AREA][it.hpos]` in `src/dispnew.c:6396-6414`).
-    pub(crate) const fn is_per_glyph_expansion(&self) -> bool {
-        self.lisp_face_runs.is_some()
-            || self.dpvec_start_index.is_some()
-            || self.semantic_face_overlay.is_some()
-            || self.glyph_string_start.is_some()
+    pub(crate) fn is_per_glyph_expansion(&self) -> bool {
+        self.extra.as_deref().is_some_and(|e| {
+            e.lisp_face_runs.is_some()
+                || e.dpvec_start_index.is_some()
+                || e.semantic_face_overlay.is_some()
+                || e.glyph_string_start.is_some()
+        })
     }
 
-    pub(crate) const fn dpvec_start_index(&self) -> usize {
-        match self.dpvec_start_index {
-            Some(index) => index,
-            None => 0,
-        }
+    pub(crate) fn dpvec_start_index(&self) -> usize {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.dpvec_start_index)
+            .unwrap_or(0)
     }
 
     pub(crate) fn lisp_face_runs(&self) -> &[DisplaySourceMappedFaceRun] {
-        match &self.lisp_face_runs {
-            Some(runs) => runs,
-            None => &[],
-        }
+        self.extra
+            .as_deref()
+            .and_then(|e| e.lisp_face_runs.as_deref())
+            .unwrap_or(&[])
     }
 
     /// Slice a display-table vector to start at glyph index `start_char`
@@ -1066,11 +1130,14 @@ impl DisplaySourceMappedText {
             .nth(start_char)
             .map_or(self.text.len(), |(byte, _)| byte);
         self.text = self.text[split_byte..].into();
-        self.lisp_face_runs = self
+        let extra = self.extra_mut();
+        extra.lisp_face_runs = extra
             .lisp_face_runs
+            .take()
             .map(|runs| split_face_runs_at(&runs, start_char).1.into());
-        self.dpvec_start_index = Some(
-            self.dpvec_start_index
+        extra.dpvec_start_index = Some(
+            extra
+                .dpvec_start_index
                 .unwrap_or(0)
                 .saturating_add(start_char),
         );
@@ -1085,20 +1152,24 @@ impl DisplaySourceMappedText {
             .char_indices()
             .nth(emitted_chars)
             .map(|(byte, _)| byte)?;
-        let dpvec_start_index = self
-            .dpvec_start_index
-            .map(|idx| idx.saturating_add(emitted_chars));
+        let extra = self.extra.map(|e| {
+            Box::new(DisplaySourceMappedTextExtra {
+                measurement_face: e.measurement_face,
+                semantic_face_overlay: e.semantic_face_overlay,
+                glyph_string_start: e
+                    .glyph_string_start
+                    .map(|start| start.advanced_by(emitted_chars, split_byte)),
+                lisp_face_runs: e
+                    .lisp_face_runs
+                    .map(|runs| split_face_runs_at(&runs, emitted_chars).1.into()),
+                dpvec_start_index: e
+                    .dpvec_start_index
+                    .map(|idx| idx.saturating_add(emitted_chars)),
+            })
+        });
         Some(Self {
-            measurement_face: self.measurement_face,
             text: self.text[split_byte..].into(),
-            semantic_face_overlay: self.semantic_face_overlay,
-            glyph_string_start: self
-                .glyph_string_start
-                .map(|start| start.advanced_by(emitted_chars, split_byte)),
-            lisp_face_runs: self
-                .lisp_face_runs
-                .map(|runs| split_face_runs_at(&runs, emitted_chars).1.into()),
-            dpvec_start_index,
+            extra,
         })
     }
 }
@@ -1379,19 +1450,24 @@ pub(crate) struct DisplayMediaReplacement {
     box_lines: Option<BoxLineGeometry>,
 }
 
+/// Cold payload for an inline image replacement, boxed inside
+/// [`DisplayMediaReplacementKind::Image`] so [`DisplayItemKind`] stays compact.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DisplayMediaImageData {
+    pub(crate) image_id: u32,
+    pub(crate) source_rect: neomacs_display_protocol::ImageSourceRect,
+    pub(crate) margin_left: f32,
+    pub(crate) margin_right: f32,
+    pub(crate) margin_top: f32,
+    pub(crate) margin_bottom: f32,
+    pub(crate) opaque_background: Option<u32>,
+    pub(crate) presentation: neomacs_display_protocol::ImageGlyphPresentation,
+    pub(crate) shown: Option<neomacs_display_protocol::ShownImage>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum DisplayMediaReplacementKind {
-    Image {
-        image_id: u32,
-        source_rect: neomacs_display_protocol::ImageSourceRect,
-        margin_left: f32,
-        margin_right: f32,
-        margin_top: f32,
-        margin_bottom: f32,
-        opaque_background: Option<u32>,
-        presentation: neomacs_display_protocol::ImageGlyphPresentation,
-        shown: Option<neomacs_display_protocol::ShownImage>,
-    },
+    Image(Box<DisplayMediaImageData>),
     /// A valid image replacement whose GNU slice resolves to no pixels. The
     /// source text is still consumed, but no placeholder or drawable glyph is
     /// emitted.
@@ -1493,23 +1569,19 @@ impl DisplayImageReplacement {
             return None;
         }
         let mut cropped = self.0.clone();
-        let DisplayMediaReplacementKind::Image {
-            source_rect,
-            margin_left,
-            margin_right,
-            ..
-        } = &mut cropped.kind
-        else {
+        let DisplayMediaReplacementKind::Image(img) = &mut cropped.kind else {
             return None;
         };
         // GNU's `slice.width`: the advance minus the margins GNU folded in
         // (`it->pixel_width += img->hmargin` on each side, :32458-32461).  The
         // crop comes off this content width, not off the margins.
-        let painted_px = total_px - *margin_left - *margin_right;
+        let painted_px = total_px - img.margin_left - img.margin_right;
         if painted_px <= 0.0 || crop_px >= painted_px {
             return None;
         }
-        *source_rect = source_rect.crop_right_to_fraction((painted_px - crop_px) / painted_px)?;
+        img.source_rect = img
+            .source_rect
+            .crop_right_to_fraction((painted_px - crop_px) / painted_px)?;
         cropped.width = visible_px;
         Some(cropped)
     }
@@ -1539,7 +1611,7 @@ impl DisplayMediaReplacement {
         let (margin_left, margin_right) = (beside(edges.left), beside(edges.right));
         let (margin_top, margin_bottom) = (above(edges.top), above(edges.bottom));
         Self {
-            kind: DisplayMediaReplacementKind::Image {
+            kind: DisplayMediaReplacementKind::Image(Box::new(DisplayMediaImageData {
                 image_id: image.image_id.max(0) as u32,
                 source_rect: image.source_rect,
                 margin_left,
@@ -1549,7 +1621,7 @@ impl DisplayMediaReplacement {
                 opaque_background: image.opaque_background,
                 presentation: image.presentation,
                 shown: image.shown,
-            },
+            })),
             width: display_replacement_dimension(image.width) + margin_left + margin_right,
             height: display_replacement_dimension(image.height) + margin_top + margin_bottom,
             ascent: display_replacement_ascent(image.ascent),
@@ -1574,34 +1646,26 @@ impl DisplayMediaReplacement {
         };
         let beside = lines.advance_expansion_per_edge().get();
         let above = lines.row_expansion_per_edge().get();
-        if let DisplayMediaReplacementKind::Image {
-            source_rect,
-            margin_left,
-            margin_right,
-            margin_top,
-            margin_bottom,
-            ..
-        } = &mut self.kind
-        {
-            let reached = source_rect.edges_reached();
+        if let DisplayMediaReplacementKind::Image(img) = &mut self.kind {
+            let reached = img.source_rect.edges_reached();
             let left = reached.left && edges.owns_left();
             let right = reached.right && edges.owns_right();
             let (top, bottom) = (reached.top, reached.bottom);
             if left {
-                *margin_left += beside;
+                img.margin_left += beside;
                 self.width += beside;
             }
             if right {
-                *margin_right += beside;
+                img.margin_right += beside;
                 self.width += beside;
             }
             if top {
-                *margin_top += above;
+                img.margin_top += above;
                 self.height += above;
                 self.ascent += above;
             }
             if bottom {
-                *margin_bottom += above;
+                img.margin_bottom += above;
                 self.height += above;
             }
         }
@@ -1663,7 +1727,7 @@ impl DisplayMediaReplacement {
     /// no `produce_*_glyph` counterpart to port, so they stay on the row's own
     /// overflow policy.
     pub(crate) fn into_image(self) -> Result<DisplayImageReplacement, Self> {
-        if matches!(self.kind, DisplayMediaReplacementKind::Image { .. }) {
+        if matches!(self.kind, DisplayMediaReplacementKind::Image(_)) {
             Ok(DisplayImageReplacement(self))
         } else {
             Err(self)

@@ -445,7 +445,7 @@ fn stretch_item(width: DisplayLength) -> DisplayItem {
     DisplayItem::new(
         SourceSpan::synthetic(1, 0, 1),
         RenderFaceRef::FaceId(FaceId::new(2)),
-        DisplayItemKind::Stretch(DisplayStretch {
+        DisplayItemKind::stretch(DisplayStretch {
             width: DisplayStretchWidth::Length(width),
             height: None,
             ascent: None,
@@ -1427,7 +1427,7 @@ fn display_row_progress_writer_reports_source_mapped_text_slots_with_same_source
     assert_eq!(progress.slots().len(), 2);
     assert!(
         progress
-            .slots
+            .slots()
             .iter()
             .all(|slot| slot.source() == DisplaySourcePosition::lisp_string(1, 0, 0))
     );
@@ -1535,7 +1535,7 @@ fn graphical_relative_stretch_measures_the_covered_character() {
     builder.push_item(DisplayItem::new(
         SourceSpan::synthetic(1, 0, 1),
         RenderFaceRef::FaceId(face_id),
-        DisplayItemKind::Stretch(DisplayStretch {
+        DisplayItemKind::stretch(DisplayStretch {
             width: DisplayStretchWidth::RelativeToSource {
                 factor: 0.5,
                 source: EmacsChar::from_char('W'),
@@ -1925,7 +1925,7 @@ fn display_row_progress_writer_uses_text_run_measurement_plan() {
     assert_eq!(progress.end(), DisplayRowPosition::new(30.0, 3));
     assert_eq!(
         progress
-            .slots
+            .slots()
             .iter()
             .map(|slot| slot.width_px())
             .collect::<Vec<_>>(),
@@ -2517,7 +2517,7 @@ fn display_row_builder_emits_stretch_with_pixel_width() {
     builder.push_item(DisplayItem::new(
         SourceSpan::synthetic(1, 0, 1),
         RenderFaceRef::FaceId(FaceId::new(4)),
-        DisplayItemKind::Stretch(DisplayStretch {
+        DisplayItemKind::stretch(DisplayStretch {
             width: DisplayStretchWidth::Length(DisplayLength::Pixels(24.0)),
             height: Some(DisplayLength::Pixels(16.0)),
             ascent: Some(DisplayLength::Pixels(12.0)),
@@ -2540,7 +2540,7 @@ fn display_row_builder_promotes_explicit_stretch_height_to_row_metrics() {
     builder.push_item(DisplayItem::new(
         SourceSpan::synthetic(1, 0, 1),
         RenderFaceRef::FaceId(FaceId::new(4)),
-        DisplayItemKind::Stretch(DisplayStretch {
+        DisplayItemKind::stretch(DisplayStretch {
             width: DisplayStretchWidth::Length(DisplayLength::Pixels(24.0)),
             height: Some(DisplayLength::Pixels(24.0)),
             ascent: Some(DisplayLength::Pixels(24.0)),
@@ -2591,7 +2591,7 @@ fn display_row_builder_scales_height_expressions_by_line_height() {
     builder.push_item(DisplayItem::new(
         SourceSpan::synthetic(1, 0, 1),
         RenderFaceRef::FaceId(FaceId::new(2)),
-        DisplayItemKind::Stretch(DisplayStretch {
+        DisplayItemKind::stretch(DisplayStretch {
             width: DisplayStretchWidth::Length(DisplayLength::Pixels(8.0)),
             height: Some(DisplayLength::Expr(expr)),
             ascent: None,
@@ -2744,7 +2744,7 @@ fn covered_provenance_run_slots_all_carry_the_span_start() {
         neovm_core::buffer::EmacsBytePos::new(6),
     );
     assert_eq!(progress.slots().len(), 3);
-    for slot in progress.slots() {
+    for slot in progress.slots().iter() {
         assert_eq!(
             slot.source(),
             expected,
@@ -2813,8 +2813,7 @@ fn replacement_string_session_stamps_gnu_string_indices() {
     };
     assert_eq!(&*mapped.text, "STR");
     let glyph_string_start = mapped
-        .glyph_string_start
-        .as_ref()
+        .glyph_string_start()
         .expect("replacement preserves its string coordinate space")
         .clone();
     assert_eq!(
@@ -3025,7 +3024,7 @@ fn owned_spacing_matches_canonical_metrics_and_clipping_on_a_worker() {
             let item = DisplayItem::new(
                 SourceSpan::synthetic(1, 0, 1),
                 RenderFaceRef::FaceId(FaceId::new(4)),
-                DisplayItemKind::Stretch(DisplayStretch {
+                DisplayItemKind::stretch(DisplayStretch {
                     width: spacing,
                     height: Some(DisplayLength::Pixels(24.0)),
                     ascent: Some(DisplayLength::Pixels(18.0)),
@@ -3232,7 +3231,7 @@ fn full_presentation_printable_ascii_per_char_fast_path_matches_mixed_measuremen
         for (seg, _) in segments {
             let progress = writer.push_item(text_item(seg));
             assert_eq!(progress.status(), DisplayRowAppendStatus::Complete);
-            for slot in progress.slots() {
+            for slot in progress.slots().iter() {
                 slot_summary.push((
                     slot.x_px().to_bits(),
                     slot.col(),

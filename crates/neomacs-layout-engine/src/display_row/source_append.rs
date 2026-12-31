@@ -815,7 +815,7 @@ impl<'face> SingleDisplayItemAppendContext<'face> {
     pub(crate) fn measure_width_naturally(
         &self,
         state: &mut TextRowSourceMeasureState<'_>,
-        item: DisplayItem,
+        item: &DisplayItem,
         position: DisplayRowPosition,
         kind: DisplayRowAppendKind,
     ) -> Option<f32> {
@@ -828,35 +828,56 @@ impl<'face> SingleDisplayItemAppendContext<'face> {
             && !item.layout.break_after_row
             && let DisplayItemKind::TextRun(run) = &item.kind
             && run.composition == crate::display_item::DisplayTextComposition::Independent
-            && run.text.len() == 1
-            && (b' '..=b'~').contains(&run.text.as_bytes()[0])
         {
-            let prepared = self.prepare_item(item, position, kind);
-            let (item, face_id, kind, position) = prepared.into_parts();
-            if face_id == self.face_id
-                && let Some(width) = state.measure_independent_terminal_ascii_width(
-                    self.base_face,
-                    kind.char_width(&self.frame),
-                )
+            let mut chars = run.text.chars();
+            if let Some(ch) = chars.next()
+                && chars.next().is_none()
+                && ch >= ' '
+                && ch != '\x7f'
+                && !('\u{0080}'..='\u{009f}').contains(&ch)
             {
-                return width;
+                let cols = neovm_core::encoding::char_width(ch);
+                if cols == 1 || cols == 2 {
+                    let resolved_kind = display_item_append_kind(item, kind);
+                    let face_id = render_face_ref_id(item.face, self.face_id);
+                    if face_id == self.face_id
+                        && item.min_width.is_none()
+                        && item.layout == crate::display_item::DisplayItemLayout::default()
+                        && item.box_run_membership
+                            == neomacs_display_protocol::face::BoxRunMembership::Unboxed
+                        && let Some(width) = state.measure_independent_terminal_cell_width(
+                            self.base_face,
+                            resolved_kind.char_width(&self.frame),
+                            cols as u8,
+                        )
+                    {
+                        return width;
+                    }
+                    let prepared = self.prepare_item(item.clone(), position, kind);
+                    let (item, face_id, kind, position) = prepared.into_parts();
+                    let mut face_ids = FrameFaceArena::default().begin_attempt();
+                    face_ids.reserve_after(face_id);
+                    let request = self
+                        .frame
+                        .source_append_measure_request(position, face_id, self.base_face, kind)
+                        .with_append_start_policy(DisplayRowAppendStartPolicy::SourcePosition);
+                    return state.measure_independent_text_width(
+                        &mut face_ids,
+                        item,
+                        request,
+                        position,
+                    );
+                }
             }
-            let mut face_ids = FrameFaceArena::default().begin_attempt();
-            face_ids.reserve_after(face_id);
-            let request = self
-                .frame
-                .source_append_measure_request(position, face_id, self.base_face, kind)
-                .with_append_start_policy(DisplayRowAppendStartPolicy::SourcePosition);
-            return state.measure_independent_text_width(&mut face_ids, item, request, position);
         }
         let mut render_policy = DisplaySourceAppendRenderPolicy::natural();
-        self.measure_width_with_policy(state, item, position, kind, &mut render_policy)
+        self.measure_width_with_policy(state, item.clone(), position, kind, &mut render_policy)
     }
 
     pub(crate) fn measure_width_with_source_fallback(
         &self,
         state: &mut TextRowSourceMeasureState<'_>,
-        item: DisplayItem,
+        item: &DisplayItem,
         position: DisplayRowPosition,
         kind: DisplayRowAppendKind,
         fallback_width: DisplaySourceFallbackWidth,

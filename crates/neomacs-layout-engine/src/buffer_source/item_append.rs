@@ -81,7 +81,7 @@ pub(crate) struct BufferSourceRowAppendContext<'source, 'surface, B: LayoutBuffe
     buffer_id: BufferId,
     append_surface: &'surface DisplayRowAppendSurface,
     active_face: &'source DisplayRowActiveFaceState,
-    resolved_item_face: Option<BufferSourceResolvedItemFace>,
+    resolved_item_face: Option<Box<BufferSourceResolvedItemFace>>,
     glyph_y_offset: f32,
     fallback_metrics: DisplayRowFallbackMetrics,
     face_attempt: FrameFaceAttempt,
@@ -172,7 +172,7 @@ impl<'source, 'surface, B: LayoutBufferView + ?Sized>
     }
 
     pub(crate) fn with_resolved_item_face(mut self, face_id: FaceId, face: ResolvedFace) -> Self {
-        self.resolved_item_face = Some(BufferSourceResolvedItemFace::new(face_id, face));
+        self.resolved_item_face = Some(Box::new(BufferSourceResolvedItemFace::new(face_id, face)));
         self
     }
 
@@ -209,7 +209,7 @@ impl<'source, 'surface, B: LayoutBufferView + ?Sized>
         let RenderFaceRef::FaceId(item_face_id) = item.face else {
             return BufferSourceItemFace::Active(self.active_face);
         };
-        if let Some(face) = &self.resolved_item_face
+        if let Some(face) = self.resolved_item_face.as_deref()
             && face.face_id == item_face_id
         {
             return BufferSourceItemFace::Resolved(face);

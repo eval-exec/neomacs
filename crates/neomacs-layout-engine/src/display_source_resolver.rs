@@ -893,7 +893,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                     let source_char = source_text
                         .decode_first()
                         .map_or_else(|| EmacsChar::from_char('\0'), |(character, _)| character);
-                    DisplayMarginEmissionContent::Item(DisplayItemKind::Stretch(
+                    DisplayMarginEmissionContent::Item(DisplayItemKind::stretch(
                         layout.bind_source(source_char),
                     ))
                 }
@@ -922,7 +922,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                     )?;
                     let kind = match resolution {
                         DisplayReplacementMediaSourceResolution::Media(item) => {
-                            DisplayItemKind::MediaReplacement(item.media())
+                            DisplayItemKind::media_replacement(item.media())
                         }
                         DisplayReplacementMediaSourceResolution::Placeholder(item) => {
                             DisplayItemKind::SourceMappedText(

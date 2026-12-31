@@ -214,7 +214,7 @@ impl RightEdgeMarkerItemSource {
             items.push(DisplayItem::new(
                 SourceSpan::synthetic(RIGHT_EDGE_MARKER_SOURCE_ID, 0, 1),
                 RenderFaceRef::FaceId(face_id),
-                DisplayItemKind::Stretch(DisplayStretch {
+                DisplayItemKind::stretch(DisplayStretch {
                     width: DisplayStretchWidth::Length(DisplayLength::Pixels(padding_px)),
                     height: None,
                     ascent: None,

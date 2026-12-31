@@ -34,6 +34,30 @@ struct LtrBidiUnits<'a> {
     units: &'a [BidiGlyphUnit],
 }
 
+/// True when `ch` cannot produce an odd UAX#9 embedding level under an even
+/// (`LTR` or `Auto`) paragraph base direction: every character outside
+/// `R | AL | AN` and the explicit bidi formatting controls resolves to an even
+/// level (0 or 2), so rule L2 reverses nothing and L4 mirrors nothing.
+#[inline]
+fn is_guaranteed_even_ltr_char(ch: char) -> bool {
+    ch < '\u{0590}'
+        || !matches!(
+            bidi::bidi_class(ch),
+            bidi::BidiClass::R
+                | bidi::BidiClass::AL
+                | bidi::BidiClass::AN
+                | bidi::BidiClass::LRE
+                | bidi::BidiClass::LRO
+                | bidi::BidiClass::RLE
+                | bidi::BidiClass::RLO
+                | bidi::BidiClass::PDF
+                | bidi::BidiClass::LRI
+                | bidi::BidiClass::RLI
+                | bidi::BidiClass::FSI
+                | bidi::BidiClass::PDI
+        )
+}
+
 impl<'a> LtrBidiUnits<'a> {
     fn certify(units: &'a [BidiGlyphUnit]) -> Option<Self> {
         units
@@ -64,8 +88,15 @@ impl<'a> LtrBidiUnits<'a> {
             row.cursor_col = Some(col);
         }
         let remapped_phys_cursor = self.remap_cursor(phys_cursor_col);
-        // Identity order still requires physical box-terminal restamping.
-        restamp_visual_box_runs(row, self);
+        // Identity order still requires physical box-terminal restamping when
+        // any unit carries box edges.
+        if self
+            .units
+            .iter()
+            .any(|unit| unit.edges != neomacs_display_protocol::face::BoxVerticalEdges::Unboxed)
+        {
+            restamp_visual_box_runs(row, self);
+        }
         remapped_phys_cursor
     }
 }
@@ -729,15 +760,29 @@ pub(crate) fn resolve_row_paragraph_direction(
         return resolve_paragraph_direction_from_chars("", configured);
     }
     let text = &row.glyphs[GlyphArea::Text.index()];
-    if text
-        .iter()
-        .all(|glyph| bidi_char_for_glyph(glyph).is_none_or(|ch| ch < '\u{0590}'))
+    if bidi::paragraph_base_level_chars(text.iter().filter_map(bidi_char_for_glyph), BidiDir::Auto)
+        & 1
+        == 1
     {
-        return ResolvedRowParagraphDirection::LeftToRight;
+        ResolvedRowParagraphDirection::RightToLeft
+    } else {
+        ResolvedRowParagraphDirection::LeftToRight
     }
-    let units = collect_bidi_units(text);
-    let chars: String = units.iter().map(|unit| unit.ch).collect();
-    resolve_paragraph_direction_from_chars(&chars, configured)
+}
+
+fn remap_cursor_for_unboxed_ltr_row(text: &[Glyph], cursor: Option<u16>) -> Option<u16> {
+    let col = cursor? as usize;
+    if col >= text.len() {
+        return None;
+    }
+    let mut base = col;
+    while base > 0 && text[base].padding {
+        base -= 1;
+    }
+    if text[base].padding || bidi_char_for_glyph(&text[base]).is_none() {
+        return None;
+    }
+    Some(base as u16)
 }
 
 /// Rewrite the row into visual order under the buffer's requested paragraph
@@ -762,27 +807,47 @@ pub(crate) fn reorder_row_bidi_with_direction(
         return None;
     }
 
-    // Zero-allocation fast path for simple unboxed LTR rows (no padding,
-    // no non-char media glyphs, no box edges, and all chars < U+0590 unless
-    // bidi reordering is Off). Every glyph is its own 1-column unit at level 0,
-    // so visual order, cursor_col, and box_vertical_edges are identical to
-    // `LtrBidiUnits::finish` without heap-allocating `Vec<BidiGlyphUnit>`.
-    if paragraph_direction != ParagraphDirection::RightToLeft
-        && text.iter().all(|glyph| {
+    // Zero-allocation fast path for unboxed LTR rows (including wide CJK/emoji
+    // characters with trailing padding cells, and excluding non-char media
+    // glyphs or orphan leading padding). When `paragraph_direction` is Off or
+    // every representative char is guaranteed even-LTR (no R/AL/AN or explicit
+    // bidi controls), visual order is identity, every level is 0, and no box
+    // restamping is required.
+    let mut has_unit = false;
+    let mut all_unboxed_ltr = paragraph_direction != ParagraphDirection::RightToLeft;
+    if all_unboxed_ltr {
+        for glyph in text {
+            if glyph.padding {
+                if !has_unit {
+                    all_unboxed_ltr = false;
+                    break;
+                }
+                continue;
+            }
             let Some(ch) = bidi_char_for_glyph(glyph) else {
-                return false;
+                all_unboxed_ltr = false;
+                break;
             };
-            glyph.box_vertical_edges == neomacs_display_protocol::face::BoxVerticalEdges::Unboxed
-                && (paragraph_direction == ParagraphDirection::Off || ch < '\u{0590}')
-        })
-    {
+            if glyph.box_vertical_edges != neomacs_display_protocol::face::BoxVerticalEdges::Unboxed
+                || (paragraph_direction != ParagraphDirection::Off
+                    && !is_guaranteed_even_ltr_char(ch))
+            {
+                all_unboxed_ltr = false;
+                break;
+            }
+            has_unit = true;
+        }
+    }
+    if all_unboxed_ltr && has_unit {
         let text_mut = &mut row.glyphs[GlyphArea::Text.index()];
         for glyph in text_mut.iter_mut() {
             glyph.bidi_level = 0;
         }
         row.reversed_p = false;
-        let len = text_mut.len();
-        return phys_cursor_col.filter(|&col| (col as usize) < len);
+        if let Some(col) = remap_cursor_for_unboxed_ltr_row(text_mut, row.cursor_col) {
+            row.cursor_col = Some(col);
+        }
+        return remap_cursor_for_unboxed_ltr_row(text_mut, phys_cursor_col);
     }
 
     let units = collect_bidi_units(text);
@@ -819,19 +884,17 @@ pub(crate) fn reorder_row_bidi_with_direction(
     {
         return identity.finish(row, phys_cursor_col);
     }
-    let chars: String = units.iter().map(|unit| unit.ch).collect();
-    let resolved = resolve_paragraph_direction_from_chars(&chars, paragraph_direction);
-    let fixed_base = if resolved.is_reversed() {
-        BidiDir::RTL
-    } else {
-        BidiDir::LTR
-    };
-    let levels = bidi::resolve_levels(&chars, fixed_base);
-    let reversed_p = resolved.is_reversed();
+    let chars: Vec<char> = units.iter().map(|unit| unit.ch).collect();
+    let (paragraph_level, levels) = bidi::resolve_paragraph_and_levels(&chars, base_dir);
+    let reversed_p = (paragraph_level & 1) == 1;
     if levels.len() != units.len() {
         return None;
     }
     row.reversed_p = reversed_p;
+
+    if !reversed_p && levels.iter().all(|&level| level == 0) {
+        return LtrBidiUnits { units: &units }.finish(row, phys_cursor_col);
+    }
 
     let cursor_logical_idx = row.cursor_col.and_then(|col| {
         units
@@ -858,9 +921,14 @@ pub(crate) fn reorder_row_bidi_with_direction(
         cursor_logical_idx,
         phys_cursor_logical_idx,
     );
-    restamp_visual_box_runs(
-        row,
-        ResolvedBidiTraversal::new(&units, &levels, &visual_order),
-    );
+    if units
+        .iter()
+        .any(|unit| unit.edges != neomacs_display_protocol::face::BoxVerticalEdges::Unboxed)
+    {
+        restamp_visual_box_runs(
+            row,
+            ResolvedBidiTraversal::new(&units, &levels, &visual_order),
+        );
+    }
     remapped_cursor
 }

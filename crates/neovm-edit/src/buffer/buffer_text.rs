@@ -356,16 +356,124 @@ impl PositionEdit {
     }
 }
 
+const POSITION_CACHE_SLOTS: usize = 4;
+
 #[derive(Clone, Copy, Default)]
 struct PositionCache {
-    /// BufferText content epoch when this entry was stored. Zero = invalid.
+    /// BufferText content epoch when entries were stored. Zero = invalid.
     epoch: u64,
-    anchor: TextPositionAnchor,
+    len: u8,
+    next: u8,
+    entries: [TextPositionAnchor; POSITION_CACHE_SLOTS],
 }
 
 impl PositionCache {
+    #[inline]
     fn is_valid_for(self, content_epoch: u64) -> bool {
-        self.epoch != 0 && self.epoch == content_epoch
+        self.epoch != 0 && self.epoch == content_epoch && self.len > 0
+    }
+
+    #[inline]
+    fn find_char(self, content_epoch: u64, target: CharPos0) -> Option<EmacsBytePos> {
+        if !self.is_valid_for(content_epoch) {
+            return None;
+        }
+        for anchor in &self.entries[..self.len as usize] {
+            if anchor.char_pos() == target {
+                return Some(anchor.emacs_byte_pos());
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn find_byte(self, content_epoch: u64, target: EmacsBytePos) -> Option<CharPos0> {
+        if !self.is_valid_for(content_epoch) {
+            return None;
+        }
+        for anchor in &self.entries[..self.len as usize] {
+            if anchor.emacs_byte_pos() == target {
+                return Some(anchor.char_pos());
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn consider_char_bounds(
+        self,
+        content_epoch: u64,
+        target: CharPos0,
+        bounds: &mut TextPositionBounds,
+    ) {
+        if !self.is_valid_for(content_epoch) {
+            return;
+        }
+        for &anchor in &self.entries[..self.len as usize] {
+            bounds.consider_char_anchor(target, anchor);
+        }
+    }
+
+    #[inline]
+    fn consider_byte_bounds(
+        self,
+        content_epoch: u64,
+        target: EmacsBytePos,
+        bounds: &mut TextPositionBounds,
+    ) {
+        if !self.is_valid_for(content_epoch) {
+            return;
+        }
+        for &anchor in &self.entries[..self.len as usize] {
+            bounds.consider_byte_anchor(target, anchor);
+        }
+    }
+
+    #[inline]
+    fn record(mut self, content_epoch: u64, anchor: TextPositionAnchor) -> Self {
+        if self.epoch != content_epoch {
+            self.epoch = content_epoch;
+            self.entries[0] = anchor;
+            self.len = 1;
+            self.next = 1;
+            return self;
+        }
+        for existing in &self.entries[..self.len as usize] {
+            if existing.char_pos() == anchor.char_pos() {
+                return self;
+            }
+        }
+        let slot = self.next as usize % POSITION_CACHE_SLOTS;
+        self.entries[slot] = anchor;
+        if (self.len as usize) < POSITION_CACHE_SLOTS {
+            self.len += 1;
+        }
+        self.next = ((slot + 1) % POSITION_CACHE_SLOTS) as u8;
+        self
+    }
+
+    fn adjust_for_edit(self, new_epoch: u64, edit: PositionEdit) -> Self {
+        if self.epoch == 0 || self.len == 0 {
+            return Self::default();
+        }
+        let mut adjusted = Self {
+            epoch: new_epoch,
+            len: 0,
+            next: 0,
+            entries: [TextPositionAnchor::default(); POSITION_CACHE_SLOTS],
+        };
+        for &anchor in &self.entries[..self.len as usize] {
+            if let Some(moved) = edit.adjust(anchor) {
+                adjusted.entries[adjusted.len as usize] = moved;
+                adjusted.len += 1;
+            }
+        }
+        if adjusted.len == 0 {
+            Self::default()
+        } else {
+            adjusted.next = adjusted.len % POSITION_CACHE_SLOTS as u8;
+            adjusted
+        }
     }
 }
 
@@ -1243,12 +1351,9 @@ impl BufferText {
         *storage.syntax_run_memo.borrow_mut() = [SyntaxRunMemoEntry::default(); 4];
         *storage.syntax_byte_run_memo.borrow_mut() = [SyntaxByteRunMemoEntry::default(); 4];
         *storage.syntax_char_run_memo.borrow_mut() = [SyntaxCharRunMemoEntry::default(); 4];
-        // The single most-recent-position cache.
+        // Small ring of recent char<->byte anchors.
         let cached = storage.pos_cache.get();
-        storage.pos_cache.set(match edit.adjust(cached.anchor) {
-            Some(anchor) if cached.epoch != 0 => PositionCache { epoch, anchor },
-            _ => PositionCache::default(),
-        });
+        storage.pos_cache.set(cached.adjust_for_edit(epoch, edit));
         // The scan-anchor ring (valid only if it was keyed to the previous
         // epoch; otherwise it is stale for an older reason and must clear).
         let ring_was_current =
@@ -2985,6 +3090,17 @@ impl BufferText {
             .get_property_at_char_pos(pos, name)
     }
 
+    pub fn text_props_get_property_at_char_pos_known_possible(
+        &self,
+        pos: CharPos0,
+        name: Value,
+    ) -> Option<Value> {
+        self.storage
+            .borrow()
+            .text_props
+            .get_property_at_char_pos_known_possible(pos, name)
+    }
+
     #[inline]
     pub(crate) fn with_point_text_property_read<R>(
         &self,
@@ -3039,8 +3155,8 @@ impl BufferText {
         pos: EmacsBytePos,
         f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>) -> R,
     ) -> R {
-        let pos = self.byte_range_to_char_range(EmacsByteRange::new(pos, pos));
-        self.with_interval_plist_at_char_pos(pos.start(), f)
+        let char_pos = self.emacs_byte_pos_to_char_pos(pos);
+        self.with_interval_plist_at_char_pos(char_pos, f)
     }
 
     pub fn text_props_get_property_at_emacs_byte_pos(
@@ -3048,11 +3164,11 @@ impl BufferText {
         pos: EmacsBytePos,
         name: Value,
     ) -> Option<Value> {
-        let pos = self.byte_range_to_char_range(EmacsByteRange::new(pos, pos));
+        let char_pos = self.emacs_byte_pos_to_char_pos(pos);
         self.storage
             .borrow()
             .text_props
-            .get_property_at_char_pos(pos.start(), name)
+            .get_property_at_char_pos(char_pos, name)
     }
 
     /// Returns property `name` at char `pos` plus the `[start, end)` char run
@@ -3726,19 +3842,22 @@ impl BufferText {
             .for_each_interval_from_char_pos(pos, f)
     }
 
+    pub(crate) fn text_props_next_interval_boundary_after_char_pos(
+        &self,
+        char_pos: CharPos0,
+    ) -> Option<CharPos0> {
+        self.storage
+            .borrow()
+            .text_props
+            .next_interval_boundary_after_char_pos(char_pos)
+    }
+
     pub(crate) fn text_props_next_interval_boundary_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos> {
-        let char_pos = self
-            .byte_range_to_char_range(EmacsByteRange::new(pos, pos))
-            .start();
-        let next = {
-            self.storage
-                .borrow()
-                .text_props
-                .next_interval_boundary_after_char_pos(char_pos)
-        };
+        let char_pos = self.emacs_byte_pos_to_char_pos(pos);
+        let next = self.text_props_next_interval_boundary_after_char_pos(char_pos);
         next.map(|next| self.char_pos_to_emacs_byte_pos(next))
     }
 
@@ -3746,9 +3865,7 @@ impl BufferText {
         &self,
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos> {
-        let char_pos = self
-            .byte_range_to_char_range(EmacsByteRange::new(pos, pos))
-            .start();
+        let char_pos = self.emacs_byte_pos_to_char_pos(pos);
         let prev = {
             self.storage
                 .borrow()
@@ -4786,24 +4903,22 @@ impl BufferText {
         // Exact cache hit first: O(1) for every backend (including Rope/PieceTree)
         // without touching `anchor_cache` or descending a backend index.
         let cached = storage.pos_cache.get();
-        if cached.is_valid_for(content_epoch) && cached.anchor.char_pos() == target {
-            return cached.anchor.emacs_byte_pos();
+        if let Some(hit) = cached.find_char(content_epoch, target) {
+            return hit;
         }
 
         if storage.backend.position_lookup().uses_backend_index() {
             let result = storage.backend.char_pos_to_emacs_byte_pos(target);
-            storage.pos_cache.set(PositionCache {
-                epoch: content_epoch,
-                anchor: TextPositionAnchor::new(target, result),
-            });
+            storage
+                .pos_cache
+                .set(cached.record(content_epoch, TextPositionAnchor::new(target, result)));
             return result;
         }
 
         if let Some(result) = storage.single_byte_span.char_to_byte(content_epoch, target) {
-            storage.pos_cache.set(PositionCache {
-                epoch: content_epoch,
-                anchor: TextPositionAnchor::new(target, result),
-            });
+            storage
+                .pos_cache
+                .set(cached.record(content_epoch, TextPositionAnchor::new(target, result)));
             return result;
         }
 
@@ -4820,31 +4935,29 @@ impl BufferText {
             .backend
             .storage_position_hint()
             .consider_char_anchor(&mut bounds, target);
-        if cached.is_valid_for(content_epoch) {
-            bounds.consider_char_anchor(target, cached.anchor);
-        }
+        cached.consider_char_bounds(content_epoch, target, &mut bounds);
         if let Some(result) = bounds.interpolate_char(target) {
             Self::remember_single_byte_span(&storage, bounds);
-            storage.pos_cache.set(PositionCache {
-                epoch: content_epoch,
-                anchor: TextPositionAnchor::new(target, result),
-            });
+            storage
+                .pos_cache
+                .set(cached.record(content_epoch, TextPositionAnchor::new(target, result)));
             return result;
         }
 
-        Self::refine_char_position_bounds(&storage, target, &mut bounds);
+        if !bounds.char_target_is_near(target, CharLen::new(POSITION_DISTANCE_BASE)) {
+            Self::refine_char_position_bounds(&storage, target, &mut bounds);
 
-        // GNU marker.c CONSIDER: an all-single-byte bracket converts by
-        // arithmetic. Worth checking before every scan -- a source file is
-        // multibyte for a handful of curly quotes, so the whole-buffer fast
-        // path above misses while nearly every local span still qualifies.
-        if let Some(result) = bounds.interpolate_char(target) {
-            Self::remember_single_byte_span(&storage, bounds);
-            storage.pos_cache.set(PositionCache {
-                epoch: content_epoch,
-                anchor: TextPositionAnchor::new(target, result),
-            });
-            return result;
+            // GNU marker.c CONSIDER: an all-single-byte bracket converts by
+            // arithmetic. Worth checking before every scan -- a source file is
+            // multibyte for a handful of curly quotes, so the whole-buffer fast
+            // path above misses while nearly every local span still qualifies.
+            if let Some(result) = bounds.interpolate_char(target) {
+                Self::remember_single_byte_span(&storage, bounds);
+                storage
+                    .pos_cache
+                    .set(cached.record(content_epoch, TextPositionAnchor::new(target, result)));
+                return result;
+            }
         }
 
         let nearest_anchor = bounds.nearest_char_anchor(target);
@@ -4861,10 +4974,9 @@ impl BufferText {
             Self::remember_scan_anchor(&storage, TextPositionAnchor::new(target, result));
         }
 
-        storage.pos_cache.set(PositionCache {
-            epoch: content_epoch,
-            anchor: TextPositionAnchor::new(target, result),
-        });
+        storage
+            .pos_cache
+            .set(cached.record(content_epoch, TextPositionAnchor::new(target, result)));
         result
     }
 
@@ -4945,8 +5057,8 @@ impl BufferText {
         // `anchor_cache` or descending a backend index. `pos_cache` only ever
         // stores valid character-boundary anchors.
         let cached = storage.pos_cache.get();
-        if cached.is_valid_for(content_epoch) && cached.anchor.emacs_byte_pos() == target {
-            return cached.anchor.char_pos();
+        if let Some(hit) = cached.find_byte(content_epoch, target) {
+            return hit;
         }
 
         if storage.backend.position_lookup().uses_backend_index()
@@ -4956,18 +5068,16 @@ impl BufferText {
                 .is_none_or(|byte| (byte & 0xC0) != 0x80)
         {
             let result = storage.backend.emacs_byte_pos_to_char_pos(target);
-            storage.pos_cache.set(PositionCache {
-                epoch: content_epoch,
-                anchor: TextPositionAnchor::new(result, target),
-            });
+            storage
+                .pos_cache
+                .set(cached.record(content_epoch, TextPositionAnchor::new(result, target)));
             return result;
         }
 
         if let Some(result) = storage.single_byte_span.byte_to_char(content_epoch, target) {
-            storage.pos_cache.set(PositionCache {
-                epoch: content_epoch,
-                anchor: TextPositionAnchor::new(result, target),
-            });
+            storage
+                .pos_cache
+                .set(cached.record(content_epoch, TextPositionAnchor::new(result, target)));
             return result;
         }
 
@@ -4984,31 +5094,29 @@ impl BufferText {
             .backend
             .storage_position_hint()
             .consider_byte_anchor(&mut bounds, target);
-        if cached.is_valid_for(content_epoch) {
-            bounds.consider_byte_anchor(target, cached.anchor);
-        }
+        cached.consider_byte_bounds(content_epoch, target, &mut bounds);
         if let Some(result) = bounds.interpolate_byte(target) {
             Self::remember_single_byte_span(&storage, bounds);
-            storage.pos_cache.set(PositionCache {
-                epoch: content_epoch,
-                anchor: TextPositionAnchor::new(result, target),
-            });
+            storage
+                .pos_cache
+                .set(cached.record(content_epoch, TextPositionAnchor::new(result, target)));
             return result;
         }
 
-        Self::refine_byte_position_bounds(&storage, target, &mut bounds);
+        if !bounds.byte_target_is_near(target, EmacsByteLen::new(POSITION_DISTANCE_BASE)) {
+            Self::refine_byte_position_bounds(&storage, target, &mut bounds);
 
-        // GNU marker.c CONSIDER, mirrored from the char->byte direction: an
-        // all-single-byte bracket converts by arithmetic, no scan. The target
-        // is necessarily a character boundary inside such a span, so this
-        // cannot seed the bogus mid-character anchor guarded against below.
-        if let Some(result) = bounds.interpolate_byte(target) {
-            Self::remember_single_byte_span(&storage, bounds);
-            storage.pos_cache.set(PositionCache {
-                epoch: content_epoch,
-                anchor: TextPositionAnchor::new(result, target),
-            });
-            return result;
+            // GNU marker.c CONSIDER, mirrored from the char->byte direction: an
+            // all-single-byte bracket converts by arithmetic, no scan. The target
+            // is necessarily a character boundary inside such a span, so this
+            // cannot seed the bogus mid-character anchor guarded against below.
+            if let Some(result) = bounds.interpolate_byte(target) {
+                Self::remember_single_byte_span(&storage, bounds);
+                storage
+                    .pos_cache
+                    .set(cached.record(content_epoch, TextPositionAnchor::new(result, target)));
+                return result;
+            }
         }
 
         let nearest_anchor = bounds.nearest_byte_anchor(target);
@@ -5037,10 +5145,9 @@ impl BufferText {
                 Self::remember_scan_anchor(&storage, TextPositionAnchor::new(result, target));
             }
 
-            storage.pos_cache.set(PositionCache {
-                epoch: content_epoch,
-                anchor: TextPositionAnchor::new(result, target),
-            });
+            storage
+                .pos_cache
+                .set(cached.record(content_epoch, TextPositionAnchor::new(result, target)));
         }
         result
     }

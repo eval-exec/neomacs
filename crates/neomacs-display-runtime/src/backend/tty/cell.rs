@@ -376,6 +376,17 @@ impl TtyCell {
             && (!self.bit(EXTENDERS_PRESENT) || self.extenders == other.extenders)
     }
 
+    /// Hash the canonical packed cell metadata and optional extenders directly
+    /// without unpacking individual attribute fields.
+    #[inline]
+    pub(super) fn hash_into(&self, hasher: &mut impl std::hash::Hasher) {
+        hasher.write_u64(self.metadata as u64);
+        hasher.write_u64((self.metadata >> 64) as u64);
+        if self.bit(EXTENDERS_PRESENT) {
+            hasher.write(self.extenders.as_bytes());
+        }
+    }
+
     #[inline]
     fn bit(&self, at: u32) -> bool {
         self.metadata & (1 << at) != 0

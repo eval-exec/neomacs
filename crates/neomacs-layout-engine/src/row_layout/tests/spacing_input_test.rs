@@ -31,7 +31,7 @@ fn every_lisp_spacing_operand_is_rejected_intact() {
         let item = DisplayItem::new(
             SourceSpan::synthetic(1, 0, 1),
             RenderFaceRef::Inherit,
-            DisplayItemKind::Stretch(stretch),
+            DisplayItemKind::stretch(stretch),
         );
         let original = item.clone();
         assert_eq!(

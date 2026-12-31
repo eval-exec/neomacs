@@ -146,9 +146,9 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     BufferSourceInvisibleTextRenderOutcome::Visible => {}
                     BufferSourceInvisibleTextRenderOutcome::RenderBoundaryOverlayStrings => {
                         if !self.render_next_source_item_for_context(
-                            loop_context,
+                            &loop_context,
                             source_walk,
-                            row_prelude_context,
+                            &row_prelude_context,
                             face_resolution_context,
                             text,
                             params,
@@ -231,9 +231,9 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             }
 
             if !self.render_next_source_item_for_context(
-                loop_context,
+                &loop_context,
                 source_walk,
-                row_prelude_context,
+                &row_prelude_context,
                 face_resolution_context,
                 text,
                 params,
@@ -635,9 +635,9 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
     #[allow(clippy::too_many_arguments)]
     fn render_next_source_item_for_context<'request, 'face, B: LayoutBufferView>(
         &mut self,
-        loop_context: BufferSourceLoopRequestContext,
+        loop_context: &'face BufferSourceLoopRequestContext,
         source_walk: &mut BufferSourceWalk<'request, B>,
-        row_prelude_context: BufferSourceRowPreludeRequestContext,
+        row_prelude_context: &'face BufferSourceRowPreludeRequestContext,
         face_resolution_context: BufferSourceFaceResolutionContext<'request, B>,
         text: &'request [u8],
         params: &'request WindowParams,

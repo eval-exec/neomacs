@@ -225,6 +225,7 @@ impl<'a, B: LayoutBufferView + ?Sized> MouseFaceRuns<'a, B> {
 
     pub(super) fn resolve(
         &mut self,
+        char_pos: neovm_core::buffer::CharPos0,
         bytepos: EmacsBytePos,
         stable: MouseFaceStableRun,
     ) -> Option<ResolvedMouseFace> {
@@ -253,7 +254,7 @@ impl<'a, B: LayoutBufferView + ?Sized> MouseFaceRuns<'a, B> {
             {
                 let text_value = self
                     .property
-                    .text_value_at(buffer, bytepos)
+                    .text_value_at_char_pos(buffer, char_pos)
                     .and_then(NonNilMouseFace::new);
                 let cached = if let Some(value) = text_value {
                     record_text_extent_query();
@@ -291,7 +292,7 @@ impl<'a, B: LayoutBufferView + ?Sized> MouseFaceRuns<'a, B> {
                 OverlayPropertyAtPoint::Vacant(vacancy) => {
                     discovered_text = self
                         .property
-                        .text_value_at(buffer, bytepos)
+                        .text_value_at_char_pos(buffer, char_pos)
                         .and_then(NonNilMouseFace::new);
                     let Some(text) = discovered_text else {
                         let cached = CachedMouseFaceRun::absent(stable.range());
@@ -446,6 +447,7 @@ mod tests {
             None,
         );
         let _ = runs.resolve(
+            neovm_core::buffer::CharPos0::new(150),
             EmacsBytePos::new(150),
             MouseFaceStableRun::starting_at(EmacsBytePos::new(150), EmacsBytePos::new(160)),
         );
@@ -458,6 +460,7 @@ mod tests {
             None,
         );
         let _ = runs.resolve(
+            neovm_core::buffer::CharPos0::new(50),
             EmacsBytePos::new(50),
             MouseFaceStableRun::starting_at(EmacsBytePos::new(50), EmacsBytePos::new(60)),
         );

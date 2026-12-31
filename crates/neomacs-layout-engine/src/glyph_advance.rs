@@ -36,6 +36,41 @@ pub(crate) fn round_non_negative_px(x: f32) -> f32 {
     x
 }
 
+/// Exact round-half-away-from-zero to `i64` for finite non-negative `f32`,
+/// matching `x.round() as i64` without an out-of-line `libm::roundf` call.
+#[inline]
+pub(crate) fn round_non_negative_px_i64(x: f32) -> i64 {
+    if x < 8_388_608.0 {
+        let truncated = x as i64;
+        let frac = x - truncated as f32;
+        return if frac >= 0.5 {
+            truncated + 1
+        } else {
+            truncated
+        };
+    }
+    x.round() as i64
+}
+
+/// Exact round-half-away-from-zero to `i64` for signed `f32`, matching
+/// `x.round() as i64` without an out-of-line `libm::roundf` call on typical
+/// pixel coordinates (`|x| < 2^23`).
+#[inline]
+pub(crate) fn round_signed_px_i64(x: f32) -> i64 {
+    if x.abs() < 8_388_608.0 {
+        let truncated = x as i64;
+        let frac = x - truncated as f32;
+        return if frac >= 0.5 {
+            truncated + 1
+        } else if frac <= -0.5 {
+            truncated - 1
+        } else {
+            truncated
+        };
+    }
+    x.round() as i64
+}
+
 #[inline]
 fn quantize_integer_glyph_advance_px(advance: f32, minimum: f32) -> f32 {
     let minimum = if minimum.is_finite() && minimum > 0.0 {
@@ -80,6 +115,21 @@ mod tests {
                 x.round().to_bits(),
                 "mismatch for x={x} ({:#x})",
                 x.to_bits()
+            );
+            assert_eq!(
+                round_non_negative_px_i64(x),
+                x.round() as i64,
+                "i64 mismatch for x={x}"
+            );
+            assert_eq!(
+                round_signed_px_i64(x),
+                x.round() as i64,
+                "signed(+x) mismatch for x={x}"
+            );
+            assert_eq!(
+                round_signed_px_i64(-x),
+                (-x).round() as i64,
+                "signed(-x) mismatch for x={x}"
             );
         }
     }
