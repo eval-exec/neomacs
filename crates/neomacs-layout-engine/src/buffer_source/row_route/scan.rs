@@ -385,9 +385,8 @@ pub(super) fn routed_line_scan(
                     fit.start_position.at_screen_position(x_px, col),
                     fit.char_width_px,
                 );
-                // A tab crossing the right edge is clipped in place by the
-                // pipeline (GNU xdisp.c:26390, tab never split): end the
-                // routed prefix BEFORE it and let the pipeline append it.
+                // The pipeline cuts a tab that crosses the right edge, or
+                // splits it over two rows: end the routed prefix before it.
                 if x_px + tab.pixel_width > fit.right_edge_px {
                     return overflow_prefix(idx, char_len, has_tab, has_wide, composed);
                 }

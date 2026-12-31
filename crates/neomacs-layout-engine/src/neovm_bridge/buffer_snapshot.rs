@@ -103,7 +103,6 @@ pub(crate) struct LayoutBufferSnapshot {
     display_target: crate::display_property::DisplayPropertyTarget,
     /// `(when FORM . SPEC)` results for the window walk this snapshot serves.
     display_when: crate::display_when::DisplayWhenConditions,
-    name: String,
     text_snapshot: BufferTextSnapshot,
     // Registration is constant time; detached table operands are traced at GC.
     _text_property_roots: Option<OwnedTextPropertyRoots>,
@@ -245,7 +244,6 @@ impl LayoutBufferSnapshot {
         Self {
             display_when: crate::display_when::DisplayWhenConditions::structural(),
             display_target: crate::display_property::DisplayPropertyTarget::Graphical,
-            name: buffer.name_runtime_string_owned(),
             text_snapshot,
             _text_property_roots: text_property_roots,
             accessible_start_emacs_byte: buffer.point_min_emacs_byte_pos(),
@@ -626,10 +624,6 @@ impl LayoutBufferSnapshot {
             self.window_display_table = Some(table);
         }
         self
-    }
-
-    pub(crate) fn name(&self) -> &str {
-        &self.name
     }
 }
 

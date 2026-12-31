@@ -393,11 +393,7 @@ impl<'a> BufferSourceOverflowRenderRequest<'a> {
                 );
                 let character_wrap_action =
                     BufferSourceCharacterWrapAction::from_source_step_char(self.source_step_char);
-                let row_end_x = if context.ch == '\t' {
-                    context.right_edge_px
-                } else {
-                    progress.row_progress().x()
-                };
+                let row_end_x = progress.row_progress().x();
                 progress.continue_physical_line_after_visual_row(row_end_x, context.content_x);
                 {
                     let box_vertical_edges = source_render.trailing_box_run_terminal();

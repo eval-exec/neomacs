@@ -76,6 +76,35 @@ fn cursor_row_lookup_assigns_a_shared_non_zv_endpoint_to_the_following_row() {
     assert_eq!(grid.find_cursor_row_for_charpos(5), Some(1));
 }
 
+/// GNU `cursor_row_p` keeps the cursor on a continued row that ends inside the
+/// character at its end, such as a tab that goes on in the next row.
+#[test]
+fn cursor_row_lookup_keeps_the_row_that_ends_inside_the_character() {
+    use neomacs_display_protocol::glyph_matrix::{Glyph, GlyphArea, GlyphProvenance};
+    use neomacs_display_protocol::types::FaceId;
+
+    for (last_shown, owner) in [(5, 0), (4, 1)] {
+        let mut grid = OutputWindowRowGrid::new(2, 80);
+        for (index, (start, end, shown)) in [(0, 5, last_shown), (5, 10, 5)].into_iter().enumerate()
+        {
+            let mut row = GlyphRow::new(GlyphRowRole::Text);
+            row.enabled = true;
+            row.displays_text = true;
+            row.continued = index == 0;
+            row.start_charpos = start;
+            row.end_charpos = end;
+            row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+                ' ',
+                FaceId::new(0),
+                GlyphProvenance::buffer(shown),
+            ));
+            grid.replace_row(index, row);
+        }
+
+        assert_eq!(grid.find_cursor_row_for_charpos(5), Some(owner));
+    }
+}
+
 /// GNU `row_for_charpos_p` (`src/xdisp.c:25009-25013`): a row ending in an
 /// ellipsis does not own `end_charpos`; that position belongs to the next row
 /// even when the next row has not been installed or has an overlapping start.
