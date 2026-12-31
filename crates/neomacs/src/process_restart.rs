@@ -258,18 +258,20 @@ fn rewrite_daemon_restart_args(tail_args: &[OsString]) -> Vec<OsString> {
             rewritten.extend_from_slice(&tail_args[index..]);
             break;
         }
-        if let Some(options) = arg.to_str().and_then(super::daemon::parse_option) {
+        if let Some(options) = super::daemon::parse_option(arg) {
             let fg_flag = options.name.map_or_else(
                 || "--fg-daemon".into(),
-                |name| format!("--fg-daemon={name}"),
+                |name| {
+                    let mut flag = OsString::from("--fg-daemon=");
+                    flag.push(name);
+                    flag
+                },
             );
-            rewritten.push(OsString::from(fg_flag));
+            rewritten.push(fg_flag);
             index += 1;
         } else {
-            let operands = arg
-                .to_str()
-                .and_then(super::args::classify_standard_arg)
-                .map_or(0, |matched| matched.operands);
+            let operands =
+                super::args::classify_standard_arg(arg).map_or(0, |matched| matched.operands);
             let end = (index + 1 + operands).min(tail_args.len());
             rewritten.extend_from_slice(&tail_args[index..end]);
             index = end;

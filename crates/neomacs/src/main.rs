@@ -13,6 +13,7 @@
 // folding them into structs is a separate refactor, out of scope for the gate.
 #![allow(clippy::too_many_arguments)]
 use neovm_core::emacs_core::xfaces::realization::XfacesRealizationContextExt;
+use neovm_core::foreign_bytes::ForeignBytes;
 use neovm_core::window::display::WindowDisplayContextExt;
 
 // Global allocator: TiKV jemalloc is the Linux production default; mimalloc
@@ -163,7 +164,7 @@ pub(crate) mod tty_output;
 #[cfg(feature = "neo-term")]
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -242,7 +243,8 @@ use neovm_core::emacs_core::image_catalog::{ImageCatalog, ImageResolveRequest, I
 use neovm_core::emacs_core::intern::intern;
 use neovm_core::emacs_core::load::{
     BuildDetails, LoadupDumpInvocation, LoadupDumpMode, LoadupInvocation, RuntimeImageRole,
-    TEMACS_ROLE_BINARY_NAME, find_file_in_load_path, get_load_path, load_file,
+    TEMACS_ROLE_BINARY_NAME, command_line_argument_value, find_file_in_load_path, get_load_path,
+    load_file,
 };
 #[cfg(test)]
 use neovm_core::emacs_core::print::format_value_for_diagnostic;
@@ -312,10 +314,11 @@ impl RuntimeMode {
     }
 }
 
-fn runtime_mode_from_program_name(program: &str) -> RuntimeMode {
+fn runtime_mode_from_program_name(program: impl AsRef<OsStr>) -> RuntimeMode {
+    let program = program.as_ref();
     let file_name = Path::new(program)
         .file_name()
-        .unwrap_or_else(|| std::ffi::OsStr::new(program))
+        .unwrap_or(program)
         .to_string_lossy();
     let file_name = file_name.strip_suffix(".exe").unwrap_or(&file_name);
     match file_name {
@@ -328,11 +331,11 @@ fn runtime_mode_from_program_name(program: &str) -> RuntimeMode {
 fn runtime_mode_from_argv<I, S>(args: I) -> RuntimeMode
 where
     I: IntoIterator<Item = S>,
-    S: AsRef<str>,
+    S: AsRef<OsStr>,
 {
     args.into_iter()
         .next()
-        .map(|arg| runtime_mode_from_program_name(arg.as_ref()))
+        .map(|arg| runtime_mode_from_program_name(arg))
         .unwrap_or(RuntimeMode::FinalRun)
 }
 
@@ -341,11 +344,12 @@ pub(crate) struct StartupOptions {
     gui: startup_resources::GuiStartupOptions,
     rows_query_admission: neomacs_layout_engine::RowsQueryAdmission,
     frontend: FrontendKind,
-    forwarded_args: Vec<String>,
+    /// The arguments Lisp gets, with the bytes they had on the command line.
+    forwarded_args: Vec<OsString>,
     /// Last explicit `-d` / `--display` / `-display` argument for GUI startup
     /// (GNU `emacs.c:2092-2120`), cleared when `frontend == FrontendKind::Tty`.
     explicit_display: Option<String>,
-    terminal_device: Option<String>,
+    terminal_device: Option<OsString>,
     noninteractive: bool,
     start_directory: platform_startup::StartDirectory,
     /// The current directory before `--chdir`, GNU's `original_pwd`.
@@ -583,21 +587,25 @@ const EARLY_HELP_BODY: &str = concat!(
 
 const BOOTSTRAP_CORE_FEATURES: &[&str] = &[];
 
-fn classify_early_cli_action(args: impl IntoIterator<Item = String>) -> Option<EarlyCliAction> {
-    let mut args = args.into_iter();
-    let program = args.next().unwrap_or_else(|| "neomacs".to_string());
+fn classify_early_cli_action(
+    args: impl IntoIterator<Item = impl Into<OsString>>,
+) -> Option<EarlyCliAction> {
+    let mut args = args.into_iter().map(Into::into);
+    let program = args.next().unwrap_or_else(|| OsString::from("neomacs"));
     for arg in args {
         if arg == "--" {
             break;
         }
-        match arg.as_str() {
-            "--help" | "-help" => {
-                return Some(EarlyCliAction::PrintHelp { program });
+        match arg.to_str() {
+            Some("--help" | "-help") => {
+                return Some(EarlyCliAction::PrintHelp {
+                    program: program.to_string_lossy().into_owned(),
+                });
             }
-            "--version" | "-version" => {
+            Some("--version" | "-version") => {
                 return Some(EarlyCliAction::PrintVersion);
             }
-            "--fingerprint" | "-fingerprint" => {
+            Some("--fingerprint" | "-fingerprint") => {
                 return Some(EarlyCliAction::PrintFingerprint);
             }
             _ => {}
@@ -638,12 +646,14 @@ fn render_startup_image_error(err: &neovm_core::emacs_core::error::EvalError) ->
     }
 }
 
-fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<StartupOptions, String> {
+fn parse_startup_options(
+    args: impl IntoIterator<Item = impl Into<OsString>>,
+) -> Result<StartupOptions, String> {
     parse_startup_options_with_launch_dir(args, std::env::current_dir().ok())
 }
 
 fn parse_startup_options_with_launch_dir(
-    args: impl IntoIterator<Item = String>,
+    args: impl IntoIterator<Item = impl Into<OsString>>,
     launch_directory: Option<PathBuf>,
 ) -> Result<StartupOptions, String> {
     use args::{ArgMatch, argmatch, sort_args};
@@ -654,7 +664,7 @@ fn parse_startup_options_with_launch_dir(
     // `parsed[1..]` are the user-supplied tokens. The `idx` cursor below
     // is `*skipptr` — `argmatch` looks at `parsed[idx + 1]` so an idx of
     // 0 means "look at the first user token".
-    let mut parsed: Vec<String> = args.into_iter().collect();
+    let mut parsed: Vec<OsString> = args.into_iter().map(Into::into).collect();
 
     // GNU emacs.c:1502 — sort_args runs before the main matching
     // pass so the parser walks argv in canonical priority order. This
@@ -667,7 +677,7 @@ fn parse_startup_options_with_launch_dir(
     let program = parsed
         .first()
         .cloned()
-        .unwrap_or_else(|| "neomacs".to_string());
+        .unwrap_or_else(|| OsString::from("neomacs"));
     let mut forwarded_args = vec![program];
     let mut frontend = FrontendKind::Gui;
     let mut explicit_display = None;
@@ -692,7 +702,7 @@ fn parse_startup_options_with_launch_dir(
         // `parsed[idx + 1]`; on a match it advances `idx` past the
         // consumed entry/entries. On no-match we drop to the catch-all
         // forwarding branch and bump `idx` ourselves.
-        let next = parsed[idx + 1].as_str();
+        let next = parsed[idx + 1].as_os_str();
 
         // `--` is the terminator: every following token is forwarded
         // verbatim and parsing stops here.
@@ -712,9 +722,15 @@ fn parse_startup_options_with_launch_dir(
             true,
         ) {
             ArgMatch::Value(value) => {
-                rows_query_admission = value.parse().map_err(|_| {
-                    format!("neomacs: invalid --rows-query-admission value `{value}`")
-                })?;
+                rows_query_admission = value
+                    .to_str()
+                    .and_then(|value| value.parse().ok())
+                    .ok_or_else(|| {
+                        format!(
+                            "neomacs: invalid --rows-query-admission value `{}`",
+                            value.display()
+                        )
+                    })?;
                 continue;
             }
             ArgMatch::MissingValue => {
@@ -737,7 +753,7 @@ fn parse_startup_options_with_launch_dir(
         match argmatch(&parsed, &mut idx, "-chdir", Some("--chdir"), 4, true) {
             ArgMatch::Value(dir) => {
                 if let Err(e) = std::env::set_current_dir(&dir) {
-                    return Err(format!("neomacs: Can't chdir to {dir}: {e}"));
+                    return Err(format!("neomacs: Can't chdir to {}: {e}", dir.display()));
                 }
                 start_directory = platform_startup::StartDirectory::Inherited;
                 continue;
@@ -800,7 +816,7 @@ fn parse_startup_options_with_launch_dir(
             ArgMatch::Value(script_file) => {
                 noninteractive = true;
                 frontend = FrontendKind::Tty;
-                forwarded_args.push("-scriptload".to_string());
+                forwarded_args.push(OsString::from("-scriptload"));
                 forwarded_args.push(script_file);
                 script_rewritten = true;
                 continue;
@@ -823,7 +839,7 @@ fn parse_startup_options_with_launch_dir(
                 noninteractive = true;
                 frontend = FrontendKind::Tty;
                 no_site_lisp = true;
-                forwarded_args.push("-scripteval".to_string());
+                forwarded_args.push(OsString::from("-scripteval"));
                 script_rewritten = true;
                 continue;
             }
@@ -942,8 +958,8 @@ fn parse_startup_options_with_launch_dir(
         // GNU does.
         match argmatch(&parsed, &mut idx, "-d", Some("--display"), 3, true) {
             ArgMatch::Value(value) => {
-                explicit_display = Some(value.clone());
-                forwarded_args.push("-d".to_string());
+                explicit_display = Some(value.to_string_lossy().into_owned());
+                forwarded_args.push(OsString::from("-d"));
                 forwarded_args.push(value);
                 continue;
             }
@@ -957,8 +973,8 @@ fn parse_startup_options_with_launch_dir(
         // for this row. Use a None lstr to match.
         match argmatch(&parsed, &mut idx, "-display", None, 0, true) {
             ArgMatch::Value(value) => {
-                explicit_display = Some(value.clone());
-                forwarded_args.push("-display".to_string());
+                explicit_display = Some(value.to_string_lossy().into_owned());
+                forwarded_args.push(OsString::from("-display"));
                 forwarded_args.push(value);
                 continue;
             }
@@ -973,11 +989,12 @@ fn parse_startup_options_with_launch_dir(
         // Reuse the sorter's classification so an operand such as "--font"
         // belonging to --eval cannot become a second option here.
         if let Some(matched) = args::classify_standard_arg(&parsed[idx + 1]) {
-            let inline = parsed[idx + 1].split_once('=').map(|(_, value)| value);
+            let (_, inline) = args::split_inline_value(&parsed[idx + 1]);
             if matched.option.nargs != 0 || inline.is_none() {
                 let value =
-                    inline.or_else(|| (matched.operands != 0).then(|| parsed[idx + 2].as_str()));
-                gui.observe(matched.option.name, value);
+                    inline.or_else(|| (matched.operands != 0).then(|| parsed[idx + 2].as_os_str()));
+                let value = value.map(OsStr::to_string_lossy);
+                gui.observe(matched.option.name, value.as_deref());
             }
             forwarded_args.extend_from_slice(&parsed[idx + 1..idx + 2 + matched.operands]);
             idx += 1 + matched.operands;
@@ -1011,15 +1028,14 @@ fn parse_startup_options_with_launch_dir(
         }
         let mut arg_iter = forwarded_args.iter().skip(1);
         while let Some(arg) = arg_iter.next() {
-            if matches!(
-                arg.as_str(),
-                "-d" | "-display" | "--display" | "--terminal" | "-t"
-            ) {
-                let _ = arg_iter.next();
-                continue;
-            }
-            if arg.starts_with("--display=") || arg.starts_with("--terminal=") {
-                continue;
+            let (name, inline) = args::split_inline_value(arg);
+            match (name.to_str(), inline) {
+                (Some("-d" | "-display" | "--display" | "--terminal" | "-t"), None) => {
+                    let _ = arg_iter.next();
+                    continue;
+                }
+                (Some("--display" | "--terminal"), Some(_)) => continue,
+                _ => {}
             }
             tty_args.push(arg.clone());
         }
@@ -1066,11 +1082,14 @@ fn parse_startup_options_with_launch_dir(
     })
 }
 
-fn parse_temacs_mode(value: &str) -> Result<LoadupDumpMode, String> {
-    match value {
-        "pbootstrap" => Ok(LoadupDumpMode::Pbootstrap),
-        "pdump" => Ok(LoadupDumpMode::Pdump),
-        other => Err(format!("neomacs: invalid --temacs mode `{other}`")),
+fn parse_temacs_mode(value: &OsStr) -> Result<LoadupDumpMode, String> {
+    match value.to_str() {
+        Some("pbootstrap") => Ok(LoadupDumpMode::Pbootstrap),
+        Some("pdump") => Ok(LoadupDumpMode::Pdump),
+        _ => Err(format!(
+            "neomacs: invalid --temacs mode `{}`",
+            value.display()
+        )),
     }
 }
 
@@ -5645,31 +5664,35 @@ fn source_bootstrap_loadup_invocation() -> LoadupInvocation {
     LoadupInvocation::PreloadOnly
 }
 
-fn raw_loadup_command_line(startup: &StartupOptions, dump_mode: LoadupDumpMode) -> Vec<String> {
+fn raw_loadup_command_line(startup: &StartupOptions, dump_mode: LoadupDumpMode) -> Vec<OsString> {
     // A dump exits from loadup.el before its `(eval top-level t)` tail, so its
     // build argv is safe to expose in full.  Preload-only construction has no
     // command-line surface at all and therefore cannot call this function.
     let mut args = startup.forwarded_args.clone();
     if args.is_empty() {
-        args.push(RuntimeMode::Raw.binary_name().to_string());
+        args.push(OsString::from(RuntimeMode::Raw.binary_name()));
     }
 
     // GNU emacs.c:2578 — `if (!no_loadup) ... loadup.el`. We achieve the
     // same effect at the argv level by skipping the `-l loadup` splice
     // when --no-loadup is set. The `--temacs=...` mode below still
     // appends so that the rest of dump bookkeeping continues to run.
-    let has_internal_loadup_marker =
-        matches!(args.get(1).map(String::as_str), Some("-l" | "--load"))
-            && args.get(2).map(String::as_str) == Some("loadup");
+    let has_internal_loadup_marker = args
+        .get(1)
+        .is_some_and(|arg| arg == "-l" || arg == "--load")
+        && args.get(2).is_some_and(|arg| arg == "loadup");
     if !startup.no_loadup && !has_internal_loadup_marker {
-        args.splice(1..1, ["-l".to_string(), "loadup".to_string()]);
+        args.splice(1..1, ["-l", "loadup"].map(OsString::from));
     }
 
     let has_temacs_mode = args
         .iter()
-        .any(|arg| arg == "-temacs" || arg == "--temacs" || arg.starts_with("--temacs="));
+        .any(|arg| arg == "-temacs" || args::split_inline_value(arg).0 == "--temacs");
     if !has_temacs_mode {
-        args.push(format!("--temacs={}", dump_mode.as_gnu_string()));
+        args.push(OsString::from(format!(
+            "--temacs={}",
+            dump_mode.as_gnu_string()
+        )));
     }
 
     args
@@ -6680,7 +6703,7 @@ fn prepare_gui_host(
         neomacs_display_protocol::startup_timeline::StartupMilestone::EvaluatorReady,
     );
 
-    let (resources, preferred_font) = startup.gui.prepare(&invocation_name());
+    let (resources, preferred_font) = startup.gui.prepare(&invocation_name().to_string_lossy());
     let native_startup = startup_frame::InitialWindowOwner::new(startup_reply);
     let initial_window_publisher = native_startup.publisher();
     let primary_frame = Arc::new(Mutex::new(None));
@@ -7083,7 +7106,10 @@ fn run_gui_evaluator_worker(
     let mut evaluator = create_startup_evaluator_for_mode(mode, &startup);
     evaluator.setup_thread_locals();
     if let Some(options) = &startup.daemon {
-        evaluator.configure_daemon(options.name.clone(), daemon_notifier);
+        evaluator.configure_daemon(
+            options.name.as_deref().map(ForeignBytes::from_os_str),
+            daemon_notifier,
+        );
     }
     evaluator.configure_restart_preflight(restart_preflight);
     // The native event loop publishes connection metadata before it creates
@@ -7525,7 +7551,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // Handle --help / --version with no logging side effects (so e.g.
     // `NEOMACS_LOG_TO_FILE=1 neomacs --help` does not create a stray
     // neomacs-{pid}.log file).
-    if let Some(action) = classify_early_cli_action(std::env::args()) {
+    if let Some(action) = classify_early_cli_action(process_args.iter().cloned()) {
         match action {
             EarlyCliAction::PrintHelp { program } => {
                 print!("{}", render_help_text(&program));
@@ -7542,7 +7568,7 @@ pub unsafe fn run(mode: RuntimeMode) {
 
     // Internal build-tool mode: materialize `etc/DOC` from the compiled-in
     // GNU 31.1 section index and docstring tables without booting Lisp.
-    match parse_write_doc_file_args(std::env::args()) {
+    match parse_write_doc_file_args(process_args.iter().cloned()) {
         Ok(Some(doc_path)) => {
             if let Err(err) = neovm_core::emacs_core::doc_file::write_etc_doc_if_changed(&doc_path)
             {
@@ -7561,7 +7587,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // Internal test-harness mode: pre-boot pdump once and serve isolated batch
     // evaluations via single-threaded `fork()` before spawning any background
     // threads (text_huge_pages, logging file workers, diagnostics).
-    match parse_batch_zygote_args(std::env::args()) {
+    match parse_batch_zygote_args(process_args.iter().cloned()) {
         Ok(Some((socket_path, dump_file_override))) => {
             zygote::run_batch_zygote(&socket_path, mode, dump_file_override.as_deref());
         }
@@ -7582,7 +7608,7 @@ pub unsafe fn run(mode: RuntimeMode) {
         process_restart::ProcessRestartPlan::capture(&process_args, &launch_directory);
     let invocation = daemon::Invocation::new(&process_args, &launch_directory);
     let mut startup = parse_startup_options_with_launch_dir(
-        std::env::args(),
+        process_args.iter().cloned(),
         launch_directory.as_path().map(Path::to_path_buf),
     )
     .unwrap_or_else(|message| {
@@ -7928,7 +7954,10 @@ fn run_terminal_session(
 
     evaluator.setup_thread_locals();
     if let Some(options) = &startup.daemon {
-        evaluator.configure_daemon(options.name.clone(), daemon_notifier);
+        evaluator.configure_daemon(
+            options.name.as_deref().map(ForeignBytes::from_os_str),
+            daemon_notifier,
+        );
     }
     evaluator.configure_restart_preflight(restart_plan.preflight());
     if tty_init::should_enable_live_tty_io(&startup) {
@@ -8304,9 +8333,9 @@ fn run_terminal_session(
 }
 
 fn parse_write_doc_file_args(
-    args: impl IntoIterator<Item = String>,
+    args: impl IntoIterator<Item = impl Into<OsString>>,
 ) -> Result<Option<PathBuf>, String> {
-    let argv: Vec<String> = args.into_iter().collect();
+    let argv: Vec<OsString> = args.into_iter().map(Into::into).collect();
     // Exact build-tool invocation only: `neomacs --write-doc-file <PATH>` or
     // `neomacs --write-doc-file=<PATH>` so ordinary Emacs CLI flags (`--eval`,
     // `--`, etc.) can never accidentally trigger it.
@@ -8315,22 +8344,24 @@ fn parse_write_doc_file_args(
         [_, flag] if flag == "--write-doc-file" => {
             Err("neomacs: option `--write-doc-file' requires an argument".to_string())
         }
-        [_, arg] if arg.starts_with("--write-doc-file=") => {
-            let val = &arg["--write-doc-file=".len()..];
-            if val.is_empty() {
-                Err("neomacs: option `--write-doc-file' requires an argument".to_string())
-            } else {
-                Ok(Some(PathBuf::from(val)))
+        [_, arg] => match args::split_inline_value(arg) {
+            (flag, Some(path)) if flag == "--write-doc-file" => {
+                if path.is_empty() {
+                    Err("neomacs: option `--write-doc-file' requires an argument".to_string())
+                } else {
+                    Ok(Some(PathBuf::from(path)))
+                }
             }
-        }
+            _ => Ok(None),
+        },
         _ => Ok(None),
     }
 }
 
 fn parse_batch_zygote_args(
-    args: impl IntoIterator<Item = String>,
+    args: impl IntoIterator<Item = impl Into<OsString>>,
 ) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
-    let argv: Vec<String> = args.into_iter().collect();
+    let argv: Vec<OsString> = args.into_iter().map(Into::into).collect();
     let mut socket: Option<PathBuf> = None;
     let mut dump_file: Option<PathBuf> = None;
     let mut missing_dump_file = false;
@@ -8347,7 +8378,9 @@ fn parse_batch_zygote_args(
             idx = (idx + 2).min(argv.len().saturating_sub(1));
             continue;
         }
-        if let Some(val) = arg.strip_prefix("--batch-zygote-socket=") {
+        if let (flag, Some(val)) = args::split_inline_value(arg)
+            && flag == "--batch-zygote-socket"
+        {
             socket = Some(PathBuf::from(val));
             idx += 1;
             continue;
@@ -8774,7 +8807,7 @@ pub fn main() {
     // SAFETY: still single-threaded at process entry; no threads exist before
     // `run` performs its early env/fork initialization.
     unsafe {
-        run(runtime_mode_from_argv(std::env::args()));
+        run(runtime_mode_from_argv(std::env::args_os()));
     }
 }
 
@@ -9261,19 +9294,16 @@ fn bootstrap_buffers_with_font(
 /// bin dir) reports the symlink's name, which is what child-process
 /// diagnostics built on `initial_argv0' print and what normalizers built
 /// on `invocation-*' must match.
-fn invocation_name() -> String {
+fn invocation_name() -> OsString {
     invocation_name_from_argv0(None)
 }
 
-fn invocation_name_from_argv0(argv0: Option<&str>) -> String {
+fn invocation_name_from_argv0(argv0: Option<&OsStr>) -> OsString {
     let raw = argv0
         .map(PathBuf::from)
         .or_else(|| std::env::args_os().next().map(PathBuf::from));
-    raw.and_then(|raw| {
-        raw.file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-    })
-    .unwrap_or_else(|| "neomacs".to_string())
+    raw.and_then(|raw| raw.file_name().map(OsStr::to_os_string))
+        .unwrap_or_else(|| OsString::from("neomacs"))
 }
 
 /// GNU `init_cmdargs` (src/emacs.c:518-549): `invocation-directory' is the
@@ -9282,7 +9312,7 @@ fn invocation_name_from_argv0(argv0: Option<&str>) -> String {
 /// against the directory the editor was launched from, before `--chdir`.
 /// Never canonicalized: the as-invoked path is the observable contract.
 fn invocation_directory_from_argv0(
-    argv0: Option<&str>,
+    argv0: Option<&OsStr>,
     launch_directory: Option<&Path>,
 ) -> PathBuf {
     let raw = argv0
@@ -9304,20 +9334,17 @@ fn invocation_directory_from_argv0(
         // when no launch directory pathname is available, skip relative/empty
         // entries rather than falsely probing against `/`.
         _ => {
-            let name = raw
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "neomacs".to_string());
+            let name = raw.file_name().unwrap_or_else(|| OsStr::new("neomacs"));
             let path_var = std::env::var_os("PATH").unwrap_or_default();
-            resolve_invocation_dir_from_path(&name, &path_var, launch_directory)
+            resolve_invocation_dir_from_path(name, &path_var, launch_directory)
         }
     };
     directory.unwrap_or_else(|| PathBuf::from("/"))
 }
 
 fn resolve_invocation_dir_from_path(
-    name: &str,
-    path_var: &std::ffi::OsStr,
+    name: impl AsRef<Path>,
+    path_var: &OsStr,
     launch_directory: Option<&Path>,
 ) -> Option<PathBuf> {
     std::env::split_paths(path_var).find_map(|dir| {
@@ -9330,7 +9357,7 @@ fn resolve_invocation_dir_from_path(
             // `PATH=link/../bin`) matches the kernel's `execvp` lookup.
             launch_directory?.join(&dir)
         };
-        candidate_dir.join(name).is_file().then_some(candidate_dir)
+        candidate_dir.join(&name).is_file().then_some(candidate_dir)
     })
 }
 
@@ -9399,24 +9426,19 @@ fn configure_gnu_startup_state(eval: &mut Context, frame_id: FrameId, startup: &
             Value::T
         },
     );
-    let argv_strings = startup.forwarded_args.to_vec();
-    let argv = argv_strings
+    let argv = startup
+        .forwarded_args
         .iter()
-        .cloned()
-        .map(Value::string)
+        .map(|argument| command_line_argument_value(argument))
         .collect::<Vec<_>>();
-    let argv_left = argv_strings
-        .iter()
-        .skip(1)
-        .cloned()
-        .map(Value::string)
-        .collect::<Vec<_>>();
-    let argv0 = argv_strings.first().map(String::as_str);
+    let argv_left = argv.iter().skip(1).copied().collect::<Vec<_>>();
+    let argv0 = startup.forwarded_args.first().map(OsString::as_os_str);
     let invocation_name = invocation_name_from_argv0(argv0);
-    let invocation_directory = ensure_dir_string(&invocation_directory_from_argv0(
+    let invocation_directory = ForeignBytes::from_host_path(&invocation_directory_from_argv0(
         argv0,
         startup.launch_directory.as_deref(),
-    ));
+    ))
+    .as_directory();
 
     eval.set_variable("command-line-args", Value::list(argv));
     eval.set_variable("command-line-args-left", Value::list(argv_left));
@@ -9509,15 +9531,19 @@ fn configure_gnu_startup_state(eval: &mut Context, frame_id: FrameId, startup: &
             (Value::make_frame(frame_id.0), Value::NIL, Value::NIL)
         }
     };
-    eval.set_variable("invocation-name", Value::string(invocation_name));
+    eval.set_variable(
+        "invocation-name",
+        ForeignBytes::from_os_str(&invocation_name).into_unibyte_value(),
+    );
     eval.set_variable(
         "invocation-directory",
-        Value::unibyte_string(invocation_directory),
+        invocation_directory.into_unibyte_value(),
     );
-    let cwd = std::env::current_dir()
-        .map(|p| ensure_dir_string(&p))
-        .unwrap_or_else(|_| "/".to_string());
-    eval.set_variable("default-directory", Value::unibyte_string(cwd));
+    let cwd = std::env::current_dir().map_or_else(
+        |_| ForeignBytes::from("/"),
+        |directory| ForeignBytes::from_host_path(&directory).as_directory(),
+    );
+    eval.set_variable("default-directory", cwd.into_unibyte_value());
     if let Err(error) =
         eval.eval_str("(setq default-directory (abbreviate-file-name default-directory))")
     {
@@ -9824,14 +9850,6 @@ fn maybe_install_startup_phase_trace(eval: &mut Context) {
     if let Err(err) = eval.eval_str(source) {
         tracing::warn!("startup trace helper install failed: {err:?}");
     }
-}
-
-fn ensure_dir_string(path: &Path) -> String {
-    let mut dir = neovm_core::emacs_core::fileio::host_path_to_lisp_file_name_string(path);
-    if !dir.ends_with('/') {
-        dir.push('/');
-    }
-    dir
 }
 
 fn publish_gui_frame(

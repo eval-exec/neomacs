@@ -3,7 +3,7 @@
 
 use super::platform_startup::LaunchDirectory;
 use neovm_core::emacs_core::eval::{DaemonLifecycleEvent, DaemonNotifier};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 #[cfg(unix)]
 use std::os::{
     fd::{AsRawFd, OwnedFd},
@@ -23,24 +23,26 @@ pub(super) enum DaemonMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Options {
     pub(super) mode: DaemonMode,
-    pub(super) name: Option<String>,
+    pub(super) name: Option<OsString>,
 }
 
-pub(super) fn parse_option(arg: &str) -> Option<Options> {
-    let (flag, name) = arg
-        .split_once('=')
-        .map_or((arg, None), |(flag, name)| (flag, Some(name)));
+pub(super) fn parse_option(arg: impl AsRef<OsStr>) -> Option<Options> {
+    let (flag, name) = super::args::split_inline_value(arg.as_ref());
     for (short, long, minimum, mode) in [
         ("-daemon", "--daemon", 5, DaemonMode::Background),
         ("-bg-daemon", "--bg-daemon", 10, DaemonMode::Background),
         ("-fg-daemon", "--fg-daemon", 10, DaemonMode::Foreground),
     ] {
         if flag == short && name.is_none()
-            || flag.starts_with("--") && flag.len() >= minimum && long.starts_with(flag)
+            || flag.as_encoded_bytes().starts_with(b"--")
+                && flag.len() >= minimum
+                && super::args::abbreviates(flag, long)
         {
             return Some(Options {
                 mode,
-                name: name.filter(|name| !name.is_empty()).map(str::to_owned),
+                name: name
+                    .filter(|name| !name.is_empty())
+                    .map(OsStr::to_os_string),
             });
         }
     }

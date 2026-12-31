@@ -19,6 +19,7 @@ use super::runtime_identity::{
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, TakeCount, signal};
 use neovm_value::error::{expect_args, expect_fixnum, expect_max_args, expect_min_args};
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::intern::resolve_sym;
 // storage imports removed — now using emacs_char + LispString directly
 use malachite::base::num::conversion::traits::RoundingFrom;
@@ -643,7 +644,7 @@ pub fn builtin_user_login_name(ctx: &mut super::eval::Context, args: &[Value]) -
     if let Some(uid_arg) = args.first().filter(|uid| !uid.is_nil()) {
         let uid = expect_uid_arg(uid_arg)?;
         return Ok(match lookup_login_by_uid(uid) {
-            Some(name) => Value::string(name),
+            Some(name) => name.into_value_by_content(),
             None => Value::NIL,
         });
     }
@@ -691,7 +692,7 @@ pub fn builtin_user_full_name(ctx: &mut super::eval::Context, args: &[Value]) ->
                     ));
                 }
                 lookup_full_name_by_uid(uid)
-                    .map(Value::string)
+                    .map(ForeignBytes::into_value_by_content)
                     .unwrap_or(Value::NIL)
             }
             ValueKind::Float | ValueKind::Veclike(neovm_value::value::VecLikeType::Bignum) => {
@@ -705,10 +706,10 @@ pub fn builtin_user_full_name(ctx: &mut super::eval::Context, args: &[Value]) ->
             ValueKind::String => {
                 let login = target
                     .as_lisp_string()
-                    .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()))
+                    .map(|login| ForeignBytes::from(login.as_bytes().to_vec()))
                     .expect("ValueKind::String must carry LispString payload");
                 lookup_full_name_by_login(&login)
-                    .map(Value::string)
+                    .map(ForeignBytes::into_value_by_content)
                     .unwrap_or(Value::NIL)
             }
             // GNU `Fuser_full_name` (`src/editfns.c:1228-1245`): anything

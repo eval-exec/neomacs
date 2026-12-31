@@ -88,6 +88,7 @@ use neovm_core::window::{
 };
 #[cfg(target_os = "linux")]
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -2916,7 +2917,7 @@ fn gui_startup() -> StartupOptions {
     StartupOptions {
         gui: Default::default(),
         frontend: FrontendKind::Gui,
-        forwarded_args: vec!["neomacs".to_string(), "-Q".to_string()],
+        forwarded_args: vec!["neomacs".into(), "-Q".into()],
         explicit_display: None,
         terminal_device: None,
         noninteractive: false,
@@ -2986,7 +2987,7 @@ fn gui_startup_font_keeps_lisp_arguments_and_ignores_option_looking_operands() {
             .any(|arg| arg == "--font=DejaVu Sans Mono 12")
     );
     assert_eq!(
-        startup.forwarded_args.last().map(String::as_str),
+        startup.forwarded_args.last().and_then(|arg| arg.to_str()),
         Some("--font=ignored")
     );
 }
@@ -3040,8 +3041,8 @@ fn windows_startup_resources_strip_exe_from_invocation_name() {
 }
 
 fn gui_startup_with_args(args: &[&str]) -> StartupOptions {
-    let mut forwarded_args = vec!["neomacs".to_string()];
-    forwarded_args.extend(args.iter().map(|arg| (*arg).to_string()));
+    let mut forwarded_args = vec![OsString::from("neomacs")];
+    forwarded_args.extend(args.iter().map(OsString::from));
     StartupOptions {
         gui: Default::default(),
         frontend: FrontendKind::Gui,
@@ -3062,8 +3063,8 @@ fn gui_startup_with_args(args: &[&str]) -> StartupOptions {
 }
 
 fn tty_batch_startup_with_args(args: &[&str]) -> StartupOptions {
-    let mut forwarded_args = vec!["neomacs".to_string()];
-    forwarded_args.extend(args.iter().map(|arg| (*arg).to_string()));
+    let mut forwarded_args = vec![OsString::from("neomacs")];
+    forwarded_args.extend(args.iter().map(OsString::from));
     StartupOptions {
         gui: Default::default(),
         frontend: FrontendKind::Tty,
@@ -3384,7 +3385,7 @@ fn parse_startup_options_chdir_inline_value_form_works() {
         !startup
             .forwarded_args
             .iter()
-            .any(|a| a.starts_with("--chdir")),
+            .any(|arg| super::super::args::split_inline_value(arg).0 == "--chdir"),
         "--chdir=… should be consumed, not forwarded: {:?}",
         startup.forwarded_args
     );
@@ -3447,7 +3448,10 @@ fn parse_startup_options_consumes_script_flag_with_rewrite() {
         .position(|a| a == "-scriptload")
         .expect("-scriptload should be in forwarded_args");
     assert_eq!(
-        startup.forwarded_args.get(pos + 1).map(String::as_str),
+        startup
+            .forwarded_args
+            .get(pos + 1)
+            .and_then(|arg| arg.to_str()),
         Some("/tmp/foo.el"),
         "FILE should follow -scriptload"
     );
@@ -3471,7 +3475,7 @@ fn parse_startup_options_quick_precedes_rewritten_script_action() {
                 startup.forwarded_args,
                 [program, quick, "-scriptload", file, "a", "b"]
                     .into_iter()
-                    .map(str::to_owned)
+                    .map(OsString::from)
                     .collect::<Vec<_>>(),
                 "quick flag must reach Lisp before its script action: {args:?}",
             );
@@ -3515,7 +3519,7 @@ fn parse_startup_options_script_keeps_option_looking_operands() {
             "-Q",
         ]
         .into_iter()
-        .map(str::to_owned)
+        .map(OsString::from)
         .collect::<Vec<_>>(),
     );
 }
@@ -3546,7 +3550,7 @@ fn parse_startup_options_script_preserves_quick_after_terminator() {
             "-Q"
         ]
         .into_iter()
-        .map(str::to_owned)
+        .map(OsString::from)
         .collect::<Vec<_>>(),
     );
 }
@@ -3567,7 +3571,7 @@ fn parse_startup_options_quick_precedes_rewritten_scripteval_action() {
             startup.forwarded_args,
             [program, "-Q", "-scripteval", "owned-script.el", "a"]
                 .into_iter()
-                .map(str::to_owned)
+                .map(OsString::from)
                 .collect::<Vec<_>>(),
             "quick must precede the rewritten script evaluator: {args:?}",
         );
@@ -3768,15 +3772,7 @@ fn parse_startup_options_normalizes_display_args_to_gnu_form() {
     ])
     .expect("startup options should parse");
 
-    assert_eq!(
-        startup.forwarded_args,
-        vec![
-            "neomacs".to_string(),
-            "-d".to_string(),
-            ":1".to_string(),
-            "-Q".to_string()
-        ]
-    );
+    assert_eq!(startup.forwarded_args, vec!["neomacs", "-d", ":1", "-Q"]);
     assert_eq!(startup.explicit_display.as_deref(), Some(":1"));
 }
 
@@ -3822,6 +3818,36 @@ fn parse_startup_options_records_last_explicit_display_and_clears_for_tty() {
     assert_eq!(daemon.explicit_display, None);
 }
 
+/// A file name is bytes, and an option's value can be one.
+#[cfg(unix)]
+#[test]
+fn arguments_that_are_not_utf_8_reach_lisp_unchanged() {
+    use std::os::unix::ffi::OsStringExt;
+    let bytes = |bytes: &[u8]| OsString::from_vec(bytes.to_vec());
+    let startup = parse_startup_options([
+        bytes(b"/opt/\xff/neomacs"),
+        bytes(b"file-\xe9"),
+        bytes(b"--batch"),
+        bytes(b"--load=/tmp/\xff.el"),
+        bytes(b"--dump-file=/tmp/\xfe.pdump"),
+    ])
+    .expect("arguments need not be UTF-8");
+    assert!(startup.noninteractive);
+    assert_eq!(
+        startup.dump_file_override,
+        Some(std::path::PathBuf::from(bytes(b"/tmp/\xfe.pdump")))
+    );
+    assert_eq!(
+        startup.forwarded_args,
+        [
+            bytes(b"/opt/\xff/neomacs"),
+            bytes(b"--dump-file=/tmp/\xfe.pdump"),
+            bytes(b"file-\xe9"),
+            bytes(b"--load=/tmp/\xff.el"),
+        ]
+    );
+}
+
 #[test]
 fn raw_loadup_command_line_inserts_internal_loadup_marker() {
     // Phase 2 added sort_args to parse_startup_options, so flags now
@@ -3840,12 +3866,12 @@ fn raw_loadup_command_line_inserts_internal_loadup_marker() {
     assert_eq!(
         raw_loadup_command_line(&startup, LoadupDumpMode::Pdump),
         vec![
-            "neomacs-temacs".to_string(),
-            "-l".to_string(),
-            "loadup".to_string(),
-            "-Q".to_string(),
-            "--temacs=pdump".to_string(),
-            "--dump-file=/tmp/custom.pdump".to_string(),
+            "neomacs-temacs",
+            "-l",
+            "loadup",
+            "-Q",
+            "--temacs=pdump",
+            "--dump-file=/tmp/custom.pdump",
         ]
     );
 }
@@ -3865,12 +3891,7 @@ fn raw_dump_loadup_invocation_owns_mode_and_build_argv() {
     assert_eq!(dump.mode(), LoadupDumpMode::Pbootstrap);
     assert_eq!(
         dump.command_line_args(),
-        vec![
-            "neomacs-temacs".to_string(),
-            "-l".to_string(),
-            "loadup".to_string(),
-            "--temacs=pbootstrap".to_string(),
-        ]
+        vec!["neomacs-temacs", "-l", "loadup", "--temacs=pbootstrap",]
     );
 }
 
@@ -6931,11 +6952,11 @@ fn startup_option_parser_promotes_nw_and_strips_c_owned_display_flags() {
 
     assert_eq!(parsed.frontend, FrontendKind::Tty);
     assert!(!parsed.noninteractive);
-    assert_eq!(parsed.terminal_device.as_deref(), Some("/dev/pts/7"));
     assert_eq!(
-        parsed.forwarded_args,
-        vec!["neomacs".to_string(), "README.md".to_string()]
+        parsed.terminal_device.as_deref(),
+        Some("/dev/pts/7".as_ref())
     );
+    assert_eq!(parsed.forwarded_args, vec!["neomacs", "README.md"]);
 }
 
 #[test]
@@ -6951,12 +6972,7 @@ fn startup_option_parser_promotes_batch_to_noninteractive_and_strips_batch_flag(
     assert!(parsed.noninteractive);
     assert_eq!(
         parsed.forwarded_args,
-        vec![
-            "neomacs".to_string(),
-            "-Q".to_string(),
-            "--eval".to_string(),
-            "(princ 1)".to_string()
-        ]
+        vec!["neomacs", "-Q", "--eval", "(princ 1)"]
     );
 }
 
@@ -9560,10 +9576,10 @@ fn configure_gnu_startup_state_clears_window_system_for_tty_boots() {
     let frame_id = eval.frame_manager_mut().create_frame("F1", 80, 25, scratch);
     let startup = StartupOptions {
         frontend: FrontendKind::Tty,
-        forwarded_args: vec!["neomacs".to_string(), "-q".to_string()],
+        forwarded_args: vec!["neomacs".into(), "-q".into()],
         gui: Default::default(),
         explicit_display: None,
-        terminal_device: Some("/dev/tty".to_string()),
+        terminal_device: Some("/dev/tty".into()),
         noninteractive: false,
         start_directory: StartDirectory::Inherited,
         launch_directory: None,
@@ -9668,7 +9684,7 @@ fn live_tty_defface_keeps_dark_color_parent_attributes_through_inverse_video() {
         .id;
     let startup = StartupOptions {
         frontend: FrontendKind::Tty,
-        forwarded_args: vec!["neomacs".to_string(), "-Q".to_string()],
+        forwarded_args: vec!["neomacs".into(), "-Q".into()],
         gui: Default::default(),
         explicit_display: None,
         terminal_device: None,
@@ -9750,12 +9766,9 @@ fn configure_gnu_startup_state_marks_batch_mode_noninteractive() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let startup = StartupOptions {
         frontend: FrontendKind::Tty,
-        forwarded_args: vec![
-            "neomacs".to_string(),
-            "-Q".to_string(),
-            "--eval".to_string(),
-            "(princ 1)".to_string(),
-        ],
+        forwarded_args: ["neomacs", "-Q", "--eval", "(princ 1)"]
+            .map(OsString::from)
+            .to_vec(),
         gui: Default::default(),
         explicit_display: None,
         terminal_device: None,

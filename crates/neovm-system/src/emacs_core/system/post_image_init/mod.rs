@@ -44,6 +44,7 @@
 //!    An empty table fails that test rather than passing it vacuously.
 
 use neovm_eval::emacs_core::eval::Context;
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::value::Value;
 
 /// A compile-time constant GNU assigns to a Lisp variable in an `init_*`
@@ -1164,9 +1165,7 @@ fn derive_exec_path_and_exec_directory(eval: &mut Context) {
     if exec_tail.is_empty()
         && let Some(path_exec) = super::path_exec::resolve()
     {
-        exec_tail.push(super::fileio::host_path_to_lisp_file_name_string(
-            path_exec.dir(),
-        ));
+        exec_tail.push(ForeignBytes::from_host_path(path_exec.dir()));
     }
     if exec_tail.is_empty() {
         return;
@@ -1176,15 +1175,15 @@ fn derive_exec_path_and_exec_directory(eval: &mut Context) {
     // slash, unlike the exec-path entry it is taken from.
     eval.set_variable(
         "exec-directory",
-        Value::unibyte_string(as_directory(exec_tail[0].clone())),
+        exec_tail[0].clone().as_directory().into_unibyte_value(),
     );
 
     // GNU: nconc2 (decode_env_path ("PATH", NULL, 0), Vexec_path).
     let mut entries: Vec<Value> = neovm_eval::emacs_core::load::exec_path_dirs_from_env()
         .into_iter()
-        .map(Value::unibyte_string)
+        .map(ForeignBytes::into_unibyte_value)
         .collect();
-    entries.extend(exec_tail.into_iter().map(Value::unibyte_string));
+    entries.extend(exec_tail.into_iter().map(ForeignBytes::into_unibyte_value));
     eval.set_variable("exec-path", Value::list(entries));
 }
 

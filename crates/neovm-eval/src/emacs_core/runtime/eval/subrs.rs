@@ -4420,9 +4420,9 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin1::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("pdumper-stats", |_ctx| {
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("pdumper-stats", |ctx| {
         let args = [];
-        builtin_pdumper_stats(&args)
+        builtin_pdumper_stats(ctx, &args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "put-unicode-property-internal",

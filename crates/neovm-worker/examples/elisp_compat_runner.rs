@@ -78,7 +78,7 @@ fn write_status_line(index: usize, rendered_form: &[u8], status: &[u8]) {
 }
 
 fn main() {
-    let Some(path) = std::env::args().nth(1) else {
+    let Some(path) = std::env::args_os().nth(1) else {
         eprintln!("usage: elisp_compat_runner <forms-file>");
         std::process::exit(2);
     };
@@ -86,7 +86,7 @@ fn main() {
     let source = match fs::read_to_string(&path) {
         Ok(contents) => contents,
         Err(err) => {
-            eprintln!("failed to read {path}: {err}");
+            eprintln!("failed to read {}: {err}", path.display());
             std::process::exit(2);
         }
     };

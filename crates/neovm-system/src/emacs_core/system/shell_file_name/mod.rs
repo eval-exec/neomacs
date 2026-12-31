@@ -9,10 +9,10 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use neovm_eval::emacs_core::eval::Context;
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::system_vocab::file_names::{
     strip_windows_verbatim_prefix_str, windows_emacs_dir_slashes_str,
 };
-use neovm_value::value::Value;
 
 const POSIX_SHELL: &str = "/bin/sh";
 const WINDOWS_SHELL_PROXY: &str = "cmdproxy.exe";
@@ -25,16 +25,17 @@ pub(crate) enum ShellPlatform {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ResolvedShellFileName {
-    Environment(String),
+    Environment(ForeignBytes),
     PosixSh,
     WindowsCmdProxy(String),
 }
 
 impl ResolvedShellFileName {
-    pub(crate) fn lisp_name(&self) -> &str {
+    pub(crate) fn into_lisp_name(self) -> ForeignBytes {
         match self {
-            Self::Environment(name) | Self::WindowsCmdProxy(name) => name,
-            Self::PosixSh => POSIX_SHELL,
+            Self::Environment(name) => name,
+            Self::WindowsCmdProxy(name) => ForeignBytes::from(name),
+            Self::PosixSh => ForeignBytes::from(POSIX_SHELL),
         }
     }
 }
@@ -58,11 +59,15 @@ pub(crate) fn resolve_for(
         ShellPlatform::Posix => inherited_shell,
     };
     if let Some(shell) = inherited_shell {
-        let mut name = shell.to_string_lossy().into_owned();
+        let mut name = ForeignBytes::from_os_str(&shell).into_bytes();
         if platform == ShellPlatform::Windows {
-            name = name.replace('\\', "/");
+            for byte in &mut name {
+                if *byte == b'\\' {
+                    *byte = b'/';
+                }
+            }
         }
-        return ResolvedShellFileName::Environment(name);
+        return ResolvedShellFileName::Environment(ForeignBytes::from(name));
     }
 
     match platform {
@@ -113,7 +118,10 @@ pub fn install_dump_default(eval: &mut Context) {
 }
 
 fn install_resolved(eval: &mut Context, shell: ResolvedShellFileName) {
-    eval.set_variable("shell-file-name", Value::unibyte_string(shell.lisp_name()));
+    eval.set_variable(
+        "shell-file-name",
+        shell.into_lisp_name().into_value_by_content(),
+    );
     eval.obarray_mut().make_special("shell-file-name");
 }
 

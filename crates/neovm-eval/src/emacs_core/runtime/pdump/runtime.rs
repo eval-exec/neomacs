@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::hook_runtime;
+use neovm_value::error::EvalResult;
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::intern::intern;
 use neovm_value::value::Value;
 
@@ -124,9 +126,17 @@ pub(crate) fn record_loaded_dump(path: &Path, elapsed: Duration) {
     });
 }
 
-pub(crate) fn pdumper_stats_value() -> Option<Value> {
-    let stats = PDUMP_RUNTIME_STATE.with(|state| state.borrow().loaded_dump.clone())?;
-    Some(Value::list(vec![
+/// GNU `Fpdumper_stats` (`src/pdumper.c`): the name of the dump is decoded as
+/// a file name when Lisp asks, not when the dump is loaded.
+pub(crate) fn pdumper_stats_value(ctx: &mut Context) -> EvalResult {
+    let Some(stats) = PDUMP_RUNTIME_STATE.with(|state| state.borrow().loaded_dump.clone()) else {
+        return Ok(Value::NIL);
+    };
+    let dump_file_name = crate::emacs_core::eval::data::file_coding::decode_file_name_lisp(
+        ctx,
+        ForeignBytes::from_host_path(&stats.dump_file_name).as_bytes(),
+    )?;
+    Ok(Value::list(vec![
         Value::cons(Value::symbol("dumped-with-pdumper"), Value::T),
         Value::cons(
             Value::symbol("load-time"),
@@ -134,7 +144,7 @@ pub(crate) fn pdumper_stats_value() -> Option<Value> {
         ),
         Value::cons(
             Value::symbol("dump-file-name"),
-            Value::string(stats.dump_file_name.to_string_lossy().into_owned()),
+            Value::heap_string(dump_file_name),
         ),
     ]))
 }

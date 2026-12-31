@@ -47,4 +47,5 @@ mod utf8_test_availability_semantics;
 #[path = "tests/prepared_mule.rs"]
 mod prepared_mule;
 
+mod conversion_hook_calls;
 mod detection_identity;

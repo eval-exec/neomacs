@@ -24,6 +24,32 @@
 //!   `command-line` / `command-line-1`) sees argv in GNU's canonical
 //!   order regardless of how the user typed it.
 
+use std::ffi::{OsStr, OsString};
+
+/// Split an argument at its first `=`, as in `--display=:1`.
+///
+/// Arguments are bytes of the operating system, and a file name among them
+/// need not be UTF-8, so no argument becomes a `String` on the way to Lisp.
+pub(crate) fn split_inline_value(arg: &OsStr) -> (&OsStr, Option<&OsStr>) {
+    let bytes = arg.as_encoded_bytes();
+    let Some(at) = bytes.iter().position(|byte| *byte == b'=') else {
+        return (arg, None);
+    };
+    // SAFETY: the bytes come from `as_encoded_bytes`, and both cuts are next to
+    // `=`, a non-empty UTF-8 substring, which is where such bytes may be split.
+    unsafe {
+        (
+            OsStr::from_encoded_bytes_unchecked(&bytes[..at]),
+            Some(OsStr::from_encoded_bytes_unchecked(&bytes[at + 1..])),
+        )
+    }
+}
+
+/// Whether LONG starts with the bytes of PREFIX.
+pub(crate) fn abbreviates(prefix: &OsStr, long: &str) -> bool {
+    long.as_bytes().starts_with(prefix.as_encoded_bytes())
+}
+
 /// Result of one [`argmatch`] call against the next position in argv.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ArgMatch {
@@ -36,7 +62,7 @@ pub(crate) enum ArgMatch {
     /// Matched a value-taking flag. The caller's index has been advanced
     /// by one or two positions depending on whether the value was inline
     /// (`--opt=VAL`) or in the next argv slot (`--opt VAL` / `-o VAL`).
-    Value(String),
+    Value(OsString),
     /// The flag matched in long form but the value-taking variant
     /// could not find a value. Mirrors GNU's "Option requires an
     /// argument" failure for the value form. The caller's index is
@@ -69,7 +95,7 @@ pub(crate) enum ArgMatch {
 /// consideration, and a successful match advances `*idx` by 1 (no
 /// value), 1 (`--opt=VAL`), or 2 (`--opt VAL` / `-o VAL`).
 pub(crate) fn argmatch(
-    args: &[String],
+    args: &[OsString],
     idx: &mut usize,
     sstr: &str,
     lstr: Option<&str>,
@@ -105,12 +131,12 @@ pub(crate) fn argmatch(
     let Some(lstr) = lstr else {
         return ArgMatch::NoMatch;
     };
-    let eq_pos = if takes_value { arg.find('=') } else { None };
-    let arglen = eq_pos.unwrap_or(arg.len());
-    if arglen < minlen {
-        return ArgMatch::NoMatch;
-    }
-    if !lstr.starts_with(&arg[..arglen]) {
+    let (name, inline) = if takes_value {
+        split_inline_value(arg)
+    } else {
+        (arg.as_os_str(), None)
+    };
+    if name.len() < minlen || !abbreviates(name, lstr) {
         return ArgMatch::NoMatch;
     }
 
@@ -119,9 +145,9 @@ pub(crate) fn argmatch(
         return ArgMatch::Bare;
     }
 
-    if let Some(eq_pos) = eq_pos {
+    if let Some(value) = inline {
         // GNU: *valptr = p+1; *skipptr += 1;
-        let value = arg[eq_pos + 1..].to_string();
+        let value = value.to_os_string();
         *idx += 1;
         return ArgMatch::Value(value);
     }
@@ -679,29 +705,31 @@ pub(crate) struct StandardArgMatch {
 
 /// Shared GNU option classification for sorting and the forwarding pass.
 /// An option-looking operand must stay attached to its owning option.
-pub(crate) fn classify_standard_arg(arg: &str) -> Option<StandardArgMatch> {
+pub(crate) fn classify_standard_arg(arg: &OsStr) -> Option<StandardArgMatch> {
     if let Some(option) = STANDARD_ARGS.iter().find(|option| option.name == arg) {
         return Some(StandardArgMatch {
             option,
             operands: option.nargs as usize,
         });
     }
-    if !arg.starts_with("--") || arg == "--" {
+    if !arg.as_encoded_bytes().starts_with(b"--") || arg == "--" {
         return None;
     }
-    let (name, inline) = arg
-        .split_once('=')
-        .map_or((arg, false), |(name, _)| (name, true));
+    let (name, inline) = split_inline_value(arg);
     let mut matches = STANDARD_ARGS
         .iter()
-        .filter(|option| option.longname.is_some_and(|long| long.starts_with(name)));
+        .filter(|option| option.longname.is_some_and(|long| abbreviates(name, long)));
     let option = matches.next()?;
     if matches.next().is_some() {
         return None;
     }
     Some(StandardArgMatch {
         option,
-        operands: if inline { 0 } else { option.nargs as usize },
+        operands: if inline.is_some() {
+            0
+        } else {
+            option.nargs as usize
+        },
     })
 }
 
@@ -728,7 +756,7 @@ pub(crate) fn classify_standard_arg(arg: &str) -> Option<StandardArgMatch> {
 /// error string in the same form GNU's `fatal()` would print:
 /// `Option '<flag>' requires an argument`. The caller turns it into the
 /// usual `Result<_, String>` exit path.
-pub(crate) fn sort_args(argv: &mut Vec<String>) -> Result<(), String> {
+pub(crate) fn sort_args(argv: &mut Vec<OsString>) -> Result<(), String> {
     let argc = argv.len();
     if argc <= 1 {
         return Ok(());
@@ -744,8 +772,8 @@ pub(crate) fn sort_args(argv: &mut Vec<String>) -> Result<(), String> {
 
     let mut from = 1usize;
     while from < argc {
-        let arg = argv[from].as_str();
-        if !arg.starts_with('-') {
+        let arg = argv[from].as_os_str();
+        if !arg.as_encoded_bytes().starts_with(b"-") {
             from += 1;
             continue;
         }
@@ -766,7 +794,7 @@ pub(crate) fn sort_args(argv: &mut Vec<String>) -> Result<(), String> {
             options[from] = matched.operands as i32;
             priority[from] = matched.option.priority;
             if from + matched.operands >= argc {
-                return Err(format!("Option '{arg}' requires an argument"));
+                return Err(format!("Option '{}' requires an argument", arg.display()));
             }
             from += 1 + matched.operands;
             continue;
@@ -778,7 +806,7 @@ pub(crate) fn sort_args(argv: &mut Vec<String>) -> Result<(), String> {
     // GNU emacs.c:2894-2934 — sort by descending priority into a
     // freshly built `new[]`. Within equal priority, the original order
     // is preserved (`best = first slot found at best_priority`).
-    let mut new: Vec<Option<String>> = Vec::with_capacity(argc);
+    let mut new: Vec<Option<OsString>> = Vec::with_capacity(argc);
     new.push(Some(argv[0].clone())); // GNU keeps argv[0] in place.
     let mut consumed: Vec<bool> = vec![false; argc];
     consumed[0] = true;
@@ -809,7 +837,7 @@ pub(crate) fn sort_args(argv: &mut Vec<String>) -> Result<(), String> {
             && new
                 .last()
                 .and_then(|s| s.as_deref())
-                .map(|prev| prev == argv[best].as_str())
+                .map(|prev| prev == argv[best].as_os_str())
                 .unwrap_or(false);
         if !dup {
             new.push(Some(argv[best].clone()));
@@ -832,7 +860,7 @@ pub(crate) fn sort_args(argv: &mut Vec<String>) -> Result<(), String> {
 
     // GNU pads `new` with `NULL`s to argc; we just push None and then
     // collapse to the kept entries when writing back.
-    let kept: Vec<String> = new.into_iter().flatten().collect();
+    let kept: Vec<OsString> = new.into_iter().flatten().collect();
     *argv = kept;
     Ok(())
 }

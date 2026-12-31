@@ -48,6 +48,10 @@ fn main() {
     if let Ok(scenario) = std::env::var(linux::SCENARIO_ENV) {
         std::process::exit(linux::child(&scenario));
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test tool: its own arguments are text"
+    )]
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
     if flag("--list") {

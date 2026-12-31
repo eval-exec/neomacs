@@ -39,6 +39,10 @@ impl MockScene {
 }
 
 fn main() {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test tool: its own arguments are text"
+    )]
     let args: Vec<String> = std::env::args().skip(1).collect();
     let gui = args.iter().any(|a| a == "--gui");
     let dump = args.iter().any(|a| a == "--dump");

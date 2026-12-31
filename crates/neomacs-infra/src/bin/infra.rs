@@ -57,6 +57,10 @@ fn main() {
         },
         Some("packages") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             Some("preflight") => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "test tool: its own arguments are text"
+                )]
                 let pins = parse_package_pins(std::env::args().skip(3));
                 let driver = packages_driver();
                 match neomacs_infra::packages::preflight_locked_melpa_packages(
@@ -75,6 +79,10 @@ fn main() {
                 }
             }
             Some("verify") => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "test tool: its own arguments are text"
+                )]
                 let pins = parse_package_pins(std::env::args().skip(3));
                 let driver = packages_driver();
                 for pin in &pins {

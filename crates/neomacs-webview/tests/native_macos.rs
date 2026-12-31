@@ -361,6 +361,10 @@ mod probe {
 }
 fn main() {
     const TEST: &str = "retina_presented_geometry";
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test tool: its own arguments are text"
+    )]
     let mut args = std::env::args().skip(1);
     let mut list = false;
     let mut ignored = false;

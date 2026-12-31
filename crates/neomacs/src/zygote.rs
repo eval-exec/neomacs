@@ -113,7 +113,7 @@ mod unix_impl {
     }
 
     struct ZygoteRequest {
-        argv: Vec<String>,
+        argv: Vec<OsString>,
         env: Vec<(OsString, OsString)>,
         cwd: PathBuf,
         stdout_path: PathBuf,
@@ -172,12 +172,6 @@ mod unix_impl {
             Ok(out)
         }
 
-        fn read_string(&mut self) -> Result<String, String> {
-            let bytes = self.read_bytes()?;
-            String::from_utf8(bytes.to_vec())
-                .map_err(|e| format!("non-UTF-8 string in zygote request: {e}"))
-        }
-
         fn read_os_string(&mut self) -> Result<OsString, String> {
             let bytes = self.read_bytes()?;
             Ok(OsStr::from_bytes(bytes).to_os_string())
@@ -200,7 +194,7 @@ mod unix_impl {
         argv.try_reserve_exact(argc)
             .map_err(|e| format!("failed to reserve argv ({argc}): {e}"))?;
         for _ in 0..argc {
-            argv.push(cur.read_string()?);
+            argv.push(cur.read_os_string()?);
         }
 
         // Each env entry requires at least two 4-byte length prefixes (8 bytes).
@@ -744,7 +738,7 @@ mod unix_impl {
             }
         }
 
-        let process_args: Vec<OsString> = req.argv.iter().map(OsString::from).collect();
+        let process_args = req.argv.clone();
         let child_startup = match parse_startup_options(req.argv) {
             Ok(s) => s,
             Err(message) => {
@@ -1299,7 +1293,7 @@ mod unix_impl {
 
             assert!(pending.is_empty(), "all three clients should be resolved");
             assert_eq!(ready.len(), 1, "only on-time client B should be queued");
-            assert_eq!(ready[0].1.argv, vec!["neomacs".to_string()]);
+            assert_eq!(ready[0].1.argv, vec!["neomacs"]);
 
             // Both expired client A and late-completing client C must receive ETIMEDOUT.
             for (name, peer) in [("A", &mut peer_a), ("C", &mut peer_c)] {

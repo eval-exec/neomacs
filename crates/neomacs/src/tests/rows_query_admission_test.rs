@@ -234,7 +234,9 @@ fn rows_query_admission_defaults_exact_proven_and_preserves_typed_opt_out() {
         let selected = parse(&args).unwrap();
         assert_eq!(selected.rows_query_admission, admission);
         assert!(!selected.forwarded_args.iter().any(|arg| {
-            arg.contains("rows-query-admission") || arg == "exact-proven" || arg == "off"
+            arg.to_string_lossy().contains("rows-query-admission")
+                || arg == "exact-proven"
+                || arg == "off"
         }));
         assert!(selected.forwarded_args.iter().any(|arg| arg == "file.txt"));
     }

@@ -1,3 +1,4 @@
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string;
 
 /// Zero-allocation borrowed inputs for non-Unix, non-Windows targets.
@@ -112,7 +113,7 @@ pub(in super::super) fn default_home_when_unset_in_process_env() -> Option<Vec<u
 
 pub(in super::super) fn home_env_bytes() -> Option<Vec<u8>> {
     if let Some(home) = std::env::var_os("HOME") {
-        return Some(home.to_string_lossy().into_owned().into_bytes());
+        return Some(ForeignBytes::from_os_str(&home).into_bytes());
     }
     current_user_home_bytes()
 }
@@ -130,8 +131,10 @@ pub(in super::super) fn user_homedir(_user: &str) -> Option<String> {
 pub(in super::super) fn current_user_home_bytes() -> Option<Vec<u8>> {
     let home = std::env::var_os("APPDATA")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "C:/".to_string());
+        .map_or_else(
+            || ForeignBytes::from("C:/"),
+            |home| ForeignBytes::from_os_str(&home),
+        );
     Some(home.into_bytes())
 }
 
@@ -143,7 +146,7 @@ pub(in super::super) fn current_dir_string() -> String {
 
 pub(in super::super) fn current_dir_bytes() -> Vec<u8> {
     match std::env::current_dir() {
-        Ok(dir) => host_path_to_lisp_file_name_string(&dir).into_bytes(),
+        Ok(dir) => ForeignBytes::from_host_path(&dir).into_bytes(),
         Err(_) => b"/".to_vec(),
     }
 }

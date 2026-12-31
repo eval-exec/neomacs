@@ -3400,9 +3400,9 @@ pub fn builtin_profiler_memory_stop(ctx: &mut super::eval::Context, args: &[Valu
 }
 
 #[doc(hidden)]
-pub fn builtin_pdumper_stats(args: &[Value]) -> EvalResult {
+pub fn builtin_pdumper_stats(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("pdumper-stats", &args, 0)?;
-    Ok(crate::emacs_core::pdump::runtime::pdumper_stats_value().unwrap_or(Value::NIL))
+    crate::emacs_core::pdump::runtime::pdumper_stats_value(ctx)
 }
 
 #[doc(hidden)]

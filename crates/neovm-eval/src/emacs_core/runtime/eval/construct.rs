@@ -7,6 +7,7 @@ use super::hooks_proof::EvalHooksInstalled;
 use super::*;
 use crate::emacs_core::eval::subr_abi::SubrValueExt;
 use crate::emacs_core::reader::ObarrayReadSymbolsExt;
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::symbol::CanonicalAccess;
 
 /// GNU `coding.c` interns every registered coding-system name through
@@ -498,7 +499,7 @@ impl Context {
     /// (and stays small enough for reliable debug codegen; see the
     /// init_builtins note in Context::new).
     #[doc(hidden)]
-    pub fn seed_startup_platform_variables(obarray: &mut Obarray, default_directory: String) {
+    pub fn seed_startup_platform_variables(obarray: &mut Obarray, default_directory: ForeignBytes) {
         // Set up standard global variables
         // Match GNU data.c: DEFVAR_LISP marks these symbols declared-special,
         // then make_symbol_constant installs the SYMBOL_NOWRITE trap.
@@ -536,7 +537,7 @@ impl Context {
         obarray.seed_value("default-directory", Value::NIL);
         obarray.seed_value(
             "command-line-default-directory",
-            Value::unibyte_string(default_directory),
+            default_directory.into_unibyte_value(),
         );
         let obarray_object = Value::obarray(1);
         obarray.seed_value("obarray", obarray_object);
@@ -581,23 +582,17 @@ impl Context {
         let invocation_name = exe_path
             .as_ref()
             .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "neomacs".to_string());
-        let invocation_directory = exe_path
-            .as_ref()
-            .and_then(|p| p.parent())
-            .map(|d| {
-                let mut dir =
-                    neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(d);
-                if !dir.ends_with('/') {
-                    dir.push('/');
-                }
-                dir
-            })
-            .unwrap_or_else(|| "./".to_string());
-        obarray.seed_value("invocation-name", Value::string(invocation_name));
+            .map_or_else(|| ForeignBytes::from("neomacs"), ForeignBytes::from_os_str);
+        let invocation_directory = exe_path.as_ref().and_then(|p| p.parent()).map_or_else(
+            || ForeignBytes::from("./"),
+            |directory| ForeignBytes::from_host_path(directory).as_directory(),
+        );
+        obarray.seed_value("invocation-name", invocation_name.into_unibyte_value());
         obarray.make_special("invocation-name");
-        obarray.seed_value("invocation-directory", Value::string(invocation_directory));
+        obarray.seed_value(
+            "invocation-directory",
+            invocation_directory.into_unibyte_value(),
+        );
         obarray.make_special("invocation-directory");
         obarray.seed_value("installation-directory", Value::NIL);
         obarray.make_special("installation-directory");
@@ -1095,18 +1090,17 @@ impl Context {
         // exec-directory is the directory containing helper programs.
         let exec_path: Vec<Value> = super::super::load::exec_path_dirs_from_env()
             .into_iter()
-            .map(Value::unibyte_string)
+            .map(ForeignBytes::into_unibyte_value)
             .collect();
         obarray.seed_value("exec-path", Value::list(exec_path));
         obarray.make_special("exec-path");
         obarray.seed_value(
             "exec-directory",
-            Value::unibyte_string(
-                std::env::current_exe()
-                    .ok()
-                    .and_then(|p| p.parent().map(|d| d.to_string_lossy().to_string()))
-                    .unwrap_or_else(|| "/usr/bin/".to_string()),
-            ),
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(ForeignBytes::from_host_path))
+                .unwrap_or_else(|| ForeignBytes::from("/usr/bin/"))
+                .into_unibyte_value(),
         );
         obarray.seed_value(
             "exec-suffixes",
@@ -2819,18 +2813,10 @@ impl Context {
         }
         // Builtin names are interned by SubrSpec registration during init_builtins(),
         // which runs after Context construction.
-        let default_directory = std::env::current_dir()
-            .ok()
-            .filter(|p| p.to_str().is_some())
-            .map(|p| {
-                let mut s =
-                    neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(&p);
-                if !s.ends_with('/') {
-                    s.push('/');
-                }
-                s
-            })
-            .unwrap_or_else(|| "./".to_string());
+        let default_directory = std::env::current_dir().map_or_else(
+            |_| ForeignBytes::from("./"),
+            |directory| ForeignBytes::from_host_path(&directory).as_directory(),
+        );
         // Create all keymaps as Emacs-compatible cons-list values
         let minibuffer_local_map = make_sparse_list_keymap();
         // Keep only the base minibuffer map here. GNU Lisp defines

@@ -428,22 +428,22 @@ fn user_full_name_uses_gecos_prefix_verbatim() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
         canonical_full_name(&PasswdEntry {
-            login: "login".to_string(),
-            gecos: "Full Name,Room,Phone".to_string(),
+            login: "login".into(),
+            gecos: "Full Name,Room,Phone".into(),
         }),
         "Full Name"
     );
     assert_eq!(
         canonical_full_name(&PasswdEntry {
-            login: "login".to_string(),
-            gecos: "".to_string(),
+            login: "login".into(),
+            gecos: "".into(),
         }),
         ""
     );
     assert_eq!(
         canonical_full_name(&PasswdEntry {
-            login: "login".to_string(),
-            gecos: "  Full Name  ".to_string(),
+            login: "login".into(),
+            gecos: "  Full Name  ".into(),
         }),
         "  Full Name  "
     );

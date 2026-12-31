@@ -466,6 +466,8 @@ mod special;
 mod split_string_advanced;
 mod split_string_patterns;
 mod sqlite_text;
+#[cfg(unix)]
+mod startup_foreign_bytes;
 mod string;
 mod subr;
 mod subr_doc_snarf_rules;

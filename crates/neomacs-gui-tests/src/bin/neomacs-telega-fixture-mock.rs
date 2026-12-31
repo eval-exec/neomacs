@@ -18,6 +18,10 @@ use neomacs_gui_tests::telega_fixture::mock::{
 use neomacs_gui_tests::telega_fixture::scenario::{AvatarAvailability, FixtureScenario};
 
 fn main() -> ExitCode {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test tool: its own arguments are text"
+    )]
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     match parse_invocation(&args) {
         // Telega's `telega-server -h` version probe: exit 0 before touching

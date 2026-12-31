@@ -5,8 +5,8 @@
 
 use super::*;
 
-fn args(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| s.to_string()).collect()
+fn args(items: &[&str]) -> Vec<OsString> {
+    items.iter().map(OsString::from).collect()
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn long_with_value_inline_eq() {
     let argv = args(&["neomacs", "--temacs=pdump"]);
     assert_eq!(
         argmatch(&argv, &mut idx, "-temacs", Some("--temacs"), 8, true),
-        ArgMatch::Value("pdump".to_string()),
+        ArgMatch::Value("pdump".into()),
     );
     assert_eq!(idx, 1);
 }
@@ -101,7 +101,7 @@ fn long_with_value_separate_token() {
     let argv = args(&["neomacs", "--chdir", "/tmp"]);
     assert_eq!(
         argmatch(&argv, &mut idx, "-chdir", Some("--chdir"), 4, true),
-        ArgMatch::Value("/tmp".to_string()),
+        ArgMatch::Value("/tmp".into()),
     );
     assert_eq!(idx, 2);
 }
@@ -112,7 +112,7 @@ fn short_with_value_separate_token() {
     let argv = args(&["neomacs", "-t", "/dev/pts/3"]);
     assert_eq!(
         argmatch(&argv, &mut idx, "-t", Some("--terminal"), 4, true),
-        ArgMatch::Value("/dev/pts/3".to_string()),
+        ArgMatch::Value("/dev/pts/3".into()),
     );
     assert_eq!(idx, 2);
 }

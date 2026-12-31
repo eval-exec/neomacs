@@ -817,7 +817,7 @@ pub fn builtin_daemonp(ctx: &mut super::eval::Context, args: &[Value]) -> EvalRe
         daemon
             .name
             .as_ref()
-            .map_or(Value::T, |name| Value::string(name.clone()))
+            .map_or(Value::T, |name| name.clone().into_value_by_content())
     }))
 }
 

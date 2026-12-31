@@ -6,6 +6,7 @@
 //! and tracks GNU's owned-versus-overridden `system-name` distinction.
 
 use super::eval::Context;
+use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::value::{Value, eq_value};
 
 /// Which kernel credential a Lisp identity primitive requests.
@@ -43,8 +44,8 @@ impl From<GroupId> for i64 {
 
 #[derive(Clone, Debug)]
 pub(crate) struct PasswdEntry {
-    pub(crate) login: String,
-    pub(crate) gecos: String,
+    pub(crate) login: ForeignBytes,
+    pub(crate) gecos: ForeignBytes,
 }
 
 std::cfg_select! {
@@ -57,15 +58,11 @@ std::cfg_select! {
             if passwd.pw_name.is_null() {
                 return None;
             }
-            let login = unsafe { CStr::from_ptr(passwd.pw_name) }
-                .to_string_lossy()
-                .into_owned();
+            let login = ForeignBytes::from_c_str(unsafe { CStr::from_ptr(passwd.pw_name) });
             let gecos = if passwd.pw_gecos.is_null() {
-                String::new()
+                ForeignBytes::default()
             } else {
-                unsafe { CStr::from_ptr(passwd.pw_gecos) }
-                    .to_string_lossy()
-                    .into_owned()
+                ForeignBytes::from_c_str(unsafe { CStr::from_ptr(passwd.pw_gecos) })
             };
             Some(PasswdEntry { login, gecos })
         }
@@ -96,13 +93,13 @@ std::cfg_select! {
         }
 
         #[cfg(miri)]
-        fn lookup_passwd_by_login(_login: &str) -> Option<PasswdEntry> {
+        fn lookup_passwd_by_login(_login: &ForeignBytes) -> Option<PasswdEntry> {
             None
         }
 
         #[cfg(not(miri))]
-        fn lookup_passwd_by_login(login: &str) -> Option<PasswdEntry> {
-            let login = CString::new(login).ok()?;
+        fn lookup_passwd_by_login(login: &ForeignBytes) -> Option<PasswdEntry> {
+            let login = CString::new(login.as_bytes()).ok()?;
             // SAFETY: `libc::passwd` is a C POD struct; `login` is a valid
             // NUL-terminated C string; `getpwnam_r` populates `entry` and
             // writes string storage into `buf` when it returns `0` with a
@@ -141,7 +138,7 @@ std::cfg_select! {
             PlatformIdentity {
                 effective_passwd: lookup_passwd_by_uid(effective_uid()),
                 environment_passwd: environment_login
-                    .as_deref()
+                    .as_ref()
                     .and_then(lookup_passwd_by_login),
                 environment_login,
                 real_passwd: lookup_passwd_by_uid(real_uid()),
@@ -150,6 +147,10 @@ std::cfg_select! {
     }
     windows => {
         const SECONDARY_LOGIN_ENV: &str = "USERNAME";
+
+        fn eq_ignore_case(left: &ForeignBytes, right: &ForeignBytes) -> bool {
+            left.as_bytes().eq_ignore_ascii_case(right.as_bytes())
+        }
 
         fn windows_account() -> (PasswdEntry, i64, i64) {
             let (login, uid, gid) = neovm_value::system_vocab::w32_security::current_process_ownership()
@@ -173,8 +174,8 @@ std::cfg_select! {
             // GNU w32.c leaves its synthetic passwd `pw_gecos` empty.
             (
                 PasswdEntry {
-                    login,
-                    gecos: String::new(),
+                    login: login.into(),
+                    gecos: ForeignBytes::default(),
                 },
                 uid,
                 gid,
@@ -186,17 +187,17 @@ std::cfg_select! {
             (uid == effective_uid).then_some(entry)
         }
 
-        fn lookup_passwd_by_login(login: &str) -> Option<PasswdEntry> {
+        fn lookup_passwd_by_login(login: &ForeignBytes) -> Option<PasswdEntry> {
             let (mut entry, _, _) = windows_account();
             let environment_alias = login_name_from_env();
-            if !entry.login.eq_ignore_ascii_case(login)
+            if !eq_ignore_case(&entry.login, login)
                 && environment_alias
-                    .as_deref()
-                    .is_none_or(|alias| !alias.eq_ignore_ascii_case(login))
+                    .as_ref()
+                    .is_none_or(|alias| !eq_ignore_case(alias, login))
             {
                 return None;
             }
-            entry.login = login.to_string();
+            entry.login = login.clone();
             Some(entry)
         }
 
@@ -239,7 +240,7 @@ std::cfg_select! {
             None
         }
 
-        fn lookup_passwd_by_login(_login: &str) -> Option<PasswdEntry> {
+        fn lookup_passwd_by_login(_login: &ForeignBytes) -> Option<PasswdEntry> {
             None
         }
 
@@ -264,7 +265,7 @@ std::cfg_select! {
             PlatformIdentity {
                 effective_passwd: lookup_passwd_by_uid(effective_uid()),
                 environment_passwd: environment_login
-                    .as_deref()
+                    .as_ref()
                     .and_then(lookup_passwd_by_login),
                 environment_login,
                 real_passwd: lookup_passwd_by_uid(real_uid()),
@@ -291,43 +292,47 @@ pub fn process_group_id(scope: CredentialScope) -> GroupId {
     })
 }
 
-fn login_name_from_env() -> Option<String> {
+fn login_name_from_env() -> Option<ForeignBytes> {
     std::env::var_os("LOGNAME")
         .or_else(|| std::env::var_os(SECONDARY_LOGIN_ENV))
-        .map(|name| name.to_string_lossy().into_owned())
+        .map(|name| ForeignBytes::from_os_str(&name))
 }
 
-pub(crate) fn lookup_login_by_uid(uid: i64) -> Option<String> {
+pub(crate) fn lookup_login_by_uid(uid: i64) -> Option<ForeignBytes> {
     lookup_passwd_by_uid(uid).map(|entry| entry.login)
 }
 
-pub(crate) fn canonical_full_name(entry: &PasswdEntry) -> String {
-    entry.gecos.split(',').next().unwrap_or("").to_string()
+pub(crate) fn canonical_full_name(entry: &PasswdEntry) -> ForeignBytes {
+    let gecos = entry.gecos.as_bytes();
+    let end = memchr::memchr(b',', gecos).unwrap_or(gecos.len());
+    ForeignBytes::from(gecos[..end].to_vec())
 }
 
-pub(crate) fn lookup_full_name_by_uid(uid: i64) -> Option<String> {
+pub(crate) fn lookup_full_name_by_uid(uid: i64) -> Option<ForeignBytes> {
     lookup_passwd_by_uid(uid).map(|entry| canonical_full_name(&entry))
 }
 
-pub(crate) fn lookup_full_name_by_login(login: &str) -> Option<String> {
+pub(crate) fn lookup_full_name_by_login(login: &ForeignBytes) -> Option<ForeignBytes> {
     lookup_passwd_by_login(login).map(|entry| canonical_full_name(&entry))
 }
 
-fn normalized_system_name() -> String {
+fn normalized_system_name() -> ForeignBytes {
     // `hostname::get` asks `sysconf(_SC_HOST_NAME_MAX)`, which Miri does not
     // implement; take the crate's own failure fallback instead of aborting.
     #[cfg(miri)]
-    let raw = "localhost".to_string();
+    let name = ForeignBytes::from("localhost");
     #[cfg(not(miri))]
-    let raw = hostname::get()
-        .map(|os| os.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "localhost".to_string());
-    raw.chars()
-        .map(|character| match character {
-            ' ' | '\t' => '-',
-            other => other,
-        })
-        .collect()
+    let name = hostname::get().map_or_else(
+        |_| ForeignBytes::from("localhost"),
+        |name| ForeignBytes::from_os_str(&name),
+    );
+    let mut bytes = name.into_bytes();
+    for byte in &mut bytes {
+        if matches!(byte, b' ' | b'\t') {
+            *byte = b'-';
+        }
+    }
+    ForeignBytes::from(bytes)
 }
 
 pub(crate) fn operating_system_release_value() -> Value {
@@ -338,7 +343,7 @@ pub(crate) fn operating_system_release_value() -> Value {
 
 struct PlatformIdentity {
     effective_passwd: Option<PasswdEntry>,
-    environment_login: Option<String>,
+    environment_login: Option<ForeignBytes>,
     environment_passwd: Option<PasswdEntry>,
     real_passwd: Option<PasswdEntry>,
 }
@@ -350,7 +355,7 @@ impl PlatformIdentity {
     }
 
     #[doc(hidden)]
-    pub fn login_name(&self) -> String {
+    pub fn login_name(&self) -> ForeignBytes {
         self.environment_login
             .clone()
             .or_else(|| {
@@ -358,21 +363,21 @@ impl PlatformIdentity {
                     .as_ref()
                     .map(|entry| entry.login.clone())
             })
-            .unwrap_or_else(|| "unknown".to_string())
+            .unwrap_or_else(|| ForeignBytes::from("unknown"))
     }
 
     #[doc(hidden)]
-    pub fn real_login_name(&self) -> String {
+    pub fn real_login_name(&self) -> ForeignBytes {
         self.real_passwd
             .as_ref()
             .map(|entry| entry.login.clone())
-            .unwrap_or_else(|| "unknown".to_string())
+            .unwrap_or_else(|| ForeignBytes::from("unknown"))
     }
 
     #[doc(hidden)]
-    pub fn full_name(&self) -> String {
+    pub fn full_name(&self) -> ForeignBytes {
         if let Some(name) = std::env::var_os("NAME") {
-            return name.to_string_lossy().into_owned();
+            return ForeignBytes::from_os_str(&name);
         }
 
         let login = self.login_name();
@@ -394,13 +399,13 @@ impl PlatformIdentity {
         };
         entry
             .map(canonical_full_name)
-            .unwrap_or_else(|| "unknown".to_string())
+            .unwrap_or_else(|| ForeignBytes::from("unknown"))
     }
 }
 
 pub(crate) struct RuntimeIdentity {
     operating_system_release: Value,
-    system_name: String,
+    system_name: ForeignBytes,
     user_full_name: Value,
     user_login_name: Value,
     user_real_login_name: Value,
@@ -413,9 +418,9 @@ impl RuntimeIdentity {
         Self {
             operating_system_release: operating_system_release_value(),
             system_name: normalized_system_name(),
-            user_full_name: Value::string(platform.full_name()),
-            user_login_name: Value::string(platform.login_name()),
-            user_real_login_name: Value::string(platform.real_login_name()),
+            user_full_name: platform.full_name().into_value_by_content(),
+            user_login_name: platform.login_name().into_value_by_content(),
+            user_real_login_name: platform.real_login_name().into_value_by_content(),
         }
     }
 
@@ -434,7 +439,7 @@ impl RuntimeIdentity {
     }
 }
 
-fn install_system_name(eval: &mut Context, name: String) {
+fn install_system_name(eval: &mut Context, name: ForeignBytes) {
     // GNU sysdep.c:init_system_name retains Vsystem_name when its bytes still
     // equal the current hostname.  This preserves object identity across
     // unchanged refreshes; only the refresh permission check below uses `eq`.
@@ -442,14 +447,18 @@ fn install_system_name(eval: &mut Context, name: String) {
     // World admitted threads, when a raw canonical read answers nothing.
     let value = eval
         .builtin_var_value_by_name("system-name")
-        .filter(|value| value.as_utf8_str() == Some(name.as_str()))
-        .unwrap_or_else(|| Value::string(name));
+        .filter(|value| {
+            value
+                .as_lisp_string()
+                .is_some_and(|current| current.as_bytes() == name.as_bytes())
+        })
+        .unwrap_or_else(|| name.into_value_by_content());
     eval.set_variable("system-name", value);
     eval.obarray_mut().make_special("system-name");
     *eval.cached_system_name = value;
 }
 
-fn refresh_system_name_from(eval: &mut Context, name: String) {
+fn refresh_system_name_from(eval: &mut Context, name: ForeignBytes) {
     let visible = eval
         .builtin_var_value_by_name("system-name")
         .unwrap_or(Value::NIL);
