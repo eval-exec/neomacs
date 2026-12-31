@@ -154,6 +154,26 @@ impl Finder {
         self.bind(&local.pat, repaired);
     }
 
+    /// Text that was repaired on one path counts as repaired from there on, so
+    /// an assignment never makes a variable clean again.
+    fn note_assignment(&mut self, assignment: &syn::ExprAssign) {
+        let syn::Expr::Path(target) = &*assignment.left else {
+            return;
+        };
+        let Some(name) = target.path.get_ident().map(ToString::to_string) else {
+            return;
+        };
+        if self.is_repaired(&assignment.right)
+            && let Some(repaired) = self
+                .scopes
+                .iter_mut()
+                .rev()
+                .find_map(|scope| scope.get_mut(&name))
+        {
+            *repaired = true;
+        }
+    }
+
     /// The arguments of a macro are not parsed.  Read what parses as an
     /// expression, and what stands in braces as statements.
     fn visit_macro_tokens(&mut self, tokens: proc_macro2::TokenStream) {
@@ -197,6 +217,54 @@ impl<'ast> Visit<'ast> for Finder {
         let outer = std::mem::take(&mut self.scopes);
         syn::visit::visit_item_fn(self, item);
         self.scopes = outer;
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        let outer = std::mem::take(&mut self.scopes);
+        syn::visit::visit_impl_item_fn(self, item);
+        self.scopes = outer;
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        let outer = std::mem::take(&mut self.scopes);
+        syn::visit::visit_trait_item_fn(self, item);
+        self.scopes = outer;
+    }
+
+    fn visit_expr_assign(&mut self, assignment: &'ast syn::ExprAssign) {
+        syn::visit::visit_expr_assign(self, assignment);
+        self.note_assignment(assignment);
+    }
+
+    fn visit_expr_for_loop(&mut self, each: &'ast syn::ExprForLoop) {
+        self.visit_expr(&each.expr);
+        self.in_scope(|finder| {
+            finder.bind(&each.pat, false);
+            finder.visit_block(&each.body);
+        });
+    }
+
+    // What `if let` and `while let` bind is in scope up to the end of the
+    // block, but not in the `else` branch.
+    fn visit_expr_if(&mut self, branches: &'ast syn::ExprIf) {
+        self.in_scope(|finder| {
+            finder.visit_expr(&branches.cond);
+            finder.visit_block(&branches.then_branch);
+        });
+        if let Some((_, other)) = &branches.else_branch {
+            self.visit_expr(other);
+        }
+    }
+
+    fn visit_expr_while(&mut self, repeated: &'ast syn::ExprWhile) {
+        self.in_scope(|finder| syn::visit::visit_expr_while(finder, repeated));
+    }
+
+    fn visit_expr_let(&mut self, condition: &'ast syn::ExprLet) {
+        syn::visit::visit_expr_let(self, condition);
+        if !self.scopes.is_empty() {
+            self.bind(&condition.pat, false);
+        }
     }
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
@@ -298,6 +366,11 @@ fn the_scan_finds_direct_and_local_repairs() {
         "fn f() { let t = match c { 1 => x, _ => p.to_string_lossy() }; Value::string(t); }",
         "fn f() { let t = { let u = p.to_string_lossy(); u.into_owned() }; Value::string(t); }",
         "fn f() { let t = p.to_string_lossy(); if c { let t = 1; } Value::string(t); }",
+        "fn f() { let mut t = String::new(); t = p.to_string_lossy(); Value::string(t); }",
+        "fn f() { let t; if c { t = p.to_string_lossy(); } else { t = x; } Value::string(t); }",
+        "fn f() { let mut t = p.to_string_lossy(); if c { t = x; } Value::string(t); }",
+        "fn f() { let t = p.to_string_lossy(); if let Some(t) = o { } else { Value::string(t); } }",
+        "trait T { fn f() { let t = p.to_string_lossy(); Value::string(t); } }",
     ];
     for source in caught {
         assert_eq!(hits_in(source).len(), 1, "{source}");
@@ -308,6 +381,10 @@ fn the_scan_finds_direct_and_local_repairs() {
         "fn f() { bytes.into_value_by_content(); }",
         "fn f() { let t = p.to_string_lossy(); drop(t); let t = \"safe\"; Value::string(t); }",
         "fn f() { if c { let t = p.to_string_lossy(); } Value::string(t); }",
+        "fn f() { let t = p.to_string_lossy(); impl S { fn g(t: &str) { Value::string(t); } } }",
+        "fn f() { let t = p.to_string_lossy(); for t in [\"a\"] { Value::string(t); } }",
+        "fn f() { let t = p.to_string_lossy(); if let Some(t) = o { Value::string(t); } }",
+        "fn f() { let t = p.to_string_lossy(); while let Some(t) = o { Value::string(t); } }",
         "fn f() { let t = p.to_string_lossy(); g(|t| Value::string(t)); }",
         "fn f() { let t = if p.to_string_lossy() == \"a\" { 1 } else { 2 }; Value::string(t); }",
     ];

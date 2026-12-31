@@ -7551,7 +7551,6 @@ pub trait ProcessContextExt {
 }
 
 trait ProcessContextInternalExt {
-    fn exited_process_disposition(&self) -> ExitedProcessDisposition;
     fn read_process_output_recording_coding(
         &mut self,
         id: ProcessId,
@@ -8425,18 +8424,16 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
     /// table.  Only `continue-process` reaches it now, and its `"continued"`
     /// notification retires nothing.
     fn notify_process_status_sentinel(&mut self, pid: ProcessId) -> Result<(), Flow> {
-        let Some(notification) =
-            ProcessStatusNotification::for_retired_process(self.processes(), pid)
-        else {
-            return Ok(());
-        };
         // GNU `status_notify`'s `p->update_tick = p->tick;` (:7894, :7935).
         // This is the notification `process_send_signal` runs at :7181 for the
         // SIGCONT tick it moved at :7178; without the mark, that tick would
         // still be standing and the wait's own walk would run the sentinel a
         // second time.
         self.processes_mut().mark_status_change_notified(pid);
-        self.run_status_notification_sentinel(notification)
+        match ProcessStatusNotification::for_retired_process(self, pid)? {
+            Some(notification) => self.run_status_notification_sentinel(notification),
+            None => Ok(()),
+        }
     }
 
     /// GNU `Fdelete_process` (src/process.c:1083-1156), which is not "remove,
@@ -8473,13 +8470,12 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             return Ok(());
         }
         let result = if run_sentinel {
-            let disposition = self.exited_process_disposition();
+            // A throw from decoding the message skips the removal below, too.
             match ProcessStatusNotification::settle_status_and_retire(
-                self.processes_mut(),
+                self,
                 id,
                 ProcessIoTeardown::Terminal,
-                disposition,
-            ) {
+            )? {
                 Some(notification) => self.run_status_notification_sentinel(notification),
                 None => Ok(()),
             }
@@ -8983,13 +8979,11 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         // cannot be built without the retirement having happened, and it
         // carries the sentinel arguments that a post-retirement `get` could no
         // longer supply.
-        let disposition = self.exited_process_disposition();
         let notification = ProcessStatusNotification::settle_status_and_retire(
-            self.processes_mut(),
+            self,
             pid,
             ProcessIoTeardown::Terminal,
-            disposition,
-        );
+        )?;
         if let Some(notification) = notification {
             self.run_status_notification_sentinel(notification)?;
         }
@@ -8999,18 +8993,6 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
 }
 
 impl ProcessContextInternalExt for neovm_eval::emacs_core::eval::Context {
-    /// GNU `status_notify`'s branch on `delete_exited_processes`
-    /// (src/process.c:7926-7929); the variable is `DEFVAR_BOOL`'d at :8916 with
-    /// default 1.  Read once per notification, as GNU reads the C variable, so
-    /// a sentinel that rebinds it cannot change the decision already taken for
-    /// its own process.
-    fn exited_process_disposition(&self) -> ExitedProcessDisposition {
-        ExitedProcessDisposition::from_delete_exited_processes(
-            self.visible_variable_value_or_nil("delete-exited-processes")
-                .is_truthy(),
-        )
-    }
-
     /// Read one run of a process's output and record the coding system it was
     /// decoded with -- GNU's `read_process_output_set_last_coding_system`
     /// (src/process.c:6417-6446), which runs after EVERY decoded run, buffer
@@ -9267,24 +9249,14 @@ impl ProcessContextInternalExt for neovm_eval::emacs_core::eval::Context {
     }
 
     /// GNU `exec_sentinel` (src/process.c:7800), driven from a
-    /// [`ProcessStatusNotification`] -- i.e. from arguments captured before the
-    /// process was retired, never from a lookup that the retirement has
-    /// invalidated.
+    /// [`ProcessStatusNotification`] -- i.e. from arguments that no longer need
+    /// a lookup which the retirement has invalidated.
     fn run_status_notification_sentinel(
         &mut self,
         notification: ProcessStatusNotification,
     ) -> Result<(), Flow> {
         let (id, sentinel, message) = notification.into_parts();
-        let roots = self.save_specpdl_roots();
-        self.push_specpdl_root(sentinel);
-        // The process may be off the list already, and decoding the message
-        // can run Lisp that collects garbage.
-        self.push_specpdl_root(Value::make_process(id));
-        let result = message
-            .into_lisp(self)
-            .and_then(|message| self.run_process_sentinel_with_message(id, sentinel, message));
-        self.restore_specpdl_roots(roots);
-        result
+        self.run_process_sentinel_with_message(id, sentinel, message)
     }
 
     fn service_process_output_for_ids(
@@ -9724,13 +9696,11 @@ impl ProcessContextInternalExt for neovm_eval::emacs_core::eval::Context {
                     // below: the removal decision (src/process.c:7926-7929)
                     // precedes `exec_sentinel' (:7937), and the type is what
                     // makes that the only expressible order.
-                    let disposition = self.exited_process_disposition();
                     let notification = ProcessStatusNotification::settle_status_and_retire(
-                        self.processes_mut(),
+                        self,
                         pid,
                         ProcessIoTeardown::Network,
-                        disposition,
-                    );
+                    )?;
                     if let Some(notification) = notification {
                         self.run_status_notification_sentinel(notification)?;
                     }

@@ -287,3 +287,67 @@ fn a_process_survives_the_decoding_of_its_last_message() {
         expect![[r#""OK (t ((\"u:lfb\" signal 9 nil)))""#]],
     );
 }
+
+/// The message is made while the process is still in the list, and what the hook
+/// does to the sentinel and to `delete-exited-processes` counts.
+#[test]
+fn a_hook_that_decodes_the_last_message_runs_before_the_process_is_removed() {
+    check(
+        &format!(
+            r#"(let ((delete-exited-processes t) listed seen)
+  {HOOKED_LOCALE}
+  (fset 'hook
+        (lambda (_)
+          (let ((process (get-process "lfb-order")))
+            (setq listed (list (and process t) (and (memq process (process-list)) t)))
+            (when process
+              (setq delete-exited-processes nil)
+              (set-process-sentinel
+               process (lambda (process _)
+                         (push (list 'second (and (get-process "lfb-order") t)) seen)))))))
+  (let ((locale-coding-system 'lfb-hooked))
+    (set-process-sentinel (start-process "lfb-order" nil "/bin/sh" "-c" "kill -9 $$")
+                          (lambda (_ _) (push 'first seen)))
+    (let ((tries 0))
+      (while (and (not seen) (< (setq tries (1+ tries)) 100))
+        (accept-process-output nil 0.1))))
+  (list listed seen))"#
+        ),
+        expect![[r#""OK ((t t) ((second t)))""#]],
+    );
+}
+
+/// When the hook throws, the process stays in the list, its sentinel does not
+/// run, and the same change is not notified again.
+#[test]
+fn a_throw_while_the_last_message_is_decoded_keeps_the_process() {
+    for (kill, expected) in [
+        (
+            r#"(start-process "lfb-throw" nil "/bin/sh" "-c" "kill -9 $$")"#,
+            expect![[r#""OK (thrown 1 signal)""#]],
+        ),
+        (
+            r#"(delete-process (start-process "lfb-throw" nil "/bin/sh" "-c" "sleep 60"))"#,
+            expect![[r#""OK (thrown 1 signal)""#]],
+        ),
+    ] {
+        check(
+            &format!(
+                r#"(let ((delete-exited-processes t) (calls 0) (tries 0) result)
+  {HOOKED_LOCALE}
+  (fset 'hook (lambda (_) (setq calls (1+ calls)) (throw 'lfb 'thrown)))
+  (let ((locale-coding-system 'lfb-hooked))
+    (setq result (catch 'lfb
+                   {kill}
+                   (while (< (setq tries (1+ tries)) 50)
+                     (accept-process-output nil 0.1))))
+    (accept-process-output nil 0.1)
+    (accept-process-output nil 0.1))
+  (list result calls
+        (let ((process (get-process "lfb-throw")))
+          (and process (process-status process)))))"#
+            ),
+            expected,
+        );
+    }
+}

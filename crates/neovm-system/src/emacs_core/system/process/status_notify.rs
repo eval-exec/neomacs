@@ -74,39 +74,56 @@
 //! ordering bug with a silent one: a sentinel that is `nil` and a message that
 //! is always `"finished\n"`.
 //!
+//! # The message comes before the removal
+//!
+//! `status_message` (:7916) decodes the name of a signal with
+//! `locale-coding-system`, and a coding system can call Lisp.  That Lisp still
+//! finds the process in `process-list`.  When it throws, the process stays
+//! there and its sentinel does not run, and `p->update_tick = p->tick` at :7894
+//! keeps the same change from being notified again.  When it changes the
+//! sentinel or `delete-exited-processes`, the change counts, because GNU reads
+//! both later.
+//!
 //! # The type
 //!
 //! [`ProcessStatusNotification`] is the `exec_sentinel` call of :7937, as a
 //! value.  Its fields are private to this module, so no struct literal can be
 //! written in `process.rs`, and its only constructors are the two functions
-//! below -- **each of which performs the retirement before it returns**.  A
-//! caller therefore cannot run a terminal sentinel before the process has been
-//! retired, and cannot go looking for the sentinel arguments after the
-//! retirement has made them unreachable through `get`.  The ordering is not
-//! checked; it is the only order that compiles.
+//! below, which take GNU's steps in GNU's order.  A caller therefore cannot
+//! run a terminal sentinel before the process has been retired, cannot retire
+//! a process whose message could not be made, and cannot go looking for the
+//! sentinel arguments after the retirement has made them unreachable through
+//! `get`.
 
 use super::types::SystemProcessInternalExt;
 use super::{
-    ExitedProcessDisposition, Process, ProcessId, ProcessIoTeardown, ProcessManager, StatusMessage,
-    Value, process_status_is_terminal_for_notify, status_message,
+    Context, EvalResult, ExitedProcessDisposition, Flow, Process, ProcessId, ProcessIoTeardown,
+    StatusMessage, Value, process_status_is_terminal_for_notify, status_message,
 };
 use crate::emacs_core::process::SystemProcessExt;
 
-/// The `exec_sentinel (proc, msg)` GNU makes at src/process.c:7937, captured
-/// from the process object while it was still in hand.
+/// The `exec_sentinel (proc, msg)` GNU makes at src/process.c:7937.
 ///
 /// Constructing one of these retires the process; see the module docstring.
-/// There is deliberately no other way to obtain the pair, and no accessor that
-/// reaches back into the process tables.
+/// There is deliberately no other way to obtain the pair.
 #[must_use = "retiring a process is only half of GNU's status_notify; its sentinel must still run"]
 pub(super) struct ProcessStatusNotification {
     id: ProcessId,
-    /// GNU reads `p->sentinel` inside `exec_sentinel` (:7823) -- after the
-    /// removal, which is harmless there because `p` is the object.  This port
-    /// reads it before, because `get` would answer `None` after.
+    /// GNU reads `p->sentinel` inside `exec_sentinel` (:7823), after the
+    /// removal.
     sentinel: Value,
     /// GNU `status_message (p)` (:7916), built from the SETTLED status.
-    message: StatusMessage,
+    message: Value,
+}
+
+/// The Lisp string of MESSAGE.  Decoding it can run Lisp, which can delete the
+/// process and collect garbage, so the process is kept alive.
+fn lisp_message(ctx: &mut Context, id: ProcessId, message: StatusMessage) -> EvalResult {
+    let roots = ctx.save_specpdl_roots();
+    ctx.push_specpdl_root(Value::make_process(id));
+    let message = message.into_lisp(ctx);
+    ctx.restore_specpdl_roots(roots);
+    message
 }
 
 impl ProcessStatusNotification {
@@ -121,47 +138,53 @@ impl ProcessStatusNotification {
     /// `delete-exited-processes` decision (:7926-7929).
     ///
     /// Returns `None` for an id that names no live process, which is the
-    /// analogue of `FOR_EACH_PROCESS` simply not visiting it.
+    /// analogue of `FOR_EACH_PROCESS` simply not visiting it.  An error or a
+    /// throw from decoding the message leaves the process in the list.
     pub(super) fn settle_status_and_retire(
-        processes: &mut ProcessManager,
+        ctx: &mut Context,
         id: ProcessId,
         teardown: ProcessIoTeardown,
-        disposition: ExitedProcessDisposition,
-    ) -> Option<Self> {
-        let (notification, terminal) = {
-            let proc: &mut Process = processes.get_mut(id)?;
+    ) -> Result<Option<Self>, Flow> {
+        let message = {
+            let Some(proc) = ctx.processes_mut().get_mut(id) else {
+                return Ok(None);
+            };
+            let proc: &mut Process = proc;
             if !proc.pending_status.is_nil() {
                 proc.status = proc.pending_status;
             }
-            (
-                Self {
-                    id,
-                    sentinel: proc.sentinel,
-                    message: status_message(proc),
-                },
-                process_status_is_terminal_for_notify(&proc.status),
-            )
+            status_message(proc)
         };
         // GNU `update_status` clears `p->raw_status_new` in the same breath as
         // it converts the raw status (src/process.c:717-721), so the settled
         // status is published exactly once.
-        processes.clear_status_notify_pending(id);
-        // GNU's SECOND `p->update_tick = p->tick;` (:7935), with its own
-        // comment: *"The actions above may have further incremented p->tick.
-        // So set p->update_tick again so that an error in the sentinel will
-        // not cause this code to be run again."*  It is a separate assignment
-        // from :7894 rather than a duplicate: the output drain between them
-        // can reach `read_process_output`'s own tick sites (:6075, :6084).
-        processes.mark_status_change_notified(id);
+        ctx.processes_mut().clear_status_notify_pending(id);
+        // GNU's first `p->update_tick = p->tick;` (:7894).
+        ctx.processes_mut().mark_status_change_notified(id);
 
-        if terminal {
+        let message = lisp_message(ctx, id, message)?;
+
+        let Some(proc) = ctx.processes().get_any(id) else {
+            return Ok(None);
+        };
+        if process_status_is_terminal_for_notify(&proc.status) {
+            let disposition = ExitedProcessDisposition::from_delete_exited_processes(
+                ctx.visible_variable_value_or_nil("delete-exited-processes")
+                    .is_truthy(),
+            );
+            let processes = ctx.processes_mut();
             processes.apply_process_io_teardown(id, teardown);
             match disposition {
                 ExitedProcessDisposition::Remove => processes.reap_exited_process(id),
                 ExitedProcessDisposition::Deactivate => {}
             }
         }
-        Some(notification)
+        // GNU's SECOND `p->update_tick = p->tick;` (:7935), with its own
+        // comment: *"The actions above may have further incremented p->tick.
+        // So set p->update_tick again so that an error in the sentinel will
+        // not cause this code to be run again."*
+        ctx.processes_mut().mark_status_change_notified(id);
+        Ok(Self::with_message(ctx, id, message))
     }
 
     /// The same `exec_sentinel` call for a notification that retires nothing.
@@ -176,17 +199,28 @@ impl ProcessStatusNotification {
     ///
     /// Reads through `get_any`, so it answers for a process the caller has
     /// already put in the deleted table.
-    pub(super) fn for_retired_process(processes: &ProcessManager, id: ProcessId) -> Option<Self> {
-        let proc = processes.get_any(id)?;
+    pub(super) fn for_retired_process(
+        ctx: &mut Context,
+        id: ProcessId,
+    ) -> Result<Option<Self>, Flow> {
+        let Some(message) = ctx.processes().get_any(id).map(status_message) else {
+            return Ok(None);
+        };
+        let message = lisp_message(ctx, id, message)?;
+        Ok(Self::with_message(ctx, id, message))
+    }
+
+    fn with_message(ctx: &Context, id: ProcessId, message: Value) -> Option<Self> {
+        let sentinel = ctx.processes().get_any(id)?.sentinel;
         Some(Self {
             id,
-            sentinel: proc.sentinel,
-            message: status_message(proc),
+            sentinel,
+            message,
         })
     }
 
     /// What `exec_sentinel` needs: the process, its sentinel and the message.
-    pub(super) fn into_parts(self) -> (ProcessId, Value, StatusMessage) {
+    pub(super) fn into_parts(self) -> (ProcessId, Value, Value) {
         (self.id, self.sentinel, self.message)
     }
 }
