@@ -267,8 +267,9 @@ pub fn set_ns_confirm_quit(enabled: bool) {
     macos_quit_redirect::set_confirm_quit(enabled);
 }
 
-/// Publish the native root of the selected GUI frame for menu-key routing.
+/// Publish the selected GUI frame (which may be a child frame) and its native
+/// top-level root frame for menu-action and menu-key routing.
 #[cfg(target_os = "macos")]
-pub fn set_selected_gui_frame(frame: Option<u64>) {
-    macos_quit_redirect::set_selected_gui_frame(frame);
+pub fn set_selected_gui_frame(selected_frame: Option<u64>, selected_root: Option<u64>) {
+    macos_quit_redirect::set_selected_gui_frame(selected_frame, selected_root);
 }
