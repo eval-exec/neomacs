@@ -587,9 +587,7 @@ mod tests {
                         continue;
                     }
                     let contents = std::fs::read_to_string(&path).expect("read source");
-                    // Only inspect production code before any inline `#[cfg(test)] mod tests`.
-                    let prod_slice = contents.split("\n#[cfg(test)]").next().unwrap_or(&contents);
-                    for (idx, line) in prod_slice.lines().enumerate() {
+                    for (idx, line) in contents.lines().enumerate() {
                         let trimmed = line.trim_start();
                         if trimmed.starts_with("//") {
                             continue;

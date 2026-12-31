@@ -393,13 +393,21 @@ if ((smoke)); then
   echo "smoke-testing .app bundle..."
   APP_BUNDLE="$app_bundle" python3 <<'PY'
 import os
+import re
 import subprocess
+import sys
 
 app = os.environ["APP_BUNDLE"]
 environment = os.environ.copy()
 environment["NEOMACS_RUNTIME_ROOT"] = os.path.join(
     app, "Contents", "Resources", "neomacs"
 )
+# Pin JIT configuration explicitly so inherited environment variables cannot
+# disable JIT or alter the default tier-up threshold, and require native
+# compile + execution counters alongside the result.
+environment["NEOVM_JIT"] = "on"
+environment.pop("NEOVM_JIT_THRESHOLD", None)
+environment["NEOVM_JIT_COMPILE_STATS"] = "1"
 # Exercise both startup and default-threshold JIT tier-up under the signed
 # hardened runtime (regression check for MAP_JIT / com.apple.security.cs.allow-jit).
 expr = (
@@ -415,15 +423,39 @@ result = subprocess.run(
         "--eval",
         expr,
     ],
-    check=True,
     capture_output=True,
     text=True,
     env=environment,
     timeout=30,
 )
+if result.returncode != 0:
+    print(
+        f"JIT smoke test failed with exit code {result.returncode}\n"
+        f"--- stdout ---\n{result.stdout}\n"
+        f"--- stderr ---\n{result.stderr}",
+        file=sys.stderr,
+    )
+    raise SystemExit(result.returncode if result.returncode > 0 else 1)
 if result.stdout.strip() != "4950":
     raise SystemExit(
-        f"unexpected JIT smoke-test output: {result.stdout!r} (stderr: {result.stderr!r})"
+        f"unexpected JIT smoke-test output: {result.stdout!r}\nstderr:\n{result.stderr}"
+    )
+final_line = next(
+    (line for line in result.stderr.splitlines() if "[neovm-jit-final]" in line),
+    None,
+)
+if final_line is None:
+    raise SystemExit(
+        f"missing [neovm-jit-final] stats line in smoke-test stderr:\n{result.stderr}"
+    )
+ok_match = re.search(r"\bok=(\d+)\b", final_line)
+entries_match = re.search(r"\bnative_entries=(\d+)\b", final_line)
+ok_count = int(ok_match.group(1)) if ok_match else 0
+native_entries = int(entries_match.group(1)) if entries_match else 0
+if ok_count < 1 or native_entries < 1:
+    raise SystemExit(
+        f"JIT smoke test did not execute native code (ok={ok_count}, "
+        f"native_entries={native_entries}):\n{final_line}"
     )
 PY
 fi
