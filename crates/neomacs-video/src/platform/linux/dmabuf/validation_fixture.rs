@@ -237,6 +237,8 @@ impl ValidatedInstance {
                     flags,
                     Default::default(),
                     false,
+                    wgpu::VulkanSwapchainKind::Native,
+                    None,
                     None,
                 )
             },
