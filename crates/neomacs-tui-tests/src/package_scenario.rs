@@ -487,7 +487,10 @@ fn editor_launch(
         .with_uncertified_startup()
         .args(["-nw", "-Q"]);
     if gnu {
-        launch = launch.arg("-no-comp-spawn").arg(QUIET_NATIVE_COMP_EVAL);
+        launch = launch
+            .arg("-no-comp-spawn")
+            .arg(QUIET_NATIVE_COMP_EVAL)
+            .args(crate::gnu_whole_paste_args());
     }
     let mut launch = launch
         .arg("--load")
