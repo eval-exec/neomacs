@@ -5765,6 +5765,32 @@ impl Buffer {
         };
     }
 
+    /// Move a live Lisp marker `Value` attached to this buffer to `position`,
+    /// keeping the buffer's marker position index synchronized.
+    pub fn move_marker_value_to_anchor(&self, marker: Value, position: TextPositionAnchor) -> bool {
+        if !marker.is_marker() {
+            return false;
+        }
+        let Some(ptr) = marker.as_veclike_ptr() else {
+            return false;
+        };
+        let marker_ptr = ptr
+            .cast_mut()
+            .cast::<neovm_value::tagged::header::MarkerObj>();
+        // SAFETY: `marker` is a live GC marker Value; verify it belongs to
+        // this buffer's chain before mutating its position.
+        let belongs_here = unsafe {
+            let data = &(*marker_ptr).data;
+            data.buffer_id() == Some(self.id) && data.chained()
+        };
+        if !belongs_here {
+            return false;
+        }
+        // SAFETY: verified live and chained on this buffer.
+        unsafe { self.text.move_marker_ptr_to_anchor(marker_ptr, position) };
+        true
+    }
+
     /// Move a marker that is ALREADY on this buffer's chain to `pos`, GNU
     /// `attach_marker's same-buffer arm (src/marker.c).
     ///

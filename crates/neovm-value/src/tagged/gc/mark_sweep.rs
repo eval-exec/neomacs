@@ -2779,6 +2779,7 @@ impl TaggedHeap {
         let slots = std::mem::take(&mut self.marker_chain_head_slots);
         let parity = self.mark_parity;
         let scope = self.collection_scope();
+        let mut unchained_any = false;
         for slot in slots {
             unsafe {
                 let mut prev: *mut MarkerObj = std::ptr::null_mut();
@@ -2818,10 +2819,14 @@ impl TaggedHeap {
                         }
                         (*curr).data.set_next_marker(std::ptr::null_mut());
                         (*curr).data.set_chained(false);
+                        unchained_any = true;
                     }
                     curr = next;
                 }
             }
+        }
+        if unchained_any {
+            super::bump_marker_unchain_epoch();
         }
     }
 }

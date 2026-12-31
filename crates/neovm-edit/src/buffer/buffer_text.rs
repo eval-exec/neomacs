@@ -50,6 +50,7 @@ use super::gap_buffer::{BUF_BYTES_MAX, GAP_BYTES_DFL, GAP_BYTES_MIN};
 use super::marker_data::{
     apply_marker_data_delta, marker_data_anchor, marker_data_byte_pos, set_marker_data_anchor,
 };
+use super::marker_index::MarkerIndexState;
 use super::position::{
     CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, EmacsByteRange, LispCharPos1,
     TextPositionAnchor, TextPositionBounds,
@@ -567,6 +568,11 @@ struct BufferTextStorage {
     /// Head of the intrusive per-buffer marker chain (GNU `buffer->own_text.markers`).
     /// Authoritative since T6; the parallel `Vec<MarkerEntry>` was deleted in T7.
     markers_head: *mut neovm_value::tagged::header::MarkerObj,
+    /// Optional position-ordered chunked index over `markers_head` built lazily
+    /// once a buffer exceeds `INDEX_BUILD_THRESHOLD` markers, turning O(M)
+    /// marker-adjustment walks into O(log M + K) where K is markers at/after
+    /// the edit point. Invalidated automatically on `MarkerUnchainEpoch`.
+    marker_index: RefCell<MarkerIndexState>,
     /// Interior-mutable last-query cache for char↔byte conversion.
     pos_cache: Cell<PositionCache>,
     single_byte_span: SingleByteSpanRing,
@@ -696,6 +702,11 @@ pub struct BufferTextStorage {
     /// Head of the intrusive per-buffer marker chain (GNU `buffer->own_text.markers`).
     /// Authoritative since T6; the parallel `Vec<MarkerEntry>` was deleted in T7.
     markers_head: *mut neovm_value::tagged::header::MarkerObj,
+    /// Optional position-ordered chunked index over `markers_head` built lazily
+    /// once a buffer exceeds `INDEX_BUILD_THRESHOLD` markers, turning O(M)
+    /// marker-adjustment walks into O(log M + K) where K is markers at/after
+    /// the edit point. Invalidated automatically on `MarkerUnchainEpoch`.
+    marker_index: RefCell<MarkerIndexState>,
     /// Interior-mutable last-query cache for char↔byte conversion.
     pos_cache: Cell<PositionCache>,
     single_byte_span: SingleByteSpanRing,
@@ -982,6 +993,7 @@ impl Clone for BufferTextStorage {
             // per TaggedHeap; a cloned buffer starts with an empty chain and
             // rebuilds it via register_marker.
             markers_head: std::ptr::null_mut(),
+            marker_index: RefCell::new(MarkerIndexState::default()),
             pos_cache: self.pos_cache.clone(),
             single_byte_span: self.single_byte_span.clone(),
             anchor_cache: RefCell::new(anchor_cache),
@@ -1165,6 +1177,7 @@ impl BufferText {
                 save_modified_tick: 1,
                 text_props: Rc::new(TextPropertyTable::new()),
                 markers_head: std::ptr::null_mut(),
+                marker_index: RefCell::new(MarkerIndexState::default()),
                 pos_cache: Cell::new(PositionCache::default()),
                 single_byte_span: SingleByteSpanRing::default(),
                 anchor_cache: RefCell::new(Vec::new()),
@@ -2929,6 +2942,7 @@ impl BufferText {
                 curr = next;
             }
         }
+        storage.marker_index.borrow_mut().invalidate();
     }
 
     pub fn text_props_put_property_in_emacs_byte_range(
@@ -4040,9 +4054,16 @@ impl BufferText {
         &self,
         range: TextEditRange,
     ) -> Vec<(neovm_value::value::Value, i64)> {
+        let storage = self.storage.borrow();
+        let mut marker_index = storage.marker_index.borrow_mut();
+        // SAFETY: every reachable node on `storage.markers_head` is a live
+        // `MarkerObj`; `prepare_for_edit` rebuilds on any GC unchain epoch bump.
+        if let Some(index) = unsafe { marker_index.prepare_for_edit(storage.markers_head) } {
+            return unsafe { index.collect_delete_adjustments(range) };
+        }
+        drop(marker_index);
         let from1 = range.char_start().to_lisp().as_i64();
         let to1 = range.char_end().to_lisp().as_i64();
-        let storage = self.storage.borrow();
         let mut curr = storage.markers_head;
         let mut adjustments = Vec::new();
         unsafe {
@@ -4080,10 +4101,17 @@ impl BufferText {
         // SAFETY: `marker` is a live GC-owned MarkerObj that the caller has
         // established is on THIS buffer's chain, so the heap still owns the
         // allocation and the write targets chain-owned fields only.
-        unsafe {
+        let old_bytepos = unsafe {
+            let old = marker_data_byte_pos(&(*marker).data);
             set_marker_data_anchor(&mut (*marker).data, position);
             (*marker).data.set_last_position_valid(true);
-        }
+            old
+        };
+        let storage = self.storage.borrow();
+        storage
+            .marker_index
+            .borrow_mut()
+            .on_move(old_bytepos, position.emacs_byte_pos(), marker);
     }
 
     /// Read a chained marker's position anchor and insertion type directly
@@ -4141,6 +4169,7 @@ impl BufferText {
                 MARKER_UNLINK_VISITS.with(|visits| visits.set(visits.get() + 1));
                 let next = (*curr).data.next_marker_ptr();
                 if curr == marker {
+                    let old_bytepos = marker_data_byte_pos(&(*curr).data);
                     if prev.is_null() {
                         storage.markers_head = next;
                     } else {
@@ -4149,6 +4178,10 @@ impl BufferText {
                     (*curr).data.set_next_marker(std::ptr::null_mut());
                     (*curr).data.set_chained(false);
                     (*curr).data.detach();
+                    storage
+                        .marker_index
+                        .borrow_mut()
+                        .on_remove(old_bytepos, curr);
                     return true;
                 }
                 prev = curr;
@@ -4204,6 +4237,7 @@ impl BufferText {
                 set_marker_data_anchor(&mut (*marker).data, anchor);
             }
         }
+        storage.marker_index.borrow_mut().invalidate();
     }
 
     pub(crate) fn adjust_markers_for_insert_extent(
@@ -4214,8 +4248,16 @@ impl BufferText {
         if extent.emacs_bytes().is_empty() {
             return;
         }
-        let insert_delta = TextExtentDelta::insertion(extent);
         let storage = self.storage.borrow();
+        let mut marker_index = storage.marker_index.borrow_mut();
+        // SAFETY: every reachable node on `storage.markers_head` is a live
+        // `MarkerObj`; `prepare_for_edit` rebuilds on any GC unchain epoch bump.
+        if let Some(index) = unsafe { marker_index.prepare_for_edit(storage.markers_head) } {
+            unsafe { index.adjust_for_insert(insert_pos, extent) };
+            return;
+        }
+        drop(marker_index);
+        let insert_delta = TextExtentDelta::insertion(extent);
         let mut curr = storage.markers_head;
         // SAFETY: `curr` walks live chain-owned MarkerObj pointers from
         // `markers_head` until null. Each non-null node was spliced in via
@@ -4249,8 +4291,15 @@ impl BufferText {
         if extent.emacs_bytes().is_empty() {
             return;
         }
-        let insert_delta = TextExtentDelta::insertion(extent);
         let storage = self.storage.borrow();
+        let mut marker_index = storage.marker_index.borrow_mut();
+        // SAFETY: same invariant as `adjust_markers_for_insert_extent`.
+        if let Some(index) = unsafe { marker_index.prepare_for_edit(storage.markers_head) } {
+            unsafe { index.adjust_for_insert_strict_after(insert_pos, extent) };
+            return;
+        }
+        drop(marker_index);
+        let insert_delta = TextExtentDelta::insertion(extent);
         let mut curr = storage.markers_head;
         // SAFETY: same invariant as adjust_markers_for_insert.
         unsafe {
@@ -4268,8 +4317,15 @@ impl BufferText {
         if range.is_empty() {
             return;
         }
-        let delete_delta = TextExtentDelta::deletion(range.extent());
         let storage = self.storage.borrow();
+        let mut marker_index = storage.marker_index.borrow_mut();
+        // SAFETY: same invariant as `adjust_markers_for_insert_extent`.
+        if let Some(index) = unsafe { marker_index.prepare_for_edit(storage.markers_head) } {
+            unsafe { index.adjust_for_delete(range) };
+            return;
+        }
+        drop(marker_index);
+        let delete_delta = TextExtentDelta::deletion(range.extent());
         let mut curr = storage.markers_head;
         // SAFETY: same invariant as adjust_markers_for_insert.
         unsafe {
@@ -4301,8 +4357,15 @@ impl BufferText {
             return;
         }
 
-        let replace_delta = TextExtentDelta::replacement(old_range.extent(), new_extent);
         let storage = self.storage.borrow();
+        let mut marker_index = storage.marker_index.borrow_mut();
+        // SAFETY: same invariant as `adjust_markers_for_insert_extent`.
+        if let Some(index) = unsafe { marker_index.prepare_for_edit(storage.markers_head) } {
+            unsafe { index.adjust_for_replace(old_range, new_extent) };
+            return;
+        }
+        drop(marker_index);
+        let replace_delta = TextExtentDelta::replacement(old_range.extent(), new_extent);
         let mut curr = storage.markers_head;
         // SAFETY: same invariant as adjust_markers_for_insert.
         unsafe {
@@ -4327,8 +4390,15 @@ impl BufferText {
         if extent.emacs_bytes().is_empty() {
             return;
         }
-        let insert_delta = TextExtentDelta::insertion(extent);
         let storage = self.storage.borrow();
+        let mut marker_index = storage.marker_index.borrow_mut();
+        // SAFETY: same invariant as `adjust_markers_for_insert_extent`.
+        if let Some(index) = unsafe { marker_index.prepare_for_edit(storage.markers_head) } {
+            unsafe { index.advance_at_position(pos, extent) };
+            return;
+        }
+        drop(marker_index);
+        let insert_delta = TextExtentDelta::insertion(extent);
         let mut curr = storage.markers_head;
         // SAFETY: same invariant as adjust_markers_for_insert.
         unsafe {
@@ -4382,6 +4452,7 @@ impl BufferText {
                 curr = next;
             }
         }
+        storage.marker_index.borrow_mut().invalidate();
     }
 
     /// Retarget marker owners after `buffer-swap-text` moves this whole
@@ -4458,6 +4529,11 @@ impl BufferText {
             );
             (*marker).data.set_next_marker(old_head);
             (*marker).data.set_chained(true);
+            let bytepos = marker_data_byte_pos(&(*marker).data);
+            storage
+                .marker_index
+                .borrow_mut()
+                .on_register(bytepos, marker);
         }
         storage.markers_head = marker;
     }
@@ -4484,6 +4560,7 @@ impl BufferText {
                 MARKER_UNLINK_VISITS.with(|visits| visits.set(visits.get() + 1));
                 let next = (*curr).data.next_marker_ptr();
                 if curr == marker {
+                    let old_bytepos = marker_data_byte_pos(&(*curr).data);
                     if prev.is_null() {
                         storage.markers_head = next;
                     } else {
@@ -4491,12 +4568,17 @@ impl BufferText {
                     }
                     (*curr).data.set_next_marker(std::ptr::null_mut());
                     (*curr).data.set_chained(false);
+                    storage
+                        .marker_index
+                        .borrow_mut()
+                        .on_remove(old_bytepos, curr);
                     return;
                 }
                 prev = curr;
                 curr = next;
             }
         }
+        storage.marker_index.borrow_mut().invalidate();
     }
 
     /// Walk the chain from head to tail, collecting raw pointers in order.

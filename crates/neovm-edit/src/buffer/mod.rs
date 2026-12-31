@@ -25,6 +25,7 @@ pub(crate) mod gap_buffer;
 #[cfg(any(test, feature = "test-support"))]
 pub mod gap_buffer;
 mod marker_data;
+mod marker_index;
 pub mod minibuffer_pool;
 pub mod overlay;
 mod overlay_bplus;
