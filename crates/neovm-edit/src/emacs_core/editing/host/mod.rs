@@ -328,6 +328,10 @@ pub trait EditHost {
     /// `treesit_notify_change`).
     fn treesit_note_buffer_change(&mut self, buffer: BufferId, start_byte: EmacsBytePos);
 
+    /// Cancel an unfinished parser edit reservation for BUFFER if an edit
+    /// aborts before reaching `treesit_finish_buffer_edit`.
+    fn treesit_cancel_buffer_edit(&mut self, buffer: BufferId);
+
     /// Apply the pending parser edit and mark its trees for reparse (GNU
     /// `treesit_notify_after_change`). No-op when BUFFER is not live,
     /// exactly like the caller-side liveness guard it replaces.

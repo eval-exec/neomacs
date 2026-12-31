@@ -252,6 +252,10 @@ impl EditHost for Context {
         self.treesit.note_buffer_change(buffer, start_byte)
     }
 
+    fn treesit_cancel_buffer_edit(&mut self, buffer: BufferId) {
+        self.treesit.cancel_buffer_edit(buffer)
+    }
+
     fn treesit_finish_buffer_edit(&mut self, buffer: BufferId, new_end_byte: EmacsBytePos) {
         if let Some(buffer_data) = self.edit.buffers.get(buffer) {
             self.treesit

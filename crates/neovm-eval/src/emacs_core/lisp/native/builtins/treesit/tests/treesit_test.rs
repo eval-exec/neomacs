@@ -2625,4 +2625,18 @@ fn treesit_unchanged_edit_keeps_prior_reparse_pending() {
             .expect("real edit still causes eventual reparse"),
         Value::T
     );
+
+    // Cancelling a pending edit removes the reservation without touching parser state.
+    {
+        let buffer = eval.edit.buffers.get(buffer_id).expect("buffer");
+        let end = buffer.accessible_emacs_byte_range().end();
+        eval.treesit
+            .begin_buffer_edit(buffer_id, buffer, EmacsByteRange::new(end, end));
+    }
+    assert!(eval.treesit.has_pending_edit(buffer_id));
+    eval.treesit.cancel_buffer_edit(buffer_id);
+    assert!(
+        !eval.treesit.has_pending_edit(buffer_id),
+        "cancel_buffer_edit must clear unfinished pending edit reservation"
+    );
 }

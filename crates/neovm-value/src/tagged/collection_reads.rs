@@ -900,6 +900,12 @@ impl CollectionReadScope {
     /// Validate this capture and merge its dependencies directly into `target`
     /// without building an intermediate [`CollectionReads`] certificate.
     pub fn finish_into(mut self, target: &mut CollectionReads) -> bool {
+        if !self.active {
+            // Unadmitted scopes happen only when `begin()` exceeded MAX_DEPTH.
+            CAPTURE_DEPTH_OVERFLOWS.fetch_add(1, Ordering::Relaxed);
+            target.reads.invalidate();
+            return false;
+        }
         let capture = self.take();
         let merged = self.validate_capture(&capture).is_some_and(|now| {
             if !self.owner.same_world(&target.owner) || !self.owner.is_current() {

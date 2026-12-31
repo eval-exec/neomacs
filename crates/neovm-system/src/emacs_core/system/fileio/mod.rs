@@ -5357,10 +5357,78 @@ fn decide_nonempty_file_read_coding(
     ))
 }
 
-fn insert_prepared_file_contents(
+/// Closed payload representation for prepared file insertion into a live buffer.
+enum PreparedFilePayload<'a> {
+    /// Decoded `LispString` storage (including text properties / converted bytes).
+    Storage(&'a LispString),
+    /// Proven unchanged source bytes already matching the destination multibyte mode.
+    MeasuredBytes {
+        bytes: &'a [u8],
+        char_len: neovm_edit::buffer::CharLen,
+    },
+}
+
+impl PreparedFilePayload<'_> {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Storage(text) => text.is_empty(),
+            Self::MeasuredBytes { bytes, .. } => bytes.is_empty(),
+        }
+    }
+}
+
+/// RAII scope guard pairing `treesit_begin_buffer_edit` with cleanup on early
+/// error return so an aborted file insertion never leaks a pending tree-sitter
+/// edit reservation.
+struct PendingTreesitEditGuard<'a> {
+    eval: &'a mut Context,
+    buffer: neovm_edit::buffer::BufferId,
+    armed: bool,
+}
+
+impl<'a> PendingTreesitEditGuard<'a> {
+    fn begin(
+        eval: &'a mut Context,
+        buffer: neovm_edit::buffer::BufferId,
+        byte_range: Option<EmacsByteRange>,
+    ) -> Self {
+        let armed = if let Some(range) = byte_range {
+            eval.treesit_begin_buffer_edit(buffer, range);
+            true
+        } else {
+            false
+        };
+        Self {
+            eval,
+            buffer,
+            armed,
+        }
+    }
+
+    #[inline]
+    fn eval(&mut self) -> &mut Context {
+        self.eval
+    }
+
+    #[inline]
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PendingTreesitEditGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.eval.treesit_cancel_buffer_edit(self.buffer);
+        }
+    }
+}
+
+fn insert_prepared_file_payload(
     eval: &mut Context,
     buffer: neovm_edit::buffer::BufferId,
-    text: &LispString,
+    payload: PreparedFilePayload<'_>,
     produced_chars: i64,
 ) -> Result<(), Flow> {
     let source = eval
@@ -5370,34 +5438,55 @@ fn insert_prepared_file_contents(
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     let at = source.point_anchor();
     let char_at = source.point_char_pos();
-    if !text.is_empty() {
+    let non_empty = !payload.is_empty();
+    let byte_range = non_empty.then(|| {
         // Preparation ran Lisp before this live insertion point was captured.
         // GNU records the physical gap origin after those callbacks return.
         let byte_at = at.emacs_byte_pos();
-        eval.treesit_begin_buffer_edit(buffer, EmacsByteRange::new(byte_at, byte_at));
-    }
-    eval.edit
-        .buffers
-        .insert_prepared_file_storage(buffer, text)
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    // Logical file after-change may be suppressed even after physical output.
-    // Capture storage's byte endpoint before restoring the file insertion point.
-    let physical_end = if produced_chars == 0 && !text.is_empty() {
-        Some(
-            eval.edit
+        EmacsByteRange::new(byte_at, byte_at)
+    });
+
+    let physical_end = {
+        let mut edit_guard = PendingTreesitEditGuard::begin(eval, buffer, byte_range);
+        match payload {
+            PreparedFilePayload::Storage(text) => edit_guard
+                .eval()
+                .edit
                 .buffers
-                .get(buffer)
-                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
-                .point_emacs_byte_pos(),
-        )
-    } else {
-        None
-    };
-    // File gap insertion leaves point at its live origin before notifying Lisp.
-    eval.edit
-        .buffers
-        .set_buffer_point_anchor(buffer, at)
+                .insert_prepared_file_storage(buffer, text),
+            PreparedFilePayload::MeasuredBytes { bytes, char_len } => edit_guard
+                .eval()
+                .edit
+                .buffers
+                .insert_prepared_file_measured_bytes(buffer, bytes, char_len),
+        }
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        // Logical file after-change may be suppressed even after physical output.
+        // Capture storage's byte endpoint before restoring the file insertion point.
+        let physical_end = if produced_chars == 0 && non_empty {
+            Some(
+                edit_guard
+                    .eval()
+                    .edit
+                    .buffers
+                    .get(buffer)
+                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
+                    .point_emacs_byte_pos(),
+            )
+        } else {
+            None
+        };
+        // File gap insertion leaves point at its live origin before notifying Lisp.
+        edit_guard
+            .eval()
+            .edit
+            .buffers
+            .set_buffer_point_anchor(buffer, at)
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        edit_guard.disarm();
+        physical_end
+    };
+
     if produced_chars > 0 {
         // Produced characters can differ from unibyte storage length after a
         // before-change callback changes the destination mode (GNU produce_chars).
@@ -5414,6 +5503,20 @@ fn insert_prepared_file_contents(
     Ok(())
 }
 
+fn insert_prepared_file_contents(
+    eval: &mut Context,
+    buffer: neovm_edit::buffer::BufferId,
+    text: &LispString,
+    produced_chars: i64,
+) -> Result<(), Flow> {
+    insert_prepared_file_payload(
+        eval,
+        buffer,
+        PreparedFilePayload::Storage(text),
+        produced_chars,
+    )
+}
+
 /// Zero-copy mirror of [`insert_prepared_file_contents`] for proven unchanged
 /// source bytes already matching the destination buffer's multibyte mode.
 fn insert_prepared_file_measured_bytes(
@@ -5423,48 +5526,12 @@ fn insert_prepared_file_measured_bytes(
     char_len: neovm_edit::buffer::CharLen,
     produced_chars: i64,
 ) -> Result<(), Flow> {
-    let source = eval
-        .edit
-        .buffers
-        .get(buffer)
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let at = source.point_anchor();
-    let char_at = source.point_char_pos();
-    if !bytes.is_empty() {
-        let byte_at = at.emacs_byte_pos();
-        eval.treesit_begin_buffer_edit(buffer, EmacsByteRange::new(byte_at, byte_at));
-    }
-    eval.edit
-        .buffers
-        .insert_prepared_file_measured_bytes(buffer, bytes, char_len)
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let physical_end = if produced_chars == 0 && !bytes.is_empty() {
-        Some(
-            eval.edit
-                .buffers
-                .get(buffer)
-                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
-                .point_emacs_byte_pos(),
-        )
-    } else {
-        None
-    };
-    eval.edit
-        .buffers
-        .set_buffer_point_anchor(buffer, at)
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    if produced_chars > 0 {
-        neovm_edit::emacs_core::editfns::signal_after_change_chars(
-            eval,
-            char_at,
-            neovm_edit::buffer::CharLen::ZERO,
-            neovm_edit::buffer::CharLen::new(produced_chars as usize),
-        )?;
-    } else if let Some(end) = physical_end {
-        eval.treesit_note_buffer_change(buffer, at.emacs_byte_pos());
-        eval.treesit_finish_buffer_edit(buffer, end);
-    }
-    Ok(())
+    insert_prepared_file_payload(
+        eval,
+        buffer,
+        PreparedFilePayload::MeasuredBytes { bytes, char_len },
+        produced_chars,
+    )
 }
 
 #[cfg(any(test, feature = "test-support"))]

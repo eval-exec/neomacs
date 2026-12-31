@@ -1059,6 +1059,63 @@ fn collection_read_scope_finish_into_merges_and_detects_mutation() {
     );
 }
 
+#[test]
+fn collection_read_scope_finish_into_rejects_unadmitted_depth_overflow_without_corrupting_outer_scopes()
+ {
+    let cell = Value::cons(Value::fixnum(1), Value::NIL);
+    let mut target = capture(|| {
+        let _ = cell.cons_car();
+    })
+    .1
+    .expect("empty target capture succeeds");
+    assert!(target.unchanged());
+
+    let before_overflows = capture_overflow_stats().depth_overflows;
+    let mut outer_scopes = Vec::with_capacity(MAX_DEPTH);
+    for _ in 0..MAX_DEPTH {
+        outer_scopes.push(CollectionReadScope::begin());
+    }
+
+    // The (MAX_DEPTH + 1)-th scope is unadmitted (`active == false`).
+    // Finishing it via `finish_into` must record a depth overflow, invalidate
+    // `target`, return `false`, and leave all `MAX_DEPTH` active outer scopes
+    // intact so their subsequent `finish()`/`Drop` calls do not panic.
+    let overflow_scope = CollectionReadScope::begin();
+    assert!(
+        !overflow_scope.finish_into(&mut target),
+        "unadmitted overflow scope must return false from finish_into"
+    );
+    assert!(
+        !target.unchanged(),
+        "failed finish_into on overflow scope must invalidate target"
+    );
+    assert!(
+        capture_overflow_stats().depth_overflows > before_overflows,
+        "overflow finish_into must increment depth_overflows"
+    );
+
+    // Unwind all `MAX_DEPTH` active outer scopes in LIFO order: each was
+    // marked `DepthLimit` by the 9th `begin()` so `finish()` returns `None`,
+    // and crucially none of them panic or corrupt the TLS capture stack.
+    while let Some(scope) = outer_scopes.pop() {
+        assert!(
+            scope.finish().is_none(),
+            "depth-overflowed outer scope must cleanly return None without panicking"
+        );
+    }
+    assert!(
+        !is_active(),
+        "TLS capture stack must be empty after unwinding"
+    );
+    let (_, fresh) = capture(|| {
+        let _ = cell.cons_car();
+    });
+    assert!(
+        fresh.is_some(),
+        "subsequent capture must succeed cleanly after overflowed finish_into"
+    );
+}
+
 #[cfg(test)]
 #[path = "fast_paths_test.rs"]
 mod fast_paths;

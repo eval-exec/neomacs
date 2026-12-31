@@ -2952,114 +2952,14 @@ fn builtin_looking_at_with_state_and_syntax_properties(
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
+/// GNU `lisp/subr.el:5935`: `(defsubst looking-at-p (regexp) (looking-at regexp t))`.
+/// Delegate directly to [`builtin_looking_at_2`] with `inhibit_modify = t` so
+/// `looking-at-p` shares the exact same zero-temp-root and `AccessibleTextView`
+/// fast path as `looking-at`.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_looking_at_p(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    run_with_tty_escape_retry(eval, false, &args, |eval, quit_ctrl| {
-        builtin_looking_at_p_once(eval, &args, quit_ctrl)
-    })
-}
-
-#[allow(dead_code)]
-fn builtin_looking_at_p_once(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-    quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> EvalResult {
     expect_args("looking-at-p", args, 1)?;
-    let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
-        .map(|v| !v.is_nil())
-        .unwrap_or(true);
-    let search_spaces = SearchSpacesState::from_eval(eval);
-    let whitespace_regexp = search_spaces.whitespace_regexp();
-    let mut lazy = AnchoredPropertize::new(&eval.edit.buffers);
-    loop {
-        let (syntax_properties, lazy_relevant) = prepare_current_buffer_regexp_syntax_to_reporting(
-            eval,
-            args[0],
-            case_fold,
-            false,
-            whitespace_regexp,
-            Some(lazy.target_lisp),
-        )?;
-        let crossed = std::cell::Cell::new(None);
-        let frontier = AnchoredPropertize::frontier_byte(eval, lazy_relevant)
-            .map(|byte| super::regex::PropertizeFrontier::new(byte, &crossed));
-        let mut match_context = current_buffer_regexp_match_context(
-            eval.variables(),
-            &eval.edit.buffers,
-            current_word_boundary_lookup(eval),
-            syntax_properties,
-        );
-        if let Some(frontier) = frontier {
-            match_context = match_context.with_frontier(frontier);
-        }
-        let result = builtin_looking_at_p_with_state_and_syntax_properties_with_quit(
-            case_fold,
-            whitespace_regexp,
-            match_context,
-            &eval.edit.buffers,
-            args,
-            quit_ctrl,
-        );
-        if quit_ctrl.aborted() {
-            return Ok(Value::NIL);
-        }
-        if let Some(byte) = crossed.get()
-            && lazy.advance(&eval.edit.buffers, byte)
-        {
-            continue;
-        }
-        return result;
-    }
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_looking_at_p_with_state(
-    case_fold: bool,
-    buffers: &neovm_edit::buffer::BufferManager,
-    args: &[Value],
-) -> EvalResult {
-    let mut quit_ctrl = super::regex::RegexQuitControl::default();
-    builtin_looking_at_p_with_state_and_syntax_properties_with_quit(
-        case_fold,
-        None,
-        BufferRegexpMatchContext::new(
-            neovm_text::emacs_core::syntax::SyntaxProperties::Ignore,
-            neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default(),
-        ),
-        buffers,
-        args,
-        &mut quit_ctrl,
-    )
-}
-
-fn builtin_looking_at_p_with_state_and_syntax_properties_with_quit(
-    case_fold: bool,
-    whitespace_regexp: Option<&[u8]>,
-    match_context: BufferRegexpMatchContext<'_>,
-    buffers: &neovm_edit::buffer::BufferManager,
-    args: &[Value],
-    quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> EvalResult {
-    expect_args("looking-at-p", args, 1)?;
-    let pattern = expect_lisp_string(&args[0])?;
-
-    let buf = buffers
-        .current_buffer()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-
-    match super::regex::looking_at_lisp_with_posix_and_whitespace_with_quit(
-        buf,
-        pattern,
-        case_fold,
-        false,
-        whitespace_regexp,
-        match_context,
-        quit_ctrl,
-    ) {
-        Ok(published_match_data) => Ok(Value::bool_val(published_match_data.is_some())),
-        Err(msg) => Err(regex_error_signal(msg)),
-    }
+    builtin_looking_at_2(eval, args[0], Value::T)
 }
 
 #[doc(hidden)]
