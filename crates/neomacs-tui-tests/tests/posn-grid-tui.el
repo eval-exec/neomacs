@@ -124,6 +124,16 @@
           (overlay-put
            (make-overlay 14 14) 'before-string
            (propertize " " 'display '((margin right-margin) "OV")))))
+    ("margin-order"
+     . ,(lambda ()
+          (let ((show (lambda (margin string)
+                        (propertize " " 'display (list (list 'margin margin) string)))))
+            (insert (funcall show 'left-margin "A") (funcall show 'left-margin "BC")
+                    (funcall show 'right-margin "D") (funcall show 'right-margin "EF")
+                    "at the start\n"
+                    (funcall show 'left-margin "G") "x"
+                    (funcall show 'left-margin "HI") "start and middle\n"))
+          (set-window-margins nil 6 5)))
     ("header"
      . ,(lambda ()
           (setq header-line-format "HEAD")

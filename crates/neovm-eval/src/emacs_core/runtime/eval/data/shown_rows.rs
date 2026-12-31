@@ -22,8 +22,9 @@ use neovm_edit::buffer::LispCharPos1;
 use neovm_value::tagged::transport::SharedRoot;
 
 use super::window_state::{
-    DisplayPointSnapshot, DisplayRowEndSource, FringePlacement, PresentedDisplayStringGlyph,
-    ScrolledLineStart, TextAreaCoordinate, WindowDisplaySnapshot, WindowPart,
+    DisplayPointSnapshot, DisplayRowEndSource, FringePlacement, MarginBlanks,
+    PresentedDisplayStringGlyph, ScrolledLineStart, TextAreaCoordinate, WindowDisplaySnapshot,
+    WindowPart,
 };
 
 /// The final glyph rows of one laid-out window.
@@ -995,11 +996,13 @@ impl WindowDisplaySnapshot {
             };
             let mut glyphs = drawn().filter(|glyph| !is_filler(glyph));
             let mut col = 0;
+            let mut used = 0.0;
             let under = glyphs.find(|glyph| {
                 let width = glyph.materialized_pixel_advance(shown.column_width);
                 let found = x < width;
                 if !found {
                     x -= width;
+                    used += width;
                     col += shown.elements_in(width);
                 }
                 found
@@ -1024,6 +1027,13 @@ impl WindowDisplaySnapshot {
                         metrics.height
                     },
                 ),
+                // One stretch glyph fills the rest of a graphical margin.
+                None if shown.units == TextGeometryUnits::Pixels
+                    && self.margin_blanks == MarginBlanks::Filled
+                    && x < margin.width - used =>
+                {
+                    (col, px(margin.width - used), metrics.height)
+                }
                 None => (
                     col.max(blanks) + (x / shown.column_width) as i64,
                     0,
@@ -1033,7 +1043,6 @@ impl WindowDisplaySnapshot {
             posn.row = body_row;
             posn.dy = y - top;
         } else {
-            // A row below the text is one blank as wide as the margin.
             let (next_row, bottom) = text_rows()
                 .map(|row| {
                     let (body_row, top) = self.text_body_position(row.row, row.y);
@@ -1045,9 +1054,14 @@ impl WindowDisplaySnapshot {
             let below = (y - bottom).max(0);
             posn.row = next_row + below / line_height;
             posn.dy = below % line_height;
-            (posn.col, posn.width) = match shown.units {
-                TextGeometryUnits::Pixels => (0, px(margin.width)),
-                TextGeometryUnits::TerminalCells => (blanks + (x / shown.column_width) as i64, 0),
+            // GNU always fills the rows below the text, unless they show the
+            // blanks of a line number: such a row counts as one with text.
+            let is_filled = shown.units == TextGeometryUnits::Pixels
+                && (self.line_number_cols == 0 || self.margin_blanks == MarginBlanks::Filled);
+            (posn.col, posn.width) = if is_filled {
+                (0, px(margin.width))
+            } else {
+                (blanks + (x / shown.column_width) as i64, 0)
             };
             posn.height = line_height;
         }

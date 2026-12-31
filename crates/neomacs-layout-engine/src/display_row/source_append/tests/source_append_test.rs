@@ -8013,7 +8013,7 @@ fn buffer_text_window_terminal_right_border_request_installs_face_and_border() {
             StringSourceRootScope::CallbackFree,
             crate::types::OverlineMargin::GNU_DEFAULT,
         ),
-        &effective_default_face,
+        &crate::display_face_policy::WindowBlankFaces::of_text(effective_default_face),
     );
 
     let state = builder.finish(5, 1, 8.0, 16.0);
@@ -8063,7 +8063,7 @@ fn terminal_right_border_decoration_preserves_the_rows_semantic_role() {
             StringSourceRootScope::CallbackFree,
             crate::types::OverlineMargin::GNU_DEFAULT,
         ),
-        &effective_default_face,
+        &crate::display_face_policy::WindowBlankFaces::of_text(effective_default_face),
     );
 
     let state = builder.finish(5, 1, 8.0, 16.0);
@@ -8122,7 +8122,7 @@ fn terminal_right_border_face_id_comes_from_the_shared_frame_allocator() {
             StringSourceRootScope::CallbackFree,
             crate::types::OverlineMargin::GNU_DEFAULT,
         ),
-        &effective_default_face,
+        &crate::display_face_policy::WindowBlankFaces::of_text(effective_default_face),
     );
 
     assert_ne!(
@@ -8180,7 +8180,7 @@ fn buffer_text_window_terminal_right_border_request_pads_blank_rows_and_preserve
             StringSourceRootScope::CallbackFree,
             crate::types::OverlineMargin::GNU_DEFAULT,
         ),
-        &effective_default_face,
+        &crate::display_face_policy::WindowBlankFaces::of_text(effective_default_face),
     );
 
     let state = builder.finish(5, 3, 8.0, 16.0);
@@ -8291,7 +8291,7 @@ fn terminal_right_border_padding_uses_the_effective_window_default_face() {
             margins: crate::display_row::special_glyphs::WindowMarginColumns::default(),
         },
         &border_face,
-        &effective_default_face,
+        &crate::display_face_policy::WindowBlankFaces::of_text(effective_default_face),
     );
 
     let state = builder.finish(5, 1, 8.0, 16.0);

@@ -10,7 +10,7 @@ use neomacs_tui_tests::{TuiSession, compare_session_displays};
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/split_window_fill.el");
 
 /// The cases of the fixture, in its order.
-const CASES: [&str; 14] = [
+const CASES: [&str; 16] = [
     "short mode line",
     "empty mode line",
     "mode line that comes out empty",
@@ -25,6 +25,8 @@ const CASES: [&str; 14] = [
     "margin strings beside cut lines",
     "a right margin of one column",
     "strings in the margins",
+    "two strings in a margin",
+    "a margin face with a background",
 ];
 
 #[test]

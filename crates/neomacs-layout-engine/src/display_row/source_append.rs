@@ -640,11 +640,6 @@ impl<'face> SingleDisplayItemAppendContext<'face> {
         // content cannot leak into inline text geometry.
         let pending_non_text_area = source_state.take_pending_non_text_area();
         let face_scope = source_state.face_scope();
-        let structural_order = if position.col() == 0 {
-            crate::display_row::source_render::DisplayStructuralAreaOrder::BeforeExisting
-        } else {
-            crate::display_row::source_render::DisplayStructuralAreaOrder::AfterExisting
-        };
         for emission in pending_non_text_area {
             state.render_non_text_area_emission(
                 emission,
@@ -652,7 +647,6 @@ impl<'face> SingleDisplayItemAppendContext<'face> {
                 &self.frame,
                 face_ids,
                 face_id,
-                structural_order,
             );
         }
         outcome

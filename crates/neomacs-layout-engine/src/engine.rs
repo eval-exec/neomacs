@@ -3430,7 +3430,7 @@ impl LayoutEngine {
         window_geometry: crate::display_frame_output::WindowFrameGeometry,
         info: &WindowInfo,
         divider_paint: crate::window_layout::WindowDividerPaint,
-        effective_default_face: Option<&crate::display_face_policy::EffectiveWindowDefaultFace>,
+        blank_faces: Option<&crate::display_face_policy::WindowBlankFaces>,
         face_resolver: &super::neovm_bridge::FaceResolver,
         face_attempt: &FrameFaceAttempt,
     ) {
@@ -3443,7 +3443,7 @@ impl LayoutEngine {
                 window_geometry,
                 info,
                 divider_paint,
-                effective_default_face,
+                blank_faces,
             ),
             // Decorations emit native border/marker items. Their services
             // carry neither a display host nor a Lisp face realizer.
@@ -6055,8 +6055,8 @@ impl LayoutEngine {
                         let wid = DisplayWindowId::new(retained_params.window_id);
                         let _window_face_scope =
                             face_resolver.enter_window_scope(Vec::new(), Some(window_id.0));
-                        let (effective_default_face, line_number_field) = {
-                            let effective_default_face =
+                        let (blank_faces, line_number_field) = {
+                            let blank_faces =
                                 evaluator.buffer_manager().get(live_buf_id).map(|buffer| {
                                     let view =
                                         crate::neovm_bridge::BorrowedLayoutBuffer::for_window_with_symbols(
@@ -6082,9 +6082,16 @@ impl LayoutEngine {
                                         .resolve_fixed_face(
                                             neovm_core::emacs_core::intern::WellKnown::Default,
                                         );
-                                    crate::display_face_policy::EffectiveWindowDefaultFace::resolve(
+                                    let text = crate::display_face_policy::EffectiveWindowDefaultFace::resolve(
                                         &face_resolver,
                                         &resolved_default,
+                                        &mut face_attempt,
+                                    );
+                                    crate::display_face_policy::WindowBlankFaces::resolve(
+                                        text,
+                                        &face_resolver,
+                                        &view,
+                                        &retained_params,
                                         &mut face_attempt,
                                     )
                                 });
@@ -6096,7 +6103,7 @@ impl LayoutEngine {
                                     )
                                 })
                                 .flatten();
-                            (effective_default_face, line_number_field)
+                            (blank_faces, line_number_field)
                         };
                         crate::window_output::begin_text_window_output(
                             self.frame_output.text_window_output_target(),
@@ -6125,7 +6132,7 @@ impl LayoutEngine {
                                 content_kind: skip.display_snapshot.content_kind,
                             },
                         );
-                        if let Some(eff) = effective_default_face.as_ref()
+                        if let Some(eff) = blank_faces.as_ref().map(|faces| faces.text())
                             && eff.face_id() != FaceId::new(0)
                             && retained_layout_box.body().height > 0.0
                         {
@@ -6148,6 +6155,13 @@ impl LayoutEngine {
                                     ),
                                     face_id: eff.face_id(),
                                 },
+                            );
+                        }
+                        if let Some(faces) = blank_faces.as_ref() {
+                            faces.margin().publish(
+                                &mut self.frame_output.text_window_output_target(),
+                                &retained_params,
+                                &retained_layout_box,
                             );
                         }
                         let mut reused_chrome_rows = 0usize;
@@ -6307,7 +6321,7 @@ impl LayoutEngine {
                                 window_geometry,
                                 &info,
                                 retained_layout_box.divider_paint(),
-                                effective_default_face.as_ref(),
+                                blank_faces.as_ref(),
                                 &face_resolver,
                                 &face_attempt,
                             );
@@ -7062,15 +7076,15 @@ impl LayoutEngine {
                     };
                 lisp_ledger.finish_hook_resume(window_id);
                 let params = &live_inputs.window;
-                let (accepted_layout_box, effective_default_face) = match window_layout {
+                let (accepted_layout_box, blank_faces) = match window_layout {
                     WindowLayoutOutcome::Stable {
                         layout_box,
-                        effective_default_face,
+                        blank_faces,
                         chrome,
                     } => {
                         window_chrome_metrics
                             .insert(DisplayWindowId::new(params.window_id), chrome);
-                        (layout_box, Some(effective_default_face))
+                        (layout_box, Some(blank_faces))
                     }
                     WindowLayoutOutcome::Skipped => (layout_box, None),
                     // The placeholder height is not inserted. Later windows
@@ -7195,7 +7209,7 @@ impl LayoutEngine {
                             window_geometry,
                             &info,
                             accepted_layout_box.divider_paint(),
-                            effective_default_face.as_ref(),
+                            blank_faces.as_ref(),
                             &face_resolver,
                             &face_attempt,
                         );
@@ -12763,8 +12777,7 @@ impl LayoutEngine {
 
         drop(freshness_after_leaf);
         let completed_body_key;
-        let (redisplay_positions, effective_default_face, line_number_field) = match render_outcome
-        {
+        let (redisplay_positions, blank_faces, line_number_field) = match render_outcome {
             BufferSourceRenderAttemptOutcome::GlyphMatrixCapacityExhausted => {
                 if let Some(attempt) = window_end_attempt.take() {
                     evaluator.reject_redisplay_window_end_attempt(attempt);
@@ -13120,7 +13133,7 @@ impl LayoutEngine {
                 window_end_record,
                 freshness_before_chrome,
                 chrome_lisp_admission: _,
-                effective_default_face,
+                blank_faces,
                 cursor_only,
                 reused_matrix_rows,
                 line_number_field_width,
@@ -13266,7 +13279,7 @@ impl LayoutEngine {
                 }
                 (
                     redisplay_positions,
-                    effective_default_face,
+                    blank_faces,
                     LineNumberFieldWidth::measured(line_number_field_width),
                 )
             }
@@ -13300,7 +13313,7 @@ impl LayoutEngine {
             .map(WindowChromeMetrics::from_snapshot)
             .unwrap_or(assumed);
         let outcome = if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
-            WindowLayoutOutcome::exhaustion(*layout_box, effective_default_face)
+            WindowLayoutOutcome::exhaustion(*layout_box, blank_faces)
         } else {
             // The chrome metrics are publishable only when every image this
             // walk measured is decoded, or the frame is at its resolve pass
@@ -13310,7 +13323,7 @@ impl LayoutEngine {
             WindowLayoutOutcome::from_walk_measurement(
                 *layout_box,
                 measured,
-                effective_default_face,
+                blank_faces,
                 lisp_ledger.sync_image_resolve_pass,
                 lisp_ledger.pending_image_settlement(&self.pending_sync_images),
             )

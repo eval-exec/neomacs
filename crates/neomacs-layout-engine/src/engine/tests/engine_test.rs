@@ -31575,16 +31575,10 @@ fn layout_frame_rust_keeps_changed_margin_marker_among_dense_empty_gutter_overla
         glyphs_logical_text(&changed.glyphs[GlyphArea::Text.index()]),
         "    2 changed line "
     );
-    let structural_width = |row: &GlyphRow| {
-        row.glyphs[GlyphArea::LeftMargin.index()]
-            .iter()
-            .filter(|glyph| !glyph.padding)
-            .map(|glyph| glyph.pixel_width)
-            .sum::<f32>()
-    };
+    assert!(first.glyphs[GlyphArea::LeftMargin.index()].is_empty());
     assert_eq!(
-        structural_width(first),
-        structural_width(changed),
+        state.glyph_row_area_layout(entry, first),
+        state.glyph_row_area_layout(entry, changed),
         "empty and populated explicit margins must occupy the same fixed lane"
     );
     assert_eq!(

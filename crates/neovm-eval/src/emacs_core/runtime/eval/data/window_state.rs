@@ -4195,6 +4195,17 @@ impl SnapshotContentKind {
     }
 }
 
+/// The cells of a window's margins that show no string.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarginBlanks {
+    /// They have no glyph.
+    #[default]
+    Empty,
+    /// The rows are filled to the end of the margin in the `margin` face (GNU
+    /// `extend_face_to_end_of_line`, src/xdisp.c).
+    Filled,
+}
+
 /// Last authoritative redisplay geometry for a live leaf window.
 #[derive(Clone, Debug)]
 pub struct WindowDisplaySnapshot {
@@ -4206,6 +4217,8 @@ pub struct WindowDisplaySnapshot {
     pub cell_origin: CellOrigin,
     /// Immutable regions produced by the same completed redisplay.
     pub regions: PresentedWindowRegions,
+    /// What the cells of the margins that no glyph covers are.
+    pub margin_blanks: MarginBlanks,
     /// Whether redisplay materialized the window body and chrome in this snapshot.
     pub regions_materialized: bool,
     /// Body-local row mapping published by the producer, independent of chrome
@@ -6444,6 +6457,7 @@ impl WindowDisplaySnapshot {
             content_kind: SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY,
             cell_origin: Default::default(),
             regions: Default::default(),
+            margin_blanks: MarginBlanks::Empty,
             regions_materialized: false,
             body_rows: Vec::new(),
             text_area_left_offset: 0,
@@ -6491,6 +6505,7 @@ impl WindowDisplaySnapshot {
             content_kind,
             cell_origin,
             regions,
+            margin_blanks,
             regions_materialized,
             body_rows,
             text_area_left_offset,
@@ -6659,6 +6674,7 @@ impl WindowDisplaySnapshot {
             content_kind: *content_kind,
             cell_origin: *cell_origin,
             regions: *regions,
+            margin_blanks: *margin_blanks,
             regions_materialized: *regions_materialized,
             body_rows: translated_body_rows,
             text_area_left_offset: *text_area_left_offset,
@@ -7450,6 +7466,7 @@ impl PartialEq for WindowDisplaySnapshot {
         self.window_id == other.window_id
             && self.cell_origin == other.cell_origin
             && self.regions == other.regions
+            && self.margin_blanks == other.margin_blanks
             && self.regions_materialized == other.regions_materialized
             && self.body_rows == other.body_rows
             && self.text_area_left_offset == other.text_area_left_offset
@@ -7486,6 +7503,7 @@ impl Default for WindowDisplaySnapshot {
             content_kind: SnapshotContentKind::FullPresentation,
             cell_origin: CellOrigin::default(),
             regions: PresentedWindowRegions::default(),
+            margin_blanks: MarginBlanks::Empty,
             regions_materialized: false,
             body_rows: Vec::new(),
             text_area_left_offset: 0,

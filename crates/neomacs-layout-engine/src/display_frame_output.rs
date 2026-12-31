@@ -1,4 +1,4 @@
-use crate::display_face_policy::EffectiveWindowDefaultFace;
+use crate::display_face_policy::WindowBlankFaces;
 use crate::display_status_line::{
     ChromeRowRenderServices, FrameChromeOutputTarget, FrameTabBarDisplayRowRender,
     FrameTabBarDisplayRowRenderState, FrameTabBarDisplayRowRequest,
@@ -359,7 +359,7 @@ impl FrameOutputOwner {
         // Both fresh and retained windows reach this point with their accepted remap.
         if request.params.window_system
             && request.info.selected
-            && let Some(default) = request.effective_default_face
+            && let Some(default) = request.blank_faces.map(WindowBlankFaces::text)
             && default.face_id() != FaceId::new(0)
         {
             let id = default.face_id();
@@ -871,7 +871,7 @@ pub(crate) struct WindowFrameDecorationsRenderRequest<'a> {
     geometry: WindowFrameGeometry,
     info: &'a WindowInfo,
     divider_paint: WindowDividerPaint,
-    effective_default_face: Option<&'a EffectiveWindowDefaultFace>,
+    blank_faces: Option<&'a WindowBlankFaces>,
 }
 
 impl<'a> WindowFrameDecorationsRenderRequest<'a> {
@@ -881,7 +881,7 @@ impl<'a> WindowFrameDecorationsRenderRequest<'a> {
         geometry: WindowFrameGeometry,
         info: &'a WindowInfo,
         divider_paint: WindowDividerPaint,
-        effective_default_face: Option<&'a EffectiveWindowDefaultFace>,
+        blank_faces: Option<&'a WindowBlankFaces>,
     ) -> Self {
         Self {
             params,
@@ -889,7 +889,7 @@ impl<'a> WindowFrameDecorationsRenderRequest<'a> {
             geometry,
             info,
             divider_paint,
-            effective_default_face,
+            blank_faces,
         }
     }
 
@@ -945,7 +945,7 @@ impl<'a> WindowFrameDecorationsRenderRequest<'a> {
                 Color::from_pixel(self.frame_params.vertical_border_fg),
             );
         } else {
-            if let Some(effective_default_face) = self.effective_default_face {
+            if let Some(blank_faces) = self.blank_faces {
                 TextWindowTerminalRightBorderRequest::new(
                     self.frame_params.char_width,
                     crate::display_row::special_glyphs::WindowMarginColumns::of_window(self.params),
@@ -953,7 +953,7 @@ impl<'a> WindowFrameDecorationsRenderRequest<'a> {
                 .install_and_apply(
                     state.text_window_output_target(),
                     render_services,
-                    effective_default_face,
+                    blank_faces,
                 );
             }
         }

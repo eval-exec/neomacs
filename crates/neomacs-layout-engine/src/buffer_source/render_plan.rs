@@ -18,7 +18,7 @@ use crate::display_cursor::{
     CursorGlyphFaceColors, CursorVisualColumnResolutionRequest, ResolvedBoxCursorPaint,
     ResolvedCursorCoordinatePair, cursor_style_for_window,
 };
-use crate::display_face_policy::EffectiveWindowDefaultFace;
+use crate::display_face_policy::{EffectiveWindowDefaultFace, WindowBlankFaces};
 use crate::display_row::append_context::DisplayRowAppendSurface;
 use crate::display_row::face_environment::FrameFaces;
 use crate::display_row::face_state::{
@@ -910,7 +910,7 @@ impl BufferSourceOutputSetup {
         B,
         FS: crate::neovm_bridge::FaceServices,
     >(
-        self,
+        mut self,
         walk_setup: &mut BufferSourceWalkSetup,
         state: BufferSourceRenderAttemptContext<'_, '_, FS>,
         chrome_request: WindowChromeRowsRenderRequest<'_, '_>,
@@ -961,6 +961,19 @@ impl BufferSourceOutputSetup {
             geometry,
             layout_box,
         );
+        let blank_faces = WindowBlankFaces::resolve(
+            effective_default_face,
+            face_resolver.resolver(),
+            buffer,
+            params,
+            &mut face_ids,
+        );
+        blank_faces
+            .margin()
+            .publish(&mut output.output_target(), params, layout_box);
+        self.begin_request = self
+            .begin_request
+            .with_margin_blanks(blank_faces.margin().blanks());
 
         let has_overlays = !buffer.layout_overlays().is_empty();
         // Live, complete source absence is stronger than glyph provenance:
@@ -1373,7 +1386,7 @@ impl BufferSourceOutputSetup {
                 window_end_record: publish_request.window_end_record(redisplay_positions),
                 freshness_before_chrome,
                 chrome_lisp_admission,
-                effective_default_face,
+                blank_faces,
                 cursor_only: true,
                 reused_matrix_rows: None,
                 line_number_field_width: line_number_field.extent().get(),
@@ -2165,7 +2178,7 @@ impl BufferSourceOutputSetup {
                 window_end_record: publish_request.window_end_record(redisplay_positions),
                 freshness_before_chrome,
                 chrome_lisp_admission,
-                effective_default_face,
+                blank_faces,
                 cursor_only: false,
                 reused_matrix_rows: Some(reused_matrix_rows),
                 line_number_field_width: line_number_field.extent().get(),
@@ -2680,7 +2693,7 @@ impl BufferSourceOutputSetup {
             window_end_record: publish_request.window_end_record(redisplay_positions),
             freshness_before_chrome,
             chrome_lisp_admission,
-            effective_default_face,
+            blank_faces,
             cursor_only: false,
             reused_matrix_rows: None,
             line_number_field_width: line_number_field.extent().get(),

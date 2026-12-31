@@ -1003,7 +1003,7 @@ fn divider_corner_rectangles_separate_canonical_hit_and_visual_ownership() {
 
 #[test]
 fn render_window_decorations_installs_cursor_window_face_when_use_default_background_is_false() {
-    use crate::display_face_policy::EffectiveWindowDefaultFace;
+    use crate::display_face_policy::{EffectiveWindowDefaultFace, WindowBlankFaces};
     use crate::frame_face_arena::FrameFaceArena;
     use crate::neovm_bridge::{DividerCornerPolicy, FaceResolver, ResolvedFace};
     use crate::string_property_snapshot::StringSourceRootScope;
@@ -1061,7 +1061,7 @@ fn render_window_decorations_installs_cursor_window_face_when_use_default_backgr
             geometry,
             &info,
             divider_paint,
-            Some(&effective),
+            Some(&WindowBlankFaces::of_text(effective)),
         ),
         ChromeRowRenderServices::new(
             crate::font::frame_fonts::FrameFonts::cells(),

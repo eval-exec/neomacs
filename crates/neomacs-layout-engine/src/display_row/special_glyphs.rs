@@ -1,6 +1,6 @@
 //! Right-edge truncation/continuation markers and the right window border — GNU's special glyphs (`produce_special_glyphs`, xdisp.c; `IT_TRUNCATION`/`IT_CONTINUATION`). Relocated out of display_row_append.rs (pure move, no behavior change).
 
-use crate::display_face_policy::EffectiveWindowDefaultFace;
+use crate::display_face_policy::WindowBlankFaces;
 use crate::display_item::{
     DisplayItem, DisplayItemKind, DisplayLength, DisplayStretch, DisplayStretchWidth,
     DisplayTextRun, RenderFaceRef, SourceSpan,
@@ -752,7 +752,7 @@ fn pad_row_to_right_border(
     row: &mut GlyphRow,
     target_col: usize,
     request: TextWindowRightBorder,
-    padding_face: &EffectiveWindowDefaultFace,
+    blank_faces: &WindowBlankFaces,
     matrix_cols: usize,
     render_services: &mut ChromeRowRenderServices<'_, '_>,
 ) -> usize {
@@ -763,7 +763,7 @@ fn pad_row_to_right_border(
     let mut current_cols = trimmed.text_cols.get();
 
     let mut source_offset = 0usize;
-    let padding_face_id = padding_face.face_id();
+    let padding = blank_faces.text();
     let leading_padding = before_final_cols.saturating_sub(current_cols);
     if leading_padding > 0 {
         render_right_border_text(
@@ -772,8 +772,8 @@ fn pad_row_to_right_border(
             RightBorderTextRenderRequest {
                 text: " ".repeat(leading_padding),
                 area: GlyphArea::Text,
-                face_id: padding_face_id,
-                base_face: padding_face.face(),
+                face_id: padding.face_id(),
+                base_face: padding.face(),
                 char_width: request.char_width,
                 matrix_cols,
                 source_offset,
@@ -793,7 +793,7 @@ fn pad_row_to_right_border(
                 text: "$".into(),
                 area: GlyphArea::Text,
                 face_id: glyph.face_id,
-                base_face: padding_face.face(),
+                base_face: padding.face(),
                 char_width: request.char_width,
                 matrix_cols,
                 source_offset,
@@ -812,8 +812,8 @@ fn pad_row_to_right_border(
             RightBorderTextRenderRequest {
                 text: " ".repeat(trailing_padding),
                 area: GlyphArea::Text,
-                face_id: padding_face_id,
-                base_face: padding_face.face(),
+                face_id: padding.face_id(),
+                base_face: padding.face(),
                 char_width: request.char_width,
                 matrix_cols,
                 source_offset,
@@ -830,7 +830,7 @@ fn install_right_border_from_source_request(
     row: &mut GlyphRow,
     request: TextWindowRightBorder,
     border_face: &ResolvedFace,
-    padding_face: &EffectiveWindowDefaultFace,
+    blank_faces: &WindowBlankFaces,
     matrix_cols: usize,
     render_services: &mut ChromeRowRenderServices<'_, '_>,
 ) {
@@ -856,12 +856,12 @@ fn install_right_border_from_source_request(
             row,
             target_col,
             request,
-            padding_face,
+            blank_faces,
             row_cols,
             render_services,
         )
     };
-    fill_right_margin_to_border(row, columns.right_margin, request, padding_face);
+    fill_right_margin_to_border(row, columns.right_margin, request, blank_faces);
     render_right_border_text(
         row,
         render_services,
@@ -885,7 +885,7 @@ fn fill_right_margin_to_border(
     row: &mut GlyphRow,
     columns: usize,
     request: TextWindowRightBorder,
-    padding_face: &EffectiveWindowDefaultFace,
+    blank_faces: &WindowBlankFaces,
 ) {
     let margin = &mut row.glyphs[GlyphArea::RightMargin.index()];
     let shown = trim_glyphs_to_columns(margin, columns, request.char_width)
@@ -896,7 +896,7 @@ fn fill_right_margin_to_border(
         margin.push(
             Glyph::stretch(
                 u16::try_from(blanks).unwrap_or(u16::MAX),
-                padding_face.face_id(),
+                blank_faces.margin_blank_face_id(),
             )
             .with_provenance(GlyphProvenance::LineEnd)
             .with_pixel_width(blanks as f32 * request.char_width),
@@ -919,7 +919,7 @@ struct TextWindowRightBorderRowsMutation<'base, 'emit, 'face> {
     render_services: ChromeRowRenderServices<'emit, 'face>,
     request: TextWindowRightBorder,
     border_face: &'base ResolvedFace,
-    padding_face: &'base EffectiveWindowDefaultFace,
+    blank_faces: &'base WindowBlankFaces,
 }
 
 impl DisplayWindowRowsMutation for TextWindowRightBorderRowsMutation<'_, '_, '_> {
@@ -928,7 +928,7 @@ impl DisplayWindowRowsMutation for TextWindowRightBorderRowsMutation<'_, '_, '_>
             row,
             self.request,
             self.border_face,
-            self.padding_face,
+            self.blank_faces,
             matrix_cols,
             &mut self.render_services,
         );
@@ -982,13 +982,13 @@ pub(crate) fn install_text_window_right_border_rows(
     render_services: ChromeRowRenderServices<'_, '_>,
     request: TextWindowRightBorder,
     border_face: &ResolvedFace,
-    padding_face: &EffectiveWindowDefaultFace,
+    blank_faces: &WindowBlankFaces,
 ) {
     output_builder.apply_last_window_rows_mutation(TextWindowRightBorderRowsMutation {
         render_services,
         request,
         border_face,
-        padding_face,
+        blank_faces,
     });
 }
 
@@ -996,7 +996,7 @@ pub(crate) fn install_text_window_terminal_right_border(
     output_builder: &mut DisplayOutputBuilder,
     request: TextWindowTerminalRightBorder,
     mut render_services: ChromeRowRenderServices<'_, '_>,
-    effective_default_face: &EffectiveWindowDefaultFace,
+    blank_faces: &WindowBlankFaces,
 ) -> FaceId {
     let border_face = render_services.resolve_frame_named_face(request.face_name);
     // GNU draws every realized face id from the single per-frame face cache
@@ -1021,7 +1021,7 @@ pub(crate) fn install_text_window_terminal_right_border(
             margins: request.margins,
         },
         &border_face,
-        effective_default_face,
+        blank_faces,
     );
     border_face_id
 }

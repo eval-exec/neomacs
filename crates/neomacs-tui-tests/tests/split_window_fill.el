@@ -82,7 +82,30 @@
            "\nface" (split-fill-margin
                       'right-margin (propertize "ab" 'face split-fill-red))
            "\nplain\n" (make-string 60 ?w)
-           (split-fill-margin 'right-margin "W") "\n")))))
+           (split-fill-margin 'right-margin "W") "\n")))
+    ("two strings in a margin"
+     . ,(lambda ()
+          (split-fill-margins)
+          (split-fill-show
+           nil (split-fill-margin 'left-margin "A") (split-fill-margin 'left-margin "B")
+           (split-fill-margin 'right-margin "CD") (split-fill-margin 'right-margin "EF")
+           "start\n" (split-fill-margin 'left-margin "G") "x"
+           (split-fill-margin 'left-margin "H") "middle\n"
+           (split-fill-margin 'left-margin "IJKL") (split-fill-margin 'left-margin "MN")
+           "long\n")
+          (let ((first (make-overlay 1 1)) (second (make-overlay 1 1)))
+            (overlay-put first 'priority 1)
+            (overlay-put first 'before-string (split-fill-margin 'right-margin "1"))
+            (overlay-put second 'priority 2)
+            (overlay-put second 'before-string (split-fill-margin 'right-margin "2")))))
+    ("a margin face with a background"
+     . ,(lambda ()
+          (set-face-background 'margin "red")
+          (split-fill-margins)
+          (split-fill-show
+           nil "text\n" (split-fill-margin 'left-margin "L")
+           (split-fill-margin 'right-margin "R") "strings\n\n"
+           (propertize "ab\n" 'face '(:background "blue" :extend t)) "end")))))
 
 (defun split-fill-next ()
   (interactive)

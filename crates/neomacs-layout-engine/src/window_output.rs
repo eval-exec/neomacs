@@ -2150,6 +2150,7 @@ pub(crate) struct WindowOutputEmitter {
     /// of chrome rows, which have no paragraphs.
     row_directions: Option<crate::row_directions::RowDirections>,
     geometry: WindowRowGeometry,
+    margin_blanks: neovm_core::window::MarginBlanks,
     eob_overlay_motion: neovm_core::window::EobOverlayMotionCoverage,
     current_automatic_mini_row_end: AutomaticMiniRowEnd,
     previous_automatic_mini_row_end: AutomaticMiniRowEnd,
@@ -2644,6 +2645,7 @@ impl WindowOutputEmitter {
             window_id,
             row_directions: None,
             geometry: WindowRowGeometry::new(text_row_base, text_x, window_top),
+            margin_blanks: neovm_core::window::MarginBlanks::Empty,
             eob_overlay_motion: neovm_core::window::EobOverlayMotionCoverage::NotObserved,
             current_automatic_mini_row_end: AutomaticMiniRowEnd::Ordinary,
             previous_automatic_mini_row_end: AutomaticMiniRowEnd::Ordinary,
@@ -2654,6 +2656,10 @@ impl WindowOutputEmitter {
             active_display_string_index: None,
             pending_display_string_row_end: None,
         }
+    }
+
+    pub(crate) fn set_margin_blanks(&mut self, blanks: neovm_core::window::MarginBlanks) {
+        self.margin_blanks = blanks;
     }
 
     pub(crate) fn set_row_directions(&mut self, directions: crate::row_directions::RowDirections) {
@@ -3637,6 +3643,7 @@ impl WindowOutputEmitter {
             content_kind,
             cell_origin,
             regions,
+            margin_blanks: self.margin_blanks,
             regions_materialized: true,
             body_rows: prepared_rows.body_rows,
             text_area_left_offset: (regions.text_body.x - regions.outer.x).round() as i64,
