@@ -614,6 +614,44 @@ fn charset_target_ranges_support_map_charsets() {
     );
 }
 
+/// The map of Adobe's symbol charset gives two characters for the code 0x6D,
+/// and both belong to the charset, also through a subset.
+#[test]
+fn charset_ranges_have_every_character_of_a_shared_code() {
+    crate::test_utils::init_test_tracing();
+    reset_charset_registry();
+
+    let mut args = vec![Value::NIL; 17];
+    args[0] = Value::symbol("symbol-test");
+    args[1] = Value::fixnum(1);
+    args[2] = Value::vector(vec![Value::fixnum(0x20), Value::fixnum(0xFE)]);
+    args[12] = Value::string("symbol");
+    builtin_define_charset_internal(&args).unwrap();
+    args[0] = Value::symbol("symbol-subset-test");
+    args[12] = Value::NIL;
+    args[13] = Value::list(vec![
+        Value::symbol("symbol-test"),
+        Value::fixnum(0x60),
+        Value::fixnum(0x6F),
+        Value::fixnum(0),
+    ]);
+    builtin_define_charset_internal(&args).unwrap();
+
+    for name in ["symbol-test", "symbol-subset-test"] {
+        for ranges in [
+            charset_target_ranges(name).expect("target ranges"),
+            map_charset_char_ranges(name, Some(0x6D), Some(0x6D)).expect("ranges of one code"),
+        ] {
+            for ch in [0xB5, 0x3BC] {
+                assert!(
+                    ranges.iter().any(|&(from, to)| (from..=to).contains(&ch)),
+                    "{name}: {ch:#x} in {ranges:x?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn charset_superset_supports_offsets_membership_and_ranges() {
     crate::test_utils::init_test_tracing();
