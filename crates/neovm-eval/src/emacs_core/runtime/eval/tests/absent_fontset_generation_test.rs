@@ -1,6 +1,7 @@
 //! Peer 5719: unlinked display fontsets have the exact empty generation.
 
 use super::Context;
+use crate::platform_surface::{PlatformSurface, test_override};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[test]
@@ -55,7 +56,8 @@ fn platform_policy_variable_changes_invalidate_redisplay_signature() {
     // Regression for #1665 / #1668: settings-only changes (for example from a
     // timer or process filter while idle) must change `RedisplaySignature` so
     // `Context::redisplay` publishes the updated NS settings / scroll policy.
-    crate::test_support::authority::with_platform_surface_for_test("ns", &mut || {
+    {
+        let _surface = test_override::install(PlatformSurface::Ns);
         let mut context = Context::new(crate::test_utils::unit_runtime());
         context
             .eval_str(
@@ -94,9 +96,10 @@ fn platform_policy_variable_changes_invalidate_redisplay_signature() {
                 "NS policy mutation {form} must report platform_policy diff"
             );
         }
-    });
+    }
 
-    crate::test_support::authority::with_platform_surface_for_test("x11", &mut || {
+    {
+        let _surface = test_override::install(PlatformSurface::X11);
         let mut context = Context::new(crate::test_utils::unit_runtime());
         let before = context.redisplay_signature();
         context
@@ -107,5 +110,5 @@ fn platform_policy_variable_changes_invalidate_redisplay_signature() {
             before, after,
             "x-scroll-event-delta-factor mutation must change RedisplaySignature"
         );
-    });
+    }
 }
