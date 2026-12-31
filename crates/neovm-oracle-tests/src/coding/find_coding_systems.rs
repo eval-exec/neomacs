@@ -181,3 +181,33 @@ fn coding_system_fixed_eol_with_eol_suffix_properties_and_repertoire() {
         ]],
     );
 }
+
+#[test]
+fn find_operation_coding_system_preserves_match_data_and_case_sensitivity() {
+    // GNU `Ffind_operation_coding_system` (`src/coding.c:10850`) calls
+    // `fast_string_match (XCAR (elt), target) >= 0`: it must neither clobber
+    // Lisp `match-data` nor honor `case-fold-search`.
+    let form = r#"(let ((file-coding-system-alist '(("\\.el\\'" . utf-8-unix))))
+  (string-match "b\\(c\\)" "abc")
+  (let ((before (match-data t)))
+    (list
+      before
+      (let ((case-fold-search t))
+        (list
+          (find-operation-coding-system 'write-region 1 2 "/tmp/demo.el")
+          (find-operation-coding-system 'write-region 1 2 "/tmp/demo.EL")))
+      (match-data t)
+      (let ((path (make-temp-file "neomacs-md-" nil ".el"))
+            (coding-system-for-write nil))
+        (unwind-protect
+            (with-temp-buffer
+              (setq-local buffer-file-coding-system nil)
+              (write-region "hello\n" nil path nil 'silent)
+              (match-data t))
+          (ignore-errors (delete-file path)))))))"#;
+
+    assert_oracle_parity_expect(
+        form,
+        expect![[r#""OK ((1 3 2 3) ((utf-8-unix . utf-8-unix) nil) (1 3 2 3) (1 3 2 3))""#]],
+    );
+}

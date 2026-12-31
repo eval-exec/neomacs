@@ -1620,7 +1620,9 @@ fn vm_font_stub_tail_uses_direct_dispatch() {
                  (condition-case nil
                      (font-variation-glyphs nil ?a)
                    (wrong-type-argument t))
-                 (null (fontset-font nil ?a))
+                 ;; GNU `Ffontset_font' signals on a non-GUI frame (GNU 31.1 oracle).
+                 (equal (condition-case err (fontset-font nil ?a) (error err))
+                        '(error "Can’t use fontsets in non-GUI frames"))
                  (condition-case nil
                      (fontset-info nil)
                    (error t))

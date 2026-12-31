@@ -1,10 +1,13 @@
 ;;; prefix-help.el --- Prefix help uses ordinary command dispatch -*- lexical-binding: t; -*-
 (defvar issue576-trace nil)
 (defun issue576-record (stage)
-  "Record STAGE, command keys, and their shift-translation state."
+  "Record STAGE, command keys, raw command keys, and shift-translation state."
   (when (eq this-command 'describe-prefix-bindings)
-    (push (list stage this-command (append (this-command-keys) nil)
-                this-command-keys-shift-translated) issue576-trace)))
+    (push (list stage this-command
+                (append (this-command-keys) nil)
+                (append (this-single-command-raw-keys) nil)
+                this-command-keys-shift-translated)
+          issue576-trace)))
 (defun issue576-pre () "Record prefix help before dispatch." (issue576-record 'pre))
 (defun issue576-post () "Record prefix help after dispatch." (issue576-record 'post))
 (add-hook 'pre-command-hook #'issue576-pre)

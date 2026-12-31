@@ -4243,6 +4243,14 @@ fn current_input_mode_rejects_args() {
 fn set_input_mode_toggles_interrupt_only() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
+    // GNU `Fset_quit_char` (`src/keyboard.c:12923-12927`) only updates
+    // `quit_char` when the process has a controlling tty; without `/dev/tty`
+    // (as under nextest), it stays at the default C-g (7).
+    let expected_quit_char = if crate::emacs_core::terminal::pure::has_controlling_tty() {
+        65
+    } else {
+        7
+    };
     let _ = builtin_set_input_mode(
         &mut ev,
         &[Value::NIL, Value::T, Value::NIL, Value::fixnum(65)],
@@ -4250,7 +4258,12 @@ fn set_input_mode_toggles_interrupt_only() {
     .unwrap();
     assert_eq!(
         builtin_current_input_mode(&mut ev, &[]).unwrap(),
-        Value::list(vec![Value::NIL, Value::NIL, Value::T, Value::fixnum(65)])
+        Value::list(vec![
+            Value::NIL,
+            Value::NIL,
+            Value::T,
+            Value::fixnum(expected_quit_char),
+        ])
     );
 
     let _ = builtin_set_input_mode(
@@ -4260,7 +4273,12 @@ fn set_input_mode_toggles_interrupt_only() {
     .unwrap();
     assert_eq!(
         builtin_current_input_mode(&mut ev, &[]).unwrap(),
-        Value::list(vec![Value::T, Value::NIL, Value::T, Value::fixnum(65)])
+        Value::list(vec![
+            Value::T,
+            Value::NIL,
+            Value::T,
+            Value::fixnum(expected_quit_char),
+        ])
     );
 }
 

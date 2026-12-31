@@ -43,15 +43,19 @@ fn check_prefix_help(shifted: bool) {
     assert_eq!(result.exit_code, Some(0), "{result:#?}");
     let snapshot = std::fs::read_to_string(&result.artifacts.frame_snapshot_txt)
         .expect("the command following prefix help must produce a rendered frame");
-    let (keys, flag) = if shifted {
-        ("f5 8", "t")
+    // GNU `read_key_sequence` (`src/keyboard.c:3366`) leaves `this-command-keys`
+    // at just the prefix when the help event (8) came from
+    // `unread-command-events`, while `this-single-command-raw-keys` includes
+    // both the prefix and the help key (verified on attested GNU 31.1 oracle).
+    let (keys, raw_keys, flag) = if shifted {
+        ("f5", "S-f5 8", "t")
     } else {
-        ("3 8", "nil")
+        ("3", "3 8", "nil")
     };
     for expected in [
         "prefix-help-session-alive".to_owned(),
-        format!("pre describe-prefix-bindings ({keys}) {flag}"),
-        format!("post describe-prefix-bindings ({keys}) {flag}"),
+        format!("pre describe-prefix-bindings ({keys}) ({raw_keys}) {flag}"),
+        format!("post describe-prefix-bindings ({keys}) ({raw_keys}) {flag}"),
     ] {
         assert!(
             snapshot.contains(&expected),

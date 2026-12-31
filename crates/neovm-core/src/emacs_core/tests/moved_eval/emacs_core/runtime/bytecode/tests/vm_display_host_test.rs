@@ -189,10 +189,12 @@ fn vm_make_frame_uses_gui_creation_path_when_display_host_is_active() {
 
     let requests = requests.borrow();
     assert_eq!(requests.len(), 1);
-    // 80x10 text plus 2*internal-border-width. GNU NS defaults
-    // `internal-border-width' to 2 (nsfns.m:1348 -> +4 px on both axes);
-    // GTK3/other ports default to 0.
-    let expected_width = if cfg!(target_os = "macos") { 804 } else { 800 };
+    // 80x10 text plus non-text chrome: left fringe (8) + right fringe (8) +
+    // default vertical scroll bar (16) + 2*internal-border-width. GNU NS
+    // defaults `internal-border-width' to 2 (nsfns.m:1348 -> +4 px on both
+    // axes); GTK3/other ports default to 0.
+    let side_chrome = 8 + 8 + crate::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX;
+    let expected_width = 800 + side_chrome + if cfg!(target_os = "macos") { 4 } else { 0 };
     assert_eq!(requests[0].width, expected_width);
     // 25×20 text. On Linux the creation request also adds the menu bar and
     // leaves the still-empty tool bar out (`gtkutil.c:1181-1182`,

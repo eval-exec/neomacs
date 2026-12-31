@@ -23,8 +23,12 @@
   (let ((line (concat (apply #'format fmt args) "\n")))
     (when exwm-interactive-probe--out
       (write-region line nil exwm-interactive-probe--out t 'silent))
-    (princ line)
-    (flush-standard-output)))
+    ;; In a GUI session `princ' with default `standard-output' writes into the
+    ;; echo area, whose trailing newline grows the minibuffer by a line and
+    ;; shrinks the tiled client until the next command clears the echo area.
+    (when noninteractive
+      (princ line)
+      (flush-standard-output))))
 
 (defun exwm-interactive-probe--start ()
   "Start EXWM, publish READY, and launch xterm through EXWM's s-& binding."
@@ -36,6 +40,12 @@
                 ([?\s-&] . (lambda (command)
                              (interactive (list (read-shell-command "$ ")))
                              (start-process-shell-command command nil command)))))
+        ;; GNU's `minibuffer-inactive-mode-map' binds `[mouse-1]' to
+        ;; `view-echo-area-messages', which calls `display-buffer' and splits a
+        ;; 160-column window horizontally.  The harness clicks the minibuffer
+        ;; afterwards only to prove the X11 pointer event does not flush a
+        ;; deferred C-x 2 split, so keep that click a no-op here.
+        (define-key minibuffer-inactive-mode-map [mouse-1] #'ignore)
         ;; Record that the requeued C-x 2 actually reached Emacs and invoked the
         ;; split command, independently of any geometry change.
         (advice-add 'split-window :before
