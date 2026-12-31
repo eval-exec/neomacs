@@ -18,15 +18,19 @@ impl Drop for StackReturnOverride {
 
 fn populated_stacks(function: &ByteCodeFunction) -> InterpreterStacks {
     let mut frames = Vec::with_capacity(8);
+    let ops_ptr = std::ptr::NonNull::from(function.executable_ops()).cast::<Op>();
+    let constants = function.constants();
     frames.push(InterpreterFrame {
         function: InterpreterFunction::new(function),
-        code: ActiveCodeView::of(function),
+        ops_ptr,
+        constants_ptr: constants.as_ptr(),
         frame_base: 0,
+        constants_len: constants.len().min(u32::MAX as usize) as u32,
         bytecode_position: 0,
         #[cfg(feature = "jit")]
-        resume: InterpreterResumePoint::new(0, false),
+        resume: InterpreterResumePoint::from_ptr(ops_ptr.as_ptr(), false),
         #[cfg(not(feature = "jit"))]
-        pc: 0,
+        pc_ptr: ops_ptr.as_ptr(),
         cleanup: InterpreterFrameCleanup::new(0, 0),
         caller_return: InterpreterCallerReturn::ENTRY,
         #[cfg(debug_assertions)]

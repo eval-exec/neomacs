@@ -3038,18 +3038,25 @@ fn vm_iterative_call_roots_exact_callee_after_self_redefinition_and_gc() {
 #[cfg(feature = "jit")]
 #[test]
 fn interpreter_resume_point_packs_pc_and_osr_state_in_one_word() {
-    let resume = InterpreterResumePoint::new(37, true);
+    let ops = [Op::Nil, Op::True, Op::Return];
+    let p0 = ops.as_ptr();
+    let p2 = unsafe { p0.add(2) };
+    let resume = InterpreterResumePoint::from_ptr(p2, true);
 
     assert_eq!(
         std::mem::size_of::<InterpreterResumePoint>(),
         std::mem::size_of::<usize>()
     );
-    assert_eq!(resume.pc(), 37);
+    assert_eq!(resume.pc_ptr(), p2);
     assert!(resume.osr_tried());
+    assert_eq!(resume.with_pc_ptr(p0).pc_ptr(), p0);
+    assert!(resume.with_pc_ptr(p0).osr_tried());
 
-    let fresh = InterpreterResumePoint::new(91, false);
-    assert_eq!(fresh.pc(), 91);
+    let fresh = InterpreterResumePoint::from_ptr(p0, false);
+    assert_eq!(fresh.pc_ptr(), p0);
     assert!(!fresh.osr_tried());
+    assert!(fresh.with_osr_tried(true).osr_tried());
+    assert_eq!(fresh.with_osr_tried(true).pc_ptr(), p0);
 }
 
 #[test]
@@ -8463,6 +8470,151 @@ fn vm_signal_payload_survives_gc_in_signal_hook_function() {
         crate::emacs_core::format_eval_result(&eval.eval_str("vm-signal-hook-seen")),
         "OK (arith-error (\"xxx\" (1 . 2)))"
     );
+}
+
+#[test]
+fn vm_fixnum_comparison_goto_if_nil_fusion_uses_one_dispatch_and_preserves_semantics() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
+
+    let cases: &[(Op, i64, i64, bool)] = &[
+        (Op::Eqlsign, 5, 5, true),
+        (Op::Eqlsign, 5, 6, false),
+        (Op::Gtr, 7, 3, true),
+        (Op::Gtr, 3, 7, false),
+        (Op::Lss, 3, 7, true),
+        (Op::Lss, 7, 3, false),
+        (Op::Leq, 5, 5, true),
+        (Op::Leq, 6, 5, false),
+        (Op::Geq, 5, 5, true),
+        (Op::Geq, 4, 5, false),
+    ];
+
+    for &(cmp_op, lhs, rhs, expected_truthy) in cases {
+        let mut func = ByteCodeFunction::new(LambdaParams::simple(vec![]));
+        func.set_lexical(true);
+        func.set_constants(vec![Value::fixnum(lhs), Value::fixnum(rhs)].into());
+        func.set_ops(vec![
+            Op::Constant(0),
+            Op::Constant(1),
+            cmp_op,
+            Op::GotoIfNil(6),
+            Op::True,
+            Op::Return,
+            Op::Nil,
+            Op::Return,
+        ]);
+        func.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(3));
+
+        reset_opcode_dispatch_count();
+        let result = new_vm(&mut eval)
+            .execute(&func, vec![])
+            .expect("fused comparison should execute");
+        let expected = if expected_truthy {
+            Value::T
+        } else {
+            Value::NIL
+        };
+        assert_eq!(result, expected, "op={cmp_op:?} lhs={lhs} rhs={rhs}");
+        assert_eq!(
+            opcode_dispatch_count(),
+            5,
+            "Constant + Constant + (Cmp+GotoIfNil fused) + (True|Nil) + Return = 5 dispatches"
+        );
+    }
+
+    // Non-fixnum fallback (float vs fixnum) must still execute the generic comparison
+    // and reach the independently addressable `GotoIfNil` cleanly.
+    let mut float_func = ByteCodeFunction::new(LambdaParams::simple(vec![]));
+    float_func.set_lexical(true);
+    float_func.set_constants(vec![Value::make_float(2.5), Value::fixnum(2)].into());
+    float_func.set_ops(vec![
+        Op::Constant(0),
+        Op::Constant(1),
+        Op::Gtr,
+        Op::GotoIfNil(6),
+        Op::True,
+        Op::Return,
+        Op::Nil,
+        Op::Return,
+    ]);
+    float_func.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(3));
+    let float_result = new_vm(&mut eval)
+        .execute(&float_func, vec![])
+        .expect("float comparison fallback should execute");
+    assert_eq!(float_result, Value::T);
+}
+
+#[test]
+fn vm_recent_interpreter_call_fast_path_handles_optionals_constants_and_redefinition() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
+    let callee_sym = intern("vm-recent-fast-path-callee");
+
+    // Callee with 1 required + 1 optional param: returns (cons arg opt-or-const).
+    let mut callee1 = ByteCodeFunction::new(LambdaParams {
+        required: vec![intern("x")],
+        optional: vec![intern("y")],
+        rest: None,
+    });
+    callee1.set_lexical(true);
+    callee1.set_constants(vec![Value::fixnum(100)].into());
+    callee1.set_ops(vec![
+        Op::StackRef(1), // x
+        Op::StackRef(1), // y (nil when omitted)
+        Op::GotoIfNotNil(4),
+        Op::Constant(0), // 100
+        Op::Cons,
+        Op::Return,
+    ]);
+    callee1.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(4));
+    eval.obarray
+        .set_symbol_function_id(callee_sym, Value::make_bytecode(callee1));
+
+    // Caller invokes `callee_sym` twice in a loop (1st populates `recent_interpreter_call`,
+    // 2nd hits the direct `PreparedRecentCall` fast path).
+    let mut caller = ByteCodeFunction::new(LambdaParams::simple(vec![intern("n")]));
+    caller.set_lexical(true);
+    caller.set_constants(vec![Value::from_sym_id(callee_sym), Value::fixnum(0)].into());
+    caller.set_ops(vec![
+        Op::Nil,         // acc
+        Op::StackRef(1), // n
+        Op::Constant(1), // 0
+        Op::Gtr,
+        Op::GotoIfNil(13),
+        Op::Constant(0), // callee_sym
+        Op::StackRef(2), // n
+        Op::Call(1),
+        Op::StackSet(1), // acc = result
+        Op::StackRef(1), // n
+        Op::Sub1,
+        Op::StackSet(2), // n = n - 1
+        Op::Goto(1),
+        Op::Return,
+    ]);
+    caller.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(4));
+
+    let res1 = new_vm(&mut eval)
+        .execute(&caller, vec![Value::fixnum(4)])
+        .expect("recent call loop should succeed");
+    assert_eq!(
+        crate::emacs_core::format_eval_result(&Ok(res1)),
+        "OK (1 . 100)"
+    );
+
+    // Redefine `callee_sym` — bumps `function_epoch`, invalidating `recent_interpreter_call`.
+    let mut callee2 = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
+    callee2.set_lexical(true);
+    callee2.set_constants(vec![Value::fixnum(777)].into());
+    callee2.set_ops(vec![Op::Constant(0), Op::Return]);
+    callee2.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(2));
+    eval.obarray
+        .set_symbol_function_id(callee_sym, Value::make_bytecode(callee2));
+
+    let res2 = new_vm(&mut eval)
+        .execute(&caller, vec![Value::fixnum(4)])
+        .expect("redefined recent call loop should succeed");
+    assert_eq!(res2, Value::fixnum(777));
 }
 
 #[path = "fixed_width_inline_route_test.rs"]

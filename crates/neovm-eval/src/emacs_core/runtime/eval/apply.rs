@@ -858,6 +858,9 @@ impl Context {
         debug_on_exit: bool,
         args: &[Value],
     ) -> SpecBinding {
+        if debug_on_exit {
+            self.debug_on_exit_armed = true;
+        }
         match args {
             [arg] => SpecBinding::Backtrace1 {
                 function,
@@ -1125,8 +1128,18 @@ impl Context {
     /// GNU `backtrace_debug_on_exit` (`src/lisp.h:3733-3738`) for the frame at
     /// `index`, answering `false` for anything that is not a backtrace frame so
     /// that a caller unbinding a plain `let` region asks the question safely.
+    #[inline(always)]
     #[doc(hidden)]
     pub fn backtrace_frame_wants_debug_on_exit(&self, index: usize) -> bool {
+        if !self.debug_on_exit_armed {
+            return false;
+        }
+        self.backtrace_frame_wants_debug_on_exit_slow(index)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn backtrace_frame_wants_debug_on_exit_slow(&self, index: usize) -> bool {
         match self.specpdl.get(index) {
             Some(SpecBinding::Backtrace { debug_on_exit, .. })
             | Some(SpecBinding::Backtrace1 { debug_on_exit, .. }) => *debug_on_exit,
@@ -1151,6 +1164,9 @@ impl Context {
     /// `if (backtrace_p (pdl))` guard in `Fbacktrace_debug` (`src/eval.c:4025`).
     #[doc(hidden)]
     pub fn set_backtrace_debug_on_exit(&mut self, index: usize, flag: bool) -> bool {
+        if flag {
+            self.debug_on_exit_armed = true;
+        }
         match self.specpdl.get_mut(index) {
             Some(SpecBinding::Backtrace { debug_on_exit, .. })
             | Some(SpecBinding::Backtrace1 { debug_on_exit, .. }) => {

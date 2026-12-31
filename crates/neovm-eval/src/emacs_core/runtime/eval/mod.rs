@@ -4869,6 +4869,11 @@ pub struct Context {
     /// Packed into the 7-byte alignment pad after `display_var_fingerprint_memo_active`
     /// so neither `quit_suspensions` nor `size_of::<Context>()` changes by a byte.
     pub(crate) role: ContextRole,
+    /// Monotonic latch set to `true` once any backtrace frame in this Context
+    /// has had `debug_on_exit` enabled (`set_backtrace_debug_on_exit(_, true)`).
+    /// Packed into the 2-byte alignment pad after `role` so neither any pinned
+    /// offset nor `size_of::<Context>()` changes by a byte.
+    pub(crate) debug_on_exit_armed: bool,
     /// Current nesting depth of `wait_reading_process_output` on this thread's
     /// `Context`, used to arm `WaitFdClaimReleaseGuard` eagerly on nested waits
     /// (matching GNU `record_unwind_protect_int(wait_reading_process_output_unwind)`

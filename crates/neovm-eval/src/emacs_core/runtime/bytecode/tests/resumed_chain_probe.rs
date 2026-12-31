@@ -375,7 +375,7 @@ impl<'a> Vm<'a> {
             .bc_frames
             .last()
             .ok_or("the entry frame is not context-rooted")?;
-        if entry_root.base != frames[0].frame_base {
+        if entry_root.base != frames[0].frame_base() {
             return Err("the entry frame is not context-rooted");
         }
         let aux_of = |depth: usize| -> (usize, Vec<usize>) {
@@ -397,9 +397,9 @@ impl<'a> Vm<'a> {
         };
         let mut snapshot = Vec::with_capacity(k + 1);
         for (i, frame) in frames.iter().enumerate() {
-            let start = frame.frame_base;
+            let start = frame.frame_base();
             let end = if i < k {
-                frames[i + 1].frame_base
+                frames[i + 1].frame_base()
             } else {
                 self.ctx.bc_buf.len()
             };
