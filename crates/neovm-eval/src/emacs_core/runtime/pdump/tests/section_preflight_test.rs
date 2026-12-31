@@ -14,6 +14,7 @@ fn minimal_sections(sentinel: &str) -> Vec<(DumpSectionKind, Vec<u8>)> {
             name: DumpNameId(0),
             canonical: true,
         }],
+        multibyte_ascii: Vec::new(),
     };
     let mut charsets = charset_image::empty_charset_registry();
     // Modern physical membership is explicit, even for an empty registry.
@@ -377,6 +378,7 @@ fn reject_extra_charset_before_interning(
                 canonical: true,
             })
             .collect(),
+        multibyte_ascii: Vec::new(),
     };
     let mut registry = charset_image::empty_charset_registry();
     registry.priority_identity_syms = Some(vec![types::DumpSymId(0), types::DumpSymId(1)]);

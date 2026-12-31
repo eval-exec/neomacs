@@ -505,7 +505,7 @@ impl SymbolRegistry {
                 SymbolNameOrigin::ReaderAtom => {
                     self.reader_name_atoms.remove(&id);
                 }
-                SymbolNameOrigin::AtomOnly => {}
+                SymbolNameOrigin::AtomOnly | SymbolNameOrigin::MultibyteAsciiAtom => {}
             }
             // A foreign heap materializing the name pinned the symbol, so
             // only its birth heap can hold a materialized name.

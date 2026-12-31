@@ -782,6 +782,21 @@ impl LispSymbol {
         function: Value,
         plist: Value,
     ) -> Self {
+        Self::from_dump_with_name_word(symbol_slot_name_word(id), flags, cell, function, plist)
+    }
+
+    /// Variant of [`Self::from_dump`] taking a pre-resolved `name_word` from
+    /// [`crate::intern::SymbolSlotNameWordReader`], allowing bulk obarray
+    /// restore to hold a single registry read lock across all symbols instead
+    /// of acquiring the lock twice per symbol.
+    #[doc(hidden)]
+    pub fn from_dump_with_name_word(
+        name_word: u32,
+        flags: DumpedSymbolFlags,
+        cell: DumpedCell,
+        function: Value,
+        plist: Value,
+    ) -> Self {
         // Pre-split this called `Self::new` and then overwrote the empty-slot
         // defaults (`neovm-core` `runtime/symbol/cell.rs`, `let mut sym =
         // Self::new(id)`). Same-crate inlining dropped those stores. After the
@@ -798,7 +813,7 @@ impl LispSymbol {
         sym_flags.set_declared_special(flags.declared_special);
         sym_flags.set_redirect(redirect);
         let mut sym = Self {
-            name: AtomicU32::new(symbol_slot_name_word(id)),
+            name: AtomicU32::new(name_word),
             flags: sym_flags,
             val: word,
             function: function.into(),

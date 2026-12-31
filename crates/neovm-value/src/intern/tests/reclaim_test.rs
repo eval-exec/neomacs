@@ -685,6 +685,29 @@ fn foreign_pin_mid_cycle_preserves_reader_atom_cell_value_across_sweep() {
             .slot(sym)
             .unwrap()
             .name_origin,
+        SymbolNameOrigin::MultibyteAsciiAtom
+    );
+    // Also exercise a genuine `ReaderAtom` (unibyte vs multibyte non-ASCII
+    // sharing the same identity atom) alongside `MultibyteAsciiAtom`.
+    let raw_bytes = b"pin-mid-cycle-\xc3\xa9-reader-atom";
+    let _ = global_symbol_registry().write().intern_reader_name(
+        LispString::from_unibyte_slice(raw_bytes),
+        ReaderSymbolKind::Canonical,
+    );
+    let declared_sym = global_symbol_registry().write().intern_reader_name(
+        LispString::from_emacs_bytes_with_declared_chars(
+            raw_bytes.to_vec(),
+            crate::heap_types::GnuDeclaredCharacterCount::try_from(raw_bytes.len() as i128)
+                .unwrap(),
+        ),
+        ReaderSymbolKind::Uninterned(SymbolLifetime::Collectable),
+    );
+    assert_eq!(
+        global_symbol_registry()
+            .read()
+            .slot(declared_sym)
+            .unwrap()
+            .name_origin,
         SymbolNameOrigin::ReaderAtom
     );
     let cell_val = heap.alloc_cons(TaggedValue::fixnum(333), TaggedValue::fixnum(444));

@@ -2428,6 +2428,13 @@ impl Obarray {
     /// `make_uninterned_symbol` where GNU uses `make-symbol`).
     pub fn intern_member(&mut self, name: &str) -> SymId {
         let id = intern(name);
+        self.intern_member_id(id)
+    }
+
+    /// Ensure an already-interned symbol id has an obarray slot and is marked
+    /// as a global obarray member, avoiding a redundant `intern(name)` lookup.
+    #[inline]
+    pub fn intern_member_id(&mut self, id: SymId) -> SymId {
         self.ensure_symbol_id(id);
         self.mark_global_member(id);
         id

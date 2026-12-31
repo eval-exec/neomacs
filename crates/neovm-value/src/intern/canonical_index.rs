@@ -13,6 +13,7 @@ use super::symbol_slots::SymbolSlots;
 use super::{FxHashMap, NameId, SymId, SymbolSlotState};
 use canonical_flag::CanonicalPublication;
 
+pub(crate) use canonical_flag::CanonicalBatchSnapshot;
 pub(in crate::intern) use canonical_flag::published;
 
 #[cfg(test)]

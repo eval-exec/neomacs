@@ -1631,6 +1631,45 @@ impl LispString {
             storage_capacity: 0,
         })
     }
+
+    /// Zero-allocation multibyte-ASCII alias of a borrowed/mapped property-free
+    /// plain-ASCII string (`schars == sbytes`, `is_ascii()`).
+    pub(crate) fn borrowed_multibyte_ascii_alias(&self) -> Option<LispString> {
+        if self.storage_capacity != 0
+            || self.has_intervals()
+            || !self.is_ascii()
+            || self.schars() != self.sbytes()
+        {
+            return None;
+        }
+        let byte_len = i64::try_from(self.sbytes()).ok()?;
+        Some(LispString {
+            size: self.size,
+            size_byte: byte_len,
+            intervals: AtomicPtr::new(std::ptr::null_mut()),
+            data: self.data,
+            storage_capacity: 0,
+        })
+    }
+
+    /// Zero-allocation unibyte-ASCII alias of a borrowed/mapped property-free
+    /// plain-ASCII string (`schars == sbytes`, `is_ascii()`).
+    pub(crate) fn borrowed_unibyte_ascii_alias(&self) -> Option<LispString> {
+        if self.storage_capacity != 0
+            || self.has_intervals()
+            || !self.is_ascii()
+            || self.schars() != self.sbytes()
+        {
+            return None;
+        }
+        Some(LispString {
+            size: self.size,
+            size_byte: -1,
+            intervals: AtomicPtr::new(std::ptr::null_mut()),
+            data: self.data,
+            storage_capacity: 0,
+        })
+    }
 }
 
 impl Clone for LispString {

@@ -398,6 +398,7 @@ fn empty_context_state() -> DumpContextState {
         symbol_table: types::DumpSymbolTable {
             names: Vec::new(),
             symbols: Vec::new(),
+            multibyte_ascii: Vec::new(),
         },
         tagged_heap: types::DumpTaggedHeap {
             objects: Vec::new(),

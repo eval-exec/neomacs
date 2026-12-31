@@ -494,6 +494,11 @@ impl LoadObjectDescriptors {
     }
 }
 
+struct PreloadSpanPlan {
+    placeholders: Vec<(u32, LoadedObjectSpan)>,
+    bytecode_extras: Vec<(u32, DumpVecLikeSpan)>,
+}
+
 pub(crate) struct TaggedLoadState<'a> {
     objects: LoadObjectDescriptors,
     spans: LoadedSpans<'a>,
@@ -668,27 +673,62 @@ impl<'a> LoadDecoder<'a> {
         &mut self,
         value_fixups_section: Option<&[u8]>,
     ) -> Result<(), DumpError> {
-        self.register_mapped_objects()?;
-        for index in 0..self.state.objects.len() {
-            if !self.object_needs_placeholder(index) {
-                continue;
-            }
-            self.allocate_tagged_placeholder(TaggedHeapRef {
-                index: index as u32,
-            })?;
+        let plan = self.register_mapped_objects_and_plan()?;
+        for (index, span) in plan.placeholders {
+            self.allocate_tagged_placeholder_with_span(TaggedHeapRef { index }, span)?;
         }
         if let Some(section) = value_fixups_section {
             self.apply_mapped_value_fixup_section(section)?;
         } else {
             self.apply_mapped_value_fixups()?;
         }
-        for index in 0..self.state.objects.len() {
-            if self.object_needs_no_post_fixup_population(index) {
-                continue;
+        match &self.state.objects {
+            LoadObjectDescriptors::File(descriptors) => {
+                // Visit only descriptor-backed objects and mapped bytecode
+                // stubs with trailing extras — skipping all ~150K self-contained
+                // conses, floats, strings, and plain vectors without 166K span
+                // decodes or 35K sparse HashMap misses.
+                let descriptor_indices: Vec<u32> = descriptors.object_indices().to_vec();
+                for index in descriptor_indices {
+                    if self.object_needs_no_post_fixup_population(index as usize) {
+                        continue;
+                    }
+                    self.populate_tagged_object(TaggedHeapRef { index })?;
+                }
+                for (index, obj_span) in plan.bytecode_extras {
+                    let idx = index as usize;
+                    if self.state.is_populated(idx) {
+                        continue;
+                    }
+                    let id = TaggedHeapRef { index };
+                    if self.state.objects.get(idx).is_some() {
+                        self.populate_tagged_object(id)?;
+                        continue;
+                    }
+                    let value = match self.state.cached_value(idx) {
+                        Some(v) => v,
+                        None => self.allocate_tagged_placeholder_with_span(
+                            id,
+                            LoadedObjectSpan::Vectorlike {
+                                object: obj_span,
+                                slots: None,
+                            },
+                        )?,
+                    };
+                    self.state.mark_populated(idx);
+                    self.populate_bytecode_from_extras_with_span(id, value, obj_span)?;
+                }
             }
-            self.populate_tagged_object(TaggedHeapRef {
-                index: index as u32,
-            })?;
+            LoadObjectDescriptors::Snapshot(_) => {
+                for index in 0..self.state.objects.len() {
+                    if self.object_needs_no_post_fixup_population(index) {
+                        continue;
+                    }
+                    self.populate_tagged_object(TaggedHeapRef {
+                        index: index as u32,
+                    })?;
+                }
+            }
         }
         self.hydrate_parked_weak_tables();
         // Every heap object the loader reconstructed from an image row is an
@@ -960,200 +1000,348 @@ impl<'a> LoadDecoder<'a> {
 
     #[doc(hidden)]
     pub fn register_mapped_objects(&self) -> Result<(), DumpError> {
+        self.register_mapped_objects_and_plan().map(|_| ())
+    }
+
+    /// Single-pass mapped-object registration plus preload worklist collection.
+    ///
+    /// Acquires `with_tagged_heap` ONCE around the span walk (instead of ~35K
+    /// TLS lookups), decodes each `SpanRow` once directly from the mapped
+    /// slice, and records the sparse `placeholders` and `bytecode_extras` lists
+    /// needed by subsequent preload passes.
+    fn register_mapped_objects_and_plan(&self) -> Result<PreloadSpanPlan, DumpError> {
         let mapped_heap = self.state.mapped_heap;
         let mut cons_run = MappedOffsetRun::new(std::mem::size_of::<ConsCell>() as u64, "cons");
         let mut float_run = MappedOffsetRun::new(std::mem::size_of::<FloatObj>() as u64, "float");
 
-        // Pre-size the heap-side registries: one counting pass over the span
-        // table is far cheaper than growing a 12K-entry FxHashMap by
-        // rehashing during registration.
-        let (veclikes, strings) = self.state.spans.count_vectorlikes_and_strings();
-        let has_mapped_objects =
-            veclikes > 0
-                || strings > 0
-                || self.state.spans.iter().any(|(_, r)| {
-                    matches!(r, LoadedObjectSpan::Cons(_) | LoadedObjectSpan::Float(_))
-                });
-        // SAFETY: pdump loader pre-reserves mapped-registry capacity and
-        // registers the single contiguous image backing (when mapped objects
-        // exist) during serial pdump load; never collects, re-enters
+        let summary = self.state.spans.summary();
+        let mut placeholders = Vec::with_capacity(summary.veclikes + 1024);
+        let mut bytecode_extras = Vec::new();
+        let object_count = self.state.objects.len();
+        let bc_obj_size = std::mem::size_of::<ByteCodeObj>();
+
+        // SAFETY: pdump loader runs serially during restore; registration only
+        // populates mapped-object metadata and never collects, re-enters
         // `with_tagged_heap`, mints capability tokens, or mutates Lisp payloads.
         unsafe {
-            with_tagged_heap(|heap| {
-                heap.reserve_mapped_object_capacity(veclikes, strings);
-                if has_mapped_objects && let Some(mapped_heap) = mapped_heap {
+            with_tagged_heap(|heap| -> Result<(), DumpError> {
+                heap.reserve_mapped_object_capacity(summary.veclikes, summary.strings);
+                if summary.has_mapped_objects
+                    && let Some(mapped_heap) = mapped_heap
+                {
                     let (ptr, len) = mapped_heap.backing_range();
                     heap.register_mapped_image_backing(ptr, len);
                 }
-            })
-        };
 
-        for (_index, record) in self.state.spans.iter() {
-            match record {
-                // Bare slot spans (bytecode constant pools) need no cell-range
-                // registration: the span is reached only through the owning
-                // function's LispValueVec and traced through its GC arm.
-                LoadedObjectSpan::SlotsOnly(_) => {}
-                LoadedObjectSpan::Cons(span) => {
-                    cons_run.push(span.offset, |run_start, run_len| {
-                        let mapped_heap = mapped_heap.ok_or_else(|| {
-                            DumpError::ImageFormatError(
-                                "dump reserves mapped cons objects but image has no heap section"
-                                    .into(),
-                            )
-                        })?;
-                        let ptr = mapped_heap.cons_cell_mut(DumpConsSpan { offset: run_start })?;
-                        let register = |heap: &mut neovm_value::tagged::gc::TaggedHeap| {
-                            // SAFETY: `ptr..ptr+run_len` is a validated cons
-                            // span in the loaded mapped image.
-                            unsafe { heap.register_mapped_cons_range(ptr, run_len) };
-                        };
-                        // SAFETY: registers mapped cons metadata during serial
-                        // pdump load; never collects, re-enters
-                        // `with_tagged_heap`, or mints capability tokens.
-                        unsafe { with_tagged_heap(register) };
-                        Ok(())
-                    })?;
-                }
-                LoadedObjectSpan::Float(span) => {
-                    float_run.push(span.offset, |run_start, run_len| {
-                        let mapped_heap = mapped_heap.ok_or_else(|| {
-                            DumpError::ImageFormatError(
-                                "dump reserves mapped float objects but image has no heap section"
-                                    .into(),
-                            )
-                        })?;
-                        let ptr = mapped_heap.float_obj_mut(DumpFloatSpan { offset: run_start })?;
-                        let register = |heap: &mut neovm_value::tagged::gc::TaggedHeap| {
-                            // SAFETY: `ptr..ptr+run_len` is a validated float
-                            // span in the loaded mapped image.
-                            unsafe { heap.register_mapped_float_range(ptr, run_len) };
-                        };
-                        // SAFETY: registers mapped float metadata during serial
-                        // pdump load; never collects, re-enters
-                        // `with_tagged_heap`, or mints capability tokens.
-                        unsafe { with_tagged_heap(register) };
-                        Ok(())
-                    })?;
-                }
-                LoadedObjectSpan::String { object: span, .. } => {
-                    let mapped_heap = mapped_heap.ok_or_else(|| {
-                        DumpError::ImageFormatError(
-                            "dump reserves mapped string objects but image has no heap section"
-                                .into(),
-                        )
-                    })?;
-                    let ptr = mapped_heap.string_obj_mut(span)?;
-                    let register = |heap: &mut neovm_value::tagged::gc::TaggedHeap| {
-                        // SAFETY: `ptr` is a validated mapped `StringObj` span
-                        // in the loaded image.
-                        unsafe {
-                            heap.register_mapped_string_object(
-                                ptr,
-                                std::mem::size_of::<StringObj>(),
-                            )
+                if let Some((payload, count)) = self.state.spans.mapped_payload() {
+                    use crate::emacs_core::pdump::object_starts::{
+                        FLAG_EXTRA_SPAN, ROW_SIZE, SPAN_CONS, SPAN_FLOAT, SPAN_SLOTS_ONLY,
+                        SPAN_STRING, SPAN_VECTORLIKE, SpanRow,
+                    };
+                    for (index, chunk) in payload.chunks_exact(ROW_SIZE).take(count).enumerate() {
+                        let row: SpanRow = bytemuck::pod_read_unaligned(chunk);
+                        match row.tag {
+                            SPAN_CONS => {
+                                cons_run.push(u64::from(row.a), |run_start, run_len| {
+                                    let mapped_heap = mapped_heap.ok_or_else(|| {
+                                        DumpError::ImageFormatError(
+                                            "dump reserves mapped cons objects but image has no heap section"
+                                                .into(),
+                                        )
+                                    })?;
+                                    let ptr = mapped_heap
+                                        .cons_cell_mut(DumpConsSpan { offset: run_start })?;
+                                    // SAFETY: `ptr..ptr+run_len` is a validated cons
+                                    // span in the loaded mapped image.
+                                    heap.register_mapped_cons_range(ptr, run_len);
+                                    Ok(())
+                                })?;
+                            }
+                            SPAN_FLOAT => {
+                                float_run.push(u64::from(row.a), |run_start, run_len| {
+                                    let mapped_heap = mapped_heap.ok_or_else(|| {
+                                        DumpError::ImageFormatError(
+                                            "dump reserves mapped float objects but image has no heap section"
+                                                .into(),
+                                        )
+                                    })?;
+                                    let ptr = mapped_heap
+                                        .float_obj_mut(DumpFloatSpan { offset: run_start })?;
+                                    // SAFETY: `ptr..ptr+run_len` is a validated float
+                                    // span in the loaded mapped image.
+                                    heap.register_mapped_float_range(ptr, run_len);
+                                    Ok(())
+                                })?;
+                            }
+                            SPAN_STRING => {
+                                let span = DumpStringSpan {
+                                    offset: u64::from(row.a),
+                                    len: u64::from(row.b),
+                                };
+                                let mapped_heap = mapped_heap.ok_or_else(|| {
+                                    DumpError::ImageFormatError(
+                                        "dump reserves mapped string objects but image has no heap section"
+                                            .into(),
+                                    )
+                                })?;
+                                let ptr = mapped_heap.string_obj_mut(span)?;
+                                // SAFETY: `ptr` is a validated mapped `StringObj` span
+                                // in the loaded image.
+                                heap.register_mapped_string_object(
+                                    ptr,
+                                    std::mem::size_of::<StringObj>(),
+                                );
+                                let extra = row.flags & FLAG_EXTRA_SPAN != 0;
+                                #[cfg(debug_assertions)]
+                                let needs_placeholder = true;
+                                #[cfg(not(debug_assertions))]
+                                let needs_placeholder = !extra;
+                                if index < object_count && needs_placeholder {
+                                    let data = extra.then(|| DumpByteSpan {
+                                        offset: u64::from(row.c),
+                                        len: u64::from(row.d),
+                                    });
+                                    placeholders.push((
+                                        index as u32,
+                                        LoadedObjectSpan::String { object: span, data },
+                                    ));
+                                }
+                            }
+                            SPAN_VECTORLIKE => {
+                                let span = DumpVecLikeSpan {
+                                    offset: u64::from(row.a),
+                                    len: u64::from(row.b),
+                                };
+                                let mapped_heap = mapped_heap.ok_or_else(|| {
+                                    DumpError::ImageFormatError(
+                                        "dump reserves mapped vectorlike objects but image has no heap section"
+                                            .into(),
+                                    )
+                                })?;
+                                let ptr = mapped_heap.veclike_header_mut(span)?;
+                                let byte_len = usize::try_from(span.len).map_err(|_| {
+                                    DumpError::ImageFormatError(
+                                        "mapped vectorlike span length overflows usize".into(),
+                                    )
+                                })?;
+                                // SAFETY: `ptr` addresses `byte_len` validated bytes
+                                // of a mapped veclike object in the loaded image.
+                                heap.register_mapped_veclike_object(ptr, byte_len);
+                                if index < object_count {
+                                    let slots =
+                                        (row.flags & FLAG_EXTRA_SPAN != 0).then(|| DumpSlotSpan {
+                                            offset: u64::from(row.c),
+                                            len: u64::from(row.d),
+                                        });
+                                    placeholders.push((
+                                        index as u32,
+                                        LoadedObjectSpan::Vectorlike {
+                                            object: span,
+                                            slots,
+                                        },
+                                    ));
+                                    if byte_len > bc_obj_size
+                                        && (*ptr).type_tag == VecLikeType::ByteCode
+                                    {
+                                        bytecode_extras.push((index as u32, span));
+                                    }
+                                }
+                            }
+                            SPAN_SLOTS_ONLY => {
+                                if index < object_count {
+                                    placeholders.push((
+                                        index as u32,
+                                        LoadedObjectSpan::SlotsOnly(DumpSlotSpan {
+                                            offset: u64::from(row.a),
+                                            len: u64::from(row.b),
+                                        }),
+                                    ));
+                                }
+                            }
+                            _ => {
+                                if index < object_count {
+                                    placeholders.push((index as u32, LoadedObjectSpan::Unmapped));
+                                }
+                            }
                         }
-                    };
-                    // SAFETY: registers mapped string metadata during serial
-                    // pdump load; never collects, re-enters `with_tagged_heap`,
-                    // or mints capability tokens.
-                    unsafe { with_tagged_heap(register) };
+                    }
+                } else if let Some(records) = self.state.spans.owned_slice() {
+                    for (index, &record) in records.iter().enumerate() {
+                        let in_objects = index < object_count;
+                        match record {
+                            LoadedObjectSpan::SlotsOnly(_) => {
+                                if in_objects {
+                                    placeholders.push((index as u32, record));
+                                }
+                            }
+                            LoadedObjectSpan::Cons(span) => {
+                                cons_run.push(span.offset, |run_start, run_len| {
+                                    let mapped_heap = mapped_heap.ok_or_else(|| {
+                                        DumpError::ImageFormatError(
+                                            "dump reserves mapped cons objects but image has no heap section"
+                                                .into(),
+                                        )
+                                    })?;
+                                    let ptr = mapped_heap
+                                        .cons_cell_mut(DumpConsSpan { offset: run_start })?;
+                                    // SAFETY: `ptr..ptr+run_len` is a validated cons
+                                    // span in the loaded mapped image.
+                                    heap.register_mapped_cons_range(ptr, run_len);
+                                    Ok(())
+                                })?;
+                            }
+                            LoadedObjectSpan::Float(span) => {
+                                float_run.push(span.offset, |run_start, run_len| {
+                                    let mapped_heap = mapped_heap.ok_or_else(|| {
+                                        DumpError::ImageFormatError(
+                                            "dump reserves mapped float objects but image has no heap section"
+                                                .into(),
+                                        )
+                                    })?;
+                                    let ptr = mapped_heap
+                                        .float_obj_mut(DumpFloatSpan { offset: run_start })?;
+                                    // SAFETY: `ptr..ptr+run_len` is a validated float
+                                    // span in the loaded mapped image.
+                                    heap.register_mapped_float_range(ptr, run_len);
+                                    Ok(())
+                                })?;
+                            }
+                            LoadedObjectSpan::String { object: span, data } => {
+                                let mapped_heap = mapped_heap.ok_or_else(|| {
+                                    DumpError::ImageFormatError(
+                                        "dump reserves mapped string objects but image has no heap section"
+                                            .into(),
+                                    )
+                                })?;
+                                let ptr = mapped_heap.string_obj_mut(span)?;
+                                // SAFETY: `ptr` is a validated mapped `StringObj` span
+                                // in the loaded image.
+                                heap.register_mapped_string_object(
+                                    ptr,
+                                    std::mem::size_of::<StringObj>(),
+                                );
+                                #[cfg(debug_assertions)]
+                                let needs_placeholder = {
+                                    let _ = data;
+                                    true
+                                };
+                                #[cfg(not(debug_assertions))]
+                                let needs_placeholder = data.is_none();
+                                if in_objects && needs_placeholder {
+                                    placeholders.push((index as u32, record));
+                                }
+                            }
+                            LoadedObjectSpan::Vectorlike { object: span, .. } => {
+                                let mapped_heap = mapped_heap.ok_or_else(|| {
+                                    DumpError::ImageFormatError(
+                                        "dump reserves mapped vectorlike objects but image has no heap section"
+                                            .into(),
+                                    )
+                                })?;
+                                let ptr = mapped_heap.veclike_header_mut(span)?;
+                                let byte_len = usize::try_from(span.len).map_err(|_| {
+                                    DumpError::ImageFormatError(
+                                        "mapped vectorlike span length overflows usize".into(),
+                                    )
+                                })?;
+                                // SAFETY: `ptr` addresses `byte_len` validated bytes
+                                // of a mapped veclike object in the loaded image.
+                                heap.register_mapped_veclike_object(ptr, byte_len);
+                                if in_objects {
+                                    placeholders.push((index as u32, record));
+                                    if byte_len > bc_obj_size
+                                        && (*ptr).type_tag == VecLikeType::ByteCode
+                                    {
+                                        bytecode_extras.push((index as u32, span));
+                                    }
+                                }
+                            }
+                            LoadedObjectSpan::None | LoadedObjectSpan::Unmapped => {
+                                if in_objects {
+                                    placeholders.push((index as u32, record));
+                                }
+                            }
+                        }
+                    }
                 }
-                LoadedObjectSpan::Vectorlike { object: span, .. } => {
+
+                cons_run.finish(|run_start, run_len| {
                     let mapped_heap = mapped_heap.ok_or_else(|| {
                         DumpError::ImageFormatError(
-                            "dump reserves mapped vectorlike objects but image has no heap section"
+                            "dump reserves mapped cons objects but image has no heap section"
                                 .into(),
                         )
                     })?;
-                    let ptr = mapped_heap.veclike_header_mut(span)?;
-                    let byte_len = usize::try_from(span.len).map_err(|_| {
+                    let ptr = mapped_heap.cons_cell_mut(DumpConsSpan { offset: run_start })?;
+                    // SAFETY: `ptr..ptr+run_len` is a validated trailing cons span
+                    // in the loaded mapped image.
+                    heap.register_mapped_cons_range(ptr, run_len);
+                    Ok::<(), DumpError>(())
+                })?;
+                float_run.finish(|run_start, run_len| {
+                    let mapped_heap = mapped_heap.ok_or_else(|| {
                         DumpError::ImageFormatError(
-                            "mapped vectorlike span length overflows usize".into(),
+                            "dump reserves mapped float objects but image has no heap section"
+                                .into(),
                         )
                     })?;
-                    let register = |heap: &mut neovm_value::tagged::gc::TaggedHeap| {
-                        // SAFETY: `ptr` addresses `byte_len` validated bytes
-                        // of a mapped veclike object in the loaded image.
-                        unsafe { heap.register_mapped_veclike_object(ptr, byte_len) }
-                    };
-                    // SAFETY: registers mapped veclike metadata during serial
-                    // pdump load; never collects, re-enters `with_tagged_heap`,
-                    // or mints capability tokens.
-                    unsafe { with_tagged_heap(register) };
-                }
-                LoadedObjectSpan::None | LoadedObjectSpan::Unmapped => {}
-            }
-        }
-
-        cons_run.finish(|run_start, run_len| {
-            let mapped_heap = mapped_heap.ok_or_else(|| {
-                DumpError::ImageFormatError(
-                    "dump reserves mapped cons objects but image has no heap section".into(),
-                )
-            })?;
-            let ptr = mapped_heap.cons_cell_mut(DumpConsSpan { offset: run_start })?;
-            let register = |heap: &mut neovm_value::tagged::gc::TaggedHeap| {
-                // SAFETY: `ptr..ptr+run_len` is a validated trailing cons span
-                // in the loaded mapped image.
-                unsafe { heap.register_mapped_cons_range(ptr, run_len) };
-            };
-            // SAFETY: registers mapped cons metadata during serial pdump load;
-            // never collects, re-enters `with_tagged_heap`, or mints capability
-            // tokens.
-            unsafe { with_tagged_heap(register) };
-            Ok(())
-        })?;
-        float_run.finish(|run_start, run_len| {
-            let mapped_heap = mapped_heap.ok_or_else(|| {
-                DumpError::ImageFormatError(
-                    "dump reserves mapped float objects but image has no heap section".into(),
-                )
-            })?;
-            let ptr = mapped_heap.float_obj_mut(DumpFloatSpan { offset: run_start })?;
-            let register = |heap: &mut neovm_value::tagged::gc::TaggedHeap| {
-                // SAFETY: `ptr..ptr+run_len` is a validated trailing float span
-                // in the loaded mapped image.
-                unsafe { heap.register_mapped_float_range(ptr, run_len) };
-            };
-            // SAFETY: registers mapped float metadata during serial pdump load;
-            // never collects, re-enters `with_tagged_heap`, or mints capability
-            // tokens.
-            unsafe { with_tagged_heap(register) };
-            Ok(())
-        })?;
-        Ok(())
+                    let ptr = mapped_heap.float_obj_mut(DumpFloatSpan { offset: run_start })?;
+                    // SAFETY: `ptr..ptr+run_len` is a validated trailing float span
+                    // in the loaded mapped image.
+                    heap.register_mapped_float_range(ptr, run_len);
+                    Ok::<(), DumpError>(())
+                })?;
+                Ok(())
+            })?
+        };
+        Ok(PreloadSpanPlan {
+            placeholders,
+            bytecode_extras,
+        })
     }
 
     #[doc(hidden)]
-    pub(crate) fn allocate_mapped_self_contained_veclike(
+    pub(crate) fn allocate_mapped_self_contained_veclike_with_spans(
         &mut self,
         id: TaggedHeapRef,
+        span: DumpVecLikeSpan,
+        slots_span: Option<DumpSlotSpan>,
     ) -> Result<Option<Value>, DumpError> {
         let index = id.index as usize;
         if self.state.objects.get(index).is_some() {
             return Ok(None);
         }
-        let Some(span) = self.state.spans.vectorlike(index) else {
-            return Ok(None);
-        };
         let mapped_heap = self.state.mapped_heap.ok_or_else(|| {
             DumpError::ImageFormatError(
                 "dump reserves mapped vectorlike objects but image has no heap section".into(),
             )
         })?;
-        let slot_count = self.mapped_slot_count_or(id, 0)?;
+        let slot_count = match slots_span {
+            Some(s) => usize::try_from(s.len).map_err(|_| {
+                DumpError::ImageFormatError("mapped slot span length overflows usize".into())
+            })?,
+            None => 0,
+        };
+        let mapped_slots_without_copy =
+            |expected_len: usize| -> Result<Option<LispValueVec>, DumpError> {
+                let Some(s) = slots_span else {
+                    return Ok(None);
+                };
+                let ptr = mapped_heap.slots_mut(s, expected_len)?;
+                // SAFETY: `slots_mut` returns an aligned `*mut TaggedValue` into
+                // the private `PROT_READ | PROT_WRITE` pdump heap mapping covering
+                // `expected_len` pre-baked words that outlives this `LispValueVec`.
+                Ok(Some(unsafe {
+                    LispValueVec::mapped_from_pdump_bytes(
+                        ptr.cast::<u8>().cast_const(),
+                        expected_len,
+                    )
+                }))
+            };
         let value = match mapped_heap.veclike_type(span)? {
             VecLikeType::Vector => {
-                let ptr = self
-                    .mapped_typed_object_for_object::<VectorObj>(id, "vector")?
-                    .ok_or_else(|| {
-                        DumpError::ImageFormatError(
-                            "mapped vector span disappeared during restore".into(),
-                        )
-                    })?;
-                let data = self
-                    .mapped_slots_for_object_without_copy(id, slot_count)?
+                let ptr = mapped_heap.typed_object_mut::<VectorObj>(span, "vector")?;
+                let data = mapped_slots_without_copy(slot_count)?
                     .unwrap_or_else(|| LispValueVec::owned(vec![Value::NIL; slot_count]));
                 unsafe {
                     std::ptr::write(
@@ -1168,15 +1356,8 @@ impl<'a> LoadDecoder<'a> {
             }
             VecLikeType::Lambda => {
                 let len = slot_count.max(CLOSURE_MIN_SLOTS);
-                let ptr = self
-                    .mapped_typed_object_for_object::<LambdaObj>(id, "lambda")?
-                    .ok_or_else(|| {
-                        DumpError::ImageFormatError(
-                            "mapped lambda span disappeared during restore".into(),
-                        )
-                    })?;
-                let data = self
-                    .mapped_slots_for_object_without_copy(id, slot_count)?
+                let ptr = mapped_heap.typed_object_mut::<LambdaObj>(span, "lambda")?;
+                let data = mapped_slots_without_copy(slot_count)?
                     .unwrap_or_else(|| LispValueVec::owned(vec![Value::NIL; len]));
                 unsafe {
                     std::ptr::write(
@@ -1192,15 +1373,8 @@ impl<'a> LoadDecoder<'a> {
             }
             VecLikeType::Macro => {
                 let len = slot_count.max(CLOSURE_MIN_SLOTS);
-                let ptr = self
-                    .mapped_typed_object_for_object::<MacroObj>(id, "macro")?
-                    .ok_or_else(|| {
-                        DumpError::ImageFormatError(
-                            "mapped macro span disappeared during restore".into(),
-                        )
-                    })?;
-                let data = self
-                    .mapped_slots_for_object_without_copy(id, slot_count)?
+                let ptr = mapped_heap.typed_object_mut::<MacroObj>(span, "macro")?;
+                let data = mapped_slots_without_copy(slot_count)?
                     .unwrap_or_else(|| LispValueVec::owned(vec![Value::NIL; len]));
                 unsafe {
                     std::ptr::write(
@@ -1215,15 +1389,8 @@ impl<'a> LoadDecoder<'a> {
                 }
             }
             VecLikeType::Record => {
-                let ptr = self
-                    .mapped_typed_object_for_object::<RecordObj>(id, "record")?
-                    .ok_or_else(|| {
-                        DumpError::ImageFormatError(
-                            "mapped record span disappeared during restore".into(),
-                        )
-                    })?;
-                let data = self
-                    .mapped_slots_for_object_without_copy(id, slot_count)?
+                let ptr = mapped_heap.typed_object_mut::<RecordObj>(span, "record")?;
+                let data = mapped_slots_without_copy(slot_count)?
                     .unwrap_or_else(|| LispValueVec::owned(vec![Value::NIL; slot_count]));
                 unsafe {
                     std::ptr::write(
@@ -1237,20 +1404,9 @@ impl<'a> LoadDecoder<'a> {
                 }
             }
             VecLikeType::CharTable => {
-                let ptr = self
-                    .mapped_typed_object_for_object::<CharTableObj>(id, "char-table")?
-                    .ok_or_else(|| {
-                        DumpError::ImageFormatError(
-                            "mapped char-table span disappeared during restore".into(),
-                        )
-                    })?;
-                let extras = self
-                    .mapped_slots_for_object_without_copy(id, slot_count)?
+                let ptr = mapped_heap.typed_object_mut::<CharTableObj>(span, "char-table")?;
+                let extras = mapped_slots_without_copy(slot_count)?
                     .unwrap_or_else(|| LispValueVec::owned(vec![Value::NIL; slot_count]));
-                // The four fixed slots and the 64 top-level contents were
-                // baked into the image span at dump time and patched by the
-                // value fixups — write ONLY the runtime header and the
-                // extras storage, never the inline value words.
                 unsafe {
                     std::ptr::addr_of_mut!((*ptr).header)
                         .write(VecLikeHeader::new(VecLikeType::CharTable));
@@ -1259,18 +1415,10 @@ impl<'a> LoadDecoder<'a> {
                 }
             }
             VecLikeType::SubCharTable => {
-                let ptr = self
-                    .mapped_typed_object_for_object::<SubCharTableObj>(id, "sub-char-table")?
-                    .ok_or_else(|| {
-                        DumpError::ImageFormatError(
-                            "mapped sub-char-table span disappeared during restore".into(),
-                        )
-                    })?;
-                let contents = self
-                    .mapped_slots_for_object_without_copy(id, slot_count)?
+                let ptr =
+                    mapped_heap.typed_object_mut::<SubCharTableObj>(span, "sub-char-table")?;
+                let contents = mapped_slots_without_copy(slot_count)?
                     .unwrap_or_else(|| LispValueVec::owned(vec![Value::NIL; slot_count]));
-                // depth/min_char were baked raw at dump time; write only the
-                // runtime header and the contents storage.
                 unsafe {
                     std::ptr::addr_of_mut!((*ptr).header)
                         .write(VecLikeHeader::new(VecLikeType::SubCharTable));
@@ -1279,33 +1427,9 @@ impl<'a> LoadDecoder<'a> {
                 }
             }
             VecLikeType::ByteCode => {
-                // Self-contained bytecode: the extras region after the
-                // struct carries what the descriptor used to (see
-                // `tagged::pdump_image::BytecodeExtras`).
-                //
-                // Extras present => the LAZY STUB was BAKED into the image
-                // at dump time (v15): the mapped bytes already ARE
-                // `pdump_stub(extras_len)` — header included — so this arm
-                // writes NOTHING (the per-object full-struct ptr::write used
-                // to COW ~1,187 image pages every startup). The stub-finalize
-                // pass validates the baked struct + extras and, on
-                // non-identity loads, rewrites param ids; first access
-                // through get_bytecode_data materializes. The baked bytes
-                // are trusted only after the header's stub layout witness
-                // matched this binary (validate_image).
-                // Descriptor-driven (no extras) => the span is zero-filled
-                // in the image; write today's unsealed placeholder verbatim,
-                // so is_pdump_stub is never even transiently true there.
-                let ptr = self
-                    .mapped_typed_object_for_object::<ByteCodeObj>(id, "bytecode")?
-                    .ok_or_else(|| {
-                        DumpError::ImageFormatError(
-                            "mapped bytecode span disappeared during restore".into(),
-                        )
-                    })?;
-                let extras_len = self
-                    .bytecode_extras_span(id)
-                    .map_or(0, |span| span.len as usize);
+                let ptr = mapped_heap.typed_object_mut::<ByteCodeObj>(span, "bytecode")?;
+                let extras_len =
+                    (span.len as usize).saturating_sub(std::mem::size_of::<ByteCodeObj>());
                 if extras_len > 0 {
                     unsafe { Value::from_veclike_ptr(ptr.cast::<VecLikeHeader>()) }
                 } else {
@@ -1989,13 +2113,20 @@ impl<'a> LoadDecoder<'a> {
         &mut self,
         id: TaggedHeapRef,
     ) -> Result<Value, DumpError> {
+        let span = self.state.spans.get(id.index as usize);
+        self.allocate_tagged_placeholder_with_span(id, span)
+    }
+
+    pub(crate) fn allocate_tagged_placeholder_with_span(
+        &mut self,
+        id: TaggedHeapRef,
+        span: crate::emacs_core::pdump::object_starts::LoadedObjectSpan,
+    ) -> Result<Value, DumpError> {
         if let Some(value) = self.state.cached_value(id.index as usize) {
             return Ok(value);
         }
-        // One span-table dispatch instead of four sequential mapped probes:
-        // this runs once per dump object (70K objects), and the old chain
-        // re-indexed and re-matched the same record per probe.
-        match self.state.spans.get(id.index as usize) {
+        // One span-table dispatch instead of sequential mapped probes.
+        match span {
             crate::emacs_core::pdump::object_starts::LoadedObjectSpan::Cons(span) => {
                 let mapped_heap = self.state.mapped_heap.ok_or_else(|| {
                     DumpError::ImageFormatError(
@@ -2007,15 +2138,24 @@ impl<'a> LoadDecoder<'a> {
                 self.state.set_cached_value(id.index as usize, value);
                 return Ok(value);
             }
-            crate::emacs_core::pdump::object_starts::LoadedObjectSpan::Float(_) => {
-                if let Some(ptr) = self.mapped_float_obj_for_object(id)? {
-                    let value = unsafe { Value::from_float_ptr(ptr) };
-                    self.state.set_cached_value(id.index as usize, value);
-                    return Ok(value);
-                }
+            crate::emacs_core::pdump::object_starts::LoadedObjectSpan::Float(float_span) => {
+                let mapped_heap = self.state.mapped_heap.ok_or_else(|| {
+                    DumpError::ImageFormatError(
+                        "dump reserves mapped float objects but image has no heap section".into(),
+                    )
+                })?;
+                let ptr = mapped_heap.float_obj_mut(float_span)?;
+                let value = unsafe { Value::from_float_ptr(ptr) };
+                self.state.set_cached_value(id.index as usize, value);
+                return Ok(value);
             }
-            crate::emacs_core::pdump::object_starts::LoadedObjectSpan::Vectorlike { .. } => {
-                if let Some(value) = self.allocate_mapped_self_contained_veclike(id)? {
+            crate::emacs_core::pdump::object_starts::LoadedObjectSpan::Vectorlike {
+                object,
+                slots,
+            } => {
+                if let Some(value) =
+                    self.allocate_mapped_self_contained_veclike_with_spans(id, object, slots)?
+                {
                     return Ok(value);
                 }
             }
@@ -2420,6 +2560,18 @@ impl<'a> LoadDecoder<'a> {
         id: TaggedHeapRef,
         value: Value,
     ) -> Result<bool, DumpError> {
+        let Some(obj_span) = self.state.spans.vectorlike(id.index as usize) else {
+            return Ok(false);
+        };
+        self.populate_bytecode_from_extras_with_span(id, value, obj_span)
+    }
+
+    pub(crate) fn populate_bytecode_from_extras_with_span(
+        &mut self,
+        id: TaggedHeapRef,
+        value: Value,
+        obj_span: DumpVecLikeSpan,
+    ) -> Result<bool, DumpError> {
         // (The lazy materializer `materialize_bytecode_from_extras_at` below
         // is the loader-state-free twin of this pass; keep their decode
         // logic in lockstep.)
@@ -2427,12 +2579,20 @@ impl<'a> LoadDecoder<'a> {
         use neovm_value::tagged::pdump_image::{
             BC_FLAG_HAS_DOCSTRING, BC_FLAG_HAS_GNU, BC_FLAG_HAS_REST, BytecodeExtras,
         };
-        let Some(extras_span) = self.bytecode_extras_span(id) else {
+        let obj_len = std::mem::size_of::<ByteCodeObj>() as u64;
+        if obj_span.len <= obj_len {
+            return Ok(false);
+        }
+        let Some(mapped_heap) = self.state.mapped_heap else {
             return Ok(false);
         };
-        let mapped_heap = self.state.mapped_heap.ok_or_else(|| {
-            DumpError::ImageFormatError("bytecode extras require a heap image".into())
-        })?;
+        if mapped_heap.veclike_type(obj_span).ok() != Some(VecLikeType::ByteCode) {
+            return Ok(false);
+        }
+        let extras_span = super::types::DumpByteSpan {
+            offset: obj_span.offset + obj_len,
+            len: obj_span.len - obj_len,
+        };
 
         // (a0) v15: the stub was BAKED at dump time and the loader wrote
         // nothing into the struct region, so this is the release-mode
@@ -2448,14 +2608,7 @@ impl<'a> LoadDecoder<'a> {
             static STUB_TEMPLATE_ZERO: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
             let template = STUB_TEMPLATE_ZERO
                 .get_or_init(|| crate::emacs_core::pdump::mapped_heap::baked_stub_template(0));
-            let expected_ptr = self
-                .mapped_typed_object_for_object::<ByteCodeObj>(id, "bytecode")?
-                .ok_or_else(|| {
-                    DumpError::ImageFormatError(format!(
-                        "bytecode extras object {} has no mapped bytecode object span",
-                        id.index
-                    ))
-                })?;
+            let expected_ptr = mapped_heap.typed_object_mut::<ByteCodeObj>(obj_span, "bytecode")?;
             if value.veclike_type() != Some(VecLikeType::ByteCode)
                 || value.as_veclike_ptr() != Some(expected_ptr.cast::<VecLikeHeader>())
             {
@@ -2465,7 +2618,7 @@ impl<'a> LoadDecoder<'a> {
                 )));
             }
             let obj_ptr = expected_ptr.cast::<u8>();
-            // SAFETY: `mapped_typed_object_for_object::<ByteCodeObj>` proved
+            // SAFETY: `mapped_heap.typed_object_mut::<ByteCodeObj>` proved
             // `expected_ptr` covers a full `ByteCodeObj` inside `mapped_heap`,
             // so `data_ptr..data_ptr + template.len()` (`size_of::<ByteCodeFunction>()`)
             // lies within the validated mapped span.
@@ -2559,15 +2712,6 @@ impl<'a> LoadDecoder<'a> {
             }
         }
         if flags & BC_FLAG_HAS_GNU != 0 {
-            let obj_span = self
-                .state
-                .spans
-                .vectorlike(id.index as usize)
-                .ok_or_else(|| {
-                    DumpError::ImageFormatError(
-                        "bytecode extras claim a GNU region but the object has no span".into(),
-                    )
-                })?;
             let gnu_offset = i64::try_from(obj_span.offset)
                 .ok()
                 .and_then(|base| base.checked_add(header.gnu_rel))
@@ -2587,15 +2731,6 @@ impl<'a> LoadDecoder<'a> {
             ))?;
         }
         if header.const_count > 0 {
-            let obj_span = self
-                .state
-                .spans
-                .vectorlike(id.index as usize)
-                .ok_or_else(|| {
-                    DumpError::ImageFormatError(
-                        "bytecode extras claim constants but the object has no span".into(),
-                    )
-                })?;
             let const_offset = i64::try_from(obj_span.offset)
                 .ok()
                 .and_then(|base| base.checked_add(header.const_rel))
@@ -3949,7 +4084,8 @@ fn dump_heap_object_from_value(encoder: &mut DumpEncoder, value: Value) -> DumpH
 // --- Dump-wide symbol table ---
 
 pub(crate) fn dump_symbol_table() -> DumpSymbolTable {
-    let (names, symbol_names, canonical) = intern::dump_runtime_interner().into_parts();
+    let (names, symbol_names, canonical, multibyte_ascii) =
+        intern::dump_runtime_interner().into_parts_with_multibyte_ascii();
     DumpSymbolTable {
         names,
         symbols: symbol_names
@@ -3960,6 +4096,7 @@ pub(crate) fn dump_symbol_table() -> DumpSymbolTable {
                 canonical,
             })
             .collect(),
+        multibyte_ascii,
     }
 }
 
@@ -5853,7 +5990,16 @@ pub(crate) fn load_hash_table(decoder: &mut LoadDecoder, ht: &DumpLispHashTable)
 pub(crate) fn load_symbol_table(table: &DumpSymbolTable) -> Result<(), DumpError> {
     let symbol_names: Vec<u32> = table.symbols.iter().map(|entry| entry.name.0).collect();
     let canonical: Vec<bool> = table.symbols.iter().map(|entry| entry.canonical).collect();
-    load_symbol_table_parts(&table.names, &symbol_names, &canonical)
+    let mb = (!table.multibyte_ascii.is_empty()).then_some(table.multibyte_ascii.as_slice());
+    let remap = intern::restore_runtime_interner_with_flags(
+        &table.names,
+        &symbol_names,
+        Some(&canonical),
+        mb,
+    )
+    .map_err(DumpError::DeserializationError)?;
+    install_restored_symbol_table(remap);
+    Ok(())
 }
 
 pub(crate) fn load_symbol_table_parts(
@@ -5863,6 +6009,30 @@ pub(crate) fn load_symbol_table_parts(
 ) -> Result<(), DumpError> {
     let remap = intern::restore_runtime_interner(names, symbol_names, Some(canonical))
         .map_err(DumpError::DeserializationError)?;
+    install_restored_symbol_table(remap);
+    Ok(())
+}
+
+/// Zero-copy symbol table restore from a mapped `SymbolTable` section.
+///
+/// # Safety
+/// Every yielded [`intern::BorrowedDumpSymbolName`] must point to immutable
+/// process-lifetime mapped bytes followed by a trailing NUL byte.
+pub(crate) unsafe fn load_symbol_table_mapped<'a>(
+    name_count: usize,
+    next_name: impl FnMut(usize) -> Result<intern::BorrowedDumpSymbolName<'a>, String>,
+    symbol_count: usize,
+    next_symbol: impl FnMut(usize) -> Result<intern::BorrowedDumpSymbolEntry, String>,
+) -> Result<(), DumpError> {
+    let remap = unsafe {
+        intern::restore_runtime_interner_mapped(name_count, next_name, symbol_count, next_symbol)
+    }
+    .map_err(DumpError::ImageFormatError)?;
+    install_restored_symbol_table(remap);
+    Ok(())
+}
+
+fn install_restored_symbol_table(remap: intern::RestoredDumpSymbolTable) {
     let (names, symbols) = remap.into_parts();
     PDUMP_LOAD_NAME_REMAP.with(|slot| {
         let mut slot = slot.borrow_mut();
@@ -5881,18 +6051,11 @@ pub(crate) fn load_symbol_table_parts(
         let identity = symbols.iter().enumerate().all(|(i, id)| id.to_raw() as usize == i);
         PDUMP_LOAD_SYM_IDENTITY.with(|flag| flag.set(identity));
         if !identity {
-            // The fallback is a permanent production path (bootstrap
-            // cache-miss same-process reloads feed the SHIPPED final image),
-            // but a fallback on an ordinary editor launch is perf erosion —
-            // keep it visible.
             tracing::info!(
                 slots = symbols.len(),
                 "pdump symbol remap is not identity; symbol fixups will be applied"
             );
         }
-        // Audit probe: is the dump->runtime symbol remap identity on this
-        // load? (With baked symbol words this decides whether the 127K-entry
-        // fixup walk runs at all.)
         if std::env::var_os("NEOVM_PDUMP_REMAP_AUDIT").is_some() {
             let total = symbols.len();
             let mismatch_count = symbols
@@ -5913,7 +6076,6 @@ pub(crate) fn load_symbol_table_parts(
         }
         *slot = Some(symbols);
     });
-    Ok(())
 }
 
 pub(crate) fn finish_load_interner() {
@@ -5934,19 +6096,18 @@ pub(crate) fn load_symbol_data(
     sym_id: SymId,
     sd: &DumpSymbolData,
 ) -> Result<LispSymbol, DumpError> {
+    let name_words = intern::open_symbol_slot_name_word_reader();
+    load_symbol_data_with_name_word(decoder, name_words.name_word(sym_id), sd)
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
+fn load_symbol_data_with_name_word(
+    decoder: &mut LoadDecoder,
+    name_word: u32,
+    sd: &DumpSymbolData,
+) -> Result<LispSymbol, DumpError> {
     use neovm_value::symbol::{DumpedCell, DumpedSymbolFlags, SymbolInterned, SymbolRedirect};
     let redirect = SymbolRedirect::try_from(sd.redirect)?;
-    // The redirect code and the arm are decoded together: the cell a symbol
-    // starts with comes out of the arm, and the code must name that arm.
-    //
-    // A `Localized` or `Forwarded` cell names process memory (a BLV record, a
-    // leaked descriptor), so it cannot come out of the image. Those symbols
-    // start as a plain cell holding the value the second pass in
-    // `load_obarray` rebuilds them from -- the localized default, the
-    // forwarded value -- and that pass makes the typed transition
-    // (`make_symbol_localized`, `install_*fwd`). A per-buffer slot starts
-    // unbound; `reconstruct_evaluator` installs its forwarder from
-    // `BUFFER_SLOT_INFO`.
     let (expected, cell) = match &sd.val {
         DumpSymbolVal::Plain(v) => (
             SymbolRedirect::Plainval,
@@ -5982,15 +6143,13 @@ pub(crate) fn load_symbol_data(
         });
     }
 
-    // The writer stores each enum in its own byte; no other flags share
-    // these bytes. Reject the full code before constructing runtime flags.
     let flags = DumpedSymbolFlags::new(
         SymbolTrappedWrite::try_from(sd.trapped_write)?,
         SymbolInterned::try_from(sd.interned)?,
         sd.declared_special,
     );
-    Ok(LispSymbol::from_dump(
-        sym_id,
+    Ok(LispSymbol::from_dump_with_name_word(
+        name_word,
         flags,
         cell,
         decoder.load_value(&sd.function),
@@ -6049,6 +6208,10 @@ pub(crate) fn load_obarray(
     let mut obj_forwarded_entries: Vec<(SymId, neovm_value::value::Value)> = Vec::new();
     let mut kboard_forwarded_entries: Vec<(SymId, neovm_value::value::Value)> = Vec::new();
     let mut symbols = Vec::with_capacity(dob.symbols.len());
+    // Hold one shared read lock over the global symbol registry for the entire
+    // obarray restore instead of acquiring two read locks per symbol (~36K
+    // locks on a shipping pdump load).
+    let name_words = intern::open_symbol_slot_name_word_reader();
     for (id, sd) in &dob.symbols {
         let sym_id = load_sym_id(id);
         #[cfg(debug_assertions)]
@@ -6058,7 +6221,7 @@ pub(crate) fn load_obarray(
                 sym_id.to_raw()
             )));
         }
-        let symbol = load_symbol_data(decoder, sym_id, sd)?;
+        let symbol = load_symbol_data_with_name_word(decoder, name_words.name_word(sym_id), sd)?;
         if matches!(sd.val, DumpSymbolVal::Localized { .. }) {
             // Carry already validated flags through BLV reconstruction.
             localized_entries.push((sym_id, sd, symbol.flags()));
@@ -6161,8 +6324,8 @@ pub(crate) fn load_obarray(
                     return Err(DumpError::InvalidObarrayRowRedirect(redirect));
                 }
             };
-            let symbol = neovm_value::symbol::LispSymbol::from_dump(
-                sym_id,
+            let symbol = neovm_value::symbol::LispSymbol::from_dump_with_name_word(
+                name_words.name_word(sym_id),
                 DumpedSymbolFlags::new(trapped_write, interned, declared_special),
                 cell,
                 unsafe {
@@ -6177,6 +6340,7 @@ pub(crate) fn load_obarray(
             symbols.push((sym_id, symbol));
         }
     }
+    drop(name_words);
 
     #[cfg(not(debug_assertions))]
     let load_member_set = |_label: &str, ids: &[DumpSymId]| -> Result<Vec<SymId>, DumpError> {

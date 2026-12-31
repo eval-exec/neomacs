@@ -974,6 +974,18 @@ fn static_subr_entry_write_sync() -> neovm_value::tagged::value::StaticSubrEntry
 
 /// Register a subr entry in the global static table.
 pub(crate) fn register_global_subr_entry(sym_id: SymId, entry: SubrEntry) {
+    register_global_subr_entry_named(sym_id, resolve_sym(sym_id), entry, true);
+}
+
+/// Register a subr entry when the caller already holds `name` (avoiding a
+/// redundant `resolve_sym(sym_id)` registry read) and optionally deferring
+/// `publish_native_registration()` for batch callers (`register_subrs`).
+pub(crate) fn register_global_subr_entry_named(
+    sym_id: SymId,
+    name: &str,
+    entry: SubrEntry,
+    publish: bool,
+) {
     set_builtin_sym_bit(sym_id, entry.dispatch_kind == SubrDispatchKind::Builtin);
     GLOBAL_SUBR_TABLE.with(|table| {
         let idx = sym_id.to_raw() as usize;
@@ -983,7 +995,7 @@ pub(crate) fn register_global_subr_entry(sym_id: SymId, entry: SubrEntry) {
         }
         table[idx] = Some(entry);
     });
-    let inline = InlineSubr::for_entry(resolve_sym(sym_id), &entry);
+    let inline = InlineSubr::for_entry(name, &entry);
     INLINE_SUBR_TABLE.with(|table| {
         let idx = sym_id.to_raw() as usize;
         let mut table = table.borrow_mut();
@@ -1005,6 +1017,12 @@ pub(crate) fn register_global_subr_entry(sym_id: SymId, entry: SubrEntry) {
             static_subr_entry_write_sync(),
         );
     }
+    if publish {
+        callback::publish_native_registration();
+    }
+}
+
+pub(crate) fn publish_native_registration_batch() {
     callback::publish_native_registration();
 }
 
