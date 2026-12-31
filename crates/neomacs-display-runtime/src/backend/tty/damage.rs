@@ -940,7 +940,7 @@ impl TtyRif {
                 let anchor = WindowRowAnchor::new(
                     state,
                     entry,
-                    glyph_row.role,
+                    glyph_row,
                     WindowMatrixRowIndex(row_idx),
                     TerminalGridRow(0),
                 );
@@ -1058,7 +1058,7 @@ impl TtyRif {
                 let anchor = WindowRowAnchor::new(
                     state,
                     entry,
-                    glyph_row.role,
+                    glyph_row,
                     WindowMatrixRowIndex(row_idx),
                     TerminalGridRow(0),
                 );

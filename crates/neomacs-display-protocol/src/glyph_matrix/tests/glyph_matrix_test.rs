@@ -1214,7 +1214,8 @@ fn mode_line_reserves_the_final_window_cell_for_a_right_border() {
     };
     state.window_matrices.push(entry);
 
-    let layout = state.glyph_row_area_layout(&state.window_matrices[0], GlyphRowRole::ModeLine);
+    let row = GlyphRow::new(GlyphRowRole::ModeLine);
+    let layout = state.glyph_row_area_layout(&state.window_matrices[0], &row);
     let GlyphAreaPlacement::Structural(right) = layout.placement(GlyphArea::RightMargin) else {
         panic!("window-wide rows must publish a structural right-border cell");
     };

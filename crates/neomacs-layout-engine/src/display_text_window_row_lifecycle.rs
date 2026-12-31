@@ -13,7 +13,7 @@ use crate::display_row::geometry::{
 };
 use crate::display_row::source_render::TextRowOutputRenderState;
 use crate::display_row::special_glyphs::{
-    TextWindowRightEdgeMarkers, TextWindowTerminalRightBorder,
+    TextWindowRightEdgeMarkers, TextWindowTerminalRightBorder, WindowMarginColumns,
     install_text_window_terminal_right_border,
 };
 use crate::display_row::walk_state::{
@@ -215,14 +215,16 @@ pub(crate) struct TextWindowTerminalRightBorderRequest {
     ch: char,
     face_name: &'static str,
     char_width: f32,
+    margins: WindowMarginColumns,
 }
 
 impl TextWindowTerminalRightBorderRequest {
-    pub(crate) fn new(char_width: f32) -> Self {
+    pub(crate) fn new(char_width: f32, margins: WindowMarginColumns) -> Self {
         Self {
             ch: '|',
             face_name: "vertical-border",
             char_width,
+            margins,
         }
     }
 
@@ -238,6 +240,7 @@ impl TextWindowTerminalRightBorderRequest {
                 ch: self.ch,
                 face_name: self.face_name,
                 char_width: self.char_width,
+                margins: self.margins,
             },
             render_services,
             effective_default_face,

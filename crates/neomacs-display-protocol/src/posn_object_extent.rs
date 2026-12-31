@@ -154,7 +154,7 @@ impl PosnMatrixSnapshot {
         let char_height = state.char_height.max(1.0);
         for (index, (raw, row)) in entry.matrix.rows.iter().zip(&mut retained.rows).enumerate() {
             let bounds = entry.row_pixel_bounds(raw.role);
-            let area_layout = state.glyph_row_area_layout(entry, raw.role);
+            let area_layout = state.glyph_row_area_layout(entry, raw);
             let grid_y = ((bounds.y / char_height).round().max(0.0) as i64)
                 .saturating_add(i64::try_from(index).unwrap_or(i64::MAX));
             let frame_rows = i64::try_from(state.frame_rows).unwrap_or(i64::MAX);

@@ -1787,6 +1787,14 @@ impl GlyphRow {
 
     /// Whether this row maps `glyph` to the requested buffer character.
     ///
+    /// Whether the last cell of this row is the border between its terminal
+    /// window and the one on the right.
+    pub fn ends_in_window_border(&self) -> bool {
+        self.glyphs[GlyphArea::RightMargin.index()]
+            .last()
+            .is_some_and(|glyph| matches!(glyph.provenance, GlyphProvenance::Mark))
+    }
+
     /// String indices are deliberately never compared with buffer positions;
     /// their optional replacement coverage is resolved through the row-local
     /// source table instead.
@@ -2533,16 +2541,18 @@ impl FrameDisplayState {
     pub fn glyph_row_area_layout(
         &self,
         entry: &WindowMatrixEntry,
-        role: GlyphRowRole,
+        row: &GlyphRow,
     ) -> GlyphRowAreaLayout {
+        let role = row.role;
         let row_bounds = entry.row_pixel_bounds(role);
         let row_clip = if role == GlyphRowRole::Text {
             entry.text_area_clip_rect()
         } else {
             row_bounds
         };
+        // The matrix is as wide as the text area, without the margins.
         let char_width = if entry.matrix.ncols > 0 {
-            row_bounds.width / entry.matrix.ncols as f32
+            entry.text_pixel_bounds.width / entry.matrix.ncols as f32
         } else {
             self.char_width
         };
@@ -2567,7 +2577,21 @@ impl FrameDisplayState {
             row_bounds,
             row_clip,
             regions.left_margin,
-            regions.right_margin,
+            // "Leave room for a border glyph": the margin keeps its columns
+            // and starts one before its place in the window
+            // (GNU `adjust_glyph_matrix`, src/dispnew.c).
+            regions.right_margin.map(|margin| {
+                if row.ends_in_window_border() {
+                    Rect::new(
+                        margin.x - char_width,
+                        margin.y,
+                        margin.width + char_width,
+                        margin.height,
+                    )
+                } else {
+                    margin
+                }
+            }),
             char_width,
         )
     }
@@ -3778,7 +3802,7 @@ impl FrameDisplayState {
         glyph_row: &GlyphRow,
     ) -> (Rect, GlyphRowAreaLayout, f32) {
         let row_bounds = entry.row_pixel_bounds(glyph_row.role);
-        let area_layout = self.glyph_row_area_layout(entry, glyph_row.role);
+        let area_layout = self.glyph_row_area_layout(entry, glyph_row);
         let char_w = if entry.matrix.ncols > 0 {
             row_bounds.width / entry.matrix.ncols as f32
         } else {

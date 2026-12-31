@@ -9,6 +9,13 @@
   (setq truncate-lines truncate)
   (apply #'insert strings))
 
+(defun split-fill-margins ()
+  (setq left-margin-width 3 right-margin-width 6)
+  (set-window-buffer nil (current-buffer)))
+
+(defun split-fill-margin (margin string)
+  (propertize " " 'display (list (list 'margin margin) string)))
+
 (defconst split-fill-red '(:background "red"))
 
 (defvar split-fill-cases
@@ -50,7 +57,32 @@
     ("face to the edge"
      . ,(lambda ()
           (split-fill-show
-           t (propertize "ab\n\nabcdef\n" 'face '(:background "red" :extend t)))))))
+           t (propertize "ab\n\nabcdef\n" 'face '(:background "red" :extend t)))))
+    ("empty margins"
+     . ,(lambda () (split-fill-margins) (split-fill-show nil "text\n\nmore")))
+    ("margin strings beside cut lines"
+     . ,(lambda ()
+          (split-fill-margins)
+          (split-fill-show
+           t (split-fill-margin 'right-margin "cut") (make-string 60 ?t) "\nx\n"
+           (split-fill-margin 'right-margin "rtl") "שלום\n")))
+    ("a right margin of one column"
+     . ,(lambda ()
+          (setq right-margin-width 1)
+          (set-window-buffer nil (current-buffer))
+          (split-fill-show t "a" (split-fill-margin 'right-margin "R") "b\n")))
+    ("strings in the margins"
+     . ,(lambda ()
+          (split-fill-margins)
+          (split-fill-show
+           nil "text" (split-fill-margin 'left-margin "L")
+           (split-fill-margin 'right-margin "R")
+           "\nfull" (split-fill-margin 'right-margin "12345")
+           "\nlong" (split-fill-margin 'right-margin "123456789")
+           "\nface" (split-fill-margin
+                      'right-margin (propertize "ab" 'face split-fill-red))
+           "\nplain\n" (make-string 60 ?w)
+           (split-fill-margin 'right-margin "W") "\n")))))
 
 (defun split-fill-next ()
   (interactive)
