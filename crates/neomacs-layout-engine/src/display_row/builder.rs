@@ -461,11 +461,83 @@ impl DisplayTabPolicy {
             usize::try_from((column_target_x.raw() + char_width.raw() / 2) / char_width.raw())
                 .unwrap_or(usize::MAX)
                 .max(position.col.saturating_add(1));
-        DisplayTabAdvance {
+        let to_stop = DisplayTabAdvance {
             pixel_width,
             width_cols: next_col.saturating_sub(position.col).max(1),
+        };
+        match position.tab_end {
+            DisplayTabEnd::TabStop => to_stop,
+            DisplayTabEnd::RowEdge { right_edge_px } => {
+                to_stop.cut_to(right_edge_px - position.x_px, char_width_px.max(1.0))
+            }
         }
     }
+}
+
+impl DisplayTabAdvance {
+    /// The part of this tab in the next `room_px` pixels.
+    fn cut_to(self, room_px: f32, char_width_px: f32) -> Self {
+        let pixel_width = self.pixel_width.min(room_px.max(0.0));
+        Self {
+            pixel_width,
+            width_cols: self
+                .width_cols
+                .min((pixel_width / char_width_px).ceil() as usize)
+                .max(1),
+        }
+    }
+}
+
+/// What a row does with a tab that crosses its right edge.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum DisplayTabOverflow {
+    /// Nothing of it is drawn, as with any other character.
+    #[default]
+    Reject,
+    /// The row is truncated: it gets the whole tab, and the edge hides the
+    /// end.
+    KeepWhole,
+    /// The row is continued: it gets the part before the edge, and the next
+    /// row starts with the same tab.
+    Split,
+}
+
+/// How one character stands to the right edge of its row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EdgeAdmission {
+    Fits,
+    /// It is a tab, and the row ends inside it.
+    CutTab,
+    Crosses,
+}
+
+impl EdgeAdmission {
+    /// Where to draw the character that was admitted at `position`.
+    fn draw_position(self, position: DisplayRowPosition, right_edge_px: f32) -> DisplayRowPosition {
+        match self {
+            Self::CutTab => position.with_tab_cut_at(right_edge_px),
+            Self::Fits | Self::Crosses => position,
+        }
+    }
+}
+
+/// How much of a tab a glyph slot stands for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DisplayRowSlotTab {
+    Whole,
+    /// The next row shows the same tab again.
+    CutAtRowEdge,
+}
+
+/// Where a tab ends that is about to be drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum DisplayTabEnd {
+    #[default]
+    TabStop,
+    /// The tab does not fit. This row gets the part before the edge, and the
+    /// next row starts with the rest (GNU `display_line`, "A TAB that extends
+    /// past the right edge of the window").
+    RowEdge { right_edge_px: f32 },
 }
 
 /// An integer pixel in GNU Emacs's tab-stop coordinate system.
@@ -536,9 +608,21 @@ pub(crate) struct DisplayPhysicalLineTabState {
     continuation_width: TabGridPixel,
     wrap_prefix_width: TabGridPixel,
     hscroll_offset: TabGridPixel,
+    /// Set for the whole window, not for one line.
+    line_number_width: TabGridPixel,
 }
 
 impl DisplayPhysicalLineTabState {
+    /// GNU's `current_x` includes the line number, so each continued row adds
+    /// that width to `continuation_lines_width`. The tab itself subtracts it
+    /// only once, for its own row.
+    pub(crate) fn beside_line_numbers(width_px: f32) -> Self {
+        Self {
+            line_number_width: TabGridPixel::from_renderer_px(width_px.max(0.0)),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn coordinates(self) -> DisplayTabCoordinates {
         let offset = self.continuation_width - self.wrap_prefix_width + self.hscroll_offset;
         if self.hscroll_offset != TabGridPixel::ZERO {
@@ -554,8 +638,9 @@ impl DisplayPhysicalLineTabState {
     }
 
     pub(crate) fn continue_after_visual_row(&mut self, width_px: f32) {
-        self.continuation_width =
-            self.continuation_width + TabGridPixel::from_renderer_px(width_px.max(0.0));
+        self.continuation_width = self.continuation_width
+            + self.line_number_width
+            + TabGridPixel::from_renderer_px(width_px.max(0.0));
         self.wrap_prefix_width = TabGridPixel::ZERO;
     }
 
@@ -570,7 +655,10 @@ impl DisplayPhysicalLineTabState {
     }
 
     pub(crate) fn reset_for_physical_line(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            line_number_width: self.line_number_width,
+            ..Self::default()
+        };
     }
 }
 
@@ -1330,7 +1418,7 @@ fn display_row_buffer_source_slot_bounds(slots: &[DisplayRowGlyphSlot]) -> Optio
             return bounds;
         };
         let start = char_pos.get();
-        let end = start.saturating_add(1);
+        let end = start.saturating_add(slot.consumed_chars());
         Some(match bounds {
             Some((old_start, old_end)) => (old_start.min(start), old_end.max(end)),
             None => (start, end),
@@ -1359,6 +1447,7 @@ pub(crate) struct DisplayRowPosition {
     x_px: f32,
     col: usize,
     tab_coordinates: DisplayTabCoordinates,
+    tab_end: DisplayTabEnd,
 }
 
 impl DisplayRowPosition {
@@ -1367,7 +1456,14 @@ impl DisplayRowPosition {
             x_px,
             col,
             tab_coordinates: DisplayTabCoordinates::ScreenLine,
+            tab_end: DisplayTabEnd::TabStop,
         }
+    }
+
+    /// The same position for a tab that is cut at the edge of the row.
+    pub(crate) const fn with_tab_cut_at(mut self, right_edge_px: f32) -> Self {
+        self.tab_end = DisplayTabEnd::RowEdge { right_edge_px };
+        self
     }
 
     pub(crate) fn x_px(self) -> f32 {
@@ -1417,7 +1513,7 @@ impl DisplayRowPosition {
         Self {
             x_px: self.x_px + metrics.width_px,
             col: self.col + metrics.width_cols,
-            tab_coordinates: self.tab_coordinates,
+            ..self
         }
     }
 
@@ -1686,7 +1782,7 @@ pub(crate) struct DisplayRowGlyphSlot {
     coverage: DisplayRowGlyphCoverage,
     grouping: DisplayRowGlyphSlotGrouping,
     default_cell_height: bool,
-    tab: bool,
+    tab: Option<DisplayRowSlotTab>,
     // Primitive boundary relative to the start of this text append. Source
     // characters and stored glyphs differ for padding and composition.
     text_glyph_offset: Option<usize>,
@@ -1779,7 +1875,7 @@ impl DisplayRowGlyphSlot {
             },
             grouping: DisplayRowGlyphSlotGrouping::MergeContiguous,
             default_cell_height: false,
-            tab: false,
+            tab: None,
             text_glyph_offset: None,
             selected_primitive_dimensions: None,
             cursor_primitive_admission: None,
@@ -1809,7 +1905,7 @@ impl DisplayRowGlyphSlot {
             },
             grouping: DisplayRowGlyphSlotGrouping::MergeContiguous,
             default_cell_height: false,
-            tab: false,
+            tab: None,
             text_glyph_offset: Some(text_glyph_offset),
             selected_primitive_dimensions: cursor_geometry.dimensions,
             cursor_primitive_admission: cursor_geometry.admission,
@@ -1825,13 +1921,25 @@ impl DisplayRowGlyphSlot {
         self
     }
 
-    fn with_tab(mut self, tab: bool) -> Self {
-        self.tab = tab;
+    fn with_tab(mut self, ch: char, position: DisplayRowPosition) -> Self {
+        self.tab = (ch == '\t').then(|| match position.tab_end {
+            DisplayTabEnd::TabStop => DisplayRowSlotTab::Whole,
+            DisplayTabEnd::RowEdge { .. } => DisplayRowSlotTab::CutAtRowEdge,
+        });
         self
     }
 
     pub(crate) fn is_tab(&self) -> bool {
-        self.tab
+        self.tab.is_some()
+    }
+
+    /// The characters this row is done with once the slot is drawn. A tab that
+    /// is cut at the edge belongs to the next row, which starts with it.
+    fn consumed_chars(&self) -> usize {
+        match self.tab {
+            Some(DisplayRowSlotTab::CutAtRowEdge) => 0,
+            Some(DisplayRowSlotTab::Whole) | None => 1,
+        }
     }
 
     pub(crate) fn mark_left_hscroll_hidden(&mut self) {
@@ -2069,6 +2177,21 @@ impl DisplayRowAppendProgress {
         &self.slots
     }
 
+    /// The row ends inside the last tab, and the next row starts with it.
+    pub(crate) fn ends_inside_tab(&self) -> bool {
+        self.slots
+            .last()
+            .is_some_and(|slot| slot.tab == Some(DisplayRowSlotTab::CutAtRowEdge))
+    }
+
+    /// The characters this append is done with.
+    pub(crate) fn consumed_chars(&self) -> usize {
+        self.slots
+            .iter()
+            .map(DisplayRowGlyphSlot::consumed_chars)
+            .sum()
+    }
+
     pub(crate) fn into_slots(self) -> Vec<DisplayRowGlyphSlot> {
         self.slots
     }
@@ -2241,7 +2364,7 @@ pub(crate) struct DisplayRowProgressWriter<'layout, 'row, 'measurer> {
     /// window-local terms; see `DisplayRowTextAreaOrigin`.
     text_area_origin: DisplayRowTextAreaOrigin,
     text_run_measurement: Option<DisplayTextRunMeasurement>,
-    buffer_tab_admission: bool,
+    tab_overflow: DisplayTabOverflow,
     content_kind: neovm_core::window::SnapshotContentKind,
 }
 
@@ -2418,7 +2541,7 @@ impl<'layout, 'row> DisplayRowProgressWriter<'layout, 'row, '_> {
             max_x_px,
             text_area_origin: DisplayRowTextAreaOrigin::row_local(),
             text_run_measurement: None,
-            buffer_tab_admission: false,
+            tab_overflow: DisplayTabOverflow::default(),
             content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
@@ -2485,7 +2608,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             max_x_px,
             text_area_origin,
             text_run_measurement: None,
-            buffer_tab_admission: false,
+            tab_overflow: DisplayTabOverflow::default(),
             content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
@@ -2526,7 +2649,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             max_x_px,
             text_area_origin: DisplayRowTextAreaOrigin::row_local(),
             text_run_measurement: Some(text_run_measurement),
-            buffer_tab_admission: false,
+            tab_overflow: DisplayTabOverflow::default(),
             content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
@@ -2553,7 +2676,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             max_x_px,
             text_area_origin,
             text_run_measurement: Some(text_run_measurement),
-            buffer_tab_admission: false,
+            tab_overflow: DisplayTabOverflow::default(),
             content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
@@ -2563,12 +2686,25 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         self.position
     }
 
-    /// Buffer tabs follow DisplayRowTextOverflowDecision::for_char: their
-    /// complete advance is admitted even past the right edge. Structural
-    /// lanes and string writers retain their own clipping policy.
-    pub(crate) fn with_buffer_tab_admission(mut self) -> Self {
-        self.buffer_tab_admission = true;
+    /// Structural lanes and string writers retain their own clipping policy.
+    pub(crate) fn with_tab_overflow(mut self, tab_overflow: DisplayTabOverflow) -> Self {
+        self.tab_overflow = tab_overflow;
         self
+    }
+
+    fn admit_at_edge(&self, ch: char, advance_px: f32) -> EdgeAdmission {
+        if advance_px <= 0.0 || self.position.x_px + advance_px <= self.max_x_px {
+            return EdgeAdmission::Fits;
+        }
+        match self.tab_overflow {
+            DisplayTabOverflow::KeepWhole if ch == '\t' => EdgeAdmission::Fits,
+            DisplayTabOverflow::Split if ch == '\t' && self.position.x_px < self.max_x_px => {
+                EdgeAdmission::CutTab
+            }
+            DisplayTabOverflow::Reject
+            | DisplayTabOverflow::KeepWhole
+            | DisplayTabOverflow::Split => EdgeAdmission::Crosses,
+        }
     }
 
     pub(crate) fn with_content_kind(
@@ -3329,9 +3465,9 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                         resolved_advance.natural_advance_px,
                         item_layout,
                     );
-                    let overflowing = !(self.buffer_tab_admission && ch == '\t')
-                        && advance > 0.0
-                        && self.position.x_px + advance > self.max_x_px;
+                    let admission = self.admit_at_edge(ch, advance);
+                    let overflowing = admission == EdgeAdmission::Crosses;
+                    let slot_start = admission.draw_position(self.position, self.max_x_px);
                     if overflowing
                         && (self.writer.overflow_policy()
                             == DisplayRowOverflowPolicy::RejectOverflowingGlyph
@@ -3391,7 +3527,6 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                             .omitted_visible_extents
                             .record_fallback(offset);
                     }
-                    let slot_start = self.position;
                     let (emitted_px, width_cols) = if ch == '\t' {
                         let tab_adv = self.writer.tab_advance_at_position(face_id, slot_start);
                         (
@@ -3426,14 +3561,19 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                             ch == '\t'
                                 && matches!(source_mapping, DisplayTextSourceMapping::NaturalText),
                         )
-                        .with_tab(ch == '\t')
+                        .with_tab(ch, slot_start)
                         .with_text_glyph_offset(char_offset),
                     );
                     self.advance(written);
                     metrics.add(written);
                     byte_offset += ch.len_utf8();
-                    if overflowing {
-                        break;
+                    match admission {
+                        EdgeAdmission::Fits => {}
+                        EdgeAdmission::CutTab => {
+                            status = DisplayRowAppendStatus::Clipped;
+                            break;
+                        }
+                        EdgeAdmission::Crosses => break,
                     }
                 }
                 if admitted_any && self.writer.area_index() == GlyphArea::Text.index() {
@@ -3505,7 +3645,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 byte_offset,
                 &measurement,
             );
-            let resolved_advance =
+            let mut resolved_advance =
                 advance_request.resolve_for_admission(&mut self.writer, fixed_terminal_advances);
             let advance = self.writer.item_horizontal_advance_px(
                 ch,
@@ -3513,9 +3653,10 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 resolved_advance.natural_advance_px,
                 item_layout,
             );
-            let overflowing = !(self.buffer_tab_admission && ch == '\t')
-                && advance > 0.0
-                && self.position.x_px + advance > self.max_x_px;
+            let admission = self.admit_at_edge(ch, advance);
+            let overflowing = admission == EdgeAdmission::Crosses;
+            let slot_start = admission.draw_position(self.position, self.max_x_px);
+            resolved_advance.request.position = slot_start;
             if overflowing
                 && (self.writer.overflow_policy()
                     == DisplayRowOverflowPolicy::RejectOverflowingGlyph
@@ -3531,7 +3672,6 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 self.writer.layout.char_width_px,
                 advance_request.kind(),
             );
-            let slot_start = self.position;
             if resolved_source_mapping.is_none() {
                 resolved_source_mapping = Some(source_mapping.resolve(span, self.writer.row));
             }
@@ -3593,7 +3733,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 .with_default_cell_height(
                     ch == '\t' && matches!(source_mapping, DisplayTextSourceMapping::NaturalText),
                 )
-                .with_tab(ch == '\t')
+                .with_tab(ch, slot_start)
                 .with_text_glyph_offset(before_len - glyph_start)
                 .with_selected_primitive(self.writer.row.glyphs[area_index].get(before_len))
                 .with_display_string_origin(display_string_origin)
@@ -3602,8 +3742,13 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             self.advance(written);
             metrics.add(written);
             byte_offset += ch.len_utf8();
-            if overflowing {
-                break;
+            match admission {
+                EdgeAdmission::Fits => {}
+                EdgeAdmission::CutTab => {
+                    status = DisplayRowAppendStatus::Clipped;
+                    break;
+                }
+                EdgeAdmission::Crosses => break,
             }
         }
         // Later contextual members can grow the head selected by an earlier

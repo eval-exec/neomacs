@@ -306,3 +306,4 @@ mod prefix_echo_oracle;
 mod terminal_bell_oracle;
 #[path = "tty_face_attrs_oracle.rs"]
 mod tty_face_attrs_oracle;
+mod wrapped_tab_oracle;

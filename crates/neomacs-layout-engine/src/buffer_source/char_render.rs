@@ -285,6 +285,50 @@ pub(crate) fn render_source_char_and_apply<
             return BufferSourceItemRenderOutcome::Stop;
         }
     }
+    if let Some(cut_tab) = prepared_append.tab_before_row_edge(
+        ch,
+        state.surface.append_surface.right_edge(),
+        params.wrap_mode,
+        state.row_carryover.word_wrap.checkpoint(),
+    ) {
+        if state
+            .cursor_info
+            .should_capture_visible_glyph_at(state.progress.charpos(), loop_context.point_charpos())
+        {
+            capture_cursor_info(
+                state.cursor_info,
+                cut_tab.cursor_info(
+                    active_face_state,
+                    state.row_build.row_geometry.text_position(
+                        row_position.x_px(),
+                        source_step_char.start_byte_idx(),
+                        row_position.col(),
+                    ),
+                ),
+            );
+        }
+        if cut_tab
+            .append_to_text_row_and_move_pen(
+                append_context,
+                &append_geometry,
+                &mut state.source_render.reborrow(),
+                &mut state.progress.reborrow(),
+            )
+            .should_break()
+        {
+            return BufferSourceItemRenderOutcome::Stop;
+        }
+        state
+            .source_render
+            .include_current_row_metrics(state.row_build.row_geometry);
+        if ordinary_target {
+            state
+                .source_render
+                .output_emitter()
+                .mark_query_target_reached();
+            return BufferSourceItemRenderOutcome::Stop;
+        }
+    }
     let overflow_outcome = BufferSourceOverflowRenderRequest::new(
         &prepared_append,
         source_step_char,

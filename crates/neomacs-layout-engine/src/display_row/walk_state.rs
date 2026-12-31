@@ -471,7 +471,10 @@ impl DisplayRowTextOverflowDecision {
         wrap_mode: LineWrapMode,
         word_wrap: Option<WordWrapBreakCandidate>,
     ) -> Self {
-        if ch == '\t' || x_px + advance_px <= right_edge_px {
+        if x_px + advance_px <= right_edge_px {
+            Self::Fits
+        } else if ch == '\t' && wrap_mode == LineWrapMode::Truncate {
+            // The tab reaches the edge, and the edge cuts it off.
             Self::Fits
         } else if wrap_mode == LineWrapMode::Truncate {
             // Wide-glyph cut case (issue #446 wide-name): a wide character

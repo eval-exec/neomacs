@@ -637,7 +637,13 @@ impl CursorRowBufferMatch {
         if row.ends_at_zv {
             return Some(Self::VisibleBufferEnd);
         }
-        // 2. GNU `row_for_charpos_p` rejects `charpos == end` on a row that
+        // 2. GNU keeps the cursor on a continued row that ends inside the
+        //    character at its end (`ends_in_middle_of_char_p`, xdisp.c:25000).
+        //    The next row starts with the rest of that character.
+        if row.continued && !row.ends_in_ellipsis && shows_character_at(row, charpos) {
+            return Some(Self::DisplayedInterior);
+        }
+        // 3. GNU `row_for_charpos_p` rejects `charpos == end` on a row that
         //    ended inside an ellipsis (`ends_in_ellipsis_p`), wrapped/continued
         //    (`continued_p`), truncated on the right, or ended on a newline
         //    produced by a display/overlay string (`ends_in_newline_from_string_p`).
@@ -655,18 +661,26 @@ impl CursorRowBufferMatch {
         {
             return None;
         }
-        // 3. A shared non-ZV endpoint with the next enabled text row belongs to
+        // 4. A shared non-ZV endpoint with the next enabled text row belongs to
         //    the following row (`row_containing_pos`).
         if row_below_start == Some(row.end_charpos) {
             return None;
         }
-        // 4. Otherwise `end_charpos` is this row's own buffer newline (EOL slot),
+        // 5. Otherwise `end_charpos` is this row's own buffer newline (EOL slot),
         //    including an empty buffer line (`start == end`, `displays_text == false`)
         //    and a zero-width-only line (`start < end`, `displays_text == false`,
         //    e.g. an empty CRLF line `"\r\n"` with `?\r` mapped to `[]`, an
         //    all-invisible line without ellipsis, or a trailing `'display ""`).
         Some(Self::DisplayedInterior)
     }
+}
+
+/// Whether a text glyph of `row` stands for the buffer character at `charpos`.
+fn shows_character_at(row: &GlyphRow, charpos: usize) -> bool {
+    use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphProvenance};
+    row.glyphs[GlyphArea::Text.index()]
+        .iter()
+        .any(|glyph| glyph.provenance == GlyphProvenance::Buffer { charpos })
 }
 
 /// Whether cursor-row lookup may disambiguate overlapping continued rows using

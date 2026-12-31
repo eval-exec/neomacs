@@ -1020,6 +1020,11 @@ impl RowProgram {
                     predecessor_extend,
                 );
             }
+            let tab_overflow = if can_split && !insertion {
+                crate::display_row::builder::DisplayTabOverflow::Split
+            } else {
+                crate::display_row::builder::DisplayTabOverflow::KeepWhole
+            };
             let progress = DisplayRowProgressWriter::with_text_run_measurement_and_glyph_measurer_for_area_and_start_policy(
                 &item_layout, &mut row, plan, &mut self.measurements, position, self.geometry.right_edge(),
                 self.geometry.text_origin, GlyphArea::Text,
@@ -1028,7 +1033,7 @@ impl RowProgram {
                     | DisplaySourcePosition::LispString { .. }
                     | DisplaySourcePosition::Synthetic { .. } => DisplayRowAppendStartPolicy::SourcePosition,
                 },
-            ).with_buffer_tab_admission().push_item(render_item.row_item_for_write());
+            ).with_tab_overflow(tab_overflow).push_item(render_item.row_item_for_write());
             if self.measurements.missing {
                 return Err(RowProgramError::MissingMeasurement);
             }
@@ -1076,6 +1081,7 @@ impl RowProgram {
                 // The canonical scalar overflow path records the next word
                 // boundary even when its first glyph did not fit this row.
                 if progress.status() == DisplayRowAppendStatus::Clipped
+                    && !progress.ends_inside_tab()
                     && let Some(ch) = run.text.chars().nth(progress.slots().len())
                     && let DisplaySourcePosition::Buffer {
                         char_pos, byte_pos, ..
@@ -1172,6 +1178,7 @@ impl RowProgram {
                     && whole_run_operations[operation_index]
                     && !scalar_operations.contains(&operation_index)
                     && !progress.slots().is_empty()
+                    && !progress.ends_inside_tab()
                     && matches!(
                         &render_item.source_item().kind,
                         DisplayItemKind::TextRun(run)
@@ -1334,7 +1341,10 @@ impl RowProgram {
                     position = candidate.row_position();
                     (index, offset)
                 } else {
-                    (operation_index, operation_offset + progress.slots().len())
+                    (
+                        operation_index,
+                        operation_offset + progress.consumed_chars(),
+                    )
                 };
                 let next_source = if preserves_buffer_anchor(&operations[next_index].0.span.start) {
                     buffer_anchors[next_index].clone()

@@ -159,6 +159,52 @@ pub(crate) struct DisplaySourceTextCharPreparedAppend {
     plan: DisplaySourceTextCharAppendPlan,
 }
 
+/// The first part of a tab that goes on in the next row.
+pub(crate) struct CutTabAppend {
+    append: DisplaySourceTextCharPreparedAppend,
+    width_px: f32,
+}
+
+impl CutTabAppend {
+    pub(crate) fn cursor_info(
+        &self,
+        active_face_state: &DisplayRowActiveFaceState,
+        position: DisplayRowTextPosition,
+    ) -> CapturedCursorInfo {
+        self.append.cursor_info_for_main_char_with_slot_width(
+            active_face_state,
+            position,
+            self.width_px,
+            true,
+        )
+    }
+
+    /// Append the part and move the pen to the edge. The source stays at the
+    /// tab, which the next row produces again from there.
+    pub(crate) fn append_to_text_row_and_move_pen<
+        C: DisplaySourceCharAppendContext + ?Sized,
+        FS: crate::neovm_bridge::FaceServices,
+    >(
+        self,
+        context: &C,
+        geometry: &DisplayRowGeometryState,
+        source_render: &mut TextRowSourceRenderState<'_, FS>,
+        progress: &mut DisplaySourceProgressState<'_>,
+    ) -> DisplaySourceAppendContinuation {
+        let Some(outcome) = self
+            .append
+            .append_to_text_row(context, geometry, source_render)
+        else {
+            return DisplaySourceAppendContinuation::Stopped;
+        };
+        let end = outcome.progress.end();
+        let (x, col) = progress.row_progress_mut().coordinates_mut();
+        *x = end.x_px();
+        *col = end.col();
+        DisplaySourceAppendContinuation::Rendered
+    }
+}
+
 impl DisplaySourceTextCharPreparedAppend {
     pub(crate) fn new(plan: DisplaySourceTextCharAppendPlan) -> Self {
         Self { plan }
@@ -166,6 +212,32 @@ impl DisplaySourceTextCharPreparedAppend {
 
     fn advance_px(&self) -> f32 {
         self.plan.advance_px()
+    }
+
+    /// The part of a tab that this row still shows when the line goes on in
+    /// the next one. `None` when the tab is not cut here: it fits, the line is
+    /// truncated, the row breaks at an earlier word, or no room is left.
+    pub(crate) fn tab_before_row_edge(
+        &self,
+        ch: char,
+        right_edge_px: f32,
+        wrap_mode: LineWrapMode,
+        word_wrap: Option<crate::display_row::walk_state::WordWrapBreakCandidate>,
+    ) -> Option<CutTabAppend> {
+        let position = self.plan.position;
+        let cut = ch == '\t'
+            && position.x_px() < right_edge_px
+            && matches!(
+                self.overflow_decision(ch, right_edge_px, wrap_mode, word_wrap),
+                DisplayRowTextOverflowDecision::CharacterWrap
+            );
+        cut.then(|| CutTabAppend {
+            append: Self::new(DisplaySourceTextCharAppendPlan {
+                position: position.with_tab_cut_at(right_edge_px),
+                ..self.plan.clone()
+            }),
+            width_px: right_edge_px - position.x_px(),
+        })
     }
 
     pub(crate) fn update_cursor_info_for_main_char(
