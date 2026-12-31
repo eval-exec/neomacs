@@ -36,6 +36,39 @@ fn expose_structural_bytecode_in_backtraces(gnu: &mut TuiSession, neo: &mut TuiS
 }
 
 // ── Tests ──────────────────────────────────────────────────
+/// A terminal may deliver a paste in pieces. Both editors must wait for the
+/// rest and insert the text as one paste.
+#[test]
+fn a_paste_that_arrives_in_two_pieces_is_read_whole() {
+    let (mut gnu, mut neo) = boot_pair("");
+    // Edits leave a ten-second undo timer behind, which hides a wait that is
+    // too long for the host. Without timers the wait has no other bound.
+    support::eval_expression(
+        &mut gnu,
+        &mut neo,
+        "(progn (advice-add 'undo-auto--boundary-ensure-timer :override #'ignore) \
+         (mapc #'cancel-timer (copy-sequence timer-list)) timer-list)",
+    );
+    send_both(&mut gnu, &mut neo, "M-:");
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("Eval:"))
+    });
+    for session in [&mut gnu, &mut neo] {
+        session.send(b"\x1b[200~(concat \"first\"");
+    }
+    // Neither editor shows anything for half a paste, so this gives both the
+    // time to read it and to wait for the rest.
+    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+    for session in [&mut gnu, &mut neo] {
+        session.send(b"\n \"-second\")\x1b[201~");
+    }
+    send_both(&mut gnu, &mut neo, "RET");
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.iter().any(|row| row.contains("\"first-second\""))
+    });
+    assert_pair_exact_display("a paste in two pieces", &gnu, &neo);
+}
+
 #[test]
 fn printer_quit_is_caught_before_returning_to_interactive_evaluation() {
     let (mut gnu, mut neo) = boot_pair("");

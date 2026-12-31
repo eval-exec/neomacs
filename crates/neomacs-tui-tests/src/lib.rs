@@ -109,6 +109,29 @@ pub const QUIET_NATIVE_COMP_EVAL: &str = "--eval=(progn(set'native-comp-jit-comp
 /// re-enable it explicitly.
 pub const QUIET_MX_SUGGESTION_EVAL: &str = "--eval=(setq suggest-key-bindings nil)";
 
+/// One `--eval` argv element that keeps a timer pending while GNU reads a
+/// bracketed paste.
+///
+/// `xterm--pasted-text` (lisp/term/xterm.el) reads each character with a
+/// timeout of `most-positive-fixnum` seconds. When the rest of the paste has
+/// not arrived yet, `wait_reading_process_output` (src/process.c) hands that
+/// timeout to `select` unless a timer is due earlier. macOS refuses it as too
+/// large, `read-event` signals `(file-error "Failed select" "Invalid
+/// argument")`, and GNU takes what is left of the paste for typed keys.
+/// Most of the time `undo-auto--boundary-timer` hides this: it is pending for
+/// ten seconds after an edit.
+const BOUND_PASTE_WAIT_EVAL: &str = "--eval=(advice-add 'xterm--pasted-text :around (lambda (read) (let ((bound (run-with-timer 86400 nil #'ignore))) (unwind-protect (funcall read) (cancel-timer bound)))))";
+
+/// The arguments with which this host's GNU Emacs reads every bracketed paste
+/// whole, however the terminal splits it.
+pub(crate) fn gnu_whole_paste_args() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        &[BOUND_PASTE_WAIT_EVAL]
+    } else {
+        &[]
+    }
+}
+
 /// Initial terminal identity and geometry for a TUI process.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TuiTerminalConfig {
@@ -628,6 +651,7 @@ impl TuiSession {
                 QUIET_NATIVE_COMP_EVAL,
                 QUIET_MX_SUGGESTION_EVAL,
             ])
+            .args(gnu_whole_paste_args())
             .env("COLORTERM", "truecolor")
             .args(extra_args.split_whitespace())
     }
