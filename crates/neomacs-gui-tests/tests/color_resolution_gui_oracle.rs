@@ -248,6 +248,7 @@ fn run(
             root.join("crates/neomacs-gui-tests/fixtures/color-resolution-gui-oracle.el"),
         ),
     )
+    .without_paint_proof()
     .with_program(binary);
     #[cfg(target_os = "linux")]
     {
@@ -257,10 +258,6 @@ fn run(
         for (key, value) in session.env() {
             plan = plan.with_env(key, value);
         }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        plan = plan.without_paint_proof();
     }
     let options = GuiRunOptions::with_timeout(Duration::from_secs(60));
     match engine {

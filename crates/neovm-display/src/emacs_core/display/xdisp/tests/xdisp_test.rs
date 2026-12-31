@@ -5690,6 +5690,16 @@ fn frame_relative_posn_at_x_y_rejects_new_surface_area_outside_stale_presentatio
     )
     .expect("expose query");
 
+    let outside = builtin_posn_at_x_y(
+        &mut eval,
+        &[
+            Value::fixnum(1975),
+            Value::fixnum(10),
+            Value::make_frame(frame_id.0),
+        ],
+    )
+    .expect("outside live frame query");
+
     assert!(
         !inside.is_nil(),
         "old content remains authoritative inside its extent"
@@ -5697,6 +5707,16 @@ fn frame_relative_posn_at_x_y_rejects_new_surface_area_outside_stale_presentatio
     assert!(
         expose.is_nil(),
         "new surface area outside the active presentation is expose, not a glyph hit"
+    );
+    assert_eq!(
+        outside,
+        Value::list(vec![
+            Value::make_frame(frame_id.0),
+            Value::NIL,
+            Value::cons(Value::fixnum(1975), Value::fixnum(10)),
+            Value::fixnum(0),
+        ]),
+        "coordinates at or past the live frame edge answer GNU's frame posn, not expose nil"
     );
 }
 

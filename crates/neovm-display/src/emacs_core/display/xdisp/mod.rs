@@ -12904,8 +12904,14 @@ fn compute_live_window_geometry_scope(
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum PresentedFrameCoordinate {
+    /// Inside the presented content extent.
     Content(neomacs_display_protocol::PresentedFramePoint),
+    /// Inside the live frame's drawable surface, but outside an older
+    /// presented content extent (unpainted resize-expose strip).
     Expose,
+    /// Outside the live frame's own bounds: GNU `window_from_coordinates`
+    /// returns nil and `make_lispy_position` answers `(frame nil (x . y) 0)`.
+    OutsideFrame,
 }
 
 fn protocol_geometry_query_error(
@@ -12952,6 +12958,9 @@ fn map_live_frame_coordinate_to_presentation(
     let SurfaceState::Drawable(surface) = surface else {
         return Ok(PresentedFrameCoordinate::Expose);
     };
+    if x >= i64::from(frame.width) || y >= i64::from(frame.height) {
+        return Ok(PresentedFrameCoordinate::OutsideFrame);
+    }
     let content = PresentationExtent::new(
         neomacs_display_protocol::PresentationId::new(publication.presentation().get()),
         content_size,
@@ -13306,6 +13315,9 @@ fn posn_at_x_y_impl(
             {
                 PresentedFrameCoordinate::Content(point) => point,
                 PresentedFrameCoordinate::Expose => return Ok(Value::NIL),
+                PresentedFrameCoordinate::OutsideFrame => {
+                    return Ok(make_frame_position(frame, x, y));
+                }
             };
             (point.x().round() as i64, point.y().round() as i64)
         };

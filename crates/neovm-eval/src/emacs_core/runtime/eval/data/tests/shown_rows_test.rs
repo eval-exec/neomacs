@@ -804,3 +804,91 @@ fn chrome_line_hit_splits_trailing_fill_and_finds_mode_line_above_bottom_divider
         (43, 10, 3, 0, 17)
     );
 }
+
+#[test]
+fn string_newline_row_end_reports_cell_extent_and_string_newline_index() {
+    use crate::emacs_core::eval::Context;
+    use crate::emacs_core::eval::data::window_state::{
+        PresentedDisplayStringGlyph, PresentedWindowDisplayStrings,
+    };
+    use neomacs_display_protocol::glyph_matrix::GlyphStringSourceId;
+    use neovm_value::tagged::transport::SharedRoot;
+    use neovm_value::value::Value;
+
+    let ctx = Context::new(crate::test_utils::unit_runtime());
+    let source = GlyphStringSourceId::from_index(0).expect("string source id 0");
+    // SAFETY: `Value::string` is allocated in `ctx`'s active tagged heap and
+    // dropped before `ctx`.
+    let root = unsafe { SharedRoot::new(&ctx.tagged_heap, Value::string("AB\nCD")) };
+
+    for end_source in [
+        DisplayRowEndSource::OverlayBeforeString,
+        DisplayRowEndSource::DisplayStringNewline,
+    ] {
+        let mut row = GlyphRow::new(GlyphRowRole::Text);
+        row.ends_in_newline_from_string = true;
+        row.glyphs[GlyphArea::Text.index()] = vec![
+            glyph(1, CELL),
+            Glyph::char_with_provenance('A', FaceId::new(0), GlyphProvenance::string(source, 0))
+                .with_pixel_width(CELL),
+            Glyph::char_with_provenance('B', FaceId::new(0), GlyphProvenance::string(source, 1))
+                .with_pixel_width(CELL),
+        ];
+        let mut snapshot = window(vec![Line {
+            row,
+            start: 1,
+            end: 2,
+            end_source,
+        }]);
+        snapshot.display_strings = PresentedWindowDisplayStrings::new(
+            vec![root.clone()],
+            vec![
+                PresentedDisplayStringGlyph {
+                    row: 0,
+                    x: CELL as i64,
+                    col: 1,
+                    string_index: 0,
+                    charpos: 0,
+                    buffer_pos: LispCharPos1::new(2),
+                },
+                PresentedDisplayStringGlyph {
+                    row: 0,
+                    x: (2.0 * CELL) as i64,
+                    col: 2,
+                    string_index: 0,
+                    charpos: 1,
+                    buffer_pos: LispCharPos1::new(2),
+                },
+            ],
+        );
+
+        // Click past EOL on row 0 (x = 6 * CELL = 42): must report the newline
+        // cell's (CELL, LINE) extent AND the string's newline charpos (2).
+        let at = TextAreaCoordinate::new(6 * CELL as i64, 0, 0);
+        let posn = snapshot
+            .window_posn(
+                WindowPart::Text,
+                8 + 6 * CELL as i64,
+                at,
+                GlyphChoice::Under,
+            )
+            .expect("posn past string newline");
+        assert_eq!(
+            posn.point,
+            LispCharPos1::new(2),
+            "end_source={end_source:?}"
+        );
+        assert_eq!(posn.col, 6, "end_source={end_source:?}");
+        assert_eq!(posn.row, 0, "end_source={end_source:?}");
+        assert_eq!(posn.dx, 3 * CELL as i64, "end_source={end_source:?}");
+        assert_eq!(posn.width, CELL as i64, "end_source={end_source:?}");
+        assert_eq!(posn.height, LINE, "end_source={end_source:?}");
+        assert_eq!(
+            posn.string.map(|(_, idx)| idx),
+            Some(2),
+            "end_source={end_source:?}"
+        );
+    }
+    drop(root);
+    drop(ctx);
+}
