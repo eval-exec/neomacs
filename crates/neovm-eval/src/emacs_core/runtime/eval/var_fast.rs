@@ -285,6 +285,11 @@ thread_local! {
 
 /// Count EVENT (a no-op unless testing or profiling).
 #[inline(always)]
+pub(super) fn note_read_refused() {
+    note(VarCacheEvent::ReadRefused);
+}
+
+#[inline(always)]
 fn note(event: VarCacheEvent) {
     #[cfg(any(test, feature = "vm-profile"))]
     VAR_CACHE_EVENTS.with(|events| {

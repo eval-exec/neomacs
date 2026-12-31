@@ -105,6 +105,7 @@ impl<K, V, const CAPACITY: usize> PatternCache<K, V, CAPACITY> {
         self.slots.iter()
     }
 
+    #[inline(always)]
     fn next_stamp(&mut self) -> UseStamp {
         self.clock += 1;
         UseStamp(self.clock)
@@ -129,6 +130,7 @@ impl<K, V, const CAPACITY: usize> PatternCache<K, V, CAPACITY> {
 impl<K: PatternKey, V, const CAPACITY: usize> PatternCache<K, V, CAPACITY> {
     /// The artifact compiled for `probe` that serves a request running under
     /// the `syntax` table, marked as the most recently used.
+    #[inline]
     pub fn get(&mut self, probe: &K::Probe<'_>, syntax: SyntaxCacheKey) -> Option<&V> {
         let hash = FxBuildHasher.hash_one(probe);
         let stamp = self.next_stamp();

@@ -3004,3 +3004,210 @@ fn a_cyclic_walk_over_a_full_search_pattern_cache_reuses_every_compilation() {
     assert!(Rc::ptr_eq(&compile(&patterns[1]), &first[1]));
     assert!(!Rc::ptr_eq(&compile(&patterns[0]), &first[0]));
 }
+
+#[test]
+fn compiled_pattern_table_capability_flags_track_syntax_category_and_case_table() {
+    crate::test_utils::init_test_tracing();
+    let plain = regex_emacs::regex_compile("(def\\(?:un\\|var\\)", false, false).unwrap();
+    assert!(!plain.uses_syntax);
+    assert!(!plain.uses_category);
+    assert!(!plain.uses_case_table);
+    assert!(!plain.needs_buffer_tables());
+
+    let syntax = regex_emacs::regex_compile("\\s-+foo\\_>", false, false).unwrap();
+    assert!(syntax.uses_syntax);
+    assert!(!syntax.uses_category);
+    assert!(!syntax.uses_case_table);
+    assert!(syntax.needs_buffer_tables());
+
+    let cat_pos = regex_emacs::regex_compile("\\ca+", false, false).unwrap();
+    assert!(!cat_pos.uses_syntax);
+    assert!(cat_pos.uses_category);
+    assert!(!cat_pos.uses_case_table);
+    assert!(cat_pos.needs_buffer_tables());
+
+    let cat_neg = regex_emacs::regex_compile("\\Ca+", false, false).unwrap();
+    assert!(cat_neg.uses_category);
+    assert!(cat_neg.needs_buffer_tables());
+
+    let upper = regex_emacs::regex_compile("[[:upper:]]+", false, false).unwrap();
+    assert!(upper.uses_syntax);
+    assert!(!upper.uses_category);
+    assert!(upper.uses_case_table);
+    assert!(upper.needs_buffer_tables());
+
+    let lower = regex_emacs::regex_compile("[[:lower:]]+", false, false).unwrap();
+    assert!(lower.uses_case_table);
+    assert!(lower.needs_buffer_tables());
+}
+
+#[test]
+fn anchored_fastmap_allow_agrees_with_bypass_across_contiguous_and_split_haystacks() {
+    crate::test_utils::init_test_tracing();
+    let patterns = [
+        ("zzqqxx", false),
+        ("(def\\(?:un\\|var\\)", false),
+        ("[ \t]*;+", false),
+        ("\\s-*\\(?:when\\|unless\\)\\_>", false),
+        ("[ \t]*$", false),
+        ("café", true),
+        ("CAFÉ", true),
+        ("[[:word:]]+", false),
+    ];
+    let text = b"(defun sample ()\n  ;; comment\n  (when (caf\xc3\xa9) t))\n   \n";
+    let syntax = DefaultSyntaxLookup;
+    for (pat, case_fold) in patterns {
+        let compiled = regex_emacs::regex_compile(pat, false, case_fold).unwrap();
+        for pos in 0..=text.len() {
+            if pos < text.len() && (text[pos] & 0xC0) == 0x80 {
+                continue;
+            }
+            let mut allow_regs = MatchRegisters::default();
+            let mut bypass_regs = MatchRegisters::default();
+            let mut q1 = RegexQuitControl::default();
+            let mut q2 = RegexQuitControl::default();
+            let allow = regex_emacs::re_match_into_with_quit(
+                &compiled,
+                text,
+                pos,
+                text.len(),
+                &syntax,
+                pos,
+                regex_emacs::AnchoredFastmapPolicy::Allow,
+                &mut allow_regs,
+                &mut q1,
+            );
+            let bypass = regex_emacs::re_match_into_with_quit(
+                &compiled,
+                text,
+                pos,
+                text.len(),
+                &syntax,
+                pos,
+                regex_emacs::AnchoredFastmapPolicy::Bypass,
+                &mut bypass_regs,
+                &mut q2,
+            );
+            assert_eq!(allow, bypass, "contiguous mismatch for {pat:?} at {pos}");
+            if allow.is_some() {
+                assert_eq!(allow_regs.start, bypass_regs.start);
+                assert_eq!(allow_regs.end, bypass_regs.end);
+            }
+
+            // Also verify split-gap Segments path at a valid char boundary.
+            let split = 20;
+            let (left, right) = text.split_at(split);
+            let mut seg_allow_regs = MatchRegisters::default();
+            let mut seg_bypass_regs = MatchRegisters::default();
+            let seg_allow = regex_emacs::re_match_segments_into_with_quit(
+                &compiled,
+                left,
+                right,
+                pos,
+                text.len(),
+                &syntax,
+                pos,
+                regex_emacs::AnchoredFastmapPolicy::Allow,
+                &mut seg_allow_regs,
+                &mut RegexQuitControl::default(),
+            );
+            let seg_bypass = regex_emacs::re_match_segments_into_with_quit(
+                &compiled,
+                left,
+                right,
+                pos,
+                text.len(),
+                &syntax,
+                pos,
+                regex_emacs::AnchoredFastmapPolicy::Bypass,
+                &mut seg_bypass_regs,
+                &mut RegexQuitControl::default(),
+            );
+            assert_eq!(
+                seg_allow, seg_bypass,
+                "segments mismatch for {pat:?} at {pos}"
+            );
+            assert_eq!(
+                seg_allow, bypass,
+                "segments vs contiguous mismatch for {pat:?} at {pos}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lisp_regex_flags_cache_keys_distinguish_all_axes() {
+    crate::test_utils::init_test_tracing();
+    clear_regex_caches();
+    let pat = LispString::from_utf8("foo bar");
+    let ws = b"[ \t]+";
+    let base = compile_lisp_pattern_with_posix_translation_and_whitespace(
+        &pat,
+        false,
+        false,
+        true,
+        None,
+        None,
+        &DefaultSyntaxLookup,
+    )
+    .unwrap();
+    let posix = compile_lisp_pattern_with_posix_translation_and_whitespace(
+        &pat,
+        false,
+        true,
+        true,
+        None,
+        None,
+        &DefaultSyntaxLookup,
+    )
+    .unwrap();
+    let fold = compile_lisp_pattern_with_posix_translation_and_whitespace(
+        &pat,
+        true,
+        false,
+        true,
+        None,
+        None,
+        &DefaultSyntaxLookup,
+    )
+    .unwrap();
+    let unibyte_target = compile_lisp_pattern_with_posix_translation_and_whitespace(
+        &pat,
+        false,
+        false,
+        false,
+        None,
+        None,
+        &DefaultSyntaxLookup,
+    )
+    .unwrap();
+    let with_ws = compile_lisp_pattern_with_posix_translation_and_whitespace(
+        &pat,
+        false,
+        false,
+        true,
+        None,
+        Some(ws),
+        &DefaultSyntaxLookup,
+    )
+    .unwrap();
+
+    assert!(!Rc::ptr_eq(&base, &posix));
+    assert!(!Rc::ptr_eq(&base, &fold));
+    assert!(!Rc::ptr_eq(&base, &unibyte_target));
+    assert!(!Rc::ptr_eq(&base, &with_ws));
+    // Re-probing hits the exact cached entries.
+    assert!(Rc::ptr_eq(
+        &compile_lisp_pattern_with_posix_translation_and_whitespace(
+            &pat,
+            false,
+            false,
+            true,
+            None,
+            Some(ws),
+            &DefaultSyntaxLookup,
+        )
+        .unwrap(),
+        &with_ws
+    ));
+}
