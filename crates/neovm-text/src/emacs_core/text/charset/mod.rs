@@ -2882,18 +2882,6 @@ pub fn charset_canonical_name(charset: SymId) -> SymId {
     })
 }
 
-/// Resolve a Lisp `charset` text-property symbol (including charset aliases) to
-/// its registered physical charset identity, or `None` if it does not name a
-/// charset. Mirrors GNU `CHARSETP(val)` + `CHARSET_SYMBOL_ID(val)` in
-/// `handle_charset_annotation` (`src/coding.c:7592-7596`).
-pub(crate) fn resolve_charset_identity(charset: SymId) -> Option<SymId> {
-    CHARSET_REGISTRY.with(|slot| {
-        let reg = slot.borrow();
-        let identity = reg.resolve_name(charset);
-        reg.charsets.contains_key(&identity).then_some(identity)
-    })
-}
-
 /// The dimension of `charset` (1 or 2), or `None` if unknown. Used by the
 /// ISO-2022 category computation.
 pub(crate) fn charset_dimension_by_sym(charset: SymId) -> Option<i64> {

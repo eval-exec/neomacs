@@ -4893,8 +4893,9 @@ impl ResolvedTranslationTables {
     ) -> (LispString, PreferredCharsetRuns) {
         let bytes = source.as_bytes();
         let multibyte = source.is_multibyte();
+        let track_preferred = preferred_charsets.is_some_and(|runs| !runs.is_empty());
         let mut chars = Vec::with_capacity(bytes.len());
-        let mut src_positions = Vec::with_capacity(bytes.len());
+        let mut src_positions = Vec::with_capacity(if track_preferred { bytes.len() } else { 0 });
         let mut pos = 0usize;
         let mut char_idx = 0usize;
         while pos < bytes.len() {
@@ -4903,7 +4904,9 @@ impl ResolvedTranslationTables {
             if multibyte || neovm_value::emacs_char::multibyte_length(rest, true).is_some() {
                 let (c, len) = neovm_value::emacs_char::string_char(rest);
                 chars.push(c.code());
-                src_positions.push(prop_pos);
+                if track_preferred {
+                    src_positions.push(prop_pos);
+                }
                 pos += len;
                 char_idx += 1;
             } else {
@@ -4914,7 +4917,9 @@ impl ResolvedTranslationTables {
                     neovm_value::emacs_char::unibyte_to_char(b)
                 };
                 chars.push(code);
-                src_positions.push(prop_pos);
+                if track_preferred {
+                    src_positions.push(prop_pos);
+                }
                 pos += 1;
                 char_idx += 1;
             }
@@ -4995,7 +5000,7 @@ impl ResolvedTranslationTables {
 pub(crate) struct PreferredCharsetRun {
     start: usize,
     end: usize,
-    /// Physical charset identity resolved via `charset::resolve_charset_identity`.
+    /// Physical charset identity resolved via `charset::charset_defined_identity`.
     charset: SymId,
 }
 
@@ -5046,7 +5051,7 @@ impl PreferredCharsetRuns {
                 if let Some(val) = plist.get_eq(charset_key)
                     && let Some(sym) = val.as_symbol_id(symbol_mode)
                     && let Some(identity) =
-                        crate::emacs_core::charset::resolve_charset_identity(sym)
+                        crate::emacs_core::charset::charset_defined_identity(sym)
                 {
                     out.push_run(start.get(), end.get(), identity);
                 }

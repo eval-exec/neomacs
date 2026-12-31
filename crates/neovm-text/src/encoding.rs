@@ -5193,9 +5193,9 @@ fn encode_via_iso2022_with_default(
     preferred_charsets: &crate::emacs_core::coding::PreferredCharsetRuns,
 ) -> Vec<u8> {
     use crate::emacs_core::charset::{
-        charset_encode_char, charset_encode_char_physical, charset_iso2022_designation,
-        charset_iso2022_designation_physical, iso2022_encode_candidates_among,
-        resolve_charset_identity,
+        charset_defined_identity, charset_encode_char, charset_encode_char_physical,
+        charset_iso2022_designation, charset_iso2022_designation_physical,
+        iso2022_encode_candidates_among,
     };
     use crate::emacs_core::coding::IsoFlag;
     let seven = spec.flags.contains(IsoFlag::SevenBits);
@@ -5282,7 +5282,7 @@ fn encode_via_iso2022_with_default(
             candidates
                 .iter()
                 .copied()
-                .find(|&cs| resolve_charset_identity(cs) == Some(preferred_identity))
+                .find(|&cs| charset_defined_identity(cs) == Some(preferred_identity))
         }
     };
 
@@ -5327,17 +5327,25 @@ fn encode_via_iso2022_with_default(
             .unwrap_or((ascii, 0x20, 1, false))
     };
 
+    let track_preferred = annotate_charset && !preferred_charsets.is_empty();
+    let mut chars: Vec<u32> = Vec::with_capacity(s.schars());
+    let mut prop_positions: Vec<usize> =
+        Vec::with_capacity(if track_preferred { s.schars() } else { 0 });
     let mut positioned_iter = coding_source_codepoints(s);
-    let mut chars: Vec<(usize, u32)> = Vec::new();
-    while let Some(pair) = positioned_iter.next_with_pos() {
-        chars.push(pair);
+    if track_preferred {
+        while let Some((prop_pos, code)) = positioned_iter.next_with_pos() {
+            prop_positions.push(prop_pos);
+            chars.push(code);
+        }
+    } else {
+        chars.extend(positioned_iter);
     }
-    let mut preferred_cursor =
-        (annotate_charset && !preferred_charsets.is_empty()).then(|| preferred_charsets.cursor());
+    let mut preferred_cursor = track_preferred.then(|| preferred_charsets.cursor());
     let mut at_bol = true;
     let mut index = 0;
     while index < chars.len() {
-        let (prop_pos, c) = chars[index];
+        let c = chars[index];
+        let char_idx = index;
         index += 1;
         if at_bol && designate_at_bol {
             // coding.c:4312-4360 writes designations before the line. The
@@ -5347,7 +5355,7 @@ fn encode_via_iso2022_with_default(
             // multi-register lookahead split is not attested.
             if let Some(graphic) = chars[index - 1..]
                 .iter()
-                .map(|&(_, ch)| ch)
+                .copied()
                 .take_while(|ch| *ch != 0x0A)
                 .find(|ch| {
                     !(*ch < 0x20 || *ch == 0x7F || neovm_value::emacs_char::char_byte8_p(*ch))
@@ -5390,7 +5398,7 @@ fn encode_via_iso2022_with_default(
         }
         let preferred = preferred_cursor
             .as_mut()
-            .and_then(|cursor| cursor.at(prop_pos));
+            .and_then(|cursor| cursor.at(prop_positions[char_idx]));
         let (charset, code, dim, chars_96) = classify(c, preferred);
         // Register the charset is designated to: an existing designation, else
         // the reg-usage rule for its set size (GNU `setup_iso_safe_charsets`).
