@@ -637,7 +637,12 @@ impl SyntheticTextItemSource {
             span,
             face,
             DisplayItemKind::TextRun(DisplayTextRun::new(text)),
-        );
+        )
+        // GNU shows the dots of hidden text through a display vector in the
+        // face of the text before them (`setup_for_ellipsis`,
+        // src/xdisp.c:5654-5692), so like a control character they never
+        // start or end a box. The marks at the edge of a line do not either.
+        .with_box_vertical_edges(BoxVerticalEdges::Neither);
         Self { item: Some(item) }
     }
 

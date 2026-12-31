@@ -1979,16 +1979,12 @@ pub(crate) fn resolve_display_property_media(
             pending_sync_images,
         },
     )?;
-    let box_expansion = if resolved_face.box_type != 0 {
-        resolved_face
-            .box_line_width
-            .logical_geometry(image_scale_environment.device_scale())
-            .row_expansion_per_edge()
-            .get()
-    } else {
-        0.0
-    };
-    Some(media.with_positive_box_line_width(box_expansion))
+    if resolved_face.box_type == 0 {
+        return Some(media);
+    }
+    let unit =
+        neomacs_display_protocol::GnuPixelUnit::on_host(image_scale_environment.device_scale());
+    Some(media.with_box_lines(resolved_face.box_line_width.logical_geometry(unit)))
 }
 
 fn display_media_face_metrics(

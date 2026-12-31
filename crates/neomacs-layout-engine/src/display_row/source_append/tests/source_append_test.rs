@@ -11685,8 +11685,11 @@ fn positive_image_box_width_expands_layout_and_insets_content() {
         opaque_background: None,
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
     })
-    .with_positive_box_line_width(2.0)
-    .apply_positive_box_expansion(neomacs_display_protocol::face::BoxVerticalEdges::Both);
+    .with_box_lines(
+        neomacs_display_protocol::face::BoxLineWidth::from_gnu(2)
+            .logical_geometry(neomacs_display_protocol::GnuPixelUnit::LogicalPixel),
+    )
+    .apply_box_expansion(neomacs_display_protocol::face::BoxVerticalEdges::Both);
 
     assert_eq!(media.width, 68.0);
     assert_eq!(media.height, 22.0);
@@ -11717,8 +11720,11 @@ fn positive_image_box_width_respects_slice_and_terminal_boundaries() {
         opaque_background: None,
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
     })
-    .with_positive_box_line_width(2.0)
-    .apply_positive_box_expansion(neomacs_display_protocol::face::BoxVerticalEdges::Both);
+    .with_box_lines(
+        neomacs_display_protocol::face::BoxLineWidth::from_gnu(2)
+            .logical_geometry(neomacs_display_protocol::GnuPixelUnit::LogicalPixel),
+    )
+    .apply_box_expansion(neomacs_display_protocol::face::BoxVerticalEdges::Both);
 
     assert_eq!(media.width, 50.0, "only the touched right side expands");
     assert_eq!(media.height, 11.0, "only the touched top side expands");
@@ -13791,8 +13797,14 @@ fn fractional_image_box_inset_preserves_the_realized_image_extent() {
                 opaque_background: None,
                 presentation: ImageGlyphPresentation::Texture,
             })
-            .with_positive_box_line_width(per_edge)
-            .apply_positive_box_expansion(BoxVerticalEdges::Both);
+            .with_box_lines(
+                neomacs_display_protocol::face::BoxLineWidth::from_gnu(1).logical_geometry(
+                    neomacs_display_protocol::GnuPixelUnit::DevicePixel(
+                        neomacs_display_protocol::DeviceScale::new(scale).unwrap(),
+                    ),
+                ),
+            )
+            .apply_box_expansion(BoxVerticalEdges::Both);
             let DisplayMediaReplacementKind::Image {
                 margin_left,
                 margin_right,

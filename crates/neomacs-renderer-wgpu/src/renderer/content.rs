@@ -705,9 +705,16 @@ impl WgpuRenderer {
                 ascent: _,
                 face_id,
                 clip_rect,
+                box_vertical_edges,
                 ..
             } = glyph
             {
+                let text_x = *x
+                    + super::box_tessellation::boxed_text_inset(
+                        faces.get(face_id),
+                        *box_vertical_edges,
+                        device_scale,
+                    );
                 // Resolve the face-derived attributes (fg/bg/font_size/overstrike)
                 // that used to be inlined on the glyph. A one-entry cache reuses
                 // the resolve across runs of glyphs sharing a face.
@@ -738,7 +745,7 @@ impl WgpuRenderer {
                     // of subpixel position or each glyph re-rasterizes per column and
                     // per fractional scroll offset.
                     let sf = self.scale_factor;
-                    let phys_x = (*x + offset_x) * sf;
+                    let phys_x = (text_x + offset_x) * sf;
                     let baseline_y = *baseline + offset_y;
                     let phys_y = baseline_y * sf;
                     let (x_int, y_int, x_bin, y_bin) = snap_glyph_origin(phys_x, phys_y);

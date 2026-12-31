@@ -105,6 +105,46 @@
       (posn-grid-emit name 'column line column
                       (vertical-motion (cons column 0)) (point)))))
 
+(defun posn-grid-boxed (string width)
+  (propertize string 'face `(:box (:line-width (,width . -1)))))
+
+(defun posn-grid-boxes ()
+  "Ask in text and in mode lines whose box has vertical lines."
+  (dolist (width '(3 1))
+    (posn-grid-text (format "box %d" width)
+                    (lambda ()
+                      (insert "ab" (posn-grid-boxed "cd" width) "ef\n"
+                              "a" (posn-grid-boxed "b" width) "c"
+                              (posn-grid-boxed "\td" width) "e\n"
+                              "a" (posn-grid-boxed "b " width) "c"
+                              (posn-grid-boxed "de\n" width)
+                              (make-string 60 ?x)
+                              (posn-grid-boxed (make-string 60 ?y) width)
+                              "z\n"))))
+  (posn-grid-text "box of a mode line" (lambda () (insert "abc\n")))
+  (let ((box (face-attribute 'mode-line :box)))
+    (dolist (format (list "abc" (make-string 200 ?m)
+                          '("ab" mode-line-format-right-align "xyz")
+                          (list "ab" (posn-grid-boxed "cd" 3) "ef")))
+      (dolist (face '(mode-line mode-line-active))
+        (set-face-attribute face nil :box '(:line-width (3 . -1))))
+      (setq mode-line-format format)
+      (force-mode-line-update)
+      (posn-grid-settle)
+      (let* ((edges (window-pixel-edges))
+             (top (nth 3 (window-inside-pixel-edges))))
+        (dotimes (step (/ (- (nth 2 edges) (nth 0 edges)) 3))
+          (let* ((x (* 3 step))
+                 (posn (posn-grid-plain
+                        (posn-at-x-y (+ (nth 0 edges) x) (+ top 4)
+                                     (selected-frame)))))
+            ;; Without the column and row: the row that GNU gives for a mode
+            ;; line depends on what it displayed before.
+            (posn-grid-emit "box of a mode line" x
+                            (append (take 6 posn) (nthcdr 7 posn)))))))
+    (dolist (face '(mode-line mode-line-active))
+      (set-face-attribute face nil :box box))))
+
 (defun posn-grid-parts (name)
   "Ask along both sides of the first window, above its mode line."
   (posn-grid-settle)
@@ -250,6 +290,7 @@
   ;; a different subject.
   (posn-grid-text "right-to-left"
                   (lambda () (insert (string #x5e9 #x5dc #x5d5 #x5dd) " abc")))
+  (posn-grid-boxes)
   (posn-grid-text "empty" #'ignore)
   (let ((mouse-prefer-closest-glyph t))
     (posn-grid-text "closest"

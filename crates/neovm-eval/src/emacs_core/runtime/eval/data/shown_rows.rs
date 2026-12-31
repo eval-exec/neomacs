@@ -167,11 +167,13 @@ impl ShownRows {
     ) -> (i64, i64, i64, i64) {
         let mut x = window_x as f32;
         let mut col = 0i64;
-        let is_trailing_fill = |glyph: &Glyph| {
-            matches!(
-                glyph.glyph_type,
-                neomacs_display_protocol::glyph_matrix::GlyphType::Stretch { .. }
-            ) && matches!(glyph.provenance, GlyphProvenance::LineEnd)
+        // The number of cells of a trailing fill.
+        let trailing_fill_cells = |glyph: &Glyph| match (&glyph.glyph_type, &glyph.provenance) {
+            (
+                neomacs_display_protocol::glyph_matrix::GlyphType::Stretch { width_cols },
+                GlyphProvenance::LineEnd,
+            ) => Some(i64::from(*width_cols)),
+            _ => None,
         };
         let mut glyphs = row.glyphs[GlyphArea::Text.index()]
             .iter()
@@ -181,7 +183,7 @@ impl ShownRows {
             let found = x < advance;
             if !found {
                 x -= advance;
-                col += if is_trailing_fill(glyph) {
+                col += if trailing_fill_cells(glyph).is_some() {
                     px(advance / self.column_width)
                 } else {
                     self.elements_in(advance)
@@ -206,20 +208,23 @@ impl ShownRows {
                 // appends repeated `column_width` fill glyphs. Split that
                 // trailing fill back into cell-sized steps so clicks in the
                 // fill area match GNU's `mode_line_string` column, offset, and
-                // width.
+                // width. The last cell also covers the right line of a box.
                 let height = if glyph.pixel_height > 0.0 {
                     px(glyph.pixel_height)
                 } else {
                     row_height
                 };
-                if is_trailing_fill(glyph) {
-                    let fill_cells = if x >= 0.0 {
-                        (x / self.column_width) as i64
+                if let Some(cells) = trailing_fill_cells(glyph) {
+                    let last_cell = (cells - 1).max(0);
+                    let cell = ((x.max(0.0) / self.column_width) as i64).min(last_cell);
+                    let cell_x = cell as f32 * self.column_width;
+                    let cell_width = if cell == last_cell {
+                        let rest = glyph.materialized_pixel_advance(self.column_width) - cell_x;
+                        rest.max(self.column_width)
                     } else {
-                        0
+                        self.column_width
                     };
-                    let dx = px(x - fill_cells as f32 * self.column_width);
-                    (col + fill_cells, dx, px(self.column_width), height)
+                    (col + cell, px(x - cell_x), px(cell_width), height)
                 } else {
                     let width = px(glyph.materialized_pixel_advance(self.column_width));
                     (col, px(x), width, height)

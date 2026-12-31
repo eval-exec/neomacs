@@ -1,7 +1,7 @@
 use crate::geometry::{
     DeviceScale, FrameSpace, GeometryError, GeometryPoint, GeometryRect, GeometrySize,
-    GeometryUnit, LayoutRect, LogicalPixels, ParentFrameSpace, RootSurfaceSpace, RowSpace,
-    SpaceTranslation, WindowSpace,
+    GeometryUnit, GnuPixelUnit, LayoutRect, LogicalPixels, ParentFrameSpace, RootSurfaceSpace,
+    RowSpace, SpaceTranslation, WindowSpace,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -104,5 +104,20 @@ fn same_space_intersection_reports_an_unrepresentable_extent() {
     assert_eq!(
         first.try_intersection(second),
         Err(GeometryError::InvalidGeometry)
+    );
+}
+
+#[test]
+fn a_gnu_pixel_is_a_point_in_appkit_and_a_device_pixel_elsewhere() {
+    let retina = DeviceScale::new(2.0).unwrap();
+    assert_eq!(GnuPixelUnit::LogicalPixel.to_logical_px(3), 3.0);
+    assert_eq!(GnuPixelUnit::DevicePixel(retina).to_logical_px(3), 1.5);
+    assert_eq!(
+        GnuPixelUnit::on_host(retina),
+        if cfg!(target_os = "macos") {
+            GnuPixelUnit::LogicalPixel
+        } else {
+            GnuPixelUnit::DevicePixel(retina)
+        }
     );
 }

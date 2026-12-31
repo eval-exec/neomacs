@@ -2,7 +2,7 @@
 use super::*;
 use crate::neovm_bridge::ResolvedFace;
 use crate::types::OverlineMargin;
-use neomacs_display_protocol::DeviceScale;
+use neomacs_display_protocol::{DeviceScale, GnuPixelUnit};
 use neovm_core::window::{FrameId, WindowId};
 
 fn first_two_row_metrics(
@@ -114,8 +114,10 @@ fn overline_combines_additively_with_positive_box_and_skips_blank_and_tab_rows()
 #[test]
 fn overline_margin_scales_consistently_with_box_line_width_at_hidpi_scale_2() {
     let scale_2 = DeviceScale::new(2.0).unwrap();
-    assert_eq!(OverlineMargin::from_gnu(2).logical_px(scale_2), 1.0);
-    assert_eq!(OverlineMargin::from_gnu(-5).logical_px(scale_2), 0.0);
+    let device = GnuPixelUnit::DevicePixel(scale_2);
+    let two_gnu_px = GnuPixelUnit::on_host(scale_2).to_logical_px(2);
+    assert_eq!(OverlineMargin::from_gnu(2).logical_px(device), 1.0);
+    assert_eq!(OverlineMargin::from_gnu(-5).logical_px(device), 0.0);
     assert_eq!(
         OverlineMargin::from_gnu(2_000_000).gnu_value(),
         OverlineMargin::MAX_GNU_VALUE as u32
@@ -135,19 +137,19 @@ fn overline_margin_scales_consistently_with_box_line_width_at_hidpi_scale_2() {
     let base_h = plain[0].1;
     let base_a = plain[0].2;
 
-    // At device_scale = 2.0, GNU `overline-margin` = 2 adds 2 / 2.0 = 1.0 logical px,
-    // consistent with `:box (:line-width 2)` adding 2 / 2.0 = 1.0 logical px per edge.
+    // GNU `overline-margin` = 2 adds the same height as one edge of
+    // `:box (:line-width 2)`, whatever a GNU pixel is on this platform.
     eval.eval_str("(put-text-property 1 6 'face '(:overline t))")
         .unwrap();
     let ov_only = first_two_row_metrics(&mut engine, &mut eval, frame, window);
-    assert_eq!(ov_only[0].1, base_h + 1.0);
-    assert_eq!(ov_only[0].2, base_a + 1.0);
+    assert_eq!(ov_only[0].1, base_h + two_gnu_px);
+    assert_eq!(ov_only[0].2, base_a + two_gnu_px);
 
     eval.eval_str("(put-text-property 1 6 'face '(:overline t :box (:line-width 2)))")
         .unwrap();
     let ov_and_box = first_two_row_metrics(&mut engine, &mut eval, frame, window);
-    assert_eq!(ov_and_box[0].1, base_h + 3.0);
-    assert_eq!(ov_and_box[0].2, base_a + 2.0);
+    assert_eq!(ov_and_box[0].1, base_h + 3.0 * two_gnu_px);
+    assert_eq!(ov_and_box[0].2, base_a + 2.0 * two_gnu_px);
 }
 
 #[test]

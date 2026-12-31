@@ -4,9 +4,9 @@
 //! turns that topology into sharp/3D/rounded geometry, so child frames cannot
 //! drift from the primary frame when a new edge policy is added.
 
-use neomacs_display_protocol::DeviceScale;
-use neomacs_display_protocol::face::{BoxType, Face};
+use neomacs_display_protocol::face::{BoxType, BoxVerticalEdges, Face};
 use neomacs_display_protocol::types::{Color, Rect};
+use neomacs_display_protocol::{DeviceScale, GnuPixelUnit};
 
 use super::super::vertex::{RectVertex, RoundedRectVertex};
 use super::WgpuRenderer;
@@ -39,6 +39,26 @@ fn sharp_edge_colors(face: &Face, box_color: Color) -> (Color, Color) {
         BoxType::Sunken3D => (dark, light),
         _ => (box_color, box_color),
     }
+}
+
+/// How far to the right of its cell the text of a glyph starts.
+///
+/// GNU `x_draw_glyph_string_foreground` and its counterparts: "If first glyph
+/// of S has a left box line, start drawing the text of S to the right of that
+/// box line." Layout made the cell wider by the same amount, so this reads the
+/// face the glyph was laid out in, not a mouse face painted over it.
+pub(super) fn boxed_text_inset(
+    layout_face: Option<&Face>,
+    edges: BoxVerticalEdges,
+    device_scale: DeviceScale,
+) -> f32 {
+    layout_face
+        .filter(|face| edges.owns_left() && face.box_type != BoxType::None)
+        .map_or(0.0, |face| {
+            face.box_line_width
+                .logical_geometry(GnuPixelUnit::on_host(device_scale))
+                .content_inset(edges)
+        })
 }
 
 impl WgpuRenderer {
@@ -119,7 +139,9 @@ impl WgpuRenderer {
         offset_y: f32,
     ) -> bool {
         let box_color = *face.box_color.as_ref().unwrap_or(&face.foreground);
-        let geometry = face.box_line_width.logical_geometry(device_scale);
+        let geometry = face
+            .box_line_width
+            .logical_geometry(GnuPixelUnit::on_host(device_scale));
         let horizontal_border = geometry.horizontal_paint_thickness().get();
         let vertical_border = geometry.vertical_paint_thickness().get();
         let clip = offset_clip(span.clip, offset_x, offset_y);
@@ -182,3 +204,7 @@ impl WgpuRenderer {
         false
     }
 }
+
+#[cfg(test)]
+#[path = "box_tessellation/tests/box_tessellation_test.rs"]
+mod tests;

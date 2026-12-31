@@ -11,7 +11,7 @@
 //! is why the appended-glyph contract is pinned here rather than on a break
 //! reason nothing stamps.
 
-use super::RowExtendFill;
+use super::{RowExtendFill, RowTrailingFaceFill};
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::glyph_matrix::{Glyph, GlyphArea, GlyphRow, GlyphType};
 use neomacs_display_protocol::types::Color;
@@ -180,4 +180,18 @@ fn a_different_synthetic_stretch_with_the_same_face_does_not_suppress_fill() {
         "a display-space stretch is content, not proof that EOL was filled"
     );
     assert_eq!(glyphs.last().expect("fill stretch").pixel_width, 40.0);
+}
+
+#[test]
+fn no_cell_of_a_fill_starts_under_the_right_line_of_a_box() {
+    let cells = |width_px| {
+        RowTrailingFaceFill::new(EXTEND_FACE_ID, width_px, 16.0, 12.0, 8.0)
+            .with_line_in_last_cell(3.0)
+            .width_cols()
+    };
+    // The fifth cell would start exactly where the line does.
+    assert_eq!(cells(35.0), 4);
+    assert_eq!(cells(36.0), 5);
+    // One cell and the line.
+    assert_eq!(cells(11.0), 1);
 }

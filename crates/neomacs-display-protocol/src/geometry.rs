@@ -624,6 +624,42 @@ impl DeviceScale {
     }
 }
 
+/// What one GNU Emacs pixel is on a graphical frame.
+///
+/// GNU counts `:box` line widths and `overline-margin` in the pixels of its
+/// window system. Those are device pixels on X and on Windows, but points in
+/// AppKit, where a Retina display draws a one-pixel line two device pixels
+/// wide. Neomacs lays out in logical pixels, so a width taken from Lisp has to
+/// say which of the two it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GnuPixelUnit {
+    /// One GNU pixel is one logical pixel.
+    LogicalPixel,
+    /// One GNU pixel is one device pixel of a display with this scale.
+    DevicePixel(DeviceScale),
+}
+
+impl GnuPixelUnit {
+    /// The unit GNU uses on the window system of this platform.
+    #[must_use]
+    pub const fn on_host(device_scale: DeviceScale) -> Self {
+        if cfg!(target_os = "macos") {
+            Self::LogicalPixel
+        } else {
+            Self::DevicePixel(device_scale)
+        }
+    }
+
+    /// This many GNU pixels in logical pixels.
+    #[must_use]
+    pub const fn to_logical_px(self, gnu_pixels: u32) -> f32 {
+        match self {
+            Self::LogicalPixel => gnu_pixels as f32,
+            Self::DevicePixel(scale) => gnu_pixels as f32 / scale.get(),
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "geometry/tests/geometry_test.rs"]
 mod tests;

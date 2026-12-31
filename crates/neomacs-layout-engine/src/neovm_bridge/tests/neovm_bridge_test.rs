@@ -526,6 +526,10 @@ fn chrome_face_pixel_height_uses_ceil_for_fractional_metrics() {
         ),
         20.0
     );
+    let gnu_px = neomacs_display_protocol::GnuPixelUnit::on_host(
+        neomacs_display_protocol::DeviceScale::new(2.0).unwrap(),
+    )
+    .to_logical_px(1);
     assert_eq!(
         chrome_face_pixel_height(
             &face,
@@ -534,8 +538,8 @@ fn chrome_face_pixel_height_uses_ceil_for_fractional_metrics() {
             crate::types::OverlineMargin::GNU_DEFAULT,
             crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
         ),
-        19.0,
-        "positive box widths reserve GNU device pixels at HiDPI scale"
+        18.0 + 2.0 * gnu_px,
+        "positive box widths reserve GNU pixels at HiDPI scale"
     );
 
     face.overline = true;
@@ -547,8 +551,8 @@ fn chrome_face_pixel_height_uses_ceil_for_fractional_metrics() {
             crate::types::OverlineMargin::GNU_DEFAULT,
             crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
         ),
-        20.0,
-        "overline-margin reserves GNU device pixels consistently with :box at HiDPI scale"
+        18.0 + 4.0 * gnu_px,
+        "overline-margin reserves GNU pixels consistently with :box at HiDPI scale"
     );
     face.overline = false;
 

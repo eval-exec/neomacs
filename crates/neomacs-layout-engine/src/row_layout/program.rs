@@ -234,14 +234,7 @@ struct Measurements {
     char_width: f32,
     advances: FxHashMap<(char, FaceId, u8), Option<f32>>,
     vertical: FxHashMap<(char, FaceId), Option<DisplayRowVerticalMetrics>>,
-    faces: FxHashMap<
-        FaceId,
-        (
-            Option<f32>,
-            Option<DisplayRowVerticalMetrics>,
-            Option<DisplayRowVerticalMetrics>,
-        ),
-    >,
+    faces: FxHashMap<FaceId, crate::display_row::builder::FaceCaptureMetrics>,
     missing: bool,
 }
 
@@ -320,7 +313,7 @@ impl DisplayGlyphMeasurer for Measurements {
     fn face_vertical_metrics_px(&mut self, face: FaceId) -> Option<DisplayRowVerticalMetrics> {
         self.faces
             .get(&face)
-            .map(|entry| entry.1)
+            .map(|entry| entry.vertical)
             .unwrap_or_else(|| {
                 self.missing = true;
                 None
@@ -332,7 +325,7 @@ impl DisplayGlyphMeasurer for Measurements {
     ) -> Option<DisplayRowVerticalMetrics> {
         self.faces
             .get(&face)
-            .map(|entry| entry.2)
+            .map(|entry| entry.space_width_vertical)
             .unwrap_or_else(|| {
                 self.missing = true;
                 None
@@ -341,11 +334,18 @@ impl DisplayGlyphMeasurer for Measurements {
     fn face_space_width_px(&mut self, face: FaceId) -> Option<f32> {
         self.faces
             .get(&face)
-            .map(|entry| entry.0)
+            .map(|entry| entry.space_width_px)
             .unwrap_or_else(|| {
                 self.missing = true;
                 None
             })
+    }
+    fn box_line_advance_px(&self, face: FaceId) -> f32 {
+        // Every item face is captured before the row is laid out, and a face
+        // that was not is already reported by the metrics above.
+        self.faces
+            .get(&face)
+            .map_or(0.0, |entry| entry.box_line_advance_px)
     }
     fn display_geometry_backend(&self) -> DisplayGeometryBackend {
         self.backend

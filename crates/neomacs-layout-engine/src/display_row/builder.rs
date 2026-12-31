@@ -81,6 +81,128 @@ pub(super) fn apply_box_run_topology_to_glyphs(
     }
 }
 
+/// The width that the vertical lines of a face box add to one text item.
+///
+/// GNU `IT_APPLY_FACE_BOX` (src/xdisp.c:33565-33588) widens the glyph that
+/// starts a boxed run and the glyph that ends it. The addition is part of the
+/// glyph's advance, so it takes part in the decision whether the glyph still
+/// fits on the row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BoxRunAdvance {
+    per_edge_px: f32,
+    /// Character of the item whose glyph has the left line.
+    left_char: Option<usize>,
+    /// Character of the item whose glyph has the right line.
+    right_char: Option<usize>,
+}
+
+impl BoxRunAdvance {
+    const NONE: Self = Self {
+        per_edge_px: 0.0,
+        left_char: None,
+        right_char: None,
+    };
+
+    fn for_text(
+        text: &str,
+        clustering: DisplayTextClustering,
+        box_run: BoxRunTopology,
+        per_edge_px: f32,
+    ) -> Self {
+        if !box_run.membership.is_boxed() || per_edge_px <= 0.0 || text.is_empty() {
+            return Self::NONE;
+        }
+        Self {
+            per_edge_px,
+            left_char: box_run.edges.owns_left().then_some(0),
+            right_char: box_run
+                .edges
+                .owns_right()
+                .then(|| Self::last_cluster_start(text, clustering)),
+        }
+    }
+
+    /// A combining character is drawn in the glyph of the character before it,
+    /// so it never has the right line itself.
+    fn last_cluster_start(text: &str, clustering: DisplayTextClustering) -> usize {
+        let chars = || text.chars().enumerate();
+        match clustering {
+            DisplayTextClustering::Independent => chars().last(),
+            DisplayTextClustering::UnicodeFallback if text.is_ascii() => chars().last(),
+            DisplayTextClustering::UnicodeFallback => {
+                let mut tail: Option<(char, bool)> = None;
+                chars()
+                    .filter(|&(_, ch)| {
+                        let continues = crate::composition::continues_cluster(ch, tail);
+                        let lone_indicator =
+                            !continues && crate::unicode::is_regional_indicator(ch as u32);
+                        tail = Some((ch, lone_indicator));
+                        !continues
+                    })
+                    .last()
+            }
+        }
+        .map_or(0, |(char_offset, _)| char_offset)
+    }
+
+    const fn is_none(self) -> bool {
+        self.left_char.is_none() && self.right_char.is_none()
+    }
+
+    /// What the lines add to the glyph of the character at `char_offset`.
+    fn for_char(self, char_offset: usize, kind: DisplayRowTextNaturalAdvanceKind) -> f32 {
+        match kind {
+            // GNU gives a tab, a newline and a character without a glyph of
+            // its own no width for the lines.
+            DisplayRowTextNaturalAdvanceKind::Tab
+            | DisplayRowTextNaturalAdvanceKind::ClusterContinuation
+            | DisplayRowTextNaturalAdvanceKind::StandaloneZeroWidth => 0.0,
+            DisplayRowTextNaturalAdvanceKind::ComplexRunMember
+            | DisplayRowTextNaturalAdvanceKind::FaceColumns { .. } => {
+                let edges = u8::from(self.left_char == Some(char_offset))
+                    + u8::from(self.right_char == Some(char_offset));
+                f32::from(edges) * self.per_edge_px
+            }
+        }
+    }
+}
+
+/// Where one display item lies in a run of boxed faces.
+#[derive(Clone, Copy, Debug)]
+struct BoxRunTopology {
+    membership: neomacs_display_protocol::face::BoxRunMembership,
+    edges: neomacs_display_protocol::face::BoxVerticalEdges,
+}
+
+impl BoxRunTopology {
+    fn of(item: &DisplayItem) -> Self {
+        // GNU shows a control character through a display vector of its own,
+        // and `next_element_from_display_vector` (src/xdisp.c:9270-9337) puts
+        // neither line on the caret nor on the letter: the run of the text
+        // around them just goes through.
+        let edges = match item.kind {
+            DisplayItemKind::ControlChar { .. } => {
+                neomacs_display_protocol::face::BoxVerticalEdges::Neither
+                    .with_membership(item.box_run_membership)
+            }
+            _ => item.box_vertical_edges,
+        };
+        Self {
+            membership: item.box_run_membership,
+            edges,
+        }
+    }
+
+    /// What the lines add to an item that is one glyph.
+    fn whole_item_advance_px(self, per_edge_px: f32) -> f32 {
+        if !self.membership.is_boxed() {
+            return 0.0;
+        }
+        let edges = u8::from(self.edges.owns_left()) + u8::from(self.edges.owns_right());
+        f32::from(edges) * per_edge_px
+    }
+}
+
 /// Which axis a `(space …)` length measures — GNU's `width_p` argument to
 /// `calc_pixel_width_or_height`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -733,6 +855,17 @@ impl FixedTerminalCellAdvances {
     }
 }
 
+/// What a face contributes to a row independent of the characters in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct FaceCaptureMetrics {
+    pub(crate) space_width_px: Option<f32>,
+    /// Vertical metrics of the primary font alone.
+    pub(crate) vertical: Option<DisplayRowVerticalMetrics>,
+    /// The same with `:box` and `overline-margin`, for a stretched space.
+    pub(crate) space_width_vertical: Option<DisplayRowVerticalMetrics>,
+    pub(crate) box_line_advance_px: f32,
+}
+
 pub(crate) trait DisplayGlyphMeasurer {
     /// Opened font of the current display iterator face for image operands.
     fn face_image_font_context(
@@ -791,6 +924,12 @@ pub(crate) trait DisplayGlyphMeasurer {
         None
     }
 
+    /// What each vertical line of this face's box adds to the advance of the
+    /// glyph that has it. Terminal faces have no box lines.
+    fn box_line_advance_px(&self, _face_id: FaceId) -> f32 {
+        0.0
+    }
+
     /// Decorated vertical metrics of the face's primary font for a stretched
     /// `(space-width FACTOR)` space glyph, including `:box` and `overline-margin`
     /// (GNU `gui_produce_glyphs`, `src/xdisp.c:33711-33739`).
@@ -801,21 +940,14 @@ pub(crate) trait DisplayGlyphMeasurer {
         self.face_vertical_metrics_px(face_id)
     }
 
-    /// Capture `(space_width, undecorated_vertical, space_width_vertical)` in a
-    /// single font lookup per face for `RowProgram` measurement capture.
-    fn face_capture_metrics_px(
-        &mut self,
-        face_id: FaceId,
-    ) -> (
-        Option<f32>,
-        Option<DisplayRowVerticalMetrics>,
-        Option<DisplayRowVerticalMetrics>,
-    ) {
-        (
-            self.face_space_width_px(face_id),
-            self.face_vertical_metrics_px(face_id),
-            self.space_width_vertical_metrics_px(face_id),
-        )
+    /// The metrics of a face that `RowProgram` captures, in one font lookup.
+    fn face_capture_metrics_px(&mut self, face_id: FaceId) -> FaceCaptureMetrics {
+        FaceCaptureMetrics {
+            space_width_px: self.face_space_width_px(face_id),
+            vertical: self.face_vertical_metrics_px(face_id),
+            space_width_vertical: self.space_width_vertical_metrics_px(face_id),
+            box_line_advance_px: self.box_line_advance_px(face_id),
+        }
     }
 
     /// The face primary font's space advance.  This deliberately differs
@@ -2932,6 +3064,10 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             box_run_membership,
         } = item;
         let item_glyph_start = self.area_len();
+        let box_run = BoxRunTopology {
+            membership: box_run_membership,
+            edges: box_vertical_edges,
+        };
         let status = match kind {
             DisplayItemKind::RowBreak(_) => DisplayRowAppendStatus::RowBreak,
             DisplayItemKind::TextRun(run) => match run.composition {
@@ -2942,6 +3078,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     run.text.as_ref(),
                     DisplayTextClustering::UnicodeFallback,
                     DisplayTextSourceMapping::NaturalText,
+                    box_run,
                     pointer_appearance.as_ref(),
                     &mut metrics,
                     &mut slots,
@@ -2953,6 +3090,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     run.text.as_ref(),
                     DisplayTextClustering::Independent,
                     DisplayTextSourceMapping::NaturalText,
+                    box_run,
                     pointer_appearance.as_ref(),
                     &mut metrics,
                     &mut slots,
@@ -2964,6 +3102,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     run.text.as_ref(),
                     run.automatic_advance_px,
                     terminal,
+                    box_run,
                     pointer_appearance.as_ref(),
                     &mut metrics,
                     &mut slots,
@@ -2981,6 +3120,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     DisplayTextSourceMapping::SourceMapped {
                         glyph_string_start: text.glyph_string_start.as_ref(),
                     },
+                    box_run,
                     pointer_appearance.as_ref(),
                     &mut metrics,
                     &mut slots,
@@ -3304,6 +3444,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         text: &str,
         clustering: DisplayTextClustering,
         source_mapping: DisplayTextSourceMapping<'_>,
+        box_run: BoxRunTopology,
         pointer_appearance: Option<&crate::display_item::DisplayPointerAppearance>,
         metrics: &mut DisplayRowWriteMetrics,
         slots: &mut Vec<DisplayRowGlyphSlot>,
@@ -3311,6 +3452,12 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         let glyph_start = self.area_len();
         let slot_start = slots.len();
         let face_id = self.writer.face_id(face);
+        let box_advance = BoxRunAdvance::for_text(
+            text,
+            clustering,
+            box_run,
+            self.writer.box_line_advance_px(face_id),
+        );
         // Printable-ASCII (`0x20..0x7f`) runs contain no complex scripts,
         // combining marks, or grapheme clusters, so `for_mixed_text` always
         // resolves every character as `OrdinaryChar` via per-char font metrics
@@ -3361,6 +3508,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 && item_layout.raise.is_none()
                 && item_layout.height.is_none()
                 && printable_ascii_independent
+                && box_advance.is_none()
             {
                 let char_w = fixed.one_column_px;
                 let total = text.len();
@@ -3501,7 +3649,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                         face_id,
                         resolved_advance.natural_advance_px,
                         item_layout,
-                    );
+                    ) + box_advance.for_char(char_offset, advance_request.kind());
                     let admission = self.admit_at_edge(ch, advance);
                     let overflowing = admission == EdgeAdmission::Crosses;
                     let slot_start = admission.draw_position(self.position, self.max_x_px);
@@ -3642,6 +3790,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             && item_layout.raise.is_none()
             && item_layout.height.is_none()
             && item_layout.space_width.is_none()
+            && box_advance.is_none()
             && pointer_appearance.is_none()
             && matches!(measurement, DisplayTextRunMeasurement::PerChar)
             && (matches!(clustering, DisplayTextClustering::Independent)
@@ -3682,6 +3831,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 byte_offset,
                 &measurement,
             );
+            let box_px = box_advance.for_char(char_offset, advance_request.kind());
             let mut resolved_advance =
                 advance_request.resolve_for_admission(&mut self.writer, fixed_terminal_advances);
             let advance = self.writer.item_horizontal_advance_px(
@@ -3689,7 +3839,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 face_id,
                 resolved_advance.natural_advance_px,
                 item_layout,
-            );
+            ) + box_px;
             let admission = self.admit_at_edge(ch, advance);
             let overflowing = admission == EdgeAdmission::Crosses;
             let slot_start = admission.draw_position(self.position, self.max_x_px);
@@ -3720,6 +3870,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             );
             self.writer
                 .apply_item_layout_since(before_len, face_id, item_layout);
+            self.writer.widen_last_glyph(box_px);
             if overflowing {
                 let available_px = (self.max_x_px - slot_start.x_px()).max(0.0);
                 self.clip_new_glyphs_to_available_width(before_len, available_px);
@@ -3969,6 +4120,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         text: &str,
         automatic_advance_px: Option<f32>,
         terminal: TerminalComposition,
+        box_run: BoxRunTopology,
         pointer_appearance: Option<&crate::display_item::DisplayPointerAppearance>,
         metrics: &mut DisplayRowWriteMetrics,
         slots: &mut Vec<DisplayRowGlyphSlot>,
@@ -3987,7 +4139,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             &terminal,
             self.text_run_measurement.clone(),
             automatic_advance_px,
-        );
+        ) + box_run.whole_item_advance_px(self.writer.box_line_advance_px(face_id));
         if advance > 0.0 && self.position.x_px() + advance > self.max_x_px {
             return DisplayRowAppendStatus::Clipped;
         }
@@ -4201,8 +4353,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         let face_id = self.face_id(item.face);
         let area_index = self.area_index();
         let before_len = self.row.glyphs[area_index].len();
-        let box_vertical_edges = item.box_vertical_edges;
-        let box_run_membership = item.box_run_membership;
+        let box_run = BoxRunTopology::of(&item);
         match item.kind {
             DisplayItemKind::TextRun(run) => {
                 let automatic_advance_px = run.automatic_advance_px;
@@ -4254,7 +4405,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 }
             }
             DisplayItemKind::MediaReplacement(media) => self.push_media(
-                media.apply_positive_box_expansion(box_vertical_edges),
+                media.apply_box_expansion(box_run.edges),
                 face_id,
                 &item.span,
             ),
@@ -4276,7 +4427,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             glyph.pointer_appearance = pointer_appearance;
         }
         let appended = &mut self.row.glyphs[area_index][before_len..];
-        apply_box_run_topology_to_glyphs(appended, box_run_membership, box_vertical_edges, true);
+        apply_box_run_topology_to_glyphs(appended, box_run.membership, box_run.edges, true);
         DisplayRowWriteMetrics::from_glyphs(
             &self.row.glyphs[area_index][before_len..],
             self.layout.char_width_px,
@@ -4675,6 +4826,28 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                     metrics.include_in_row(self.row);
                 }
             }
+        }
+    }
+
+    fn box_line_advance_px(&self, face_id: FaceId) -> f32 {
+        self.glyph_measurer
+            .as_deref()
+            .map_or(0.0, |measurer| measurer.box_line_advance_px(face_id))
+    }
+
+    /// Give the glyph written last this much more width. The members of a
+    /// contextual run share one glyph, which is not the last cell of the row.
+    fn widen_last_glyph(&mut self, extra_px: f32) {
+        if extra_px <= 0.0 {
+            return;
+        }
+        let area_index = self.area_index();
+        if let Some(glyph) = self.row.glyphs[area_index]
+            .iter_mut()
+            .rev()
+            .find(|glyph| !glyph.padding && glyph.pixel_width > 0.0)
+        {
+            glyph.pixel_width += extra_px;
         }
     }
 

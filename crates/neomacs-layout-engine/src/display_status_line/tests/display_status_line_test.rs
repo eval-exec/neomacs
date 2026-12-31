@@ -1,6 +1,7 @@
 use super::*;
 use crate::font::frame_fonts::FrameFonts;
 use crate::string_property_snapshot::StringSourceRootScope;
+use neomacs_display_protocol::face::BoxVerticalEdges;
 
 fn window_chrome_test_face(face_resolver: &FaceResolver, origin: &DisplayOrigin) -> ResolvedFace {
     let buffer = neovm_core::buffer::Buffer::new_standalone(
@@ -46,7 +47,7 @@ fn display_row_height_for_face_uses_realized_line_height_and_box() {
 }
 
 #[test]
-fn positive_box_width_expands_chrome_in_device_pixels_at_two_x_scale() {
+fn positive_box_width_expands_chrome_in_gnu_pixels_at_two_x_scale() {
     let mut font_metrics = None;
     let mut face = ResolvedFace::default();
     face.font_family = std::sync::Arc::from("monospace");
@@ -63,8 +64,11 @@ fn positive_box_width_expands_chrome_in_device_pixels_at_two_x_scale() {
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 20.0, 12.0),
             neomacs_display_protocol::DeviceScale::new(2.0).unwrap(),
         ),
-        13.0,
-        "one device pixel above and below is one logical pixel total at 2x"
+        12.0 + neomacs_display_protocol::GnuPixelUnit::on_host(
+            neomacs_display_protocol::DeviceScale::new(2.0).unwrap()
+        )
+        .to_logical_px(2),
+        "one GNU pixel above and one below"
     );
 }
 
@@ -201,6 +205,95 @@ fn window_chrome_display_row_request_renders_measured_lifecycle_row() {
     assert_eq!(render.measured.output_progress().y(), 24.0);
 }
 
+/// The glyphs of a mode line of this width whose face has a box of 2 pixels.
+fn boxed_mode_line_glyphs(text: &str, width_px: f32) -> Vec<Glyph> {
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let table = FaceTable::new();
+    let face_resolver =
+        FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, Some("neo".to_string()));
+    let mut base_face =
+        window_chrome_test_face(&face_resolver, &DisplayOrigin::ModeLine { selected: true });
+    base_face.box_type = 1;
+    base_face.box_line_width = 2.into();
+    let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
+    let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
+    let mut render_services = ChromeRowRenderServices::new(
+        FrameFonts::of_optional(&mut font_metrics),
+        &face_resolver,
+        &mut face_ids,
+        StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
+    let render = WindowChromeDisplayRowRequest {
+        window_id: 42,
+        kind: WindowChromeKind::ModeLine,
+        selected: true,
+        display_row_index: 0,
+        output: ChromeRowOutput::new(0, 0.0),
+        bounds: neomacs_display_protocol::types::Rect::new(0.0, 0.0, width_px, 20.0),
+        text_area_left_px: 0.0,
+        metrics: DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
+        tab_policy: DisplayTabPolicy::every(8),
+        base_face: &base_face,
+        symbol_values: std::collections::HashMap::new(),
+        formatted: ModeLineDisplayOutput::from_root_string(Value::string(text)),
+        face_scope: DisplaySourceFaceScope::FrameLocal,
+        image_scale_environment:
+            neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
+        tty_glyphless_char_display: Default::default(),
+    }
+    .into_render_request(render_services.face_ids(), &eval, None)
+    .expect("same installed evaluator")
+    .render_measured(&mut render_services, None)
+    .expect("mode line should render");
+    render.measured.rendered().row().glyphs[GlyphArea::Text.index()].to_vec()
+}
+
+#[test]
+fn the_box_of_a_mode_line_ends_at_the_edge_of_the_window_not_with_its_text() {
+    let glyphs = boxed_mode_line_glyphs("aaa", 96.0);
+    let edges: Vec<_> = glyphs
+        .iter()
+        .map(|glyph| glyph.box_vertical_edges)
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            BoxVerticalEdges::Left,
+            BoxVerticalEdges::Neither,
+            BoxVerticalEdges::Neither,
+            BoxVerticalEdges::Right,
+        ]
+    );
+    assert!(matches!(glyphs[3].glyph_type, GlyphType::Stretch { .. }));
+    assert!(glyphs[0].pixel_width > glyphs[1].pixel_width);
+    assert_eq!(glyphs[2].pixel_width, glyphs[1].pixel_width);
+}
+
+#[test]
+fn a_mode_line_without_room_for_a_filler_ends_its_box_at_the_last_glyph() {
+    let short = boxed_mode_line_glyphs("mmm", 200.0);
+    let letters_px: f32 = short[..3].iter().map(|glyph| glyph.pixel_width).sum();
+    let glyphs = boxed_mode_line_glyphs("mmm", letters_px + 0.5);
+    assert_eq!(
+        glyphs.iter().map(|glyph| glyph.pixel_width).sum::<f32>(),
+        letters_px + 0.5
+    );
+    let last = glyphs.last().expect("the mode line shows text");
+    assert!(last.box_vertical_edges.owns_right());
+    assert!(
+        !matches!(last.glyph_type, GlyphType::Stretch { .. }),
+        "the room of the right line belongs to the last letter"
+    );
+    assert_eq!(
+        glyphs
+            .iter()
+            .filter(|glyph| glyph.box_vertical_edges.owns_right())
+            .count(),
+        1
+    );
+}
+
 #[test]
 fn header_line_fills_the_complete_window_width_with_its_base_face() {
     let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
@@ -306,7 +399,9 @@ fn window_chrome_gui_tab_and_mode_lines_use_font_backed_glyph_advances() {
             "mode-line",
         ),
     ] {
-        let base_face = proportional_chrome_test_face(&face_resolver, &origin);
+        let mut base_face = proportional_chrome_test_face(&face_resolver, &origin);
+        // The left line of a box would widen the glyph that is measured here.
+        base_face.box_type = 0;
         let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
         let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
         let mut render_services = ChromeRowRenderServices::new(

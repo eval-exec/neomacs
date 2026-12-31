@@ -17,6 +17,7 @@ use crate::display_text_run_measurement::{
 };
 use crate::output::builder::DisplayOutputBuilder;
 use crate::string_property_snapshot::StringSourceRootScope;
+use neomacs_display_protocol::face::BoxVerticalEdges;
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::glyph_matrix::{
     Glyph, GlyphArea, GlyphPointerAppearance, GlyphPointerOccurrenceIdentity,
@@ -3502,4 +3503,64 @@ fn printable_ascii_bulk_fast_path_clamps_ascent_and_sanitizes_advances() {
         );
         assert_eq!(fast_row, slow_row, "GlyphRow mismatch for {sample:?}");
     }
+}
+
+fn box_run_advances(text: &str, edges: BoxVerticalEdges) -> Vec<f32> {
+    let advance = BoxRunAdvance::for_text(
+        text,
+        DisplayTextClustering::UnicodeFallback,
+        BoxRunTopology {
+            membership: edges.membership(),
+            edges,
+        },
+        3.0,
+    );
+    text.chars()
+        .enumerate()
+        .map(|(offset, ch)| {
+            let kind = match ch {
+                '\t' => DisplayRowTextNaturalAdvanceKind::Tab,
+                '\u{301}' => DisplayRowTextNaturalAdvanceKind::ClusterContinuation,
+                _ => DisplayRowTextNaturalAdvanceKind::FaceColumns { columns: 1 },
+            };
+            advance.for_char(offset, kind)
+        })
+        .collect()
+}
+
+#[test]
+fn box_lines_widen_the_first_and_the_last_glyph_of_a_boxed_run() {
+    use BoxVerticalEdges::{Both, Left, Neither, Right, Unboxed};
+    for (text, edges, expected) in [
+        ("abc", Both, vec![3.0, 0.0, 3.0]),
+        ("abc", Left, vec![3.0, 0.0, 0.0]),
+        ("abc", Right, vec![0.0, 0.0, 3.0]),
+        ("abc", Neither, vec![0.0; 3]),
+        ("abc", Unboxed, vec![0.0; 3]),
+        ("a", Both, vec![6.0]),
+        // A combining character is part of the glyph before it.
+        ("abe\u{301}", Both, vec![3.0, 0.0, 3.0, 0.0]),
+        // A tab keeps its tab stop.
+        ("\tb", Both, vec![0.0, 3.0]),
+        ("a\t", Both, vec![3.0, 0.0]),
+    ] {
+        assert_eq!(
+            box_run_advances(text, edges),
+            expected,
+            "{text:?} {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn a_control_character_never_has_a_box_line() {
+    let item = DisplayItem::new(
+        SourceSpan::synthetic(1, 0, 1),
+        RenderFaceRef::FaceId(FaceId::new(1)),
+        DisplayItemKind::ControlChar { ch: '\u{1}' },
+    )
+    .with_box_vertical_edges(BoxVerticalEdges::Both);
+    let run = BoxRunTopology::of(&item);
+    assert!(!run.edges.owns_left() && !run.edges.owns_right());
+    assert_eq!(run.membership, item.box_run_membership);
 }

@@ -13,13 +13,13 @@ use crate::font::metrics::{FontMetrics, FontMetricsService};
 use crate::glyph_advance::resolve_integer_glyph_advance_px;
 use crate::neovm_bridge::ResolvedFace;
 use crate::unicode::EmacsTextSlice;
-use neomacs_display_protocol::DeviceScale;
 use neomacs_display_protocol::TerminalColor;
 use neomacs_display_protocol::face::{
     BoxBorderStyle, BoxLineWidth, BoxType, Face, FaceAttributes, UnderlinePosition, UnderlineStyle,
 };
 use neomacs_display_protocol::types::Color;
 use neomacs_display_protocol::types::FaceId;
+use neomacs_display_protocol::{DeviceScale, GnuPixelUnit};
 
 #[cfg(test)]
 thread_local! {
@@ -435,7 +435,7 @@ fn positive_box_edge_px_for_parts(
 ) -> f32 {
     if box_type != BoxType::None {
         box_line_width
-            .logical_geometry(device_scale)
+            .logical_geometry(GnuPixelUnit::on_host(device_scale))
             .row_expansion_per_edge()
             .get()
     } else {
@@ -449,14 +449,14 @@ fn positive_box_edge_px(face: &DisplayRowFace, device_scale: DeviceScale) -> f32
 
 /// Extra vertical ascent in logical pixels from GNU `overline-margin` when
 /// `face->overline_p` is set (`src/xdisp.c:33715-33716, 34271-34272, 34315-34316`).
-/// Uses the same `device_scale` division as [`positive_box_edge_px_for_parts`].
+/// Uses the same [`GnuPixelUnit`] as [`positive_box_edge_px_for_parts`].
 fn positive_overline_margin_px(
     overline: bool,
     overline_margin: crate::types::OverlineMargin,
     device_scale: DeviceScale,
 ) -> f32 {
     if overline {
-        overline_margin.logical_px(device_scale)
+        overline_margin.logical_px(GnuPixelUnit::on_host(device_scale))
     } else {
         0.0
     }
@@ -1249,22 +1249,24 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
         &mut self,
         face_id: FaceId,
     ) -> Option<crate::display_row::builder::DisplayRowVerticalMetrics> {
-        self.face_capture_metrics_px(face_id).2
+        self.face_capture_metrics_px(face_id).space_width_vertical
     }
 
     fn face_capture_metrics_px(
         &mut self,
         face_id: FaceId,
-    ) -> (
-        Option<f32>,
-        Option<crate::display_row::builder::DisplayRowVerticalMetrics>,
-        Option<crate::display_row::builder::DisplayRowVerticalMetrics>,
-    ) {
+    ) -> crate::display_row::builder::FaceCaptureMetrics {
+        use crate::display_row::builder::FaceCaptureMetrics;
         if !self.mode.uses_concrete_font_geometry() {
-            return (None, None, None);
+            return FaceCaptureMetrics::default();
         }
+        let box_line_advance_px = self.box_line_advance_px(face_id);
+        let without_font = FaceCaptureMetrics {
+            box_line_advance_px,
+            ..FaceCaptureMetrics::default()
+        };
         let Some(face) = self.face(face_id) else {
-            return (None, None, None);
+            return without_font;
         };
         let device_scale = self
             .font_metrics
@@ -1276,7 +1278,7 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
             .as_mut()
             .map(|service| service.font_metrics_for_selection(face.font_selection()))
         else {
-            return (None, None, None);
+            return without_font;
         };
         let space_width = (metrics.space_width.is_finite() && metrics.space_width > 0.0)
             .then_some(metrics.space_width);
@@ -1295,7 +1297,30 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
                 base.ascent_px() + box_edge + overline_margin,
             )
         });
-        (space_width, base_vertical, space_vertical)
+        FaceCaptureMetrics {
+            space_width_px: space_width,
+            vertical: base_vertical,
+            space_width_vertical: space_vertical,
+            box_line_advance_px,
+        }
+    }
+
+    fn box_line_advance_px(&self, face_id: FaceId) -> f32 {
+        if !self.mode.uses_concrete_font_geometry() {
+            return 0.0;
+        }
+        let device_scale = self
+            .font_metrics
+            .as_deref()
+            .map_or(DeviceScale::ONE, FontMetricsService::device_scale);
+        self.face(face_id)
+            .filter(|face| face.box_type != BoxType::None)
+            .map_or(0.0, |face| {
+                face.box_line_width
+                    .logical_geometry(GnuPixelUnit::on_host(device_scale))
+                    .advance_expansion_per_edge()
+                    .get()
+            })
     }
 
     fn face_space_width_px(&mut self, face_id: FaceId) -> Option<f32> {

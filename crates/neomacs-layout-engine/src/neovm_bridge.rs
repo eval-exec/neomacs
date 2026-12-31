@@ -1386,14 +1386,18 @@ fn chrome_face_pixel_height(
     let box_pixels = if face.box_type != 0 {
         2.0 * face
             .box_line_width
-            .logical_geometry(device_scale)
+            .logical_geometry(neomacs_display_protocol::GnuPixelUnit::on_host(
+                device_scale,
+            ))
             .row_expansion_per_edge()
             .get()
     } else {
         0.0
     };
     let overline_pixels = if face.overline {
-        overline_margin.logical_px(device_scale)
+        overline_margin.logical_px(neomacs_display_protocol::GnuPixelUnit::on_host(
+            device_scale,
+        ))
     } else {
         0.0
     };

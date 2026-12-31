@@ -310,6 +310,9 @@ pub(crate) struct RowTrailingFaceFill {
     height_px: f32,
     ascent_px: f32,
     char_width: f32,
+    /// The part of the width that only the last cell may cover, where it
+    /// makes room for the right line of a box.
+    last_cell_extra_px: f32,
     box_vertical_edges: BoxVerticalEdges,
 }
 
@@ -327,6 +330,7 @@ impl RowTrailingFaceFill {
             height_px,
             ascent_px,
             char_width,
+            last_cell_extra_px: 0.0,
             // A trailing `:extend` fill normally continues the source box run
             // beyond this visual row. The source owner upgrades this to Right
             // only when GNU's iterator proves the box run ends here.
@@ -336,6 +340,13 @@ impl RowTrailingFaceFill {
 
     pub(crate) fn with_box_vertical_edges(mut self, edges: BoxVerticalEdges) -> Self {
         self.box_vertical_edges = edges;
+        self
+    }
+
+    /// Cells start only where this much room is left, so that the last one is
+    /// wider than the others by what is left of it.
+    pub(crate) fn with_line_in_last_cell(mut self, line_px: f32) -> Self {
+        self.last_cell_extra_px = line_px;
         self
     }
 
@@ -379,7 +390,8 @@ impl RowTrailingFaceFill {
 
     pub(crate) fn width_cols(self) -> u16 {
         let char_width = self.char_width.max(1.0);
-        ((self.width_px / char_width).ceil() as i64).clamp(1, u16::MAX as i64) as u16
+        (((self.width_px - self.last_cell_extra_px) / char_width).ceil() as i64)
+            .clamp(1, u16::MAX as i64) as u16
     }
 
     fn matches_existing_fill(self, glyph: &Glyph) -> bool {
