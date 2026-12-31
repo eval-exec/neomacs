@@ -1178,24 +1178,18 @@ impl InterpreterFrameCleanup {
         specpdl_base: 0,
     };
 
-    // Outlined, NOT inlined into `run_loop`: the checked conversions are
-    // invariant guards, not hot work, and inlining them changed the hot
-    // computed-goto dispatch's code shape enough to cost inclist ~18% cycles
-    // at identical instructions (lead #1590). The call happens once per frame
-    // install; the checked conversion stays in every build.
-    #[inline(never)]
+    /// Checked in every build via one combined overflow check against a shared
+    /// `#[cold]` trap so the hot `Bcall` frame install avoids an out-of-line
+    /// call and caller-saved register spills while keeping the exact invariant.
+    #[inline(always)]
     #[doc(hidden)]
     fn new(condition_stack_base: usize, specpdl_base: usize) -> Self {
-        // Checked in every build: a base that does not fit the packed word
-        // must never be silently truncated. The bound is unreachable in
-        // practice (a specpdl entry alone is tens of bytes, so 2^32 entries
-        // exceed any addressable heap), so the failure is a loud invariant
-        // break rather than a recoverable interpreter error.
+        if ((condition_stack_base | specpdl_base) >> u32::BITS) != 0 {
+            interpreter_frame_packed_overflow();
+        }
         Self {
-            condition_stack_base: u32::try_from(condition_stack_base)
-                .expect("an interpreter frame's condition-stack base exceeds the packed word"),
-            specpdl_base: u32::try_from(specpdl_base)
-                .expect("an interpreter frame's specpdl base exceeds the packed word"),
+            condition_stack_base: condition_stack_base as u32,
+            specpdl_base: specpdl_base as u32,
         }
     }
 
@@ -1240,13 +1234,31 @@ impl BytecodeFrameRootStorage for ConsumedCallOperandFrameRoot {
     fn release(_ctx: &mut crate::emacs_core::eval::Context) {}
 }
 
+/// Shared cold panic trap for packed 32-bit frame-index overflows.
+#[cold]
+#[inline(never)]
+fn interpreter_frame_packed_overflow() -> ! {
+    panic!("an interpreter frame's packed 32-bit stack index exceeded u32::MAX");
+}
+
+#[inline(always)]
+fn pack_frame_index_u32(index: usize) -> u32 {
+    if (index >> u32::BITS) != 0 {
+        interpreter_frame_packed_overflow();
+    }
+    index as u32
+}
+
+static_assertions::const_assert!(std::mem::align_of::<Op>() >= 2);
+
 /// Suspended Tier-0 execution position, including the JIT OSR latch.
 ///
-/// GNU's `bc_frame` saves one program-counter pointer. Neomacs also needs to
-/// remember whether it already attempted OSR in that frame, but a live Rust
-/// `Vec<Op>` index can never occupy usize's high bit: allocations are bounded
-/// by `isize::MAX` bytes. Packing the latch there keeps the resume state one
-/// word wide and makes frame copies match GNU's compact saved-register shape.
+/// GNU's `bc_frame` saves one raw `pc` pointer directly (`fp->saved_pc = pc`,
+/// `pc = bc->fp->saved_pc`, `src/bytecode.c:523,905`). Storing the raw `*const Op`
+/// pointer here removes both the `pc_ptr -> pc_index` subtraction/shift on every
+/// `Bcall` and the `ops_ptr + pc_index * 8` recomputation on every `Breturn`.
+/// Because `Op` is at least 2-byte aligned (8-byte aligned on 64-bit), bit 0 is
+/// always zero in any valid `pc_ptr` and carries the frame's JIT OSR latch.
 #[cfg(feature = "jit")]
 #[repr(transparent)]
 #[derive(Clone, Copy)]
@@ -1255,31 +1267,50 @@ struct InterpreterResumePoint(usize);
 #[cfg(feature = "jit")]
 impl InterpreterResumePoint {
     #[doc(hidden)]
-    pub const OSR_TRIED_FLAG: usize = 1usize << (usize::BITS - 1);
+    pub const OSR_TRIED_FLAG: usize = 1usize;
     #[doc(hidden)]
-    pub const PC_MASK: usize = !Self::OSR_TRIED_FLAG;
+    pub const PTR_MASK: usize = !Self::OSR_TRIED_FLAG;
 
     #[inline(always)]
     #[doc(hidden)]
-    pub fn new(pc: usize, osr_tried: bool) -> Self {
+    pub fn from_ptr(pc_ptr: *const Op, osr_tried: bool) -> Self {
+        let addr = pc_ptr as usize;
         debug_assert_eq!(
-            pc & Self::OSR_TRIED_FLAG,
+            addr & Self::OSR_TRIED_FLAG,
             0,
-            "a live bytecode instruction index cannot occupy usize's high bit"
+            "a live Op pointer must be at least 2-byte aligned"
         );
-        Self(pc | (usize::from(osr_tried) * Self::OSR_TRIED_FLAG))
+        Self(addr | usize::from(osr_tried))
     }
 
     #[inline(always)]
     #[doc(hidden)]
-    pub fn pc(self) -> usize {
-        self.0 & Self::PC_MASK
+    pub fn pc_ptr(self) -> *const Op {
+        (self.0 & Self::PTR_MASK) as *const Op
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn with_pc_ptr(self, pc_ptr: *const Op) -> Self {
+        let addr = pc_ptr as usize;
+        debug_assert_eq!(
+            addr & Self::OSR_TRIED_FLAG,
+            0,
+            "a live Op pointer must be at least 2-byte aligned"
+        );
+        Self(addr | (self.0 & Self::OSR_TRIED_FLAG))
     }
 
     #[inline(always)]
     #[doc(hidden)]
     pub fn osr_tried(self) -> bool {
-        self.0 & Self::OSR_TRIED_FLAG != 0
+        (self.0 & Self::OSR_TRIED_FLAG) != 0
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn with_osr_tried(self, osr_tried: bool) -> Self {
+        Self((self.0 & Self::PTR_MASK) | usize::from(osr_tried))
     }
 }
 
@@ -1394,6 +1425,16 @@ impl InterpreterFunction {
         }
     }
 
+    /// Out-of-line projection for cold paths inside `run_interpreter_driver`
+    /// so LLVM LICM cannot hoist `InterpreterFunction` untagging or
+    /// `&func.jit_runtime()` into the `'frame` loop header.
+    #[cold]
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn code_cold(&self) -> &ByteCodeFunction {
+        self.code()
+    }
+
     /// Live constants pool for the active frame (`slot_objects.constants` when
     /// installed so `aset` mutations are immediately visible to execution,
     /// matching GNU `src/bytecode.c:504`, else `data.constants`).
@@ -1493,9 +1534,16 @@ impl ActiveCodeView {
 #[derive(Clone, Copy)]
 struct InterpreterFrame {
     function: InterpreterFunction,
-    /// GNU's `bytestr_data`/`vectorp` pair for this frame.
-    code: ActiveCodeView,
-    frame_base: usize,
+    /// GNU's `bytestr_data` base pointer for this frame (`ops.as_ptr()`).
+    ops_ptr: std::ptr::NonNull<Op>,
+    /// GNU's `vectorp` pointer for this frame when no bytecode constants
+    /// vector has been mutated (`bytecode_constants_mutation_epoch() == 0`).
+    /// Storing the pointer and clamped `u32` length directly in the 64-byte
+    /// frame eliminates `InterpreterFunction` untagging and `ConstantStorage`
+    /// enum dispatch at every `Bcall`/`Breturn` frame transition.
+    constants_ptr: *const Value,
+    frame_base: u32,
+    constants_len: u32,
     /// The cumulative bytecode-stack position this frame's charge reached
     /// (GNU `bc->fp` / `frame_base + max_stack` in `setup_frame`,
     /// src/bytecode.c:509-514): a plain word, so the hot Bcall/Breturn path
@@ -1506,7 +1554,7 @@ struct InterpreterFrame {
     #[cfg(feature = "jit")]
     resume: InterpreterResumePoint,
     #[cfg(not(feature = "jit"))]
-    pc: usize,
+    pc_ptr: *const Op,
     cleanup: InterpreterFrameCleanup,
     /// Where this frame's caller resumes when it returns (GNU `bc_frame`'s
     /// `saved_top`). A placeholder in the entry frame, which has no caller
@@ -1577,39 +1625,66 @@ impl InterpreterCallerReturn {
 }
 
 impl InterpreterFrame {
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn frame_base(&self) -> usize {
+        self.frame_base as usize
+    }
+
     /// The frame's stack ceiling.  Derived rather than stored: every
     /// constructor already proved `frame_base + max_stack` does not overflow
     /// when it reserved the capacity.
     #[inline(always)]
     #[doc(hidden)]
     pub fn frame_limit(&self) -> usize {
-        self.frame_base + self.function.code().max_stack().get()
+        self.frame_base() + self.function.code().max_stack().get()
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn ops_ptr(&self) -> *const Op {
+        self.ops_ptr.as_ptr()
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn pc_ptr(&self) -> *const Op {
+        #[cfg(feature = "jit")]
+        {
+            self.resume.pc_ptr()
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            self.pc_ptr
+        }
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn save_pc_ptr(&mut self, pc_ptr: *const Op) {
+        #[cfg(feature = "jit")]
+        {
+            self.resume = self.resume.with_pc_ptr(pc_ptr);
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            self.pc_ptr = pc_ptr;
+        }
     }
 
     #[inline(always)]
     #[doc(hidden)]
     pub fn pc(&self) -> usize {
-        #[cfg(feature = "jit")]
-        {
-            self.resume.pc()
-        }
-        #[cfg(not(feature = "jit"))]
-        {
-            self.pc
-        }
+        // SAFETY: `pc_ptr` always points within `[ops_ptr, ops_ptr + ops.len()]`.
+        unsafe { self.pc_ptr().offset_from_unsigned(self.ops_ptr.as_ptr()) }
     }
 
     #[inline(always)]
     #[doc(hidden)]
     pub fn set_pc(&mut self, pc: usize) {
-        #[cfg(feature = "jit")]
-        {
-            self.resume = InterpreterResumePoint::new(pc, self.resume.osr_tried());
-        }
-        #[cfg(not(feature = "jit"))]
-        {
-            self.pc = pc;
-        }
+        // SAFETY: `pc` is a validated instruction index in `0..=ops.len()`.
+        let pc_ptr = unsafe { self.ops_ptr.as_ptr().add(pc) };
+        self.save_pc_ptr(pc_ptr);
     }
 
     #[inline(always)]
@@ -1630,7 +1705,7 @@ impl InterpreterFrame {
     pub fn set_osr_tried(&mut self, osr_tried: bool) {
         #[cfg(feature = "jit")]
         {
-            self.resume = InterpreterResumePoint::new(self.resume.pc(), osr_tried);
+            self.resume = self.resume.with_osr_tried(osr_tried);
         }
         #[cfg(not(feature = "jit"))]
         {
@@ -1971,10 +2046,21 @@ impl ConsumedCallOperandRootSlot {
         self.0 + 1
     }
 
+    /// Write `callee` directly into the proven consumed-operand slot without a
+    /// redundant slice bounds check.
+    ///
+    /// # Safety
+    /// `self.0 < frame_base <= bc_buf.capacity()`, and `base` is `bc_buf.as_mut_ptr()`.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn install_exact_callee(self, stack: &mut [Value], callee: Value) {
-        stack[self.0] = callee;
+    pub unsafe fn install_exact_callee_unchecked(
+        self,
+        base: *mut Value,
+        frame_base: usize,
+        callee: Value,
+    ) {
+        debug_assert!(self.0 < frame_base);
+        unsafe { base.add(self.0).write(callee) };
     }
 }
 
@@ -2586,6 +2672,52 @@ pub(crate) struct SymbolByteCodeCallCache {
     entries: Box<[SymbolByteCodeCallCacheEntry; SYMBOL_BYTECODE_CALL_CACHE_CAPACITY]>,
 }
 
+/// Pre-proven frame metadata for a cached Tier-0 iterative call.
+///
+/// Built once when populating [`RecentInterpreterCall`] after proving iterative
+/// admission, materializing any lazy GNU bytecode, and validating `nargs`. Hot
+/// `Op::Call` hits consume this directly without re-running `veclike_type` /
+/// `CAPTURE_SCOPES`, `is_pdump_stub`, `args_template` decoding, `ConstantStorage`
+/// dispatch, or overflow-checked `bytecode_frame_bytes` arithmetic.
+#[derive(Clone, Copy)]
+struct PreparedRecentCall {
+    callee_value: Value,
+    function: InterpreterFunction,
+    ops_ptr: std::ptr::NonNull<Op>,
+    constants_ptr: *const Value,
+    constants_len: u32,
+    frame_bytes: u32,
+    max_stack: u16,
+    missing_optionals: u16,
+}
+
+impl PreparedRecentCall {
+    #[inline]
+    fn from_admitted(
+        callee_value: Value,
+        code: &ByteCodeFunction,
+        ops_ptr: std::ptr::NonNull<Op>,
+        nargs: usize,
+    ) -> Option<Self> {
+        let max_stack = u16::try_from(code.max_stack().get()).ok()?;
+        let frame_bytes = u32::try_from(bytecode_frame_bytes(usize::from(max_stack))).ok()?;
+        let entry_slots = code.params().stack_shape()?.entry_depth().ok()?;
+        let missing_optionals = u16::try_from(entry_slots.checked_sub(nargs)?).ok()?;
+        let constants = code.constants();
+        let constants_len = constants.len().min(u32::MAX as usize) as u32;
+        Some(Self {
+            callee_value,
+            function: InterpreterFunction::from_func_and_value(code, callee_value),
+            ops_ptr,
+            constants_ptr: constants.as_ptr(),
+            constants_len,
+            frame_bytes,
+            max_stack,
+            missing_optionals,
+        })
+    }
+}
+
 /// The most recently proven symbol-bound Tier-0 call.
 ///
 /// Real bytecode is strongly monomorphic at an individual call site.  This
@@ -2593,12 +2725,24 @@ pub(crate) struct SymbolByteCodeCallCache {
 /// repeated call can compare the raw tagged designator before decoding its
 /// kind or hashing its `SymId`.  `function_epoch` invalidates every function
 /// cell mutation, while `nargs` keeps the `setup_frame` proof exact.
+///
+/// Entries are populated only for bare-symbol designators whose live obarray
+/// function cell roots `callee_value` for the duration of `function_epoch`,
+/// guaranteeing `function`, `ops_ptr`, and `constants_ptr` cannot dangle or
+/// suffer GC slot-reuse ABA while the epoch matches.
 #[derive(Clone, Copy)]
 struct RecentInterpreterCall {
     function_epoch: CachedFunctionEpoch,
     designator: Value,
-    call: PreparedInterpreterCall,
+    callee_value: Value,
+    function: InterpreterFunction,
+    ops_ptr: std::ptr::NonNull<Op>,
+    constants_ptr: *const Value,
+    constants_len: u32,
+    frame_bytes: u32,
     nargs: u16,
+    max_stack: u16,
+    missing_optionals: u16,
 }
 
 /// The F1 row's armed redefinition: (target, source) symbols.
@@ -2722,25 +2866,23 @@ impl RecentInterpreterCall {
     pub const EMPTY: Self = Self {
         function_epoch: CachedFunctionEpoch::EMPTY,
         designator: Value::NIL,
-        call: PreparedInterpreterCall {
-            callee: ResolvedByteCodeCallee(Value::NIL),
-            code: ActiveCodeView::EMPTY,
-        },
+        callee_value: Value::NIL,
+        function: InterpreterFunction(0),
+        ops_ptr: std::ptr::NonNull::dangling(),
+        constants_ptr: std::ptr::NonNull::<Value>::dangling().as_ptr(),
+        constants_len: 0,
+        frame_bytes: 0,
         nargs: 0,
+        max_stack: 0,
+        missing_optionals: 0,
     };
 
     #[inline(always)]
     #[doc(hidden)]
-    pub fn get(
-        self,
-        designator: Value,
-        nargs: usize,
-        function_epoch: u64,
-    ) -> Option<PreparedInterpreterCall> {
-        (self.function_epoch.matches_live(function_epoch)
+    pub fn matches(&self, designator: Value, nargs: usize, function_epoch: u64) -> bool {
+        self.function_epoch.matches_live(function_epoch)
             && self.designator.bits() == designator.bits()
-            && usize::from(self.nargs) == nargs)
-            .then_some(self.call)
+            && usize::from(self.nargs) == nargs
     }
 
     #[inline(always)]
@@ -2751,15 +2893,32 @@ impl RecentInterpreterCall {
         nargs: usize,
         function_epoch: u64,
         call: PreparedInterpreterCall,
+        code: &ByteCodeFunction,
     ) {
-        let Ok(nargs) = u16::try_from(nargs) else {
+        if designator.as_bare_symbol_id().is_none() {
+            return;
+        }
+        let Ok(nargs_u16) = u16::try_from(nargs) else {
+            return;
+        };
+        let ops_ptr = std::ptr::NonNull::from(call.code.ops()).cast::<Op>();
+        let Some(prepared) =
+            PreparedRecentCall::from_admitted(call.callee.value(), code, ops_ptr, nargs)
+        else {
             return;
         };
         *self = Self {
             function_epoch: CachedFunctionEpoch::from_live(function_epoch),
             designator,
-            call,
-            nargs,
+            callee_value: prepared.callee_value,
+            function: prepared.function,
+            ops_ptr: prepared.ops_ptr,
+            constants_ptr: prepared.constants_ptr,
+            constants_len: prepared.constants_len,
+            frame_bytes: prepared.frame_bytes,
+            nargs: nargs_u16,
+            max_stack: prepared.max_stack,
+            missing_optionals: prepared.missing_optionals,
         };
     }
 }
@@ -5552,6 +5711,99 @@ impl<'a> Vm<'a> {
     /// subtracting the frame's immutable cost and restores it with one
     /// store.
     #[doc(hidden)]
+    fn install_recent_interpreter_frame(
+        &mut self,
+        cursor: &mut StackCursor,
+        root_slot: ConsumedCallOperandRootSlot,
+        nargs: usize,
+        backtrace: BytecodeBacktraceFrame,
+        bc_position: usize,
+    ) -> InstalledCalleeFrame {
+        let recent = &self.recent_interpreter_call;
+        let frame_base = cursor.len_slots();
+        // SAFETY: `root_slot` is the caller's consumed callee operand strictly
+        // below `frame_base`.
+        unsafe {
+            root_slot.install_exact_callee_unchecked(cursor.base, frame_base, recent.callee_value);
+        }
+        let args_start = root_slot.args_start();
+        let condition_stack_base = self.ctx.condition_stack_len();
+        let specpdl_base = self.ctx.specpdl.len();
+        debug_assert!(args_start + nargs <= frame_base);
+        let frame_limit = frame_base + usize::from(recent.max_stack);
+
+        #[cfg(test)]
+        observe_iterative_context_bc_frames_len(self.ctx.bc_frames.len());
+        if self.ctx.bc_buf.capacity() < frame_limit {
+            unsafe { self.ctx.bc_buf.set_len(frame_base) };
+            self.ctx.bc_buf.reserve_exact(frame_limit - frame_base);
+            unsafe { cursor.rebind_base(self.ctx.bc_buf.as_mut_ptr(), frame_base) };
+        }
+
+        // SAFETY: capacity >= frame_limit >= frame_base + nargs + missing_optionals
+        // (proven when `RecentInterpreterCall` was populated), source [args_start, args_start + nargs)
+        // sits at or below frame_base so regions are disjoint.
+        unsafe {
+            let src = cursor.base.add(args_start);
+            match FrameArgumentCopy::for_count(nargs) {
+                FrameArgumentCopy::None => {}
+                FrameArgumentCopy::One => {
+                    cursor.top.write(*src);
+                    cursor.top = cursor.top.add(1);
+                }
+                FrameArgumentCopy::Scalar => {
+                    for offset in 0..nargs {
+                        cursor.top.write(*src.add(offset));
+                        cursor.top = cursor.top.add(1);
+                    }
+                }
+                FrameArgumentCopy::Bulk => {
+                    std::ptr::copy_nonoverlapping(src, cursor.top, nargs);
+                    cursor.top = cursor.top.add(nargs);
+                }
+            }
+            match usize::from(recent.missing_optionals) {
+                0 => {}
+                1 => {
+                    cursor.top.write(Value::NIL);
+                    cursor.top = cursor.top.add(1);
+                }
+                2 => {
+                    cursor.top.write(Value::NIL);
+                    cursor.top.add(1).write(Value::NIL);
+                    cursor.top = cursor.top.add(2);
+                }
+                missing => {
+                    for offset in 0..missing {
+                        cursor.top.add(offset).write(Value::NIL);
+                    }
+                    cursor.top = cursor.top.add(missing);
+                }
+            }
+        }
+
+        let owns_backtrace_args = backtrace.park_in_frame(specpdl_base);
+        let ops_ptr = recent.ops_ptr;
+        InstalledCalleeFrame(InterpreterFrame {
+            function: recent.function,
+            ops_ptr,
+            constants_ptr: recent.constants_ptr,
+            frame_base: pack_frame_index_u32(frame_base),
+            constants_len: recent.constants_len,
+            bytecode_position: bc_position,
+            #[cfg(feature = "jit")]
+            resume: InterpreterResumePoint::from_ptr(ops_ptr.as_ptr(), false),
+            #[cfg(not(feature = "jit"))]
+            pc_ptr: ops_ptr.as_ptr(),
+            cleanup: InterpreterFrameCleanup::new(condition_stack_base, specpdl_base),
+            caller_return: InterpreterCallerReturn::new(root_slot, owns_backtrace_args),
+            #[cfg(debug_assertions)]
+            entry_lexenv: self.ctx.lexenv,
+        })
+    }
+
+    #[inline(never)]
+    #[doc(hidden)]
     fn install_iterative_interpreter_frame(
         &mut self,
         cursor: &mut StackCursor,
@@ -5568,10 +5820,9 @@ impl<'a> Vm<'a> {
         let frame_base = cursor.len_slots();
         // SAFETY: the root slot indexes a consumed caller operand strictly
         // below the live length.
-        root_slot.install_exact_callee(
-            unsafe { std::slice::from_raw_parts_mut(cursor.base, frame_base) },
-            callee.value,
-        );
+        unsafe {
+            root_slot.install_exact_callee_unchecked(cursor.base, frame_base, callee.value);
+        }
         let args_start = root_slot.args_start();
         let func = callee.code();
         debug_assert!(self.can_enter_interpreter_frame_iteratively(func, nargs));
@@ -5660,6 +5911,8 @@ impl<'a> Vm<'a> {
         // where that entry sits; the token leaves behind only its
         // out-of-line-arguments bit.
         let owns_backtrace_args = backtrace.park_in_frame(specpdl_base);
+        let ops_ptr = callee.code.ops.cast::<Op>();
+        let constants = func.constants();
 
         // Built and RETURNED rather than written through a `&mut` into the
         // frame stack: every value here was just computed and is already in a
@@ -5674,13 +5927,15 @@ impl<'a> Vm<'a> {
         // `release_bytecode_frame` and the `publish` sites in `run_loop`).
         InstalledCalleeFrame(InterpreterFrame {
             function: callee.function,
-            code: callee.code,
-            frame_base,
+            ops_ptr,
+            constants_ptr: constants.as_ptr(),
+            frame_base: pack_frame_index_u32(frame_base),
+            constants_len: constants.len().min(u32::MAX as usize) as u32,
             bytecode_position: bc_position,
             #[cfg(feature = "jit")]
-            resume: InterpreterResumePoint::new(0, false),
+            resume: InterpreterResumePoint::from_ptr(ops_ptr.as_ptr(), false),
             #[cfg(not(feature = "jit"))]
-            pc: 0,
+            pc_ptr: ops_ptr.as_ptr(),
             cleanup: InterpreterFrameCleanup::new(condition_stack_base, specpdl_base),
             caller_return: InterpreterCallerReturn::new(root_slot, owns_backtrace_args),
             #[cfg(debug_assertions)]
@@ -5734,7 +5989,7 @@ impl<'a> Vm<'a> {
             result,
             cleanup.condition_stack_base(),
             cleanup.specpdl_base(),
-            frame.frame_base,
+            frame.frame_base(),
         )
     }
 
@@ -5864,7 +6119,7 @@ impl<'a> Vm<'a> {
         // it is read at the next driver header or boundary.
         let (cleanup, frame_base) = {
             let current = callers.active();
-            (current.cleanup, current.frame_base)
+            (current.cleanup, current.frame_base())
         };
         #[cfg(debug_assertions)]
         let entry_lexenv = callers.active().entry_lexenv;
@@ -6655,17 +6910,25 @@ impl<'a> Vm<'a> {
              (the entry admission checks `executes_verified_ops` under the ticket)"
         );
 
+        let entry_ops = entry_func.executable_ops();
+        let entry_ops_ptr = std::ptr::NonNull::from(entry_ops).cast::<Op>();
+        debug_assert!(*pc <= entry_ops.len());
+        // SAFETY: `*pc <= entry_ops.len()`, validated at driver entry.
+        let entry_pc_ptr = unsafe { entry_ops_ptr.as_ptr().add(*pc) };
+        let entry_constants = entry_func.constants();
         let entry_frame = InterpreterFrame {
             function: InterpreterFunction::from_func_and_value(entry_func, entry_func_value),
-            code: ActiveCodeView::of(entry_func),
-            frame_base,
+            ops_ptr: entry_ops_ptr,
+            constants_ptr: entry_constants.as_ptr(),
+            frame_base: pack_frame_index_u32(frame_base),
+            constants_len: entry_constants.len().min(u32::MAX as usize) as u32,
             // The charge that entered the driver is already published in the
             // Context mirror; the entry frame carries the same position.
             bytecode_position: self.ctx.bytecode_stack_position,
             #[cfg(feature = "jit")]
-            resume: InterpreterResumePoint::new(*pc, entry_osr_tried),
+            resume: InterpreterResumePoint::from_ptr(entry_pc_ptr, entry_osr_tried),
             #[cfg(not(feature = "jit"))]
-            pc: *pc,
+            pc_ptr: entry_pc_ptr,
             cleanup: InterpreterFrameCleanup::ENTRY,
             caller_return: InterpreterCallerReturn::ENTRY,
             #[cfg(debug_assertions)]
@@ -6895,14 +7158,24 @@ impl<'a> Vm<'a> {
             // immutably borrowed for the whole loop body, and the cold
             // nonlocal-flow path needs `&mut callers`. The handle is a
             // `NonNull` and is `Copy`, so `func` below borrows this local.
-            let (function, frame_base, code, bc_position, frame_pc) = {
+            let (
+                function,
+                frame_base,
+                ops_ptr,
+                frame_constants_ptr,
+                frame_constants_len,
+                bc_position,
+                mut pc_ptr,
+            ) = {
                 let current = callers.active();
                 (
                     current.function,
-                    current.frame_base,
-                    current.code,
+                    current.frame_base(),
+                    current.ops_ptr(),
+                    current.constants_ptr,
+                    current.constants_len,
                     current.bytecode_position,
-                    current.pc(),
+                    current.pc_ptr(),
                 )
             };
             // The frame's position is the GNU `bc->fp` of this frame. The
@@ -6911,37 +7184,34 @@ impl<'a> Vm<'a> {
             // non-iterative call, signal/unwind, debugger) publishes this
             // local first, so re-entrant code charges from exactly the state
             // GNU's bc->fp would hold there.
-            let func = function.code();
-            // GNU reloads `bytestr_data` and `vectorp` from the frame at
-            // `Breturn` rather than re-deriving them; the frame carries the
-            // same pair, resolved when it was built.
-            let ops = code.ops();
+            //
+            // Do NOT eagerly untag `function.code()` here: the hot `VERIFIED`
+            // loop never needs `&ByteCodeFunction` except on cold/fallback
+            // paths, and deferring untagging removes both the tag test and the
+            // hoisted `jit_runtime` address calculation from every `Bcall` and
+            // `Breturn`.
+            //
             // The live constant pool: when `bytecode_constants_mutation_epoch() == 0`,
             // no bytecode constants vector has ever been mutated and no reader
             // `slot_objects.slots` vector has ever been installed anywhere in the
-            // process, so `func.constants()` is bit-for-bit identical to
-            // `slot_objects.constants`. Checking this single static epoch avoids
-            // both the 70-instruction inline `slot_objects` walk and an out-of-line
-            // `reload_frame_constants_parts` call on every `Op::Call`/`Op::Return`.
+            // process, so the pre-resolved `(frame_constants_ptr, frame_constants_len)`
+            // stored in the 64-byte frame is bit-for-bit identical to
+            // `slot_objects.constants` without touching `ConstantStorage`.
             let mut constants: &[Value] =
                 if neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() == 0 {
-                    func.constants()
+                    // SAFETY: minted from the frame's immutable `ByteCodeFunction`
+                    // which stays rooted for the frame's lifetime.
+                    unsafe {
+                        std::slice::from_raw_parts(
+                            frame_constants_ptr,
+                            frame_constants_len as usize,
+                        )
+                    }
                 } else {
                     let (ptr, len) = reload_frame_constants_parts(function);
                     // SAFETY: `ptr..ptr+len` is the active frame's live constants slice.
                     unsafe { std::slice::from_raw_parts(ptr, len) }
                 };
-            // Do not keep `frame_base + max_stack` live across the opcode
-            // loop. The verified proof already rejects a push past max_stack,
-            // and the checked driver recomputes the limit only on the cold
-            // invalid path. A loop-carried limit was a live value at every
-            // dispatch, beside the ops pointer and the jump table.
-            let ops_ptr = ops.as_ptr();
-            // Pointer-based instruction cursor (GNU's `pc` register): sequential
-            // fetch is a single pointer load + increment with no `ops_ptr` reload
-            // or index-scaling shift. Instruction indices are derived on demand
-            // only at cold/frame boundaries via `pc_index!()`.
-            let mut pc_ptr: *const Op = unsafe { ops_ptr.add(frame_pc) };
             macro_rules! pc_index {
                 () => {
                     // SAFETY: `pc_ptr` always points within `[ops_ptr, ops_ptr.add(ops.len())]`.
@@ -6951,7 +7221,7 @@ impl<'a> Vm<'a> {
             macro_rules! set_pc_index {
                 ($idx:expr) => {{
                     let idx: usize = $idx;
-                    debug_assert!(idx <= ops.len());
+                    debug_assert!(idx <= function.code().executable_ops().len());
                     // SAFETY: every target is sealed/validated `<= ops.len()`.
                     pc_ptr = unsafe { ops_ptr.add(idx) };
                 }};
@@ -7105,14 +7375,14 @@ impl<'a> Vm<'a> {
                         InterpreterValueCompletion::Resume => continue 'frame,
                         InterpreterValueCompletion::Exit(value) => {
                             // The entry frame: `run_loop` hands its pc back.
-                            callers.active_mut().set_pc(pc_index!());
+                            callers.active_mut().save_pc_ptr(pc_ptr);
                             publish_phase!();
                             published.finish();
                             flush_owner_dispatches!();
                             return Ok(value);
                         }
                         InterpreterValueCompletion::NeedsSlowCleanup(value) => {
-                            callers.active_mut().set_pc(pc_index!());
+                            callers.active_mut().save_pc_ptr(pc_ptr);
                             publish_phase!();
                             // Owner mode: `Return` popped VALUE off the
                             // published prefix; the request carries it.
@@ -7152,10 +7422,14 @@ impl<'a> Vm<'a> {
             macro_rules! ensure_stack_push_capacity {
                 () => {{
                     debug_assert!(
-                        !VERIFIED || cursor.len_slots() < frame_base + func.max_stack().get(),
+                        !VERIFIED
+                            || cursor.len_slots() < frame_base + function.code().max_stack().get(),
                         "verified bytecode exceeded its proven max_stack"
                     );
-                    if !VERIFIED && cursor.len_slots() >= frame_base + func.max_stack().get() {
+                    if !VERIFIED
+                        && cursor.len_slots() >= frame_base + function.code().max_stack().get()
+                    {
+                        let func = function.code();
                         let invalid_pc = pc_index!().saturating_sub(1);
                         let stack_len = cursor.len_slots();
                         let frame_limit = frame_base + func.max_stack().get();
@@ -7167,7 +7441,7 @@ impl<'a> Vm<'a> {
                             frame_base,
                             frame_limit,
                             stack_len,
-                            ops.get(invalid_pc),
+                            func.executable_ops().get(invalid_pc),
                         );
                         resume_flow!(invalid_bytecode_flow())
                     }
@@ -7190,7 +7464,7 @@ impl<'a> Vm<'a> {
                             ptr,
                             hdr.kind,
                             pc_index!().saturating_sub(1),
-                            ops.get(pc_index!().saturating_sub(1)),
+                            function.code().executable_ops().get(pc_index!().saturating_sub(1)),
                             cursor.len_slots(),
                             frame_base,
                         );
@@ -7211,7 +7485,10 @@ impl<'a> Vm<'a> {
                     if OWNER {
                         self.owner_ticket_begin_for_op(
                             &(),
-                            ops.get(pc_index!().saturating_sub(1)),
+                            function
+                                .code()
+                                .executable_ops()
+                                .get(pc_index!().saturating_sub(1)),
                             constants,
                             owner_dispatches,
                         );
@@ -7258,7 +7535,7 @@ impl<'a> Vm<'a> {
                         periodic && self.ctx.quit_requested.has_global_quit_or_throw_flag();
                     if pending || closing || global_quit || !self.ctx.maybe_quit_hot_ok() {
                         release_bytecode_frame(self.ctx, $position);
-                        callers.active_mut().set_pc(pc_index!());
+                        callers.active_mut().save_pc_ptr(pc_ptr);
                         publish_phase!();
                         let cause = if closing {
                             super::owner_mode::OwnerPollCause::Closing
@@ -7344,7 +7621,6 @@ impl<'a> Vm<'a> {
                             *driver_quitcounter = 1;
                             publish_phase!();
                             match self.handle_backward_branch_wrap::<VERIFIED, ITU_ACTIVE>(
-                                func,
                                 function,
                                 frame_base,
                                 target,
@@ -7370,6 +7646,7 @@ impl<'a> Vm<'a> {
 
             macro_rules! invalid_bytecode {
                 ($reason:expr) => {{
+                    let func = function.code_cold();
                     let invalid_pc = pc_index!().saturating_sub(1);
                     let stack_len = cursor.len_slots();
                     // Recomputed here so the hot dispatch does not carry it.
@@ -7382,7 +7659,7 @@ impl<'a> Vm<'a> {
                         frame_base,
                         frame_limit,
                         stack_len,
-                        ops.get(invalid_pc),
+                        func.executable_ops().get(invalid_pc),
                     );
                     resume_flow!(invalid_bytecode_flow())
                 }};
@@ -7427,7 +7704,7 @@ impl<'a> Vm<'a> {
             }
 
             debug_assert!(
-                matches!(ops.last(), Some(Op::Return)),
+                matches!(function.code().executable_ops().last(), Some(Op::Return)),
                 "unchecked dispatch requires seal_ops-normalized bytecode"
             );
             // Once per frame, not per opcode. A `continue 'frame` after a
@@ -7437,6 +7714,7 @@ impl<'a> Vm<'a> {
             if !VERIFIED && cursor.len_slots() < frame_base {
                 self.pad_bytecode_frame_base(&mut cursor, frame_base);
                 self.drop_underflowed_frame_handlers(aux_stack);
+                let func = function.code();
                 let invalid_pc = pc_index!().saturating_sub(1);
                 let stack_len = cursor.len_slots();
                 let frame_limit = frame_base + func.max_stack().get();
@@ -7448,7 +7726,7 @@ impl<'a> Vm<'a> {
                     frame_base,
                     frame_limit,
                     stack_len,
-                    ops.get(invalid_pc),
+                    func.executable_ops().get(invalid_pc),
                 );
                 match self.resume_flow_out_of_line(
                     pc_index!(),
@@ -7494,7 +7772,7 @@ impl<'a> Vm<'a> {
                 #[cfg(any(test, feature = "test-support"))]
                 if resumed_chain_probe::armed() {
                     publish_phase!();
-                    callers.active_mut().set_pc(pc_index!());
+                    callers.active_mut().save_pc_ptr(pc_ptr);
                     if let Some(result) = self.resumed_chain_probe(callers, aux_stack) {
                         flush_owner_dispatches!();
                         return result;
@@ -7638,7 +7916,8 @@ impl<'a> Vm<'a> {
                                             if len <= frame_base {
                                                 invalid_bytecode!("dup-lss-gotoifnil-empty-stack");
                                             }
-                                            let frame_limit = frame_base + func.max_stack().get();
+                                            let frame_limit =
+                                                frame_base + function.code().max_stack().get();
                                             if len >= frame_limit {
                                                 invalid_bytecode!(
                                                     "dup-lss-gotoifnil-stack-at-frame-limit"
@@ -7661,7 +7940,8 @@ impl<'a> Vm<'a> {
                                         debug_assert!(
                                             !VERIFIED
                                                 || cursor.len_slots() + 1
-                                                    < frame_base + func.max_stack().get(),
+                                                    < frame_base
+                                                        + function.code().max_stack().get(),
                                             "verified bytecode exceeded its proven max_stack"
                                         );
                                         let top = unsafe { *cursor.top_ref() };
@@ -7806,7 +8086,7 @@ impl<'a> Vm<'a> {
                             // stores above cannot reach a safe point.
                             release_bytecode_frame(self.ctx, bc_position);
                             let extra = [val];
-                            vm_try!(self.with_frame_roots(func, &extra, |vm| {
+                            vm_try!(self.with_frame_roots(function.code_cold(), &extra, |vm| {
                                 vm.assign_var_id(name_id, val)
                             },));
                         }
@@ -7907,9 +8187,9 @@ impl<'a> Vm<'a> {
                             } else {
                                 Value::NIL
                             };
-                            func.jit_runtime().record_call_target(
+                            Self::record_call_feedback_cold(
+                                function,
                                 pc_index!() - 1,
-                                func,
                                 func_val,
                                 arg0,
                             );
@@ -7931,7 +8211,7 @@ impl<'a> Vm<'a> {
                             }
                             let (site_key, kind) = self.vm_profile_classify_call(func_val);
                             vm_profile::bump_call_site(
-                                func as *const ByteCodeFunction as usize,
+                                function.code() as *const ByteCodeFunction as usize,
                                 (pc_index!() - 1) as u32,
                                 site_key,
                                 kind,
@@ -7964,6 +8244,73 @@ impl<'a> Vm<'a> {
                         } else {
                             self.ctx.obarray.debug_on_next_call_armed_fast()
                         };
+                        // Direct monomorphic Tier-0 fast path: when `!OWNER && !debug_armed`,
+                        // check the 1-entry `recent_interpreter_call` cache directly before
+                        // entering `ResolvedStackCallTarget`. Keep `function`/`frame_base`/
+                        // `ops_ptr`/`bc_position` immutable in the inner loop (returning via
+                        // `continue 'frame`) so LLVM keeps `pc_ptr` and `cursor.top` in
+                        // callee-saved registers across every opcode.
+                        if !OWNER
+                            && !debug_armed
+                            && self.recent_interpreter_call.matches(
+                                func_val,
+                                n,
+                                self.ctx.obarray.function_epoch(),
+                            )
+                        {
+                            self.ctx.depth += 1;
+                            if self.ctx.depth > self.ctx.max_depth {
+                                match self.check_live_bytecode_call_depth() {
+                                    Err(overflow) => {
+                                        release_bytecode_frame(self.ctx, bc_position);
+                                        let (flow, retired) = self
+                                            .finish_live_bytecode_depth_overflow(
+                                                RunLoopCursor {
+                                                    operands: cursor,
+                                                    phase,
+                                                },
+                                                overflow,
+                                            );
+                                        published = retired;
+                                        resume_flow!(flow);
+                                    }
+                                    Ok(()) => {}
+                                }
+                            }
+                            #[cfg(debug_assertions)]
+                            cursor.debug_sync_len(self.ctx);
+                            let backtrace = self
+                                .ctx
+                                .push_backtrace_frame_from_bc_stack(func_val, args_start, n);
+                            // `bc_position <= BC_STACK_POSITION_LIMIT` (~4 MiB) and
+                            // `frame_bytes <= BC_STACK_POSITION_LIMIT`, so their sum
+                            // cannot overflow `usize`.
+                            let bc_position_after =
+                                bc_position + self.recent_interpreter_call.frame_bytes as usize;
+                            if bc_position_after > BC_STACK_POSITION_LIMIT {
+                                release_bytecode_frame(self.ctx, bc_position);
+                                let flow = self.reject_bytecode_frame_for_budget(backtrace);
+                                publish_phase!();
+                                resume_flow!(flow)
+                            }
+                            callers.active_mut().save_pc_ptr(pc_ptr);
+                            let caller_depth = InterpreterDriverDepth::from_suspended_callers(
+                                callers.suspended_len(),
+                            );
+                            aux_stack.suspend_current(caller_depth);
+                            let root_slot =
+                                ConsumedCallOperandRootSlot::from_args_start(args_start);
+                            debug_assert_eq!(root_slot.0, stack_after_call);
+                            let callee_frame = self.install_recent_interpreter_frame(
+                                &mut cursor,
+                                root_slot,
+                                n,
+                                backtrace,
+                                bc_position_after,
+                            );
+                            callers.enter_callee(callee_frame);
+                            continue 'frame;
+                        }
                         // Owner mode resolves without writing shared state
                         // (no symbol cache insert, no admission cell
                         // initialization); the reason a callee is not
@@ -8178,7 +8525,7 @@ impl<'a> Vm<'a> {
                                 publish_phase!();
                                 resume_flow!(flow)
                             };
-                            callers.active_mut().set_pc(pc_index!());
+                            callers.active_mut().save_pc_ptr(pc_ptr);
                             let caller_depth = InterpreterDriverDepth::from_suspended_callers(
                                 callers.suspended_len(),
                             );
@@ -8382,7 +8729,7 @@ impl<'a> Vm<'a> {
                                     // it and take the same live-cursor
                                     // installation as the cached fast path.
                                     rejoin_phase_checked!();
-                                    callers.active_mut().set_pc(pc_index!());
+                                    callers.active_mut().save_pc_ptr(pc_ptr);
                                     let caller_depth =
                                         InterpreterDriverDepth::from_suspended_callers(
                                             callers.suspended_len(),
@@ -8552,7 +8899,7 @@ impl<'a> Vm<'a> {
                             match target_val.kind() {
                                 ValueKind::Fixnum(addr) => {
                                     let next_pc = vm_try_no_gc!(resolve_switch_target(
-                                        func,
+                                        function.code_cold(),
                                         pc_index!(),
                                         addr
                                     ));
@@ -8688,7 +9035,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Add,
                                 args_start,
@@ -8732,7 +9079,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Sub,
                                 args_start,
@@ -8769,7 +9116,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Mul,
                                 args_start,
@@ -8803,7 +9150,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Div,
                                 args_start,
@@ -8836,7 +9183,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Rem,
                                 args_start,
@@ -8866,7 +9213,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 1;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Add1,
                                 args_start,
@@ -8896,7 +9243,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 1;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Sub1,
                                 args_start,
@@ -8922,7 +9269,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 1;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Negate,
                                 args_start,
@@ -8934,7 +9281,12 @@ impl<'a> Vm<'a> {
                     }
 
                     // -- Comparison --
-                    // Inline fixnum fast paths match GNU Emacs bytecode.c.
+                    // Inline fixnum fast paths match GNU Emacs bytecode.c, with
+                    // forward-only straight-line fusion when immediately followed
+                    // by `GotoIfNil` (no `branch_to!` back-edge expansion in the
+                    // comparison arms, keeping `run_loop` compact while fusing
+                    // `while`/`if`/`when` loops). Backward `GotoIfNil` falls
+                    // through to its normal arm so `driver_quitcounter`/OSR run.
                     Op::Eqlsign => {
                         let needs_fallback = {
                             if !VERIFIED
@@ -8948,12 +9300,28 @@ impl<'a> Vm<'a> {
                                 & FIXNUM_CHECK_MASK)
                                 == 0
                             {
+                                let cond = a.bits() == b.bits();
+                                if allow_skip_ops
+                                    && let &Op::GotoIfNil(target) = unsafe { &*pc_ptr }
+                                {
+                                    let target_ptr = unsafe { ops_ptr.add(target as usize) };
+                                    if target_ptr >= pc_ptr {
+                                        #[cfg(feature = "vm-profile")]
+                                        vm_profile::bump(unsafe { &*pc_ptr });
+                                        pc_ptr = unsafe { pc_ptr.add(1) };
+                                        if OWNER {
+                                            owner_dispatches += 1;
+                                        }
+                                        unsafe { cursor.shrink_by(2) };
+                                        if !cond {
+                                            pc_ptr = target_ptr;
+                                        }
+                                        continue;
+                                    }
+                                }
                                 unsafe {
-                                    *cursor.peek_back_mut(2) = if a.bits() == b.bits() {
-                                        Value::T
-                                    } else {
-                                        Value::NIL
-                                    };
+                                    *cursor.peek_back_mut(2) =
+                                        if cond { Value::T } else { Value::NIL };
                                     cursor.shrink_by(1);
                                 }
                                 false
@@ -8964,7 +9332,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::NumEq,
                                 args_start,
@@ -8987,12 +9355,28 @@ impl<'a> Vm<'a> {
                                 & FIXNUM_CHECK_MASK)
                                 == 0
                             {
+                                let cond = fixnum_gt(a, b);
+                                if allow_skip_ops
+                                    && let &Op::GotoIfNil(target) = unsafe { &*pc_ptr }
+                                {
+                                    let target_ptr = unsafe { ops_ptr.add(target as usize) };
+                                    if target_ptr >= pc_ptr {
+                                        #[cfg(feature = "vm-profile")]
+                                        vm_profile::bump(unsafe { &*pc_ptr });
+                                        pc_ptr = unsafe { pc_ptr.add(1) };
+                                        if OWNER {
+                                            owner_dispatches += 1;
+                                        }
+                                        unsafe { cursor.shrink_by(2) };
+                                        if !cond {
+                                            pc_ptr = target_ptr;
+                                        }
+                                        continue;
+                                    }
+                                }
                                 unsafe {
-                                    *cursor.peek_back_mut(2) = if fixnum_gt(a, b) {
-                                        Value::T
-                                    } else {
-                                        Value::NIL
-                                    };
+                                    *cursor.peek_back_mut(2) =
+                                        if cond { Value::T } else { Value::NIL };
                                     cursor.shrink_by(1);
                                 }
                                 false
@@ -9003,7 +9387,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Gt,
                                 args_start,
@@ -9026,12 +9410,28 @@ impl<'a> Vm<'a> {
                                 & FIXNUM_CHECK_MASK)
                                 == 0
                             {
+                                let cond = fixnum_lt(a, b);
+                                if allow_skip_ops
+                                    && let &Op::GotoIfNil(target) = unsafe { &*pc_ptr }
+                                {
+                                    let target_ptr = unsafe { ops_ptr.add(target as usize) };
+                                    if target_ptr >= pc_ptr {
+                                        #[cfg(feature = "vm-profile")]
+                                        vm_profile::bump(unsafe { &*pc_ptr });
+                                        pc_ptr = unsafe { pc_ptr.add(1) };
+                                        if OWNER {
+                                            owner_dispatches += 1;
+                                        }
+                                        unsafe { cursor.shrink_by(2) };
+                                        if !cond {
+                                            pc_ptr = target_ptr;
+                                        }
+                                        continue;
+                                    }
+                                }
                                 unsafe {
-                                    *cursor.peek_back_mut(2) = if fixnum_lt(a, b) {
-                                        Value::T
-                                    } else {
-                                        Value::NIL
-                                    };
+                                    *cursor.peek_back_mut(2) =
+                                        if cond { Value::T } else { Value::NIL };
                                     cursor.shrink_by(1);
                                 }
                                 false
@@ -9042,7 +9442,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Lt,
                                 args_start,
@@ -9065,12 +9465,28 @@ impl<'a> Vm<'a> {
                                 & FIXNUM_CHECK_MASK)
                                 == 0
                             {
+                                let cond = fixnum_le(a, b);
+                                if allow_skip_ops
+                                    && let &Op::GotoIfNil(target) = unsafe { &*pc_ptr }
+                                {
+                                    let target_ptr = unsafe { ops_ptr.add(target as usize) };
+                                    if target_ptr >= pc_ptr {
+                                        #[cfg(feature = "vm-profile")]
+                                        vm_profile::bump(unsafe { &*pc_ptr });
+                                        pc_ptr = unsafe { pc_ptr.add(1) };
+                                        if OWNER {
+                                            owner_dispatches += 1;
+                                        }
+                                        unsafe { cursor.shrink_by(2) };
+                                        if !cond {
+                                            pc_ptr = target_ptr;
+                                        }
+                                        continue;
+                                    }
+                                }
                                 unsafe {
-                                    *cursor.peek_back_mut(2) = if fixnum_le(a, b) {
-                                        Value::T
-                                    } else {
-                                        Value::NIL
-                                    };
+                                    *cursor.peek_back_mut(2) =
+                                        if cond { Value::T } else { Value::NIL };
                                     cursor.shrink_by(1);
                                 }
                                 false
@@ -9081,7 +9497,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Le,
                                 args_start,
@@ -9104,12 +9520,28 @@ impl<'a> Vm<'a> {
                                 & FIXNUM_CHECK_MASK)
                                 == 0
                             {
+                                let cond = fixnum_ge(a, b);
+                                if allow_skip_ops
+                                    && let &Op::GotoIfNil(target) = unsafe { &*pc_ptr }
+                                {
+                                    let target_ptr = unsafe { ops_ptr.add(target as usize) };
+                                    if target_ptr >= pc_ptr {
+                                        #[cfg(feature = "vm-profile")]
+                                        vm_profile::bump(unsafe { &*pc_ptr });
+                                        pc_ptr = unsafe { pc_ptr.add(1) };
+                                        if OWNER {
+                                            owner_dispatches += 1;
+                                        }
+                                        unsafe { cursor.shrink_by(2) };
+                                        if !cond {
+                                            pc_ptr = target_ptr;
+                                        }
+                                        continue;
+                                    }
+                                }
                                 unsafe {
-                                    *cursor.peek_back_mut(2) = if fixnum_ge(a, b) {
-                                        Value::T
-                                    } else {
-                                        Value::NIL
-                                    };
+                                    *cursor.peek_back_mut(2) =
+                                        if cond { Value::T } else { Value::NIL };
                                     cursor.shrink_by(1);
                                 }
                                 false
@@ -9120,7 +9552,7 @@ impl<'a> Vm<'a> {
                         if needs_fallback {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Ge,
                                 args_start,
@@ -9141,7 +9573,7 @@ impl<'a> Vm<'a> {
                         } else {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Max,
                                 args_start,
@@ -9162,7 +9594,7 @@ impl<'a> Vm<'a> {
                         } else {
                             let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
+                                function.code_cold(),
                                 pc_index!() - 1,
                                 ArithGenericKind::Min,
                                 args_start,
@@ -9796,7 +10228,10 @@ impl<'a> Vm<'a> {
                             /* SAFETY: bc_buf[args_start..args_start + n] is the staged span this call passes on. */
                             unsafe {
                                 self.dispatch_vm_builtin_by_id_from_stack(
-                                    func, name_id, args_start, n,
+                                    function.code_cold(),
+                                    name_id,
+                                    args_start,
+                                    n,
                                 )
                             }
                         );
@@ -9859,7 +10294,12 @@ impl<'a> Vm<'a> {
                                 vm_try!(
                                     /* SAFETY: bc_buf[args_start..args_start + n] is the staged span this call passes on. */
                                     unsafe {
-                                        self.dispatch_call_builtin_sym(func, sym, args_start, n)
+                                        self.dispatch_call_builtin_sym(
+                                            function.code_cold(),
+                                            sym,
+                                            args_start,
+                                            n,
+                                        )
                                     }
                                 )
                             }
@@ -12500,19 +12940,6 @@ impl<'a> Vm<'a> {
         nargs: usize,
     ) -> ResolvedStackCallTarget {
         let function_epoch = self.ctx.obarray.function_epoch();
-        // No `compiler-function-overrides` test in front of the probe: an
-        // entry is written only while the overrides are inactive, and every
-        // change of that flag bumps the function epoch
-        // (`sync_cached_runtime_binding_by_id`), so an entry whose epoch still
-        // matches was proven under the current, inactive state.  The symbol
-        // cache's hit path in `resolve_interpreter_stack_call_target_miss`
-        // rests on the same argument.
-        if let Some(call) = self
-            .recent_interpreter_call
-            .get(func_val, nargs, function_epoch)
-        {
-            return ResolvedStackCallTarget::Interpreter { call };
-        }
         self.resolve_interpreter_stack_call_target_miss(func_val, nargs, function_epoch)
     }
 
@@ -12651,8 +13078,6 @@ impl<'a> Vm<'a> {
                         callee,
                         code: code_view,
                     };
-                    self.recent_interpreter_call
-                        .replace(func_val, nargs, function_epoch, call);
                     return ResolvedStackCallTarget::Interpreter { call };
                 }
             }
@@ -12773,8 +13198,14 @@ impl<'a> Vm<'a> {
                             nonrest,
                             nmjit_ineligible,
                         );
-                        self.recent_interpreter_call
-                            .replace(func_val, nargs, function_epoch, call);
+                        let code = callee.code();
+                        self.recent_interpreter_call.replace(
+                            func_val,
+                            nargs,
+                            function_epoch,
+                            call,
+                            code,
+                        );
                         return ResolvedStackCallTarget::Interpreter { call };
                     }
                     // `open_era_nmjit` with `!nmjit_ineligible` and an open era:
@@ -12949,7 +13380,7 @@ impl<'a> Vm<'a> {
             }
             if !adaptive {
                 self.recent_interpreter_call
-                    .replace(func_val, nargs, function_epoch, call);
+                    .replace(func_val, nargs, function_epoch, call, code);
             }
         }
         if adaptive {
@@ -13295,12 +13726,25 @@ impl<'a> Vm<'a> {
     /// `GotoIfNilElsePop`, `GotoIfNotNilElsePop`, `Switch`). Keeping this out of
     /// `branch_to!` removes 6× duplicated `osr_transfer`/`nmjit_osr_transfer`/
     /// `OnceLock` code from `run_loop_tracked`.
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    fn record_call_feedback_cold(
+        function: InterpreterFunction,
+        pc: usize,
+        func_val: Value,
+        arg0: Value,
+    ) {
+        let func = function.code();
+        func.jit_runtime()
+            .record_call_target(pc, func, func_val, arg0);
+    }
+
     #[cold]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn handle_backward_branch_wrap<const VERIFIED: bool, const ITU_ACTIVE: bool>(
         &mut self,
-        func: &ByteCodeFunction,
         #[cfg_attr(not(feature = "jit"), allow(unused_variables))] function: InterpreterFunction,
         #[cfg_attr(not(feature = "jit"), allow(unused_variables))] frame_base: usize,
         target: usize,
@@ -13311,6 +13755,8 @@ impl<'a> Vm<'a> {
         #[cfg_attr(not(feature = "jit"), allow(unused_variables))]
         aux_stack: &mut InterpreterFrameAuxStack,
     ) -> BackwardBranchWrapOutcome {
+        #[cfg(feature = "jit")]
+        let func = function.code();
         // Loop-work heat (jit): 256 backward branches ≈ one call toward tier-up,
         // so a hot INNER LOOP in a rarely-called body still goes native on its
         // next entry. Piggybacks on the existing per-wrap cold path.
@@ -13419,7 +13865,7 @@ impl<'a> Vm<'a> {
             }
             _ => flow,
         };
-        let itu_frame_base = callers.active().frame_base;
+        let itu_frame_base = callers.active().frame_base();
         if !self.ctx.itu.active_frames_is_empty() {
             self.ctx.itu.vm_note_cold_fault(
                 &self.ctx.bc_buf,

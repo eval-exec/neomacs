@@ -26,7 +26,9 @@ impl Context {
     #[inline(always)]
     #[doc(hidden)]
     pub fn truncate_condition_stack(&mut self, len: usize) {
-        self.condition_stack.truncate(len);
+        if self.condition_stack.len() > len {
+            self.condition_stack.truncate(len);
+        }
     }
 
     /// Rebase the `stack_len` of the topmost `count` bytecode catch/condition-case

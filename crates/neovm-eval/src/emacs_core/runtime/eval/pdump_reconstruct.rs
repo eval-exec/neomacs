@@ -356,6 +356,7 @@ impl Context {
             jit_stack_scratch: [0; super::native_stack::JIT_STACK_SCRATCH_WORDS],
             bc_frames: Vec::new(),
             condition_stack: Vec::new(),
+            debug_on_exit_armed: false,
             next_resume_id: 1,
             pending_safe_funcalls: world.global.pending_safe_funcalls,
             compiler_function_overrides_symbol: core_eval_symbols
