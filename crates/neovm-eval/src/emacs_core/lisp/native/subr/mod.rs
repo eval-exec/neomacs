@@ -61,7 +61,7 @@ use crate::emacs_core::eval::subr_abi::{
     SubrFn, SubrFn0, SubrFn1, SubrFn2, SubrFn3, SubrFn4, SubrFn5, SubrFn6, SubrFn7, SubrFn8,
     SubrFnManySlice,
 };
-use neovm_value::intern::{SymId, intern};
+use neovm_value::intern::SymId;
 use neovm_value::tagged::header::SubrDispatchKind;
 use std::sync::{Mutex, OnceLock};
 
