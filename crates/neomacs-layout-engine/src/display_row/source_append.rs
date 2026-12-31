@@ -836,7 +836,7 @@ impl<'face> SingleDisplayItemAppendContext<'face> {
                 && ch != '\x7f'
                 && !('\u{0080}'..='\u{009f}').contains(&ch)
             {
-                let cols = neovm_core::encoding::char_width(ch);
+                let cols = crate::composition::base_width_cols(ch);
                 if cols == 1 || cols == 2 {
                     let resolved_kind = display_item_append_kind(item, kind);
                     let face_id = render_face_ref_id(item.face, self.face_id);
@@ -848,7 +848,7 @@ impl<'face> SingleDisplayItemAppendContext<'face> {
                         && let Some(width) = state.measure_independent_terminal_cell_width(
                             self.base_face,
                             resolved_kind.char_width(&self.frame),
-                            cols as u8,
+                            cols,
                         )
                     {
                         return width;

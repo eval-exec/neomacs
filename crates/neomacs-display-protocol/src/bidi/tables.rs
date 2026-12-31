@@ -96,7 +96,7 @@ pub fn bracket_type(ch: char) -> BracketType {
             _ => BracketType::None,
         };
     }
-    if (ch >= '\u{301C}' && ch < '\u{FE59}') || ch > '\u{FF63}' {
+    if ('\u{301C}'..'\u{FE59}').contains(&ch) || ch > '\u{FF63}' {
         return BracketType::None;
     }
     let cp = ch as u32;
