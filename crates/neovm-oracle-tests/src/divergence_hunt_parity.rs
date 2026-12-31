@@ -1919,6 +1919,9 @@ fn oracle_json_parse_multibyte_and_number_errors() {
 /// comment-only documents, and unquoted attributes) and keeps blank-only text
 /// children when they are the sole content of an element (`XML_PARSE_NOBLANKS`).
 /// `libxml-parse-html-region` lowercases HTML element and attribute names.
+///
+/// An empty CDATA section right before another one is left out: whether it is a
+/// child of its own depends on the version of libxml2 that GNU was built with.
 #[test]
 fn oracle_libxml_parse_xml_wellformedness_blanks_and_html_case() {
     let form = r#"(let ((parse-xml (lambda (s)
@@ -1947,7 +1950,6 @@ fn oracle_libxml_parse_xml_wellformedness_blanks_and_html_case() {
    (funcall parse-xml "<a>x<!--c--> </a>")
    (funcall parse-xml "<p><b>x</b> <i>y</i> tail</p>")
    (funcall parse-xml "<a><![CDATA[x]]> <b/></a>")
-   (funcall parse-xml "<a><![CDATA[]]><![CDATA[x]]></a>")
    (funcall parse-xml "<a xml:space=\"default\"><b/>x<c/> <d/></a>")
    (funcall parse-xml "<a xml:space=\"preserve\"> <b/> </a>")
    (funcall parse-xml "<a xml:space=\"preserve\"><b xml:space=\"default\"> <c/> </b></a>")
@@ -1957,7 +1959,7 @@ fn oracle_libxml_parse_xml_wellformedness_blanks_and_html_case() {
    (funcall parse-html "<p ID=first id=second>")
    (funcall parse-html "<p class=a CLASS=b>")))"#;
     let expect = expect_test::expect![[
-        r#""OK (nil nil nil nil nil nil (a nil \" \") (a nil \"\\n\") (a nil (b nil)) (a nil (comment nil \"c\")) (a nil (b nil \" \")) (a nil nil) (a nil \"\") (p nil \"Hello \" (b nil \"x\") \" \" (i nil \"y\")) (a nil \"x\" (comment nil \"c\") \" \") (p nil (b nil \"x\") (i nil \"y\") \" tail\") (a nil \"x\" (b nil)) (a nil \"\" \"x\") (a ((space . \"default\")) (b nil) \"x\" (c nil) (d nil)) (a ((space . \"preserve\")) \" \" (b nil) \" \") (a ((space . \"preserve\")) (b ((space . \"default\")) (c nil))) (html nil (body nil (br nil))) (html nil (body nil (div ((class . \"X\")) (br nil)))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((class . \"a\"))))))""#
+        r#""OK (nil nil nil nil nil nil (a nil \" \") (a nil \"\\n\") (a nil (b nil)) (a nil (comment nil \"c\")) (a nil (b nil \" \")) (a nil nil) (a nil \"\") (p nil \"Hello \" (b nil \"x\") \" \" (i nil \"y\")) (a nil \"x\" (comment nil \"c\") \" \") (p nil (b nil \"x\") (i nil \"y\") \" tail\") (a nil \"x\" (b nil)) (a ((space . \"default\")) (b nil) \"x\" (c nil) (d nil)) (a ((space . \"preserve\")) \" \" (b nil) \" \") (a ((space . \"preserve\")) (b ((space . \"default\")) (c nil))) (html nil (body nil (br nil))) (html nil (body nil (div ((class . \"X\")) (br nil)))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((id . \"first\"))))) (html nil (body nil (p ((class . \"a\"))))))""#
     ]];
     assert_oracle_parity_expect(form, expect);
 }

@@ -106,20 +106,28 @@ fn oracle_tty_empty_color_and_xw_display_validation_parity() {
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 
+/// The default sentinels of a process and of its stderr both write into the
+/// buffer that the two share. Which one runs first is not compared, because it
+/// depends on when the child exits. If GNU knows of the exit when it reads the
+/// end of the stderr pipe, one `status_notify` (src/process.c) serves both, the
+/// newer process first. If not, stderr is served alone.
 #[cfg(unix)]
 #[test]
-fn oracle_make_process_shared_stderr_default_sentinel_ordering_parity() {
+fn oracle_make_process_shared_stderr_runs_both_default_sentinels() {
     let form = r#"
 (let* ((buf (generate-new-buffer " *hs3*"))
-       (p (make-process :name "hs3" :buffer buf :command '("true") :stderr buf)))
-  (while (or (process-live-p p)
-             (let ((sp (get-process "hs3 stderr")))
-               (and sp (process-live-p sp))))
-    (accept-process-output nil 0.05))
-  (with-current-buffer buf (buffer-string)))
+       (p (make-process :name "hs3" :buffer buf :command '("true") :stderr buf))
+       (tries 0))
+  (with-current-buffer buf
+    ;; A process is dead before its sentinel has run.
+    (while (and (< (how-many "finished" (point-min)) 2) (< tries 200))
+      (setq tries (1+ tries))
+      (accept-process-output nil 0.05))
+    (list (process-live-p p)
+          (sort (split-string (buffer-string) "\n") #'string<))))
 "#;
     let expect = expect_test::expect![[
-        r#""OK \"\\nProcess hs3 stderr finished\\n\\nProcess hs3 finished\\n\"""#
+        r#""OK (nil (\"\" \"\" \"\" \"Process hs3 finished\" \"Process hs3 stderr finished\"))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

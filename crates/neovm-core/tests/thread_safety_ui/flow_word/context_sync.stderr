@@ -342,7 +342,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `*const u8: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `(dyn FnMut() -> Result<(), std::string::String> + Send + 'static): std::marker::Sync`
+           `(dyn FnMut(DaemonLifecycleEvent) -> Result<(), std::string::String> + Send + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut GcHeader: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
