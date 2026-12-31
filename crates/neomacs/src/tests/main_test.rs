@@ -6076,6 +6076,15 @@ fn redisplay_title_sync_formats_frame_title_format_for_primary_window() {
         super::super::title_bar_file(&eval, frame_id),
         super::super::TitleBarFile::Unchanged
     );
+    // Clear the explicit title and confirm `Show` returns before disabling
+    // `ns-use-proxy-icon` so the explicit-title guard cannot mask the option check.
+    eval.eval_str(r#"(modify-frame-parameters nil '((title . nil)))"#)
+        .expect("clear explicit frame title");
+    assert!(matches!(
+        super::super::title_bar_file(&eval, frame_id),
+        super::super::TitleBarFile::Show(Some(path))
+            if path.as_utf8_str() == Some("/tmp/neo proxy.txt")
+    ));
     eval.eval_str(r#"(setq ns-use-proxy-icon nil)"#)
         .expect("disable proxy icon");
     assert_eq!(

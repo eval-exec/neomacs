@@ -661,9 +661,16 @@ fn selecting_a_font_gives_its_spec_or_quits() {
 
     // Verify full weight, slant, and width survive into `NsFontRequest` (not
     // collapsed to bold/italic booleans).
-    eval_printed(
-        &mut ev,
-        "(set-face-attribute 'default nil :weight 'light :slant 'oblique :width 'condensed)",
+    assert_eq!(
+        eval_printed(
+            &mut ev,
+            "(progn
+               (internal-set-lisp-face-attribute 'default :weight 'light (selected-frame))
+               (internal-set-lisp-face-attribute 'default :slant 'oblique (selected-frame))
+               (internal-set-lisp-face-attribute 'default :width 'condensed (selected-frame))
+               'ok)",
+        ),
+        "ok"
     );
     state.ns_fonts.borrow_mut().clear();
     assert_eq!(eval_printed(&mut ev, FORM), "(quit)");
