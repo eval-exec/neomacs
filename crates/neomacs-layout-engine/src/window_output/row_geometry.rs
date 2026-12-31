@@ -83,6 +83,7 @@ pub(super) struct WindowRowGeometry {
     current_row_last_display_pos: Option<LispCharPos1>,
     current_row_end_source: DisplayRowEndSource,
     current_row_leading_skip: neovm_core::window::DisplayRowLeadingSkip,
+    current_row_scrolled_start: Option<neovm_core::window::ScrolledLineStart>,
     truncated_end_buffer_pos: Option<LispCharPos1>,
     /// The end this row was closed at, when it is a position that draws no
     /// glyph of its own. Recorded rather than published on the spot so that
@@ -125,6 +126,7 @@ impl WindowRowGeometry {
             current_row_last_display_pos: None,
             current_row_end_source: DisplayRowEndSource::Buffer,
             current_row_leading_skip: neovm_core::window::DisplayRowLeadingSkip::None,
+            current_row_scrolled_start: None,
             truncated_end_buffer_pos: None,
             current_row_terminator: None,
             current_row_display_string_terminator: None,
@@ -559,6 +561,7 @@ impl WindowRowGeometry {
     ) {
         self.current_row_line_number_cols = 0;
         self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::None;
+        self.current_row_scrolled_start = None;
         self.current_row_progress = Some(CurrentRowProgress {
             display_row_index,
             row,
@@ -705,6 +708,14 @@ impl WindowRowGeometry {
             self.current_row_first_display_pos = Some(buffer_pos);
         }
         self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::Hscroll;
+    }
+
+    /// Record how the visible part of a scrolled line begins.
+    pub(super) fn note_row_scrolled_start(
+        &mut self,
+        scrolled_start: neovm_core::window::ScrolledLineStart,
+    ) {
+        self.current_row_scrolled_start = Some(scrolled_start);
     }
 
     /// Record where a row's leading invisible-text prefix began. Unlike
@@ -1197,6 +1208,7 @@ impl WindowRowGeometry {
         let first_display_pos = self.current_row_first_display_pos.take();
         let last_display_pos = self.current_row_last_display_pos.take();
         let mut leading_skip = std::mem::take(&mut self.current_row_leading_skip);
+        let scrolled_start = self.current_row_scrolled_start.take();
         let start_buffer_pos = match (first_display_pos, row_progress.walk_start) {
             (Some(first), Some(walk_start)) if walk_start < first => {
                 if leading_skip == neovm_core::window::DisplayRowLeadingSkip::None {
@@ -1223,6 +1235,7 @@ impl WindowRowGeometry {
             end_buffer_pos: last_display_pos,
             end_source,
             leading_skip,
+            scrolled_start,
             truncated_end_buffer_pos: self.truncated_end_buffer_pos.take(),
             // Fringe bitmaps are stamped onto the matrix row after the walk
             // that pushes this snapshot row, so they are filled in later from
@@ -1270,6 +1283,7 @@ impl WindowRowGeometry {
             end_buffer_pos: None,
             end_source: DisplayRowEndSource::Buffer,
             leading_skip: neovm_core::window::DisplayRowLeadingSkip::None,
+            scrolled_start: None,
             truncated_end_buffer_pos: None,
             fringe: Default::default(),
         });

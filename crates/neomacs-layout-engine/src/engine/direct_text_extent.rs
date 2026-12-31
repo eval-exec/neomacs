@@ -528,6 +528,7 @@ impl LayoutEngine {
                                 end_buffer_pos: Some(end_lisp),
                                 end_source: DisplayRowEndSource::BufferNewline,
                                 leading_skip: DisplayRowLeadingSkip::None,
+                                scrolled_start: None,
                                 truncated_end_buffer_pos: None,
                                 fringe: Default::default(),
                             });
@@ -705,6 +706,7 @@ impl LayoutEngine {
                 end_buffer_pos: Some(reached_end_char.to_lisp()),
                 end_source: DisplayRowEndSource::Buffer,
                 leading_skip: DisplayRowLeadingSkip::None,
+                scrolled_start: None,
                 truncated_end_buffer_pos: None,
                 fringe: Default::default(),
             });

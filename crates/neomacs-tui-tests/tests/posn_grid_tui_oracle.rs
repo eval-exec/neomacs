@@ -11,7 +11,8 @@ use neomacs_tui_tests::{
 use std::path::PathBuf;
 use std::time::Duration;
 
-const PROBE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/posn-grid-tui.el");
+const GRID: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/posn-grid-tui.el");
+const SCROLLED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/posn-scrolled-tui.el");
 const ROWS: u16 = 40;
 const COLUMNS: u16 = 120;
 
@@ -30,6 +31,17 @@ const CLICKS: [(u16, u16); 6] = [
 enum Question {
     EveryCell,
     Clicks,
+    /// Positions, cells and goal columns in lines scrolled sideways.
+    ScrolledLines,
+}
+
+impl Question {
+    fn probe(self) -> &'static str {
+        match self {
+            Self::EveryCell | Self::Clicks => GRID,
+            Self::ScrolledLines => SCROLLED,
+        }
+    }
 }
 
 fn observe(program: PathBuf, editor: &str, question: Question) -> Vec<String> {
@@ -40,7 +52,7 @@ fn observe(program: PathBuf, editor: &str, question: Question) -> Vec<String> {
         .arg("-nw")
         .arg("-Q")
         .arg("-l")
-        .arg(PROBE)
+        .arg(question.probe())
         .env("HOME", home.path())
         .env("TMPDIR", home.path())
         .env("POSN_GRID_OUT", &out);
@@ -98,6 +110,13 @@ fn compare(question: Question) {
 #[test]
 fn tty_positions_match_gnu_all_over_a_window() {
     compare(Question::EveryCell);
+}
+
+/// GNU numbers a scrolled line after the first visible cell of its text
+/// (`move_it_in_display_line_to`, src/xdisp.c).
+#[test]
+fn tty_positions_in_lines_scrolled_sideways_match_gnu() {
+    compare(Question::ScrolledLines);
 }
 
 #[test]

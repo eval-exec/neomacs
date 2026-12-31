@@ -272,6 +272,7 @@ fn emitted_row(
         end_buffer_pos: Some(LispCharPos1::new(end_lisp)),
         end_source: Default::default(),
         leading_skip: Default::default(),
+        scrolled_start: None,
         fringe: Default::default(),
     }
 }

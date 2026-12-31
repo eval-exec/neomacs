@@ -1092,6 +1092,7 @@ impl LayoutEngine {
                 end_buffer_pos: Some(end),
                 end_source: neovm_core::window::DisplayRowEndSource::Buffer,
                 leading_skip: neovm_core::window::DisplayRowLeadingSkip::None,
+                scrolled_start: None,
                 truncated_end_buffer_pos: None,
                 fringe: Default::default(),
             })

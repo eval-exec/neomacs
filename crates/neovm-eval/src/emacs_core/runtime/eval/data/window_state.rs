@@ -1715,6 +1715,62 @@ impl std::fmt::Debug for SnapshotFontifiedMemo {
     }
 }
 
+/// How the visible part of a line that is scrolled sideways begins.
+///
+/// GNU's iterator places the first visible character where the line has it, so
+/// it starts left of the text area when the edge cuts it. The iterator numbers
+/// such a line only then, at the first visible cell
+/// (`move_it_in_display_line_to`, src/xdisp.c), and goes on from the end of the
+/// number and that one cell. On a terminal it so counts what follows a tab or a
+/// wide character further left than the row shows it.
+///
+/// All members in pixels count from the left edge of the text area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrolledLineStart {
+    /// The first visible character, unless it comes from a string.
+    pub first_pos: Option<LispCharPos1>,
+    /// Where the first visible character begins for the iterator: 0, or less
+    /// when the edge cuts it.
+    pub first_x: i64,
+    /// Where that character ends for the iterator.
+    pub first_end: i64,
+    /// Where the row shows what follows that character.
+    pub rest_shown_x: i64,
+    /// How much further left the iterator counts that. 0 without a number.
+    pub lag: i64,
+}
+
+/// What the iterator comes to at a pixel of a line with a
+/// [`ScrolledLineStart`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrolledPlace {
+    /// The first visible character.
+    First,
+    /// What the row shows at this pixel.
+    ShownAt(i64),
+}
+
+impl ScrolledLineStart {
+    /// `it->current_x` for what the row shows at SHOWN_X.
+    pub fn iterator_x(self, shown_x: i64) -> i64 {
+        if shown_x >= self.rest_shown_x {
+            shown_x - self.lag
+        } else {
+            shown_x
+        }
+    }
+
+    /// Where the iterator is when it comes to X. The number has no place of
+    /// its own, so there the iterator goes on to the character behind it.
+    pub fn place_at(self, x: i64) -> ScrolledPlace {
+        if x < self.first_end {
+            ScrolledPlace::First
+        } else {
+            ScrolledPlace::ShownAt((x + self.lag).max(self.rest_shown_x))
+        }
+    }
+}
+
 /// Per-row metrics from the last redisplay of a window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DisplayRowSnapshot {
@@ -1751,6 +1807,8 @@ pub struct DisplayRowSnapshot {
     /// Why `start_buffer_pos` precedes the first drawn glyph on this row,
     /// if a leading source range produced no glyph.
     pub leading_skip: DisplayRowLeadingSkip,
+    /// Set when the line begins left of the text area.
+    pub scrolled_start: Option<ScrolledLineStart>,
     /// Fringe bitmaps redisplay laid out on this row.
     pub fringe: RowFringeBitmaps,
 }

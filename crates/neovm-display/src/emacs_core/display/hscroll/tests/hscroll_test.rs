@@ -448,6 +448,7 @@ fn post_layout_decision_keeps_hscroll_when_point_is_far_from_the_margin() {
         end_buffer_pos: Some(LispCharPos1::new(5)),
         end_x: 100,
         leading_skip: DisplayRowLeadingSkip::Hscroll,
+        scrolled_start: None,
         ..Default::default()
     };
     row.start_x = 0;

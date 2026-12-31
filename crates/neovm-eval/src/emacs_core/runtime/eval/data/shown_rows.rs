@@ -23,7 +23,7 @@ use neovm_value::tagged::transport::SharedRoot;
 
 use super::window_state::{
     DisplayPointSnapshot, DisplayRowEndSource, FringePlacement, PresentedDisplayStringGlyph,
-    TextAreaCoordinate, WindowDisplaySnapshot, WindowPart,
+    ScrolledLineStart, TextAreaCoordinate, WindowDisplaySnapshot, WindowPart,
 };
 
 /// The final glyph rows of one laid-out window.
@@ -270,6 +270,8 @@ struct Element<'row> {
     hpos: i64,
     /// `it.current_x`, relative to the first visible column.
     x: f32,
+    /// Where the row shows it. [`ScrolledLineStart`] tells when this is not `x`.
+    shown_x: f32,
     width: f32,
 }
 
@@ -328,59 +330,92 @@ struct TextLine<'row> {
     elements: Vec<Element<'row>>,
     /// Leading elements that number the line.
     line_number: usize,
-    /// Horizontal scrolling hides the beginning of the line.
-    scrolled: bool,
+    /// Set when the line begins left of the text area.
+    scrolled_start: Option<ScrolledLineStart>,
+    /// `it.current_x` behind the last element.
+    end_x: f32,
 }
 
 impl<'row> TextLine<'row> {
-    fn new(row: &'row GlyphRow, line_number_cols: i64, shown: &ShownRows) -> Self {
+    fn new(
+        row: &'row GlyphRow,
+        scrolled_start: Option<ScrolledLineStart>,
+        line_number_cols: i64,
+        shown: &ShownRows,
+    ) -> Self {
         // Redisplay's own fill after the line end is no display element.
-        let drawn = row.glyphs[GlyphArea::Text.index()].iter().filter(|glyph| {
-            !glyph.padding && !matches!(glyph.provenance, GlyphProvenance::LineEnd)
-        });
+        let mut drawn: Vec<_> = row.glyphs[GlyphArea::Text.index()]
+            .iter()
+            .filter(|glyph| !glyph.padding && !matches!(glyph.provenance, GlyphProvenance::LineEnd))
+            .collect();
+        // A right-to-left row stores its glyphs from left to right too, but
+        // the iterator starts at the right edge.
+        if row.reversed_p {
+            drawn.reverse();
+        }
+        let line_number_cols = usize::try_from(line_number_cols).unwrap_or(0);
+        let numbers_line = |glyph: &Glyph| {
+            matches!(
+                glyph.provenance,
+                GlyphProvenance::Mark | GlyphProvenance::LeftTruncation
+            )
+        };
+
+        let mut elements = Vec::with_capacity(drawn.len());
+        let mut line_number = 0;
+        let mut in_number = line_number_cols > 0;
         let mut x = row.pixel_x;
-        let mut elements = Vec::with_capacity(drawn.clone().count());
-        let mut push = |glyph: &'row Glyph| {
+        let mut shown_x = row.pixel_x;
+        for glyph in drawn {
             let advance = glyph.materialized_pixel_advance(shown.column_width);
-            let width = match shown.units {
+            let mut width = match shown.units {
                 TextGeometryUnits::Pixels => advance,
                 TextGeometryUnits::TerminalCells => shown.column_width,
             };
+            in_number &= line_number < line_number_cols && numbers_line(glyph);
+            // A mark in place of the first character is where the row has it.
+            let first = scrolled_start
+                .filter(|_| !in_number && elements.len() == line_number)
+                .filter(|_| !matches!(glyph.provenance, GlyphProvenance::LeftTruncation));
+            if let Some(start) = first {
+                // The row may keep the hidden part of the character or not.
+                match shown.units {
+                    TextGeometryUnits::Pixels => {
+                        x = start.first_x as f32;
+                        width = start.first_end as f32 - x;
+                    }
+                    TextGeometryUnits::TerminalCells => x = start.first_end as f32 - advance,
+                }
+            }
+            let mut is_at_edge = first.is_some();
             for _ in 0..shown.elements_in(advance) {
                 // The iterator counts no cell left of the window, also when
                 // the character it belongs to reaches into it.
                 if x + width > 0.0 {
+                    let hpos = if std::mem::take(&mut is_at_edge) {
+                        0
+                    } else {
+                        elements.len() as i64
+                    };
                     elements.push(Element {
                         glyph,
-                        hpos: elements.len() as i64,
+                        hpos,
                         x,
+                        shown_x,
                         width,
                     });
                 }
                 x += width;
+                shown_x += width;
             }
-        };
-        // A right-to-left row stores its glyphs from left to right too, but
-        // the iterator starts at the right edge.
-        if row.reversed_p {
-            drawn.rev().for_each(&mut push);
-        } else {
-            drawn.for_each(&mut push);
+            if in_number {
+                line_number = elements.len().min(line_number_cols);
+            }
+            if let Some(start) = first {
+                shown_x = start.rest_shown_x as f32;
+                x = shown_x - start.lag as f32;
+            }
         }
-        let line_number = elements
-            .iter()
-            .take(usize::try_from(line_number_cols).unwrap_or(0))
-            .take_while(|element| {
-                matches!(
-                    element.glyph.provenance,
-                    GlyphProvenance::Mark | GlyphProvenance::LeftTruncation
-                )
-            })
-            .count();
-        let scrolled = row.truncated_left
-            || elements.first().is_some_and(|first| {
-                matches!(first.glyph.provenance, GlyphProvenance::LeftTruncation)
-            });
         if row.hidden_line_end.is_some() {
             // The mark of such a line covers no element.
             elements.truncate(line_number);
@@ -389,7 +424,22 @@ impl<'row> TextLine<'row> {
             row,
             elements,
             line_number,
-            scrolled,
+            scrolled_start,
+            end_x: x,
+        }
+    }
+
+    /// `it.current_x` when the iterator is asked for ELEMENT's position. It
+    /// numbers the line first when the text starts right at the edge.
+    fn x_of_position(&self, element: &Element<'_>) -> f32 {
+        let is_first = self
+            .text()
+            .first()
+            .is_some_and(|first| std::ptr::eq(first.glyph, element.glyph));
+        match self.scrolled_start {
+            Some(start) if is_first && start.first_x < 0 => start.first_x as f32,
+            Some(_) if is_first => element.shown_x,
+            Some(_) | None => element.x,
         }
     }
 
@@ -442,39 +492,21 @@ impl<'row> TextLine<'row> {
         };
         // The iterator numbers a scrolled line when it comes to the first
         // visible column, which this line does not reach.
-        let gap_px = hidden.map_or(0.0, |end| end.gap_px);
-        let drawn = if gap_px > 0.0 {
-            &[]
-        } else {
-            self.elements.as_slice()
+        let (hpos, x) = match hidden {
+            Some(end) => (0, -end.gap_px),
+            None => (self.elements.len() as i64, self.end_x),
         };
         Stop::LineEnd {
-            hpos: drawn.len() as i64,
-            x: drawn.last().map_or(0.0, Element::end) - gap_px,
+            hpos,
+            x,
             pixel_width,
         }
     }
 
     /// GNU `move_it_in_display_line_to (it, ZV, to_x, MOVE_TO_X)`.
     fn stop_at(&self, to_x: f32, ending: LineEnding) -> Stop<'row> {
-        let mut text = self.text();
-        // The iterator comes to the first visible character of a scrolled
-        // line before it numbers the line. So that character is at the edge,
-        // and the rest is behind the number.
-        if self.scrolled
-            && self.line_number > 0
-            && let Some((first, rest)) = text.split_first()
-        {
-            if to_x < first.width {
-                return Stop::On(Element {
-                    hpos: 0,
-                    x: 0.0,
-                    ..*first
-                });
-            }
-            text = rest;
-        }
-        text.iter()
+        self.text()
+            .iter()
             .find(|element| to_x < element.end())
             .filter(|element| {
                 ending != LineEnding::GoesOn(LineBreaks::BetweenWords)
@@ -520,7 +552,10 @@ impl<'row> TextLine<'row> {
         if !self.row.reversed_p {
             return self.elements.get(index).map_or(blank, of);
         }
-        let used = self.elements.last().map_or(0.0, Element::end);
+        let used = self
+            .elements
+            .last()
+            .map_or(0.0, |last| last.shown_x + last.width);
         let default_face = GlyphHeight::Measured(shown.line_height);
         match index {
             0 => StoredExtent {
@@ -647,15 +682,25 @@ impl WindowDisplaySnapshot {
     /// OUTPUT_ROW, relative to the text area.
     ///
     /// LOGICAL_X is how far the layout had come when it reached the position,
-    /// counted in buffer order. A row that shows its text in another order has
+    /// counted in buffer order; [`ScrolledLineStart`] and a line that ends left of the
+    /// edge change it. A row that shows its text in another order has
     /// the position where its glyph is, and in a right-to-left paragraph GNU
     /// counts from the right edge and mirrors the result.
     pub fn visual_x(&self, output_row: i64, pos: Option<LispCharPos1>, logical_x: i64) -> i64 {
+        let scrolled_start = self
+            .row_metrics(output_row)
+            .and_then(|row| row.scrolled_start);
+        let logical_x = scrolled_start.map_or(logical_x, |start| start.iterator_x(logical_x));
         let Some(shown) = self.shown_rows.as_ref() else {
             return logical_x;
         };
         let Some(row) = shown.row(output_row) else {
             return logical_x;
+        };
+        let logical_x = match row.hidden_line_end {
+            // The layout has no place left of the edge for the line's end.
+            Some(end) if logical_x >= 0 && end.gap_px > 0.0 => -px(end.gap_px),
+            _ => logical_x,
         };
         let is_reordered = row.reversed_p
             || row.glyphs[GlyphArea::Text.index()]
@@ -664,7 +709,7 @@ impl WindowDisplaySnapshot {
         if !is_reordered {
             return logical_x;
         }
-        let line = TextLine::new(row, self.line_number_cols, shown);
+        let line = TextLine::new(row, scrolled_start, self.line_number_cols, shown);
         let from_edge = pos
             .and_then(|pos| {
                 let charpos = usize::try_from(pos.as_i64() - 1).ok()?;
@@ -683,7 +728,7 @@ impl WindowDisplaySnapshot {
                         | GlyphProvenance::LeftTruncation => false,
                     })
             })
-            .map_or(logical_x, |element| px(element.x));
+            .map_or(logical_x, |element| px(line.x_of_position(element)));
         if row.reversed_p {
             px(self.regions.text_body.width) - from_edge - 1
         } else {
@@ -722,7 +767,12 @@ impl WindowDisplaySnapshot {
         } else {
             at.text_area_x() as f32
         };
-        let line = TextLine::new(row, self.line_number_cols, shown);
+        let line = TextLine::new(
+            row,
+            metrics.and_then(|row| row.scrolled_start),
+            self.line_number_cols,
+            shown,
+        );
         let ending = match metrics.map(|row| row.end_source) {
             _ if row.ends_at_zv => LineEnding::Ends,
             None
@@ -753,6 +803,7 @@ impl WindowDisplaySnapshot {
         // A line that ends before that column has its place left of it.
         let before_number = line.line_number > 0
             && to_x == 0.0
+            && line.scrolled_start.is_none()
             && row.hidden_line_end.is_none_or(|end| end.gap_px <= 0.0)
             && (!below_text || line.text().is_empty());
         let (hpos, stop_x, past_end) = if before_number {
@@ -840,7 +891,7 @@ impl WindowDisplaySnapshot {
                 // The producer recorded each string glyph at its place in the
                 // line's logical order; a line without right-to-left text is
                 // in that order on the screen too.
-                let left = px(element.x);
+                let left = px(element.shown_x);
                 let recorded = self
                     .display_strings
                     .glyphs()
@@ -859,9 +910,20 @@ impl WindowDisplaySnapshot {
                     None => (covered.unwrap_or(walked.buffer_pos), None),
                 }
             }
-            GlyphProvenance::LineEnd | GlyphProvenance::Mark | GlyphProvenance::LeftTruncation => {
-                (walked.buffer_pos, None)
+            // The mark covers what the iterator is at, which may be a string.
+            GlyphProvenance::LeftTruncation => {
+                let left = px(element.shown_x);
+                let covered = self
+                    .display_strings
+                    .glyphs()
+                    .iter()
+                    .find(|glyph| glyph.row == output_row && glyph.x == left);
+                (
+                    walked.buffer_pos,
+                    covered.and_then(|glyph| self.string_of(glyph)),
+                )
             }
+            GlyphProvenance::LineEnd | GlyphProvenance::Mark => (walked.buffer_pos, None),
         }
     }
 

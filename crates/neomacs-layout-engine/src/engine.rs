@@ -7285,8 +7285,12 @@ impl LayoutEngine {
                         .find(|snapshot| snapshot.window_id() == target)
                         .map(WindowPresentationSnapshot::into_display_snapshot);
                     if let Some(snapshot) = &mut geometry {
-                        snapshot.shown_rows =
-                            self.frame_output.window_rows(target.0 as i64).map(|rows| {
+                        // A measurement without glyph cells shows nothing.
+                        snapshot.shown_rows = self
+                            .frame_output
+                            .window_rows(target.0 as i64)
+                            .filter(|_| !snapshot.content_kind.omits_glyph_rows())
+                            .map(|rows| {
                                 let params = window_params_list
                                     .iter()
                                     .find(|params| params.window_id == target.0 as i64);

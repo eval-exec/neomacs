@@ -7487,6 +7487,7 @@ fn window_end_reads_the_atomic_record_when_a_snapshot_disagrees() {
                 end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(12)),
                 end_source: Default::default(),
                 leading_skip: Default::default(),
+                scrolled_start: None,
                 fringe: Default::default(),
             }],
             ..crate::window::WindowDisplaySnapshot::default()
