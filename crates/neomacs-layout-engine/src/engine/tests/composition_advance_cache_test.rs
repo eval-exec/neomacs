@@ -1353,6 +1353,53 @@ fn batched_line_composition_resolution_matches_per_target_find_composition_inter
     }
 }
 
+/// Text of another coding system decoded as UTF-8 (GitHub issue 1700): raw
+/// bytes, and marks where two of its bytes happen to be one. The batch must end
+/// and agree with `find-composition-internal` at every position, also at a raw
+/// byte, at a newline and on an empty line.
+#[test]
+fn batched_resolver_agrees_at_every_position_of_a_buffer_with_raw_bytes() {
+    let (mut eval, _frame_id, window, _) =
+        setup_composition_query_fixture("composition-raw-bytes", 0, 0);
+    eval.eval_str(
+        "(let ((raw (string-to-multibyte (unibyte-string #xD4 #xDD))))
+           (erase-buffer)
+           (insert raw \"\u{0363}\u{0301}abc cafe\u{0301} \" raw \"e\u{0301}\n\n\")
+           (insert \"\u{0301}x\n\u{0301}\n\" raw \"\ne\u{0301}\" raw))",
+    )
+    .expect("seed raw bytes");
+    let len = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .point_max_char_pos()
+        .get();
+    let targets: Vec<usize> = (0..len).collect();
+    let mut expected = Vec::new();
+    for &start in &targets {
+        let position = Value::fixnum(start as i64 + 1);
+        let found = neovm_core::emacs_core::composite::find_composition_internal(
+            &mut eval,
+            &[position, Value::NIL, Value::NIL, Value::NIL],
+        )
+        .expect("find-composition-internal");
+        if found.is_cons() && found.cons_car() == position {
+            expected.push(start);
+        }
+    }
+    assert!(expected.len() >= 4, "too few compositions: {expected:?}");
+
+    let mut actual = Vec::new();
+    let mut pass = neovm_core::emacs_core::font::composition_font_pass(window);
+    neovm_core::emacs_core::composite::resolve_automatic_composition_gstrings_in_buffer(
+        &mut eval,
+        &mut pass,
+        &targets,
+        |_, start, _| actual.push(start),
+    );
+    assert_eq!(actual, expected);
+}
+
 /// GNU's display code composes for the window it lays out (`it->w`), also when
 /// that window shows another buffer: `buffer-text-pixel-size`, and through it
 /// `string-pixel-width`, measures a hidden buffer.

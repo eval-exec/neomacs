@@ -2310,8 +2310,8 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
                 buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::new(first_pos_1));
             let mut head_byte = first_byte;
             while head_byte > begv_byte {
-                match buf.char_before_emacs_byte_pos(head_byte) {
-                    Some('\n') | None => break,
+                match buf.char_code_before_emacs_byte_pos(head_byte) {
+                    Some(0x0A) | None => break,
                     Some(_) => {
                         let Some(len) = buf.char_before_emacs_byte_len(head_byte) else {
                             break;
@@ -2322,8 +2322,8 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
             }
             let mut end_byte = first_byte;
             while end_byte < zv_byte {
-                match buf.char_after_emacs_byte_pos(end_byte) {
-                    Some('\n') | None => break,
+                match buf.char_code_after_emacs_byte_pos(end_byte) {
+                    Some(0x0A) | None => break,
                     Some(_) => {
                         let Some(len) = buf.char_after_emacs_byte_len(end_byte) else {
                             break;
@@ -2340,14 +2340,15 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
                 .emacs_byte_pos_to_lisp_char_pos(end_byte)
                 .to_char_pos()
                 .get();
-            let mut group_end = idx;
-            while group_end < target_starts_0.len() {
-                let s = target_starts_0[group_end];
-                if s < head_0 || s >= line_end_0 {
-                    break;
-                }
-                group_end += 1;
-            }
+            // The first target is always one of the group, also when it is
+            // the newline, so every turn of the outer loop gets further.
+            let rest = &target_starts_0[idx + 1..];
+            let group_end = idx
+                + 1
+                + rest
+                    .iter()
+                    .take_while(|&start| (head_0..line_end_0).contains(start))
+                    .count();
             // Collect non-stored-composition relative targets on this line.
             let has_any_composition_prop =
                 !buf.text_props_can_prove_name_absent_without_plist_read(comp);
@@ -2365,34 +2366,34 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
                     rel_targets.push(rel);
                 }
             }
-            let text = if rel_targets.is_empty() || end_byte <= head_byte {
-                None
-            } else {
-                buf.buffer_substring_lisp_string_range(EmacsByteRange::new(head_byte, end_byte))
-                    .as_utf8_str()
-                    .map(str::to_owned)
-            };
+            // A line with a raw byte is no UTF-8 text.
+            let text = buf
+                .buffer_substring_lisp_string_range(EmacsByteRange::new(head_byte, end_byte))
+                .as_utf8_str()
+                .map(str::to_owned);
             (group_end, head_0, rel_targets, text)
         };
 
-        let (group_end, head_0, rel_targets, maybe_text) = line_batch;
+        let (group_end, head_0, rel_targets, utf8_text) = line_batch;
         idx = group_end;
-
-        let Some(text) = maybe_text else {
+        if rel_targets.is_empty() {
             cached_rules = Some((rules, ascii_rules));
             continue;
-        };
+        }
 
-        let outcome = sweep_line_automatic_compositions(
-            ctx,
-            pass,
-            rules,
-            &ascii_rules,
-            &text,
-            head_0,
-            &rel_targets,
-            &mut on_resolved,
-        );
+        let outcome = match utf8_text {
+            Some(text) => sweep_line_automatic_compositions(
+                ctx,
+                pass,
+                rules,
+                &ascii_rules,
+                &text,
+                head_0,
+                &rel_targets,
+                &mut on_resolved,
+            ),
+            None => LineSweepOutcome::FallbackFrom(0),
+        };
 
         match outcome {
             LineSweepOutcome::Completed => {
@@ -2420,14 +2421,13 @@ fn sweep_line_automatic_compositions<H: TextHost>(
     rel_targets: &[usize],
     on_resolved: &mut impl FnMut(&mut H, usize, Value),
 ) -> LineSweepOutcome {
-    if text.is_empty() || rel_targets.is_empty() {
+    let Some(&last_target) = rel_targets.last() else {
         return LineSweepOutcome::Completed;
-    }
+    };
     let mut byte_offsets = Vec::with_capacity(text.len() + 1);
     byte_offsets.extend(text.char_indices().map(|(offset, _)| offset));
     byte_offsets.push(text.len());
     let char_count = byte_offsets.len() - 1;
-    let last_target = *rel_targets.last().expect("non-empty rel_targets");
     if last_target >= char_count {
         return LineSweepOutcome::FallbackFrom(0);
     }
