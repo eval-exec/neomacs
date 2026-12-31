@@ -270,6 +270,18 @@ pub(crate) enum DragTrackingState {
     SuppressedByChromeResize,
 }
 
+/// One wheel event ready to emit from [`PixelScrollCoalescer`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CoalescedScrollStep {
+    pub(crate) direction: WheelDirection,
+    /// Whole line/column steps scrolled (`Some(n)` when coalesced), or
+    /// `None` (Lisp `nil`, matching `pgtkterm.c:6298`) when
+    /// `mwheel-coalesce-scroll-events` is nil.
+    pub(crate) line_count: Option<i64>,
+    pub(crate) pixel_x: f64,
+    pub(crate) pixel_y: f64,
+}
+
 /// Outcome of passing a precision/touchpad pixel scroll delta through GNU's
 /// `mwheel-coalesce-scroll-events` accumulator (`src/pgtkterm.c:6290-6350`,
 /// `src/nsterm.m:7837-7920`).
@@ -278,15 +290,12 @@ pub(crate) enum CoalescedScroll {
     /// Sub-line movement absorbed while `mwheel-coalesce-scroll-events` is
     /// non-nil; no Lisp wheel event is emitted yet.
     Absorbed,
-    /// Ready to emit as a Lisp wheel event.
+    /// Ready to emit one or both axes (dominant axis first, optional secondary
+    /// axis when a diagonal scroll crosses both thresholds simultaneously),
+    /// leaving strictly fractional remainders on both axes.
     Emit {
-        direction: WheelDirection,
-        /// Whole line/column steps scrolled (`Some(n)` when coalesced), or
-        /// `None` (Lisp `nil`, matching `pgtkterm.c:6298`) when
-        /// `mwheel-coalesce-scroll-events` is nil.
-        line_count: Option<i64>,
-        pixel_x: f64,
-        pixel_y: f64,
+        primary: CoalescedScrollStep,
+        secondary: Option<CoalescedScrollStep>,
     },
 }
 
@@ -315,10 +324,13 @@ impl PixelScrollCoalescer {
         if !coalesce {
             self.reset();
             return CoalescedScroll::Emit {
-                direction: WheelDirection::of_delta(delta_x as f32, delta_y as f32),
-                line_count: None,
-                pixel_x: delta_x,
-                pixel_y: delta_y,
+                primary: CoalescedScrollStep {
+                    direction: WheelDirection::of_delta(delta_x as f32, delta_y as f32),
+                    line_count: None,
+                    pixel_x: delta_x,
+                    pixel_y: delta_y,
+                },
+                secondary: None,
             };
         }
 
@@ -327,10 +339,11 @@ impl PixelScrollCoalescer {
         self.acc_x += delta_x;
         self.acc_y += delta_y;
 
+        let horiz_dominant = self.acc_x.abs() > self.acc_y.abs();
         let steps_x = (self.acc_x.abs() / col_step).floor() as i64;
         let steps_y = (self.acc_y.abs() / line_step).floor() as i64;
 
-        if steps_x > 0 && (steps_y == 0 || self.acc_x.abs() > self.acc_y.abs()) {
+        let horiz = (steps_x > 0).then(|| {
             let direction = if self.acc_x > 0.0 {
                 WheelDirection::Left
             } else {
@@ -338,13 +351,14 @@ impl PixelScrollCoalescer {
             };
             let consumed_x = (steps_x as f64) * col_step * self.acc_x.signum();
             self.acc_x -= consumed_x;
-            CoalescedScroll::Emit {
+            CoalescedScrollStep {
                 direction,
                 line_count: Some(steps_x),
                 pixel_x: consumed_x,
                 pixel_y: 0.0,
             }
-        } else if steps_y > 0 {
+        });
+        let vert = (steps_y > 0).then(|| {
             let direction = if self.acc_y > 0.0 {
                 WheelDirection::Up
             } else {
@@ -352,14 +366,32 @@ impl PixelScrollCoalescer {
             };
             let consumed_y = (steps_y as f64) * line_step * self.acc_y.signum();
             self.acc_y -= consumed_y;
-            CoalescedScroll::Emit {
+            CoalescedScrollStep {
                 direction,
                 line_count: Some(steps_y),
                 pixel_x: 0.0,
                 pixel_y: consumed_y,
             }
-        } else {
-            CoalescedScroll::Absorbed
+        });
+
+        match (horiz, vert) {
+            (Some(h), Some(v)) if horiz_dominant => CoalescedScroll::Emit {
+                primary: h,
+                secondary: Some(v),
+            },
+            (Some(h), Some(v)) => CoalescedScroll::Emit {
+                primary: v,
+                secondary: Some(h),
+            },
+            (Some(h), None) => CoalescedScroll::Emit {
+                primary: h,
+                secondary: None,
+            },
+            (None, Some(v)) => CoalescedScroll::Emit {
+                primary: v,
+                secondary: None,
+            },
+            (None, None) => CoalescedScroll::Absorbed,
         }
     }
 }

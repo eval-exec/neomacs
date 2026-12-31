@@ -188,20 +188,26 @@ fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
     assert_eq!(
         mouse.coalesce_pixel_scroll(0.0, -6.0, 8.0, 16.0, true),
         CoalescedScroll::Emit {
-            direction: WheelDirection::Down,
-            line_count: Some(1),
-            pixel_x: 0.0,
-            pixel_y: -16.0,
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: -16.0,
+            },
+            secondary: None,
         }
     );
     // Remaining -2.0 + -14.0 = -16.0 crosses the next line immediately without double-counting.
     assert_eq!(
         mouse.coalesce_pixel_scroll(0.0, -14.0, 8.0, 16.0, true),
         CoalescedScroll::Emit {
-            direction: WheelDirection::Down,
-            line_count: Some(1),
-            pixel_x: 0.0,
-            pixel_y: -16.0,
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: -16.0,
+            },
+            secondary: None,
         }
     );
     // A horizontal step meeting col_width=8 is not blocked by a sub-threshold
@@ -209,30 +215,63 @@ fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
     assert_eq!(
         mouse.coalesce_pixel_scroll(9.0, 10.0, 8.0, 16.0, true),
         CoalescedScroll::Emit {
-            direction: WheelDirection::Left,
-            line_count: Some(1),
-            pixel_x: 8.0,
-            pixel_y: 0.0,
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Left,
+                line_count: Some(1),
+                pixel_x: 8.0,
+                pixel_y: 0.0,
+            },
+            secondary: None,
         }
     );
     // Adding 6px vertical reaches 16px using the preserved 10px vertical remainder.
     assert_eq!(
         mouse.coalesce_pixel_scroll(0.0, 6.0, 8.0, 16.0, true),
         CoalescedScroll::Emit {
-            direction: WheelDirection::Up,
-            line_count: Some(1),
-            pixel_x: 0.0,
-            pixel_y: 16.0,
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Up,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: 16.0,
+            },
+            secondary: None,
         }
+    );
+    // Diagonal input crossing both thresholds emits both ready axes and retains
+    // only fractional remainders (so a follow-up (1, 0) never replays vertical).
+    mouse.reset_pixel_scroll();
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(24.0, 16.0, 8.0, 16.0, true),
+        CoalescedScroll::Emit {
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Left,
+                line_count: Some(3),
+                pixel_x: 24.0,
+                pixel_y: 0.0,
+            },
+            secondary: Some(CoalescedScrollStep {
+                direction: WheelDirection::Up,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: 16.0,
+            }),
+        }
+    );
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(1.0, 0.0, 8.0, 16.0, true),
+        CoalescedScroll::Absorbed
     );
     // Uncoalesced mode emits sub-line deltas immediately with `line_count: None`.
     assert_eq!(
         mouse.coalesce_pixel_scroll(1.5, -4.25, 8.0, 16.0, false),
         CoalescedScroll::Emit {
-            direction: WheelDirection::Down,
-            line_count: None,
-            pixel_x: 1.5,
-            pixel_y: -4.25,
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: None,
+                pixel_x: 1.5,
+                pixel_y: -4.25,
+            },
+            secondary: None,
         }
     );
 }

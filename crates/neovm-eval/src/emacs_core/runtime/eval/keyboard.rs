@@ -80,7 +80,7 @@ pub use crate::emacs_core::eval::data::command_loop::{
 };
 use crate::emacs_core::eval::data::mouse_clicks::{
     ButtonGesture, ClickCount, ClickFuzz, ClickPoint, ClickSource, CoalescedScroll,
-    DoubleClickTime, ReleasedButton, WheelDirection, event_timestamp,
+    CoalescedScrollStep, DoubleClickTime, ReleasedButton, WheelDirection, event_timestamp,
 };
 use neomacs_display_protocol::frame_time::EventTime;
 
@@ -8347,12 +8347,7 @@ impl crate::emacs_core::eval::Context {
                             f64::from(frame.char_height.max(1.0)),
                         )
                     });
-                let CoalescedScroll::Emit {
-                    direction,
-                    line_count,
-                    pixel_x,
-                    pixel_y,
-                } = self
+                let CoalescedScroll::Emit { primary, secondary } = self
                     .command_loop
                     .keyboard
                     .kboard
@@ -8367,6 +8362,28 @@ impl crate::emacs_core::eval::Context {
                 else {
                     return Ok(ReadCharInputOutcome::Consumed);
                 };
+                if let Some(secondary) = secondary {
+                    // Drain both ready axes immediately when a diagonal scroll
+                    // crosses horizontal and vertical thresholds together so
+                    // saved steps never replay during a later gesture.
+                    self.command_loop.keyboard.pending_input_events.push_front(
+                        InputEvent::PixelScroll {
+                            delta_x: secondary.pixel_x as f32,
+                            delta_y: secondary.pixel_y as f32,
+                            x,
+                            y,
+                            modifiers,
+                            target_frame_id,
+                            time,
+                        },
+                    );
+                }
+                let CoalescedScrollStep {
+                    direction,
+                    line_count,
+                    pixel_x,
+                    pixel_y,
+                } = primary;
                 // GNU `make_lispy_event` (`src/keyboard.c:6806-6855`): every
                 // emitted wheel event (coalesced or uncoalesced) updates the
                 // click counter and emits `(HEAD POS CLICK-COUNT LINE-COUNT
