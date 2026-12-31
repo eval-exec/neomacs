@@ -180,13 +180,14 @@ fn buttons(target: &FontPanelTarget, mtm: MainThreadMarker) -> Retained<NSView> 
 }
 
 fn frame_font(manager: &NSFontManager, request: &NsFontRequest) -> Retained<NSFont> {
-    let mut base_traits = NSFontTraitMask::empty();
-    if request.weight.is_bold() {
-        base_traits |= NSFontTraitMask::BoldFontMask;
-    }
-    if request.slant.is_slanted() {
-        base_traits |= NSFontTraitMask::ItalicFontMask;
-    }
+    // Do not set `BoldFontMask`: AppKit ignores the numeric `weight` parameter
+    // whenever `BoldFontMask` is present, which would collapse `SemiBold`,
+    // `ExtraBold`, `Black`, and `UltraHeavy` onto `Bold`.
+    let base_traits = if request.slant.is_slanted() {
+        NSFontTraitMask::ItalicFontMask
+    } else {
+        NSFontTraitMask::empty()
+    };
     let width_traits = if request.width.is_condensed() {
         NSFontTraitMask::CondensedFontMask
     } else if request.width.is_expanded() {
@@ -205,7 +206,7 @@ fn frame_font(manager: &NSFontManager, request: &NsFontRequest) -> Retained<NSFo
         )
         .or_else(|| {
             // If a family lacks the requested condensed/expanded width, drop
-            // only width traits first so slant (italic/oblique) and bold survive.
+            // only width traits first so slant (italic/oblique) survives.
             (!width_traits.is_empty()).then(|| {
                 manager.fontWithFamily_traits_weight_size(
                     &family,
@@ -216,7 +217,7 @@ fn frame_font(manager: &NSFontManager, request: &NsFontRequest) -> Retained<NSFo
             })?
         })
         .or_else(|| {
-            // Finally drop remaining traits while still preserving the requested weight.
+            // Finally drop slant while still preserving the requested numeric weight.
             (!base_traits.is_empty()).then(|| {
                 manager.fontWithFamily_traits_weight_size(
                     &family,

@@ -256,14 +256,6 @@ impl NsFontWeight {
             Self::UltraHeavy => 12,
         }
     }
-
-    #[must_use]
-    pub const fn is_bold(self) -> bool {
-        matches!(
-            self,
-            Self::SemiBold | Self::Bold | Self::ExtraBold | Self::Black | Self::UltraHeavy
-        )
-    }
 }
 
 /// Emacs face slant carried to the macOS font panel (`x-select-font`).

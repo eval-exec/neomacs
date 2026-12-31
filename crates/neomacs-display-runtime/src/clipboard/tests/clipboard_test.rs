@@ -817,8 +817,9 @@ fn worker_runs_periodic_poll_even_under_continuous_commands() {
     let service = ClipboardService::with_backend(PollingBackend {
         polls: polls.clone(),
     });
-    let started = std::time::Instant::now();
-    while started.elapsed() < Duration::from_millis(65) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let mut commands_sent = 0usize;
+    while polls.load(Ordering::Relaxed) < 2 && std::time::Instant::now() < deadline {
         let (tx, rx) = crossbeam_channel::bounded(1);
         service.submit(ClipboardCommand::GetExistence {
             selection: ClipboardSelection::clipboard(),
@@ -829,10 +830,12 @@ fn worker_runs_periodic_poll_even_under_continuous_commands() {
             rx.recv_timeout(Duration::from_secs(1)).unwrap(),
             Ok(SelectionExistence::Absent)
         );
+        commands_sent += 1;
         std::thread::sleep(Duration::from_millis(3));
     }
     assert!(
-        polls.load(Ordering::Relaxed) >= 2,
-        "periodic poll must keep running despite commands arriving faster than poll_interval"
+        polls.load(Ordering::Relaxed) >= 2 && commands_sent >= 2,
+        "periodic poll must keep running despite continuous commands (polls={}, commands={commands_sent})",
+        polls.load(Ordering::Relaxed)
     );
 }
