@@ -101,23 +101,20 @@ fn probe(program: PathBuf, case: &str, gnu: bool) -> ProbeCapture {
         session.text_grid().join("\n")
     );
     let grid_on_missing = || session.text_grid().join("\n");
+    let full = std::fs::read_to_string(&output).unwrap_or_else(|err| {
+        panic!(
+            "{case} (gnu={gnu}) missing full oracle trace ({err}); grid:\n{}",
+            grid_on_missing()
+        )
+    });
+    assert!(!full.starts_with("ERROR:"), "{case} (gnu={gnu}): {full}");
     let capture = ProbeCapture {
         _artifacts: neomacs_test_env::TestScratchDir::new("mini-source-start-captures")
             .expect("create mini source-start capture artifacts"),
-        full: std::fs::read_to_string(&output).unwrap_or_else(|err| {
-            panic!(
-                "{case} (gnu={gnu}) missing full oracle trace ({err}); grid:\n{}",
-                grid_on_missing()
-            )
-        }),
+        full,
         contract: std::fs::read_to_string(&contract).expect("owned mini source-start contract"),
         residual: std::fs::read_to_string(&residual).expect("main window-end residual"),
     };
-    assert!(
-        !capture.full.starts_with("ERROR:"),
-        "{case}: {}",
-        capture.full
-    );
     let artifacts = capture._artifacts.path();
     let editor = if gnu { "gnu" } else { "neo" };
     for (kind, contents) in [
