@@ -239,7 +239,7 @@ fn run(
     let backend = GuiBackend::Macos;
     #[cfg(target_os = "linux")]
     let session = DisplayHarness::Xvfb.start_session(&artifacts).unwrap();
-    let mut plan = GuiTestPlan::new(
+    let plan = GuiTestPlan::new(
         backend,
         &root,
         &artifacts,
@@ -251,14 +251,15 @@ fn run(
     .without_paint_proof()
     .with_program(binary);
     #[cfg(target_os = "linux")]
-    {
-        plan = plan
+    let plan = {
+        let mut plan = plan
             .with_env("GDK_BACKEND", "x11")
             .with_env("WINIT_UNIX_BACKEND", "x11");
         for (key, value) in session.env() {
             plan = plan.with_env(key, value);
         }
-    }
+        plan
+    };
     let options = GuiRunOptions::with_timeout(Duration::from_secs(60));
     match engine {
         Engine::Neomacs => {

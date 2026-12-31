@@ -4784,6 +4784,7 @@ struct MetaDep {
     name: String,
     rename: Option<String>,
     kind: Option<String>,
+    target: Option<String>,
     optional: bool,
     uses_default_features: bool,
     features: Vec<String>,
@@ -4896,6 +4897,15 @@ fn parse_cargo_metadata(
                     ));
                 }
             };
+            let target = match dep_val.get("target") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(serde_json::Value::String(s)) => Some(s.clone()),
+                Some(_) => {
+                    return Err(format!(
+                        "package `{name}` dep `{dep_name}` has non-string `target`"
+                    ));
+                }
+            };
             let optional = dep_val
                 .get("optional")
                 .and_then(serde_json::Value::as_bool)
@@ -4927,6 +4937,7 @@ fn parse_cargo_metadata(
                 name: dep_name,
                 rename,
                 kind,
+                target,
                 optional,
                 uses_default_features,
                 features: dep_features,
@@ -5028,12 +5039,27 @@ fn parse_cargo_metadata(
     Ok((packages, workspace_members, resolve_deps))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MetadataPlatformScope {
+    /// Unfiltered `cargo metadata` — every non-dev dependency must resolve.
+    AllTargets,
+    /// `cargo metadata --filter-platform <NEOVM_HOST_TRIPLE>` — Cargo only
+    /// resolves dependencies active on the host target so `--offline` never
+    /// attempts to download foreign-platform registry crates (such as
+    /// `wgpu-core-deps-apple` on Linux). Unconditional dependencies
+    /// (`target: null`) still fail closed if unresolved; `target`-gated
+    /// dependencies absent from `resolve.nodes` belong to other platforms
+    /// (already audited across all targets by Layer 1's TOML AST pass).
+    HostFiltered,
+}
+
 fn resolve_non_dev_dep_targets(
     pkg_id: &str,
     pkg_name: &str,
     dep: &MetaDep,
     packages: &BTreeMap<String, MetaPackage>,
     resolve_deps: &BTreeMap<String, Vec<MetaResolveDep>>,
+    platform_scope: MetadataPlatformScope,
 ) -> Result<Vec<String>, String> {
     let expected_extern = dep.dep_key().replace('-', "_");
     let Some(rdeps) = resolve_deps.get(pkg_id) else {
@@ -5064,6 +5090,9 @@ fn resolve_non_dev_dep_targets(
         if !by_name.is_empty() {
             return Ok(by_name);
         }
+    }
+    if platform_scope == MetadataPlatformScope::HostFiltered && dep.target.is_some() {
+        return Ok(Vec::new());
     }
     Err(format!(
         "enabled non-dev dependency `{}` (key `{}`) of `{pkg_name}` did not resolve to any non-dev target in `resolve.nodes`",
@@ -5146,6 +5175,7 @@ fn audit_cargo_metadata_prod_test_support_reachability(
     metadata: &serde_json::Value,
     excluded_crates: &[&str],
     seed_mode: MetadataSeedMode,
+    platform_scope: MetadataPlatformScope,
 ) -> Result<(), Vec<String>> {
     let (packages, workspace_members, resolve_deps) =
         parse_cargo_metadata(metadata).map_err(|err| vec![err])?;
@@ -5219,7 +5249,14 @@ fn audit_cargo_metadata_prod_test_support_reachability(
                     continue;
                 }
                 let kind_label = dep.kind.as_deref().unwrap_or("normal");
-                match resolve_non_dev_dep_targets(&pid, &pkg.name, dep, &packages, &resolve_deps) {
+                match resolve_non_dev_dep_targets(
+                    &pid,
+                    &pkg.name,
+                    dep,
+                    &packages,
+                    &resolve_deps,
+                    platform_scope,
+                ) {
                     Ok(target_ids) => {
                         for target_id in target_ids {
                             state.reached_via_edge.insert(target_id.clone());
@@ -5310,6 +5347,7 @@ fn audit_cargo_metadata_prod_test_support_reachability(
                                 dep,
                                 &packages,
                                 &resolve_deps,
+                                platform_scope,
                             ) {
                                 Ok(target_ids) => {
                                     for target_id in target_ids {
@@ -5364,6 +5402,7 @@ fn audit_cargo_metadata_prod_test_support_reachability(
                         dep,
                         &packages,
                         &resolve_deps,
+                        platform_scope,
                     ) {
                         Ok(target_ids) => {
                             for target_id in target_ids {
@@ -5429,11 +5468,18 @@ fn audit_cargo_metadata_prod_test_support_reachability(
     }
 }
 
-fn run_cargo_metadata_json(workspace_root: &Path, all_features: bool) -> serde_json::Value {
+fn run_cargo_metadata_json(
+    workspace_root: &Path,
+    all_features: bool,
+    platform_scope: MetadataPlatformScope,
+) -> serde_json::Value {
     let cargo_bin = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut cmd = Command::new(&cargo_bin);
     cmd.current_dir(workspace_root)
         .args(["metadata", "--format-version", "1", "--offline"]);
+    if platform_scope == MetadataPlatformScope::HostFiltered {
+        cmd.args(["--filter-platform", env!("NEOVM_HOST_TRIPLE")]);
+    }
     if all_features {
         cmd.arg("--all-features");
     }
@@ -5442,7 +5488,12 @@ fn run_cargo_metadata_json(workspace_root: &Path, all_features: bool) -> serde_j
         .unwrap_or_else(|err| panic!("failed to run `cargo metadata`: {err}"));
     assert!(
         output.status.success(),
-        "`cargo metadata --format-version 1 --offline{}` failed in {} (status {:?}):\n{}",
+        "`cargo metadata --format-version 1 --offline{}{}` failed in {} (status {:?}):\n{}",
+        if platform_scope == MetadataPlatformScope::HostFiltered {
+            concat!(" --filter-platform ", env!("NEOVM_HOST_TRIPLE"))
+        } else {
+            ""
+        },
         if all_features { " --all-features" } else { "" },
         workspace_root.display(),
         output.status,
@@ -5527,9 +5578,11 @@ fn no_production_crate_dependencies_enable_neovm_eval_test_support() {
         }
     }
 
-    // Layer 2a: Default-features metadata pass + `[workspace].members` parity check.
-    let default_metadata = run_cargo_metadata_json(repo_root, false);
-    let all_features_metadata = run_cargo_metadata_json(repo_root, true);
+    // Layer 2a: Host-filtered offline metadata pass + `[workspace].members` parity check.
+    let default_metadata =
+        run_cargo_metadata_json(repo_root, false, MetadataPlatformScope::HostFiltered);
+    let all_features_metadata =
+        run_cargo_metadata_json(repo_root, true, MetadataPlatformScope::HostFiltered);
 
     let discovered_paths: BTreeSet<PathBuf> = member_manifests
         .iter()
@@ -5563,6 +5616,7 @@ fn no_production_crate_dependencies_enable_neovm_eval_test_support() {
         &default_metadata,
         EXCLUDED_WORKSPACE_CRATES,
         MetadataSeedMode::DefaultOnly,
+        MetadataPlatformScope::HostFiltered,
     ) {
         panic!(
             "resolved Cargo default normal/build graph violated production test-support guard:\n  - {}",
@@ -5574,6 +5628,7 @@ fn no_production_crate_dependencies_enable_neovm_eval_test_support() {
         &all_features_metadata,
         EXCLUDED_WORKSPACE_CRATES,
         MetadataSeedMode::AllProductionFeatures,
+        MetadataPlatformScope::HostFiltered,
     ) {
         panic!(
             "resolved Cargo --all-features normal/build graph violated production test-support guard:\n  - {}",
@@ -5959,10 +6014,14 @@ fn assert_real_cargo_reachability_rejected(
     expected_substrings: &[&str],
 ) {
     let ws = build_temp_workspace(files);
-    let metadata = run_cargo_metadata_json(ws.path(), all_features);
-    let Err(violations) =
-        audit_cargo_metadata_prod_test_support_reachability(&metadata, excluded_crates, seed_mode)
-    else {
+    let metadata =
+        run_cargo_metadata_json(ws.path(), all_features, MetadataPlatformScope::AllTargets);
+    let Err(violations) = audit_cargo_metadata_prod_test_support_reachability(
+        &metadata,
+        excluded_crates,
+        seed_mode,
+        MetadataPlatformScope::AllTargets,
+    ) else {
         panic!(
             "{label}: expected real cargo metadata ({seed_mode:?}, all_features={all_features}) reachability audit to fail"
         );
@@ -5982,12 +6041,13 @@ fn assert_real_cargo_reachability_allowed(
     excluded_crates: &[&str],
 ) {
     let ws = build_temp_workspace(files);
-    let default_meta = run_cargo_metadata_json(ws.path(), false);
-    let all_meta = run_cargo_metadata_json(ws.path(), true);
+    let default_meta = run_cargo_metadata_json(ws.path(), false, MetadataPlatformScope::AllTargets);
+    let all_meta = run_cargo_metadata_json(ws.path(), true, MetadataPlatformScope::AllTargets);
     let default_res = audit_cargo_metadata_prod_test_support_reachability(
         &default_meta,
         excluded_crates,
         MetadataSeedMode::DefaultOnly,
+        MetadataPlatformScope::AllTargets,
     );
     assert!(
         default_res.is_ok(),
@@ -5997,6 +6057,7 @@ fn assert_real_cargo_reachability_allowed(
         &all_meta,
         excluded_crates,
         MetadataSeedMode::AllProductionFeatures,
+        MetadataPlatformScope::AllTargets,
     );
     assert!(
         all_res.is_ok(),
@@ -6705,5 +6766,141 @@ test-support = []
         parse_cargo_metadata(&dangling_resolve_pkg)
             .unwrap_err()
             .contains("references unknown package `ghost#0.1`")
+    );
+
+    // 3. HostFiltered skips foreign-platform target-gated deps absent from
+    //    `resolve.nodes`, while still failing closed on unconditional deps
+    //    and while AllTargets fails closed on both.
+    let foreign_target_meta = serde_json::json!({
+        "workspace_members": ["prod#0.1", "neovm-eval#0.1"],
+        "packages": [
+            {
+                "id": "prod#0.1",
+                "name": "prod",
+                "manifest_path": "/p/prod/Cargo.toml",
+                "features": {},
+                "dependencies": [
+                    {
+                        "name": "neovm-eval",
+                        "rename": null,
+                        "kind": null,
+                        "target": null,
+                        "optional": false,
+                        "uses_default_features": true,
+                        "features": []
+                    },
+                    {
+                        "name": "foreign-only",
+                        "rename": null,
+                        "kind": null,
+                        "target": "cfg(target_os = \"nonexistent\")",
+                        "optional": false,
+                        "uses_default_features": true,
+                        "features": []
+                    }
+                ]
+            },
+            {
+                "id": "neovm-eval#0.1",
+                "name": "neovm-eval",
+                "manifest_path": "/p/neovm-eval/Cargo.toml",
+                "features": { "test-support": [] },
+                "dependencies": []
+            }
+        ],
+        "resolve": {
+            "nodes": [
+                {
+                    "id": "prod#0.1",
+                    "deps": [{ "name": "neovm_eval", "pkg": "neovm-eval#0.1", "dep_kinds": [{ "kind": null }] }]
+                },
+                {
+                    "id": "neovm-eval#0.1",
+                    "deps": []
+                }
+            ]
+        }
+    });
+    assert!(
+        audit_cargo_metadata_prod_test_support_reachability(
+            &foreign_target_meta,
+            &[],
+            MetadataSeedMode::DefaultOnly,
+            MetadataPlatformScope::HostFiltered,
+        )
+        .is_ok()
+    );
+    assert!(
+        audit_cargo_metadata_prod_test_support_reachability(
+            &foreign_target_meta,
+            &[],
+            MetadataSeedMode::DefaultOnly,
+            MetadataPlatformScope::AllTargets,
+        )
+        .unwrap_err()
+        .join("\n")
+        .contains("foreign-only")
+    );
+
+    let missing_unconditional_meta = serde_json::json!({
+        "workspace_members": ["prod#0.1", "neovm-eval#0.1"],
+        "packages": [
+            {
+                "id": "prod#0.1",
+                "name": "prod",
+                "manifest_path": "/p/prod/Cargo.toml",
+                "features": {},
+                "dependencies": [
+                    {
+                        "name": "neovm-eval",
+                        "rename": null,
+                        "kind": null,
+                        "target": null,
+                        "optional": false,
+                        "uses_default_features": true,
+                        "features": []
+                    },
+                    {
+                        "name": "missing-unconditional",
+                        "rename": null,
+                        "kind": null,
+                        "target": null,
+                        "optional": false,
+                        "uses_default_features": true,
+                        "features": []
+                    }
+                ]
+            },
+            {
+                "id": "neovm-eval#0.1",
+                "name": "neovm-eval",
+                "manifest_path": "/p/neovm-eval/Cargo.toml",
+                "features": { "test-support": [] },
+                "dependencies": []
+            }
+        ],
+        "resolve": {
+            "nodes": [
+                {
+                    "id": "prod#0.1",
+                    "deps": [{ "name": "neovm_eval", "pkg": "neovm-eval#0.1", "dep_kinds": [{ "kind": null }] }]
+                },
+                {
+                    "id": "neovm-eval#0.1",
+                    "deps": []
+                }
+            ]
+        }
+    });
+    assert!(
+        audit_cargo_metadata_prod_test_support_reachability(
+            &missing_unconditional_meta,
+            &[],
+            MetadataSeedMode::DefaultOnly,
+            MetadataPlatformScope::HostFiltered,
+        )
+        .unwrap_err()
+        .join("\n")
+        .contains("missing-unconditional")
     );
 }
