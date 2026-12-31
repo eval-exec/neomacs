@@ -241,13 +241,7 @@ fn whole_run_clip(
     if append_progress.status() != DisplayRowAppendStatus::Clipped {
         return WholeRunClip::Complete;
     }
-    let Some(last) = append_progress.slots().last() else {
-        return WholeRunClip::RefusedAtEdge;
-    };
-    let DisplaySourcePosition::Buffer {
-        char_pos, byte_pos, ..
-    } = last.source()
-    else {
+    let Some((char_pos, byte_pos)) = append_progress.last_buffer_source() else {
         return WholeRunClip::RefusedAtEdge;
     };
     let emitted = append_progress.emitted_glyphs();
@@ -279,7 +273,55 @@ fn capture_whole_text_run_cursor_if_point<FS: crate::neovm_bridge::FaceServices>
     append_progress: &DisplayRowAppendProgress,
     source_render: &mut TextRowSourceRenderState<'_, FS>,
 ) {
-    let slot = append_progress.slots().iter().find(|slot| {
+    if let Some(contiguous) = append_progress.contiguous_ascii_slots() {
+        let DisplaySourcePosition::Buffer {
+            char_pos: start_char,
+            byte_pos: start_byte,
+            ..
+        } = *contiguous.start_source()
+        else {
+            return;
+        };
+        let count = contiguous.len();
+        if count == 0 {
+            return;
+        }
+        let start = start_char.get() as i64;
+        let end = start.saturating_add(count as i64);
+        // Visible non-hscrolled contiguous ASCII run: test `start` first to
+        // preserve `.iter().find(...)` precedence when `deferred_zero_width`
+        // captures the first visible glyph, then jump directly to
+        // `point_charpos` in O(1) if it lies in `(start, end)`.
+        let ordinal = if cursor_info.should_capture_visible_glyph_at(start, point_charpos) {
+            Some(0)
+        } else if point_charpos > start
+            && point_charpos < end
+            && cursor_info.should_capture_visible_glyph_at(point_charpos, point_charpos)
+        {
+            Some((point_charpos - start) as usize)
+        } else {
+            None
+        };
+        if let Some(ordinal) = ordinal {
+            let x_px = contiguous.start_x_px() + (ordinal as f32) * contiguous.step_px();
+            let byte_pos = start_byte.get().saturating_add(ordinal);
+            let col = contiguous.start_col() + ordinal;
+            capture_cursor_info(
+                cursor_info,
+                CapturedCursorInfo::from_active_face_state(
+                    active_face_state,
+                    CapturedCursorPlacement::from_row_text_position(
+                        geometry.text_position(x_px, byte_pos, col),
+                        CapturedCursorSlotWidth::Explicit(contiguous.step_px()),
+                        false,
+                    ),
+                ),
+            );
+        }
+        return;
+    }
+    let slots = append_progress.slots();
+    let slot = slots.iter().find(|slot| {
         let DisplaySourcePosition::Buffer { char_pos, .. } = slot.source() else {
             return false;
         };
@@ -322,7 +364,7 @@ fn apply_whole_text_run_trailing_whitespace_state(
     if !trailing_whitespace.is_enabled() {
         return;
     }
-    for (ch, slot) in text.chars().zip(append_progress.slots()) {
+    for (ch, slot) in text.chars().zip(append_progress.slots().iter()) {
         trailing_whitespace.track_rendered_char(ch, geometry.start_marker_at_x(slot.x_px()));
     }
 }

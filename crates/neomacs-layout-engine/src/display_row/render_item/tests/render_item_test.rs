@@ -20,14 +20,12 @@ fn image_margin_expands_the_slot_but_keeps_media_bounds_on_image_content() {
     assert_eq!(replacement.ascent, 8.0);
 
     assert!(matches!(
-        replacement.kind,
-        DisplayMediaReplacementKind::Image {
-            margin_left: 3.0,
-            margin_right: 3.0,
-            margin_top: 2.0,
-            margin_bottom: 2.0,
-            ..
-        }
+        &replacement.kind,
+        DisplayMediaReplacementKind::Image(img)
+            if img.margin_left == 3.0
+                && img.margin_right == 3.0
+                && img.margin_top == 2.0
+                && img.margin_bottom == 2.0
     ));
 }
 
@@ -76,7 +74,7 @@ fn media_replacement_remains_one_authoritative_row_item() {
     let source = DisplayItem {
         span: SourceSpan::synthetic(1, 0, 1),
         face: RenderFaceRef::FaceId(neomacs_display_protocol::types::FaceId::new(1)),
-        kind: DisplayItemKind::MediaReplacement(replacement.clone()),
+        kind: DisplayItemKind::media_replacement(replacement.clone()),
         layout: Default::default(),
         min_width: None,
         pointer_appearance: None,
@@ -88,7 +86,7 @@ fn media_replacement_remains_one_authoritative_row_item() {
 
     assert!(matches!(
         &rendered.row_item().kind,
-        DisplayItemKind::MediaReplacement(actual) if *actual == replacement
+        DisplayItemKind::MediaReplacement(actual) if actual.as_ref() == &replacement
     ));
 }
 
@@ -181,18 +179,20 @@ fn media_source_item(image_id: i32, width: f32, height: f32) -> DisplayItem {
     DisplayItem {
         span: SourceSpan::synthetic(9, 0, 1),
         face: RenderFaceRef::FaceId(neomacs_display_protocol::types::FaceId::new(3)),
-        kind: DisplayItemKind::MediaReplacement(DisplayMediaReplacement::image(DisplayImageItem {
-            image_id,
-            source_rect: neomacs_display_protocol::ImageSourceRect::FULL,
-            width,
-            height,
-            ascent: height,
-            horizontal_margin: 0.0,
-            vertical_margin: 0.0,
-            opaque_background: None,
-            presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
-            shown: None,
-        })),
+        kind: DisplayItemKind::media_replacement(DisplayMediaReplacement::image(
+            DisplayImageItem {
+                image_id,
+                source_rect: neomacs_display_protocol::ImageSourceRect::FULL,
+                width,
+                height,
+                ascent: height,
+                horizontal_margin: 0.0,
+                vertical_margin: 0.0,
+                opaque_background: None,
+                presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+                shown: None,
+            },
+        )),
         layout: Default::default(),
         min_width: None,
         pointer_appearance: None,

@@ -2182,7 +2182,7 @@ impl DisplayProgressSink for WindowOutputEmitter {
         output: TextRowOutput,
         progress: &DisplayRowAppendProgress,
     ) {
-        self.emit_source_slot_spans(evaluator, output, progress.slots(), progress.end());
+        self.emit_source_slot_spans(evaluator, output, &progress.slots(), progress.end());
     }
 
     fn emit_chrome_progress(&mut self, evaluator: &mut Context, progress: ChromeRowProgress) {
@@ -2537,6 +2537,56 @@ impl WindowOutputEmitter {
                 });
             }
         }
+    }
+
+    /// Fast path for emitting a contiguous uniform-advance terminal ASCII buffer
+    /// run when no canonical graphical hscroll or active display string is in
+    /// effect: avoids per-character `for_each_source_slot_span` closure overhead
+    /// and updates the output cursor once at the end of the run.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_emit_contiguous_ascii_buffer_run(
+        &mut self,
+        evaluator: &mut Context,
+        output: TextRowOutput,
+        start_char_pos: neovm_core::buffer::CharPos0,
+        start: DisplayRowPosition,
+        end: DisplayRowPosition,
+        char_width: f32,
+        count: usize,
+    ) -> bool {
+        if self.canonical_graphical_hscroll.is_some() || self.active_display_string_index.is_some()
+        {
+            return false;
+        }
+        if count == 0 {
+            self.move_text_output_to(
+                evaluator,
+                output.row(),
+                end.col(),
+                output.row_y(),
+                end.x_px(),
+            );
+            return true;
+        }
+        let start_buffer_pos = LispCharPos1::new(start_char_pos.get().saturating_add(1) as i64);
+        self.geometry.push_contiguous_text_display_points(
+            start_buffer_pos,
+            start.x_px(),
+            output.glyph_y(),
+            char_width,
+            output.height(),
+            output.row(),
+            start.col(),
+            count,
+        );
+        self.move_text_output_to(
+            evaluator,
+            output.row(),
+            end.col(),
+            output.row_y(),
+            end.x_px(),
+        );
+        true
     }
 
     pub(crate) fn emit_source_slot_spans(
@@ -3298,7 +3348,8 @@ impl WindowOutputEmitter {
             span.display_string_charpos(),
         ) {
             let output_row = self.geometry.text_row_base + span.row() as i64;
-            let rel_x = (start.x_px() - self.geometry.text_x).round() as i64;
+            let rel_x =
+                crate::glyph_advance::round_signed_px_i64(start.x_px() - self.geometry.text_x);
             let output_col = start
                 .col()
                 .saturating_add(self.geometry.current_row_line_number_cols())

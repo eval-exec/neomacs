@@ -532,6 +532,14 @@ pub(crate) enum FrameFacePublicationError {
     Conflict(FrameFaceConflict),
 }
 
+#[derive(Clone, Debug)]
+struct PublishedResolvedSubsumption {
+    face: crate::neovm_bridge::ResolvedFace,
+    ascent: i32,
+    descent: i32,
+    metric_revision: u64,
+}
+
 #[derive(Debug)]
 struct FrameFaceAttemptState {
     owner: Arc<FrameFaceOwner>,
@@ -543,6 +551,9 @@ struct FrameFaceAttemptState {
     /// published face's metrics/font-file fields, invalidating cached
     /// `FacePublicationState::PublishedAtRevision` shortcuts.
     metric_revision: u64,
+    /// Attempt-local memo of `(FaceId, ResolvedFace, ascent, descent)` pairs
+    /// already proven subsumed by `faces[face_id]` at `metric_revision`.
+    published_resolved_subsumed: rustc_hash::FxHashMap<FaceId, PublishedResolvedSubsumption>,
     /// Read-only view of the arena's persistent identity map.
     realized: Arc<RealizedIdentityMap>,
     /// Identities first realized in this attempt; folded into the arena at
@@ -812,6 +823,7 @@ impl FrameFaceArena {
             next_face_id: self.next_face_id.max(BasicFaceId::SENTINEL),
             faces: HashMap::default(),
             metric_revision: 0,
+            published_resolved_subsumed: rustc_hash::FxHashMap::default(),
             realized: Arc::clone(&self.realized),
             fresh_realized: HashMap::default(),
             resolved_memo: Arc::clone(&self.resolved_memo),
@@ -937,11 +949,37 @@ impl FrameFaceAttempt {
         resolved: &crate::neovm_bridge::ResolvedFace,
         realized_metrics: crate::display_row::face_state::DisplayRowFaceMetrics,
     ) -> bool {
-        let state = self.state.borrow();
-        let Some(existing) = state.faces.get(&face_id) else {
-            return false;
-        };
-        existing_subsumes_resolved_face(existing, face_id, resolved, realized_metrics)
+        let ascent = realized_metrics.ascent_px() as i32;
+        let descent = realized_metrics.descent_px();
+        {
+            let state = self.state.borrow();
+            if let Some(cached) = state.published_resolved_subsumed.get(&face_id)
+                && cached.metric_revision == state.metric_revision
+                && cached.ascent == ascent
+                && cached.descent == descent
+                && resolved.shares_resolved_identity(&cached.face)
+            {
+                return true;
+            }
+            let Some(existing) = state.faces.get(&face_id) else {
+                return false;
+            };
+            if !existing_subsumes_resolved_face(existing, face_id, resolved, realized_metrics) {
+                return false;
+            }
+        }
+        let mut state = self.state.borrow_mut();
+        let metric_revision = state.metric_revision;
+        state.published_resolved_subsumed.insert(
+            face_id,
+            PublishedResolvedSubsumption {
+                face: resolved.clone(),
+                ascent,
+                descent,
+                metric_revision,
+            },
+        );
+        true
     }
 
     pub(crate) fn prepare_face_into_output(
@@ -1027,6 +1065,7 @@ impl FrameFaceAttempt {
                 next_face_id: next_face_id.max(BasicFaceId::SENTINEL),
                 faces: HashMap::default(),
                 metric_revision: 0,
+                published_resolved_subsumed: rustc_hash::FxHashMap::default(),
                 realized: Arc::new(HashMap::default()),
                 fresh_realized: HashMap::default(),
                 resolved_memo: Arc::new(HashMap::default()),
@@ -1165,6 +1204,7 @@ impl FrameFaceAttempt {
         // the table's growth ladder on this per-frame path.
         state.faces.reserve(face_ids.len());
         for face_id in face_ids {
+            state.published_resolved_subsumed.remove(&face_id);
             state.faces.insert(face_id, arena.faces[&face_id].clone());
         }
         Ok(())
@@ -1212,6 +1252,7 @@ impl FrameFaceAttempt {
             }
         }
         for id in ids {
+            state.published_resolved_subsumed.remove(&id);
             state
                 .faces
                 .entry(id)

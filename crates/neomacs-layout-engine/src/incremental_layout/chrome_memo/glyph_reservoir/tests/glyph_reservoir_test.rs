@@ -9,6 +9,7 @@ use crate::display_row::metrics::DisplayRowFallbackMetrics;
 use crate::neovm_bridge::ResolvedFace;
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::glyph_matrix::GlyphRow;
+use neomacs_display_protocol::glyph_matrix::MatrixRow;
 use neomacs_display_protocol::types::Rect;
 use neovm_core::buffer::CharPos0;
 use neovm_core::emacs_core::image_catalog::ImageScaleEnvironment;
@@ -592,17 +593,22 @@ fn writer_falls_back_for_clipping_changed_text_source_layout_and_composition() {
         RenderFaceRef::FaceId(FACE),
         DisplayItemKind::TextRun(DisplayTextRun::with_composition(
             "ab",
-            DisplayTextComposition::Automatic(TerminalComposition {
-                cells: ['a', 'b']
-                    .map(|base| TerminalCompositionCell {
-                        base,
-                        extenders: "".into(),
-                        width_cols: 1,
-                        source_char_len: 1,
-                    })
-                    .into(),
-                width_cols: 2,
-            }),
+            DisplayTextComposition::Automatic(Box::new(
+                crate::display_item::DisplayAutomaticComposition {
+                    terminal: TerminalComposition {
+                        cells: ['a', 'b']
+                            .map(|base| TerminalCompositionCell {
+                                base,
+                                extenders: "".into(),
+                                width_cols: 1,
+                                source_char_len: 1,
+                            })
+                            .into(),
+                        width_cols: 2,
+                    },
+                    advance_px: None,
+                },
+            )),
         )),
     );
     for current in [item("ac"), foreign, raised, automatic] {

@@ -2,7 +2,7 @@
 //! No old provenance, pointer token, or box terminal may be installed unchanged:
 //! the writer binds those from the current canonical item on every reuse.
 
-use neomacs_display_protocol::glyph_matrix::{Glyph, GlyphArea, GlyphType, MatrixRow};
+use neomacs_display_protocol::glyph_matrix::{Glyph, GlyphArea, GlyphRow, GlyphType};
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::buffer::CharRange;
 
@@ -14,7 +14,7 @@ use super::{ChromeMemo, ChromeRowFingerprint, chrome_row_role};
 /// validates a character/paint bijection; callers only receive immutable slices.
 #[derive(Clone, Debug)]
 pub(crate) struct ChromeGlyphReservoir {
-    row: MatrixRow,
+    row: Arc<GlyphRow>,
     text: IndependentAsciiText,
 }
 
@@ -112,7 +112,7 @@ impl ChromeGlyphReservoir {
             }
         }
         Some(Self {
-            row: row.clone(),
+            row: row.to_shared_arc(),
             text: IndependentAsciiText {
                 owner: memo.fingerprints.clone(),
                 fingerprint: ChromeFingerprintIndex(index),

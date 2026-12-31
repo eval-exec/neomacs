@@ -267,19 +267,19 @@ pub(crate) struct BufferSourceRenderRequest<
     'face,
     FS: crate::neovm_bridge::FaceServices = crate::neovm_bridge::FaceResolver,
 > {
-    loop_context: BufferSourceLoopRequestContext,
+    loop_context: &'face BufferSourceLoopRequestContext,
     text: &'request [u8],
     params: &'request WindowParams,
     active_face_state: &'face DisplayRowActiveFaceState,
     state: BufferSourceLoopMutableState<'rows, 'emit, 'surface, FS>,
-    row_prelude_context: Option<BufferSourceRowPreludeRequestContext>,
+    row_prelude_context: Option<&'face BufferSourceRowPreludeRequestContext>,
 }
 
 impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServices>
     BufferSourceRenderRequest<'rows, 'request, 'emit, 'surface, 'face, FS>
 {
     pub(crate) fn new(
-        loop_context: BufferSourceLoopRequestContext,
+        loop_context: &'face BufferSourceLoopRequestContext,
         text: &'request [u8],
         params: &'request WindowParams,
         active_face_state: &'face DisplayRowActiveFaceState,
@@ -297,7 +297,7 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
 
     pub(crate) fn with_row_prelude_context(
         mut self,
-        row_prelude_context: BufferSourceRowPreludeRequestContext,
+        row_prelude_context: &'face BufferSourceRowPreludeRequestContext,
     ) -> Self {
         self.row_prelude_context = Some(row_prelude_context);
         self
@@ -663,7 +663,7 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
                     // exactly the one a wrapping text character performs.
                     if let Some(break_candidate) = self.word_wrap_break_before_replacement() {
                         let continuation = emit_word_wrap_rewind(
-                            self.loop_context,
+                            *self.loop_context,
                             self.state.reborrow(),
                             source_walk,
                             break_candidate,
@@ -773,7 +773,8 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
         &mut self,
         buffer: &B,
     ) -> DisplayRowTransitionContinuation {
-        let continuation = emit_nested_source_visual_wrap(self.loop_context, self.state.reborrow());
+        let continuation =
+            emit_nested_source_visual_wrap(*self.loop_context, self.state.reborrow());
         if !continuation.should_break() {
             self.render_pending_row_prelude(buffer);
         }
@@ -888,7 +889,8 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
             .source_render
             .output_emitter()
             .note_display_string_wrap(anchor);
-        let continuation = emit_nested_source_visual_wrap(self.loop_context, self.state.reborrow());
+        let continuation =
+            emit_nested_source_visual_wrap(*self.loop_context, self.state.reborrow());
         if !continuation.should_break() {
             self.render_pending_row_prelude(buffer);
         }
@@ -896,7 +898,7 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
     }
 
     fn render_pending_row_prelude<B: LayoutBufferView>(&mut self, buffer: &B) {
-        if let Some(context) = self.row_prelude_context {
+        if let Some(&context) = self.row_prelude_context {
             self.state.render_nested_row_prelude(
                 context,
                 self.params,

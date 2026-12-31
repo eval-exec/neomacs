@@ -417,11 +417,11 @@ impl ProducedElement {
             DisplayItemKind::SourceMappedText(text) => Some(Self::Run(ProducedRun {
                 position: ProducerPosition::with_stamp(
                     scan,
-                    source_mapped_text_glyph(&item.span, text.glyph_string_start.as_ref(), 0),
+                    source_mapped_text_glyph(&item.span, text.glyph_string_start(), 0),
                 ),
                 text: text.text.clone(),
                 face: item.face,
-                stamping: if text.glyph_string_start.is_some() {
+                stamping: if text.glyph_string_start().is_some() {
                     RunStamping::NaturalText
                 } else {
                     RunStamping::Covered

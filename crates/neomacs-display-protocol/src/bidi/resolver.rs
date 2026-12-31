@@ -12,11 +12,43 @@ use super::types::*;
 /// `base_dir` specifies the paragraph direction (LTR, RTL, or Auto for P2-P3).
 pub fn resolve_levels(text: &str, base_dir: BidiDir) -> Vec<u8> {
     let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
-        return Vec::new();
+    resolve_paragraph_and_levels(&chars, base_dir).1
+}
+
+/// Resolve both the paragraph embedding level (P2-P3) and per-character bidi
+/// embedding levels in a single pass over `chars`, avoiding redundant
+/// UTF-8 decoding and `bidi_class` scans.
+pub fn resolve_paragraph_and_levels(chars: &[char], base_dir: BidiDir) -> (u8, Vec<u8>) {
+    let n = chars.len();
+    if n == 0 {
+        let paragraph_level = match base_dir {
+            BidiDir::RTL => 1,
+            BidiDir::LTR | BidiDir::Auto => 0,
+        };
+        return (paragraph_level, Vec::new());
     }
 
-    let mut classes: Vec<BidiClass> = chars.iter().map(|&ch| bidi_class(ch)).collect();
+    let mut classes: Vec<BidiClass> = Vec::with_capacity(n);
+    let mut has_explicit_or_x9 = false;
+    for &ch in chars {
+        let class = bidi_class(ch);
+        if matches!(
+            class,
+            BidiClass::LRE
+                | BidiClass::RLE
+                | BidiClass::LRO
+                | BidiClass::RLO
+                | BidiClass::PDF
+                | BidiClass::LRI
+                | BidiClass::RLI
+                | BidiClass::FSI
+                | BidiClass::PDI
+                | BidiClass::BN
+        ) {
+            has_explicit_or_x9 = true;
+        }
+        classes.push(class);
+    }
     let original_classes: Vec<BidiClass> = classes.clone();
 
     // P2-P3: Determine paragraph level
@@ -25,6 +57,25 @@ pub fn resolve_levels(text: &str, base_dir: BidiDir) -> Vec<u8> {
         BidiDir::RTL => 1,
         BidiDir::Auto => determine_paragraph_level(&classes),
     };
+
+    if !has_explicit_or_x9 {
+        // Fast path: no explicit embeddings, overrides, isolates, or X9-removed
+        // formatting controls. Every character stays at `paragraph_level` in a
+        // single contiguous run `0..n`, avoiding the 127-slot directional stack,
+        // run-sequence vectors, and three index-vector allocations.
+        let mut levels = vec![paragraph_level; n];
+        let sos_eos = if paragraph_level.is_multiple_of(2) {
+            BidiClass::L
+        } else {
+            BidiClass::R
+        };
+        resolve_weak_contiguous(&mut classes, sos_eos);
+        resolve_brackets_contiguous(&mut classes, chars, paragraph_level, sos_eos);
+        resolve_neutral_contiguous(&mut classes, paragraph_level, sos_eos, sos_eos);
+        resolve_implicit(&mut levels, &classes, paragraph_level);
+        resolve_whitespace(&mut levels, &original_classes, paragraph_level);
+        return (paragraph_level, levels);
+    }
 
     // X1-X8: Resolve explicit embedding levels
     let mut levels = resolve_explicit(&mut classes, paragraph_level);
@@ -44,14 +95,18 @@ pub fn resolve_levels(text: &str, base_dir: BidiDir) -> Vec<u8> {
     // Find isolating run sequences and process W/N/I rules for each
     let sequences = find_run_sequences(&levels, &classes, paragraph_level);
     for seq in &sequences {
+        let indices = seq.indices();
+        if indices.is_empty() {
+            continue;
+        }
         // W1-W7: Resolve weak types
-        resolve_weak(&mut classes, seq, &original_classes);
+        resolve_weak(&mut classes, &indices, seq.sos);
 
         // N0: Resolve paired brackets
-        resolve_brackets(&mut classes, &chars, seq, &levels, seq.sos);
+        resolve_brackets(&mut classes, chars, &indices, seq.level, seq.sos);
 
         // N1-N2: Resolve neutrals
-        resolve_neutral(&mut classes, seq);
+        resolve_neutral(&mut classes, &indices, seq.level, seq.sos, seq.eos);
     }
 
     // I1-I2: Resolve implicit levels
@@ -60,7 +115,7 @@ pub fn resolve_levels(text: &str, base_dir: BidiDir) -> Vec<u8> {
     // L1: Reset whitespace/separator levels at line end
     resolve_whitespace(&mut levels, &original_classes, paragraph_level);
 
-    levels
+    (paragraph_level, levels)
 }
 
 /// Paragraph embedding level (0 = left-to-right, 1 = right-to-left) that
@@ -68,20 +123,29 @@ pub fn resolve_levels(text: &str, base_dir: BidiDir) -> Vec<u8> {
 /// glyph-row reorderer can right-align right-to-left paragraphs the way GNU
 /// displays them with reversed (`reversed_p`) rows flush to the right margin.
 pub fn paragraph_base_level(text: &str, base_dir: BidiDir) -> u8 {
+    paragraph_base_level_chars(text.chars(), base_dir)
+}
+
+/// Zero-allocation variant of [`paragraph_base_level`] over any character
+/// iterator (used when scanning glyph rows directly without materializing a
+/// temporary `String`).
+#[inline]
+pub fn paragraph_base_level_chars(chars: impl Iterator<Item = char>, base_dir: BidiDir) -> u8 {
     match base_dir {
         BidiDir::LTR => 0,
         BidiDir::RTL => 1,
-        BidiDir::Auto => {
-            let classes: Vec<BidiClass> = text.chars().map(bidi_class).collect();
-            determine_paragraph_level(&classes)
-        }
+        BidiDir::Auto => determine_paragraph_level_iter(chars.map(bidi_class)),
     }
 }
 
 /// P2-P3: Determine paragraph embedding level from first strong character.
 fn determine_paragraph_level(classes: &[BidiClass]) -> u8 {
+    determine_paragraph_level_iter(classes.iter().copied())
+}
+
+fn determine_paragraph_level_iter(classes: impl Iterator<Item = BidiClass>) -> u8 {
     let mut isolate_depth = 0u32;
-    for &class in classes {
+    for class in classes {
         match class {
             BidiClass::LRI | BidiClass::RLI | BidiClass::FSI => {
                 isolate_depth += 1;
@@ -445,16 +509,253 @@ fn find_run_sequences(
     sequences
 }
 
+/// W1-W7: Resolve weak types over a contiguous slice `0..classes.len()`.
+fn resolve_weak_contiguous(classes: &mut [BidiClass], sos: BidiClass) {
+    let n = classes.len();
+    if n == 0 {
+        return;
+    }
+
+    // W1: NSM → type of preceding character (or sos if at start)
+    let mut prev_type = sos;
+    for class in classes.iter_mut() {
+        if *class == BidiClass::NSM {
+            match prev_type {
+                BidiClass::LRI | BidiClass::RLI | BidiClass::FSI | BidiClass::PDI => {
+                    *class = BidiClass::ON;
+                }
+                _ => {
+                    *class = prev_type;
+                }
+            }
+        }
+        prev_type = *class;
+    }
+
+    // W2: EN → AN when preceding strong type is AL; W3: AL → R (fused:
+    // tracking pre-W3 `last_strong` lets W3 rewrite AL in the same pass).
+    let mut last_strong = sos;
+    for class in classes.iter_mut() {
+        match *class {
+            BidiClass::L | BidiClass::R => {
+                last_strong = *class;
+            }
+            BidiClass::AL => {
+                last_strong = BidiClass::AL;
+                *class = BidiClass::R;
+            }
+            BidiClass::EN if last_strong == BidiClass::AL => {
+                *class = BidiClass::AN;
+            }
+            _ => {}
+        }
+    }
+
+    // W4: Single ES between EN → EN; single CS between same number type → that type
+    for i in 1..n.saturating_sub(1) {
+        match classes[i] {
+            BidiClass::ES if classes[i - 1] == BidiClass::EN && classes[i + 1] == BidiClass::EN => {
+                classes[i] = BidiClass::EN;
+            }
+            BidiClass::CS => {
+                if classes[i - 1] == BidiClass::EN && classes[i + 1] == BidiClass::EN {
+                    classes[i] = BidiClass::EN;
+                } else if classes[i - 1] == BidiClass::AN && classes[i + 1] == BidiClass::AN {
+                    classes[i] = BidiClass::AN;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // W5: ET adjacent to EN → EN (forward then backward)
+    let mut prev_en = false;
+    for class in classes.iter_mut() {
+        match *class {
+            BidiClass::EN => prev_en = true,
+            BidiClass::ET if prev_en => *class = BidiClass::EN,
+            _ => prev_en = false,
+        }
+    }
+    let mut next_en = false;
+    for class in classes.iter_mut().rev() {
+        match *class {
+            BidiClass::EN => next_en = true,
+            BidiClass::ET if next_en => *class = BidiClass::EN,
+            _ => next_en = false,
+        }
+    }
+
+    // W6: ES, ET, CS → ON; W7: EN → L when last strong type is L (fused).
+    let mut last_strong = sos;
+    for class in classes.iter_mut() {
+        match *class {
+            BidiClass::ES | BidiClass::ET | BidiClass::CS => *class = BidiClass::ON,
+            BidiClass::L | BidiClass::R => last_strong = *class,
+            BidiClass::EN if last_strong == BidiClass::L => *class = BidiClass::L,
+            _ => {}
+        }
+    }
+}
+
+/// N0: Resolve paired brackets over a contiguous slice `0..classes.len()`.
+fn resolve_brackets_contiguous(
+    classes: &mut [BidiClass],
+    chars: &[char],
+    level: u8,
+    sos: BidiClass,
+) {
+    if chars.is_empty() {
+        return;
+    }
+
+    let mut stack: Vec<(usize, char)> = Vec::new();
+    let mut pairs: Vec<BracketPair> = Vec::new();
+
+    for (idx, &raw_ch) in chars.iter().enumerate() {
+        let ch = canonical_bracket(raw_ch);
+        match bracket_type(ch) {
+            BracketType::Open(close) => {
+                if stack.len() >= MAX_BPA_STACK {
+                    break;
+                }
+                stack.push((idx, close));
+            }
+            BracketType::Close(_open) => {
+                if let Some(j) = stack.iter().rposition(|&(_, expected)| expected == ch) {
+                    pairs.push(BracketPair {
+                        open_seq: stack[j].0,
+                        close_seq: idx,
+                    });
+                    stack.truncate(j);
+                }
+            }
+            BracketType::None => {}
+        }
+    }
+
+    if pairs.is_empty() {
+        return;
+    }
+
+    pairs.sort_by_key(|pair| pair.open_seq);
+
+    let embedding_dir = if level.is_multiple_of(2) {
+        BidiClass::L
+    } else {
+        BidiClass::R
+    };
+
+    for pair in &pairs {
+        let open_idx = pair.open_seq;
+        let close_idx = pair.close_seq;
+
+        let mut inside_strong = None;
+        for &class in &classes[(open_idx + 1)..close_idx] {
+            let strong = class.to_strong_for_neutral();
+            if strong == BidiClass::L || strong == BidiClass::R {
+                if inside_strong.is_none() {
+                    inside_strong = Some(strong);
+                } else if inside_strong != Some(strong) {
+                    inside_strong = Some(embedding_dir);
+                    break;
+                }
+            }
+        }
+
+        if inside_strong == Some(embedding_dir) {
+            classes[open_idx] = embedding_dir;
+            classes[close_idx] = embedding_dir;
+            continue;
+        }
+
+        if let Some(strong) = inside_strong
+            && strong != embedding_dir
+        {
+            let mut context_dir = sos;
+            for &class in classes[..open_idx].iter().rev() {
+                let s = class.to_strong_for_neutral();
+                if s == BidiClass::L || s == BidiClass::R {
+                    context_dir = s;
+                    break;
+                }
+            }
+            let resolved = if context_dir == embedding_dir {
+                embedding_dir
+            } else {
+                strong
+            };
+            classes[open_idx] = resolved;
+            classes[close_idx] = resolved;
+        }
+    }
+}
+
+/// N1-N2: Resolve neutral types over a contiguous slice `0..classes.len()`.
+fn resolve_neutral_contiguous(
+    classes: &mut [BidiClass],
+    level: u8,
+    sos: BidiClass,
+    eos: BidiClass,
+) {
+    let n = classes.len();
+    if n == 0 {
+        return;
+    }
+
+    let embedding_dir = if level.is_multiple_of(2) {
+        BidiClass::L
+    } else {
+        BidiClass::R
+    };
+
+    let mut i = 0;
+    while i < n {
+        if matches!(
+            classes[i],
+            BidiClass::ON | BidiClass::WS | BidiClass::B | BidiClass::S | BidiClass::BN
+        ) {
+            let run_start = i;
+            i += 1;
+            while i < n
+                && matches!(
+                    classes[i],
+                    BidiClass::ON | BidiClass::WS | BidiClass::B | BidiClass::S | BidiClass::BN
+                )
+            {
+                i += 1;
+            }
+            let prev_strong = if run_start > 0 {
+                classes[run_start - 1].to_strong_for_neutral()
+            } else {
+                sos
+            };
+            let next_strong = if i < n {
+                classes[i].to_strong_for_neutral()
+            } else {
+                eos
+            };
+            let resolved = if prev_strong == next_strong {
+                prev_strong
+            } else {
+                embedding_dir
+            };
+            classes[run_start..i].fill(resolved);
+        } else {
+            i += 1;
+        }
+    }
+}
+
 /// W1-W7: Resolve weak types within an isolating run sequence.
-fn resolve_weak(classes: &mut [BidiClass], seq: &RunSequence, _original_classes: &[BidiClass]) {
-    let indices = seq.indices();
+fn resolve_weak(classes: &mut [BidiClass], indices: &[usize], sos: BidiClass) {
     if indices.is_empty() {
         return;
     }
 
     // W1: NSM → type of preceding character (or sos if at start)
-    let mut prev_type = seq.sos;
-    for &i in &indices {
+    let mut prev_type = sos;
+    for &i in indices {
         if classes[i] == BidiClass::NSM {
             match prev_type {
                 BidiClass::LRI | BidiClass::RLI | BidiClass::FSI | BidiClass::PDI => {
@@ -469,8 +770,8 @@ fn resolve_weak(classes: &mut [BidiClass], seq: &RunSequence, _original_classes:
     }
 
     // W2: EN → AN when preceding strong type is AL
-    let mut last_strong = seq.sos;
-    for &i in &indices {
+    let mut last_strong = sos;
+    for &i in indices {
         match classes[i] {
             BidiClass::L | BidiClass::R | BidiClass::AL => {
                 last_strong = classes[i];
@@ -483,7 +784,7 @@ fn resolve_weak(classes: &mut [BidiClass], seq: &RunSequence, _original_classes:
     }
 
     // W3: AL → R
-    for &i in &indices {
+    for &i in indices {
         if classes[i] == BidiClass::AL {
             classes[i] = BidiClass::R;
         }
@@ -514,7 +815,7 @@ fn resolve_weak(classes: &mut [BidiClass], seq: &RunSequence, _original_classes:
     // W5: ET adjacent to EN → EN
     // Forward pass: ET after EN → EN
     let mut prev_en = false;
-    for &i in &indices {
+    for &i in indices {
         match classes[i] {
             BidiClass::EN => {
                 prev_en = true;
@@ -544,7 +845,7 @@ fn resolve_weak(classes: &mut [BidiClass], seq: &RunSequence, _original_classes:
     }
 
     // W6: ES, ET, CS → ON (remaining ones not converted by W4/W5)
-    for &i in &indices {
+    for &i in indices {
         match classes[i] {
             BidiClass::ES | BidiClass::ET | BidiClass::CS => {
                 classes[i] = BidiClass::ON;
@@ -554,8 +855,8 @@ fn resolve_weak(classes: &mut [BidiClass], seq: &RunSequence, _original_classes:
     }
 
     // W7: EN → L when last strong type is L (or sos is L)
-    let mut last_strong = seq.sos;
-    for &i in &indices {
+    let mut last_strong = sos;
+    for &i in indices {
         match classes[i] {
             BidiClass::L | BidiClass::R => {
                 last_strong = classes[i];
@@ -572,11 +873,10 @@ fn resolve_weak(classes: &mut [BidiClass], seq: &RunSequence, _original_classes:
 fn resolve_brackets(
     classes: &mut [BidiClass],
     chars: &[char],
-    seq: &RunSequence,
-    _levels: &[u8],
+    indices: &[usize],
+    level: u8,
     sos: BidiClass,
 ) {
-    let indices = seq.indices();
     if indices.is_empty() {
         return;
     }
@@ -615,11 +915,15 @@ fn resolve_brackets(
         }
     }
 
+    if pairs.is_empty() {
+        return;
+    }
+
     // Sort pairs by opening position
     pairs.sort_by_key(|pair| pair.open_seq);
 
     // Resolve each pair per N0b-d
-    let embedding_dir = if seq.level.is_multiple_of(2) {
+    let embedding_dir = if level.is_multiple_of(2) {
         BidiClass::L
     } else {
         BidiClass::R
@@ -685,8 +989,13 @@ fn resolve_brackets(
 }
 
 /// N1-N2: Resolve neutral types.
-fn resolve_neutral(classes: &mut [BidiClass], seq: &RunSequence) {
-    let indices = seq.indices();
+fn resolve_neutral(
+    classes: &mut [BidiClass],
+    indices: &[usize],
+    level: u8,
+    sos: BidiClass,
+    eos: BidiClass,
+) {
     if indices.is_empty() {
         return;
     }
@@ -694,7 +1003,7 @@ fn resolve_neutral(classes: &mut [BidiClass], seq: &RunSequence) {
     // N1: Between two strong types of the same direction → that direction
     // N2: Otherwise → embedding direction
 
-    let embedding_dir = if seq.level.is_multiple_of(2) {
+    let embedding_dir = if level.is_multiple_of(2) {
         BidiClass::L
     } else {
         BidiClass::R
@@ -731,14 +1040,14 @@ fn resolve_neutral(classes: &mut [BidiClass], seq: &RunSequence) {
             let prev_strong = if run_start > 0 {
                 classes[indices[run_start - 1]].to_strong_for_neutral()
             } else {
-                seq.sos
+                sos
             };
 
             // Find following strong type (or eos)
             let next_strong = if i < indices.len() {
                 classes[indices[i]].to_strong_for_neutral()
             } else {
-                seq.eos
+                eos
             };
 
             // N1: If surrounding strong types match, use that type

@@ -243,7 +243,7 @@ pub(crate) fn build_min_width_stretch_item(width_px: f32, face: RenderFaceRef) -
     DisplayItem::new(
         SourceSpan::new(pos.clone(), pos),
         face,
-        DisplayItemKind::Stretch(DisplayStretch {
+        DisplayItemKind::stretch(DisplayStretch {
             width: DisplayStretchWidth::Length(DisplayLength::Pixels(width_px)),
             height: None,
             ascent: None,

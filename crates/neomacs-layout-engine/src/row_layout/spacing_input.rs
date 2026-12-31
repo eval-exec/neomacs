@@ -112,7 +112,7 @@ impl ResolvedSpacingInput {
         DisplayItem {
             span: self.span,
             face: RenderFaceRef::FaceId(self.face),
-            kind: DisplayItemKind::Stretch(DisplayStretch {
+            kind: DisplayItemKind::stretch(DisplayStretch {
                 width,
                 height: self.height.map(ResolvedLength::into_display_length),
                 ascent: self.ascent.map(ResolvedLength::into_display_length),

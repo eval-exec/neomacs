@@ -42,7 +42,54 @@ pub(crate) fn record_text_progress(
     }
     let mut first_run_charpos = output_row_positions_start.0;
     let mut previous_charpos = output_row_positions_start.1;
-    for (char_offset, (ch, slot)) in text.chars().zip(append_progress.slots()).enumerate() {
+    if let Some(contiguous) = append_progress.contiguous_ascii_slots()
+        && let DisplaySourcePosition::Buffer {
+            char_pos: start_char,
+            byte_pos: start_byte,
+            ..
+        } = *contiguous.start_source()
+    {
+        let count = contiguous.len().min(text.len());
+        let start_x = contiguous.start_x_px();
+        let start_col = contiguous.start_col();
+        let step_px = contiguous.step_px();
+        for (char_offset, &byte) in text.as_bytes()[..count].iter().enumerate() {
+            let ch = byte as char;
+            let char_pos =
+                neovm_core::buffer::CharPos0::new(start_char.get().saturating_add(char_offset));
+            let byte_pos =
+                neovm_core::buffer::EmacsBytePos::new(start_byte.get().saturating_add(char_offset));
+            if let Some(source_position) = text_origin.position_from_buffer(byte_pos, char_pos) {
+                let charpos = source_position.charpos();
+                let row_first = first_run_charpos
+                    .or_else(|| Some(layout_i64_char_pos_to_lisp_char_pos(charpos)));
+                if word_wrap.can_record_candidate(ch) {
+                    word_wrap.record_candidate_at(
+                        ch,
+                        DisplaySourceResumeCursor::AfterOverlayStrings(source_position),
+                        output_display_point_start + char_offset,
+                        (row_first, previous_charpos),
+                        row_glyph_checkpoint_start
+                            .with_added_text_glyphs(char_offset, row_glyph_checkpoint_after_append),
+                        crate::display_row::builder::DisplayRowPosition::new(
+                            start_x + (char_offset as f32) * step_px,
+                            start_col + char_offset,
+                        ),
+                        if char_offset == 0 {
+                            predecessor_row_extend
+                        } else {
+                            active_row_extend
+                        },
+                    );
+                }
+                first_run_charpos = row_first;
+                previous_charpos = Some(layout_i64_char_pos_to_lisp_char_pos(charpos));
+            }
+            word_wrap.allow_after_current_char(ch);
+        }
+        return;
+    }
+    for (char_offset, (ch, slot)) in text.chars().zip(append_progress.slots().iter()).enumerate() {
         if let Some(source_position) = buffer_slot_window_source_position(slot, text_origin) {
             let charpos = source_position.charpos();
             let row_first =

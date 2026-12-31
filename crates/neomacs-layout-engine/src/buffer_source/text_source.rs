@@ -338,6 +338,11 @@ pub(crate) struct BufferTextSourceCursor<'a, B: LayoutBufferView + ?Sized> {
     /// text-property face/display/mouse-face/string checks skip repeated
     /// overlay B+ tree walks inside overlay-free spans.
     overlay_boundary_run: Cell<Option<OverlaySpanCache>>,
+    /// Cached resolved face over a property/overlay-invariant span `[start, end)`
+    /// on this immutable buffer view. Within `[start, end)`, neither text
+    /// properties nor overlays change, so consecutive runs and trailing newlines
+    /// reuse the resolved `RenderFaceRef` in O(1).
+    resolved_face_run: Cell<Option<(CharPos0, CharPos0, RenderFaceRef)>>,
     #[cfg(test)]
     property_boundary_queries: Cell<usize>,
     #[cfg(test)]
@@ -432,6 +437,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             ),
             property_boundary_run: Cell::new(None),
             overlay_boundary_run: Cell::new(None),
+            resolved_face_run: Cell::new(None),
             #[cfg(test)]
             property_boundary_queries: Cell::new(0),
             #[cfg(test)]
@@ -754,29 +760,28 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         let start_byte = self.byte_pos(start);
         let end_byte = self.byte_pos(end);
         let byte_len = end_byte.get().saturating_sub(start_byte.get());
-        let char_len = end.get().saturating_sub(start.get());
-        // Pure-ASCII multibyte slice: every byte is `< 0x80` (1 byte = 1 char),
-        // so chunks copy directly into `String` without an intermediate `Vec<u8>`
-        // or per-character `decode_emacs_char` loop.
-        if byte_len == char_len && self.buffer.layout_is_multibyte() {
+        // Valid UTF-8 multibyte chunks (both ASCII and Unicode scalars) copy
+        // directly into `String` without an intermediate `Vec<u8>` or
+        // per-character `decode_emacs_char` loop. Overlong Emacs raw bytes and
+        // non-Unicode extended chars are rejected by `from_utf8`, falling back
+        // to the full Emacs multibyte decoder below.
+        if self.buffer.layout_is_multibyte() {
             let mut text = String::with_capacity(byte_len);
-            let mut all_ascii = true;
+            let mut all_utf8 = true;
             let _: Result<(), std::convert::Infallible> =
                 self.buffer.layout_try_for_each_emacs_byte_range_chunk(
                     EmacsByteRange::new(start_byte, end_byte),
                     |chunk| {
-                        if all_ascii && chunk.is_ascii() {
-                            // SAFETY: `chunk.is_ascii()` guarantees valid UTF-8.
-                            text.push_str(
-                                std::str::from_utf8(chunk).expect("ASCII chunk is valid UTF-8"),
-                            );
-                        } else {
-                            all_ascii = false;
+                        if all_utf8 {
+                            match std::str::from_utf8(chunk) {
+                                Ok(valid) => text.push_str(valid),
+                                Err(_) => all_utf8 = false,
+                            }
                         }
                         Ok(())
                     },
                 );
-            if all_ascii {
+            if all_utf8 {
                 return text;
             }
         }
@@ -846,8 +851,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         let byte = self.byte_pos(char_pos);
         let prop_change = self
             .buffer
-            .layout_next_text_prop_boundary_after_emacs_byte_pos(byte)
-            .map(|byte_pos| self.buffer.layout_emacs_byte_pos_to_char_pos(byte_pos))
+            .layout_next_text_prop_boundary_after_char_pos(char_pos)
             .unwrap_or(self.end);
         let overlay_change = if let Some(cached_end_char) = self
             .overlay_boundary_run
@@ -922,7 +926,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                 .note_query_at_emacs_byte_pos(bytepos);
             return self
                 .display_property
-                .text_value_at(self.buffer, bytepos)
+                .text_value_at_char_pos(self.buffer, char_pos)
                 .map(|value| crate::neovm_bridge::CharPropertySource {
                     value,
                     overlay: None,
@@ -974,7 +978,18 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
     /// so each piece carries its own overlay-merged face into the glyph.
     fn face_at(&self, char_pos: CharPos0, context: &mut DisplaySourceContext<'_>) -> RenderFaceRef {
         let bytepos = self.byte_pos(char_pos);
-        let text_face = self.face_property.text_value_at(self.buffer, bytepos);
+        if let Some((run_start, run_end, cached_face)) = self.resolved_face_run.get()
+            && run_start <= char_pos
+            && char_pos < run_end
+        {
+            self.buffer
+                .layout_overlays()
+                .note_query_at_emacs_byte_pos(bytepos);
+            return cached_face;
+        }
+        let text_face = self
+            .face_property
+            .text_value_at_char_pos(self.buffer, char_pos);
         // Overlay faces come from the shared ascending-priority collector.
         // Preserve the complete logical source stack so the resolver merges
         // every lface attribute before realizing inverse-video once.
@@ -1006,7 +1021,15 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         } else {
             None
         };
-        context.resolve_charset_property_ref(face, charset_prop)
+        let resolved = context.resolve_charset_property_ref(face, charset_prop);
+        if let Some((prop_start, prop_end)) = self.property_boundary_run.get()
+            && prop_start <= char_pos
+            && char_pos < prop_end
+        {
+            self.resolved_face_run
+                .set(Some((prop_start, prop_end, resolved)));
+        }
+        resolved
     }
 
     /// GNU box-run terminals are properties of adjacent source faces, not of
@@ -1127,7 +1150,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             return None;
         }
         let stable = MouseFaceStableRun::starting_at(bytepos, self.byte_pos(stable_until));
-        self.mouse_faces.resolve(bytepos, stable)
+        self.mouse_faces.resolve(char_pos, bytepos, stable)
     }
 
     fn pointer_appearance_at(
@@ -1171,46 +1194,136 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             .layout_next_automatic_composition_start(start, limit)
             .unwrap_or(limit);
         let mut end = start;
-        if !self.has_display_table
-            && self.tty_glyphless_char_display.has_no_ascii_entries()
-            && start < limit
-        {
+        if !self.has_display_table && self.buffer.layout_is_multibyte() && start < limit {
+            const MAX_MB: usize = neovm_core::emacs_core::emacs_char::MAX_MULTIBYTE_LENGTH;
             let max_chars = limit.get() - start.get();
             let start_byte = self.byte_pos(start);
             let max_byte = EmacsBytePos::new(
                 start_byte
                     .get()
-                    .saturating_add(max_chars)
+                    .saturating_add(max_chars.saturating_mul(MAX_MB))
                     .min(self.buffer.layout_point_max_emacs_byte_pos().get()),
             );
-            let mut ascii_chars = 0usize;
-            let mut hit_non_ascii = false;
-            let _: Result<(), ()> = self.buffer.layout_try_for_each_emacs_byte_range_chunk(
+            let no_ascii_glyphless = self.tty_glyphless_char_display.has_no_ascii_entries();
+            let mut chars_scanned = 0usize;
+            let mut bytes_scanned = 0usize;
+            let mut carry = [0u8; MAX_MB];
+            let mut carry_len = 0usize;
+            let scan_res: Result<(), ()> = self.buffer.layout_try_for_each_emacs_byte_range_chunk(
                 EmacsByteRange::new(start_byte, max_byte),
                 |chunk| {
-                    for &byte in chunk {
-                        if (0x20..0x7f).contains(&byte) || byte == b'\t' {
-                            ascii_chars += 1;
-                            if ascii_chars == max_chars {
+                    let mut idx = 0usize;
+                    if carry_len > 0 {
+                        if carry_len + chunk.len() < MAX_MB {
+                            carry[carry_len..carry_len + chunk.len()].copy_from_slice(chunk);
+                            carry_len += chunk.len();
+                            return Ok(());
+                        }
+                        let old_carry_len = carry_len;
+                        let take = MAX_MB - old_carry_len;
+                        carry[old_carry_len..MAX_MB].copy_from_slice(&chunk[..take]);
+                        let mut carry_off = 0usize;
+                        while carry_off < old_carry_len && chars_scanned < max_chars {
+                            let Some((ch, len)) = decode_emacs_char(
+                                &carry[carry_off..MAX_MB],
+                                EmacsTextStorage::Multibyte,
+                            ) else {
+                                carry_len = 0;
+                                return Err(());
+                            };
+                            if !matches!(
+                                classify_text_source_char(ch),
+                                TextSourceCharClassification::Text(_)
+                            ) || self.tty_glyphless_char_display.method_for(ch).is_some()
+                            {
+                                carry_len = 0;
+                                return Err(());
+                            }
+                            chars_scanned += 1;
+                            bytes_scanned += len;
+                            carry_off += len;
+                        }
+                        carry_len = 0;
+                        if chars_scanned == max_chars {
+                            return Err(());
+                        }
+                        idx = carry_off - old_carry_len;
+                    }
+                    while idx < chunk.len() && chars_scanned < max_chars {
+                        let byte = chunk[idx];
+                        if byte < 0x80 {
+                            if ((0x20..0x7f).contains(&byte) || byte == b'\t')
+                                && (no_ascii_glyphless
+                                    || self
+                                        .tty_glyphless_char_display
+                                        .method_for(EmacsChar::from_char(byte as char))
+                                        .is_none())
+                            {
+                                chars_scanned += 1;
+                                bytes_scanned += 1;
+                                idx += 1;
+                            } else {
                                 return Err(());
                             }
                         } else {
-                            hit_non_ascii = byte >= 0x80;
-                            return Err(());
+                            let remaining = chunk.len() - idx;
+                            if remaining < MAX_MB {
+                                carry[..remaining].copy_from_slice(&chunk[idx..]);
+                                carry_len = remaining;
+                                return Ok(());
+                            }
+                            let Some((ch, len)) =
+                                decode_emacs_char(&chunk[idx..], EmacsTextStorage::Multibyte)
+                            else {
+                                return Err(());
+                            };
+                            if !matches!(
+                                classify_text_source_char(ch),
+                                TextSourceCharClassification::Text(_)
+                            ) || self.tty_glyphless_char_display.method_for(ch).is_some()
+                            {
+                                return Err(());
+                            }
+                            chars_scanned += 1;
+                            bytes_scanned += len;
+                            idx += len;
                         }
                     }
-                    Ok(())
+                    if chars_scanned == max_chars {
+                        Err(())
+                    } else {
+                        Ok(())
+                    }
                 },
             );
-            if ascii_chars > 0 {
-                end = start.add_len(CharLen::new(ascii_chars));
-                let end_byte = EmacsBytePos::new(start_byte.get() + ascii_chars);
+            if scan_res.is_ok() && carry_len > 0 {
+                let mut carry_off = 0usize;
+                while carry_off < carry_len && chars_scanned < max_chars {
+                    let Some((ch, len)) = decode_emacs_char(
+                        &carry[carry_off..carry_len],
+                        EmacsTextStorage::Multibyte,
+                    ) else {
+                        break;
+                    };
+                    if !matches!(
+                        classify_text_source_char(ch),
+                        TextSourceCharClassification::Text(_)
+                    ) || self.tty_glyphless_char_display.method_for(ch).is_some()
+                    {
+                        break;
+                    }
+                    chars_scanned += 1;
+                    bytes_scanned += len;
+                    carry_off += len;
+                }
+            }
+            if chars_scanned > 0 {
+                end = start.add_len(CharLen::new(chars_scanned));
+                let end_byte = EmacsBytePos::new(start_byte.get() + bytes_scanned);
                 self.decoded_byte_positions
                     .set([(start, start_byte), (end, end_byte)]);
             }
-            if !hit_non_ascii || end >= limit {
-                return NonEmptyRunEnd::past(start, end, limit);
-            }
+            return NonEmptyRunEnd::past(start, end, limit);
         }
         while end < limit {
             let Some(ch) = self.char_at(end) else {
@@ -1286,17 +1399,17 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn next_text_item_with_layout(
         &mut self,
         start: CharPos0,
+        character: EmacsChar,
         property_end: CharPos0,
         face: RenderFaceRef,
         layout: DisplayItemLayout,
         context: &mut DisplaySourceContext<'_>,
         dpvec_index: usize,
     ) -> Option<DisplayItem> {
-        let character = self.char_at(start)?;
-
         if dpvec_index == 0
             && let Some(composition) = crate::neovm_bridge::valid_static_composition_at(
                 self.buffer,
@@ -1472,6 +1585,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
     fn next_text_item(
         &mut self,
         start: CharPos0,
+        character: EmacsChar,
         property_end: CharPos0,
         face: RenderFaceRef,
         context: &mut DisplaySourceContext<'_>,
@@ -1479,6 +1593,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
     ) -> Option<DisplayItem> {
         self.next_text_item_with_layout(
             start,
+            character,
             property_end,
             face,
             DisplayItemLayout::default(),
@@ -1557,12 +1672,12 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             } else {
                 self.pointer_appearance_at(start, property_end, face, context)
             };
-            let span = self.span(start, property_end);
 
             if dpvec_index == 0
                 && !plain_newline
                 && let Some(display_source) = self.display_prop_source_at(start)
             {
+                let span = self.span(start, property_end);
                 let display_prop = display_source.value;
                 let display_property = DisplayPropertySourcePlan::new_at(
                     display_prop,
@@ -1661,6 +1776,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                 return self
                     .next_text_item_with_layout(
                         start,
+                        source_char,
                         property_end,
                         face,
                         item_layout,
@@ -1675,7 +1791,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             }
 
             return self
-                .next_text_item(start, property_end, face, context, dpvec_index)
+                .next_text_item(start, source_char, property_end, face, context, dpvec_index)
                 .map(|item| item.with_pointer_appearance(pointer_appearance))
                 .map(BufferTextCursorItem::Item);
         }

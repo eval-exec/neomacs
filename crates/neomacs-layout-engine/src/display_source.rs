@@ -471,7 +471,7 @@ impl DisplayItemSource for DisplayItemSegmentSource {
             DisplayItemKind::RowBreak(DisplayRowBreak::explicit_newline())
         } else {
             let segment_text: Box<str> = run_slice[..emitted_bytes].into();
-            let glyph_string_start = mapped.glyph_string_start.as_ref().map(|start| {
+            let glyph_string_start = mapped.glyph_string_start().map(|start| {
                 start
                     .clone()
                     .advanced_by(self.text_char_offset, self.text_byte_offset)
@@ -2715,7 +2715,7 @@ impl DisplaySpaceGeometry {
     }
 
     pub(crate) fn display_item_kind(self) -> DisplayItemKind {
-        DisplayItemKind::Stretch(DisplayStretch {
+        DisplayItemKind::stretch(DisplayStretch {
             width: DisplayStretchWidth::Length(DisplayLength::Pixels(self.width)),
             height: Some(DisplayLength::Pixels(self.height)),
             ascent: Some(DisplayLength::Pixels(self.ascent)),
@@ -2779,7 +2779,7 @@ impl DisplayReplacementStretchSourceItem {
 
     pub(crate) fn display_item_kind(self) -> DisplayItemKind {
         let geometry = self.geometry();
-        DisplayItemKind::Stretch(DisplayStretch {
+        DisplayItemKind::stretch(DisplayStretch {
             width: DisplayStretchWidth::Length(DisplayLength::Pixels(geometry.width_px)),
             height: Some(DisplayLength::Pixels(geometry.height_px)),
             ascent: Some(DisplayLength::Pixels(geometry.ascent_px)),
@@ -4937,7 +4937,7 @@ impl DisplayPropertySourceReplacement {
         match classification.replacement() {
             Some(DisplayReplacementProperty::String) => Self::String(spec),
             Some(DisplayReplacementProperty::Stretch(stretch)) => {
-                Self::Item(DisplayItemKind::Stretch(stretch.bind_source(source_char)))
+                Self::Item(DisplayItemKind::stretch(stretch.bind_source(source_char)))
             }
             Some(DisplayReplacementProperty::Fringe(layout)) => {
                 // Collect the fringe layout for the row-render path; the inline
@@ -4952,7 +4952,7 @@ impl DisplayPropertySourceReplacement {
                     }
                     DisplayMarginContent::Stretch { layout, .. } => {
                         Some(DisplayMarginEmissionContent::Item(
-                            DisplayItemKind::Stretch(layout.bind_source(source_char)),
+                            DisplayItemKind::stretch(layout.bind_source(source_char)),
                         ))
                     }
                     DisplayMarginContent::Media {
@@ -4961,12 +4961,12 @@ impl DisplayPropertySourceReplacement {
                         image_slice,
                     } => replacement
                         .direct_replacement()
-                        .map(DisplayItemKind::MediaReplacement)
+                        .map(DisplayItemKind::media_replacement)
                         .or_else(|| {
                             context
                                 .resolve_display_media_replacement(*spec, *image_slice, face)
                                 .filter(|media| replacement.accepts_media_replacement(media))
-                                .map(DisplayItemKind::MediaReplacement)
+                                .map(DisplayItemKind::media_replacement)
                         })
                         .map(DisplayMarginEmissionContent::Item),
                 };
@@ -4979,18 +4979,18 @@ impl DisplayPropertySourceReplacement {
             }
             Some(DisplayReplacementProperty::Media(replacement)) => replacement
                 .direct_replacement()
-                .map(DisplayItemKind::MediaReplacement)
+                .map(DisplayItemKind::media_replacement)
                 .or_else(|| {
                     context
                         .resolve_display_media_replacement(spec, classification.image_slice(), face)
                         .filter(|media| replacement.accepts_media_replacement(media))
-                        .map(DisplayItemKind::MediaReplacement)
+                        .map(DisplayItemKind::media_replacement)
                 })
                 .map(Self::Item)
                 .unwrap_or(Self::Unresolved),
             None => context
                 .resolve_display_media_replacement(display_prop, None, face)
-                .map(DisplayItemKind::MediaReplacement)
+                .map(DisplayItemKind::media_replacement)
                 .map(Self::Item)
                 .unwrap_or(Self::Unresolved),
         }

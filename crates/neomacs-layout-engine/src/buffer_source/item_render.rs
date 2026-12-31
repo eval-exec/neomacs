@@ -62,7 +62,7 @@ impl BufferSourceItemRenderOutcome {
 #[derive(Clone, Copy)]
 pub(crate) struct BufferSourceItemRenderRequest<'a> {
     layout_resolution_context: BufferSourceItemLayoutResolutionContext<'a>,
-    loop_context: BufferSourceLoopRequestContext,
+    loop_context: &'a BufferSourceLoopRequestContext,
     text: &'a [u8],
     append_surface: &'a DisplayRowAppendSurface,
     active_face_state: &'a DisplayRowActiveFaceState,
@@ -77,7 +77,7 @@ const GLYPH_Y_OFFSET: f32 = 0.0;
 impl<'a> BufferSourceItemRenderRequest<'a> {
     pub(crate) fn from_loop_context(
         layout_resolution_context: BufferSourceItemLayoutResolutionContext<'a>,
-        loop_context: BufferSourceLoopRequestContext,
+        loop_context: &'a BufferSourceLoopRequestContext,
         text: &'a [u8],
         append_surface: &'a DisplayRowAppendSurface,
         active_face_state: &'a DisplayRowActiveFaceState,
@@ -98,7 +98,7 @@ impl<'a> BufferSourceItemRenderRequest<'a> {
         source_item: DisplaySourceStepItem,
         source_walk: &mut BufferSourceWalk<'_, B>,
         buffer: &B,
-        row_prelude_context: Option<BufferSourceRowPreludeRequestContext>,
+        row_prelude_context: Option<&BufferSourceRowPreludeRequestContext>,
         state: BufferSourceLoopMutableState<'_, '_, '_, FS>,
     ) -> bool {
         let source_step_char = source_item.source_step_char();
@@ -163,7 +163,7 @@ impl<'a> BufferSourceItemRenderRequest<'a> {
         source_item: DisplaySourceStepItem,
         source_walk: &mut BufferSourceWalk<'_, B>,
         buffer: &B,
-        row_prelude_context: Option<BufferSourceRowPreludeRequestContext>,
+        row_prelude_context: Option<&BufferSourceRowPreludeRequestContext>,
         state: BufferSourceLoopMutableState<'_, '_, '_, FS>,
     ) -> BufferSourceItemRenderOutcome {
         self.render_prepared_source_item_and_apply(
@@ -247,7 +247,7 @@ impl<'a> BufferSourceItemRenderRequest<'a> {
         mut source_item: DisplaySourceStepItem,
         source_walk: &mut BufferSourceWalk<'_, B>,
         buffer: &B,
-        row_prelude_context: Option<BufferSourceRowPreludeRequestContext>,
+        row_prelude_context: Option<&BufferSourceRowPreludeRequestContext>,
         state: BufferSourceLoopMutableState<'_, '_, '_, FS>,
     ) -> BufferSourceItemRenderOutcome {
         let BufferSourceLoopMutableState {

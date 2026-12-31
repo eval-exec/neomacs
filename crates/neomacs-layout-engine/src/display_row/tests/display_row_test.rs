@@ -660,7 +660,7 @@ fn display_row_render_item_preserves_media_as_one_row_item() {
     let source = DisplayItem::new(
         crate::display_item::SourceSpan::synthetic(1, 0, 1),
         RenderFaceRef::FaceId(FaceId::new(7)),
-        DisplayItemKind::MediaReplacement(media.clone()),
+        DisplayItemKind::media_replacement(media.clone()),
     );
     let render_item = DisplayRowRenderItem::from_source_item(source.clone());
 
@@ -672,7 +672,7 @@ fn display_row_render_item_preserves_media_as_one_row_item() {
     let DisplayItemKind::MediaReplacement(rendered) = &render_item.row_item().kind else {
         panic!("media replacement should remain a typed row item");
     };
-    assert_eq!(*rendered, media);
+    assert_eq!(rendered.as_ref(), &media);
 }
 
 #[test]

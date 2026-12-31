@@ -6,6 +6,7 @@
 use super::types::{BidiClass, BracketType};
 
 /// Look up the Bidi_Class for a Unicode code point.
+#[inline]
 pub fn bidi_class(ch: char) -> BidiClass {
     let cp = ch as u32;
 
@@ -80,18 +81,36 @@ pub fn bidi_mirror(ch: char) -> Option<char> {
 }
 
 /// Look up bracket type for the Paired Bracket Algorithm (BPA).
+#[inline]
 pub fn bracket_type(ch: char) -> BracketType {
-    let cp = ch as u32;
-    // Binary search through bracket pairs
-    let idx = BRACKET_PAIRS.partition_point(|&(open, _)| (open as u32) < cp);
-    if idx < BRACKET_PAIRS.len() {
-        let (open, close) = BRACKET_PAIRS[idx];
-        if open == ch {
-            return BracketType::Open(close);
-        }
+    // All non-ASCII paired brackets start at U+0F3A, none lie in CJK Unified
+    // Ideographs (U+301C..U+FE59), and the last is U+FF63.
+    if ch < '\u{0F3A}' {
+        return match ch {
+            '(' => BracketType::Open(')'),
+            ')' => BracketType::Close('('),
+            '[' => BracketType::Open(']'),
+            ']' => BracketType::Close('['),
+            '{' => BracketType::Open('}'),
+            '}' => BracketType::Close('{'),
+            _ => BracketType::None,
+        };
     }
-    // Check if it's a closing bracket
-    for &(open, close) in BRACKET_PAIRS {
+    if ('\u{301C}'..'\u{FE59}').contains(&ch) || ch > '\u{FF63}' {
+        return BracketType::None;
+    }
+    let cp = ch as u32;
+    // `BRACKET_PAIRS` is strictly ordered by `open`, and every pair's `close`
+    // immediately follows its `open` without overlapping the next pair's `open`,
+    // so both open and close lookups sit within `idx` or `idx - 1`.
+    let idx = BRACKET_PAIRS.partition_point(|&(open, _)| (open as u32) < cp);
+    if let Some(&(open, close)) = BRACKET_PAIRS.get(idx)
+        && open == ch
+    {
+        return BracketType::Open(close);
+    }
+    if idx > 0 {
+        let (open, close) = BRACKET_PAIRS[idx - 1];
         if close == ch {
             return BracketType::Close(open);
         }
@@ -837,6 +856,7 @@ static BRACKET_PAIRS: &[(char, char)] = &[
 
 /// Check if a character is a canonical equivalent bracket.
 /// U+2329 ↔ U+3008, U+232A ↔ U+3009
+#[inline]
 pub fn canonical_bracket(ch: char) -> char {
     match ch {
         '\u{2329}' => '\u{3008}',

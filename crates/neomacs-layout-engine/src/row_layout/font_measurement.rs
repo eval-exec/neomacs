@@ -265,7 +265,7 @@ impl FontMeasurementSnapshot {
             let id = crate::display_face_ref::render_face_ref_id(item.face, base);
             let measurement = match &item.kind {
                 crate::display_item::DisplayItemKind::SourceMappedText(text) => {
-                    text.measurement_face
+                    text.measurement_face()
                 }
                 _ => None,
             };
@@ -282,16 +282,15 @@ impl FontMeasurementSnapshot {
                     _ => None,
                 };
                 let source = match &item.kind {
-                    crate::display_item::DisplayItemKind::Stretch(
-                        crate::display_item::DisplayStretch {
-                            width:
-                                crate::display_item::DisplayStretchWidth::RelativeToSource {
-                                    source,
-                                    ..
-                                },
-                            ..
-                        },
-                    ) => source.as_rust_char(),
+                    crate::display_item::DisplayItemKind::Stretch(stretch) => {
+                        match &stretch.width {
+                            crate::display_item::DisplayStretchWidth::RelativeToSource {
+                                source,
+                                ..
+                            } => source.as_rust_char(),
+                            _ => None,
+                        }
+                    }
                     _ => None,
                 };
                 for ch in text

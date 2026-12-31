@@ -121,35 +121,41 @@ impl DisplayPointerSourceRange {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct DisplayPointerAppearance {
+struct DisplayPointerAppearanceInner {
     source: DisplayPointerSourceRange,
     face: RenderFaceRef,
 }
 
+/// Boxed so `Option<DisplayPointerAppearance>` occupies one niche-optimized
+/// pointer (8 bytes) on every [`super::DisplayItem`] instead of 72+ bytes
+/// inline when the vast majority of items have no `mouse-face` metadata.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct DisplayPointerAppearance(Box<DisplayPointerAppearanceInner>);
+
 impl DisplayPointerAppearance {
-    pub(crate) const fn new(source: DisplayPointerSourceRange, face: RenderFaceRef) -> Self {
-        Self { source, face }
+    pub(crate) fn new(source: DisplayPointerSourceRange, face: RenderFaceRef) -> Self {
+        Self(Box::new(DisplayPointerAppearanceInner { source, face }))
     }
 
     #[cfg(test)]
-    pub(crate) const fn source(&self) -> &DisplayPointerSourceRange {
-        &self.source
+    pub(crate) fn source(&self) -> &DisplayPointerSourceRange {
+        &self.0.source
     }
 
     #[cfg(test)]
-    pub(crate) const fn face(&self) -> RenderFaceRef {
-        self.face
+    pub(crate) fn face(&self) -> RenderFaceRef {
+        self.0.face
     }
 
     pub(crate) fn glyph_metadata(
         &self,
     ) -> Option<neomacs_display_protocol::glyph_matrix::GlyphPointerAppearance> {
-        let RenderFaceRef::FaceId(face_id) = self.face else {
+        let RenderFaceRef::FaceId(face_id) = self.0.face else {
             return None;
         };
         Some(
             neomacs_display_protocol::glyph_matrix::GlyphPointerAppearance {
-                source: self.source.protocol_identity(),
+                source: self.0.source.protocol_identity(),
                 face_id,
             },
         )

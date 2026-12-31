@@ -1847,12 +1847,22 @@ impl GlyphRow {
 
     pub fn rebuild_pointer_runs(&mut self, char_width: f32, row_width: f32) {
         self.pointer_runs.clear();
-        let used_width = self.glyphs[GlyphArea::Text.index()]
+        // Fast path: the vast majority of rows carry no `mouse-face` / pointer
+        // appearance metadata. Avoid summing `used_width` and computing
+        // per-glyph advances/slots across all areas when none exists.
+        if !self
+            .glyphs
             .iter()
-            .filter(|glyph| !glyph.padding)
-            .map(|glyph| glyph.materialized_pixel_advance(char_width))
-            .sum::<f32>();
+            .any(|area| area.iter().any(|glyph| glyph.pointer_appearance.is_some()))
+        {
+            return;
+        }
         let mut x = if self.reversed_p {
+            let used_width = self.glyphs[GlyphArea::Text.index()]
+                .iter()
+                .filter(|glyph| !glyph.padding)
+                .map(|glyph| glyph.materialized_pixel_advance(char_width))
+                .sum::<f32>();
             (row_width - used_width).max(0.0)
         } else {
             0.0
@@ -1989,38 +1999,137 @@ pub struct GlyphPointerRun {
 /// compiler-enforced: reads go through `Deref`, and the only write path is
 /// `make_mut`, which makes the cheap-verbatim vs copy-on-write distinction
 /// explicit at every call site.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct MatrixRow(std::sync::Arc<GlyphRow>);
+#[derive(Clone, Debug)]
+enum MatrixRowStorage {
+    Unique(Box<GlyphRow>),
+    Shared(std::sync::Arc<GlyphRow>),
+}
+
+/// Copy-on-write row storage in a [`GlyphMatrix`].
+///
+/// Rows actively under construction live in [`MatrixRowStorage::Unique`], so
+/// every glyph append and metric update mutates in place with zero atomic
+/// operations (`make_mut` avoids `Arc::make_mut`'s `lock cmpxchg`). Once a
+/// matrix is sealed for presentation/retention, [`GlyphMatrix::share_rows`]
+/// promotes unique rows into [`MatrixRowStorage::Shared`] (`Arc<GlyphRow>`) so
+/// cloning a matrix or reusing a row costs a refcount bump rather than a
+/// per-glyph deep copy.
+///
+/// A NEWTYPE (not an `Arc` alias) so the mutation discipline is
+/// compiler-enforced: reads go through `Deref`, and the only write path is
+/// `make_mut`, which makes the cheap-verbatim vs copy-on-write distinction
+/// explicit at every call site.
+#[derive(Clone, Debug)]
+pub struct MatrixRow(MatrixRowStorage);
+
+impl serde::Serialize for MatrixRow {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (**self).serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MatrixRow {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        GlyphRow::deserialize(deserializer).map(Self::new)
+    }
+}
 
 impl MatrixRow {
     pub fn new(row: GlyphRow) -> Self {
-        Self(std::sync::Arc::new(row))
+        Self(MatrixRowStorage::Shared(std::sync::Arc::new(row)))
     }
 
-    /// Mutable access: in-place when uniquely owned (rows under
-    /// construction), copy-on-write when shared (reused rows).
+    /// Construct a uniquely owned row for active layout construction, avoiding
+    /// atomic refcount overhead on repeated [`Self::make_mut`] writes until
+    /// sealed via [`Self::share`].
+    pub fn new_unique(row: GlyphRow) -> Self {
+        Self(MatrixRowStorage::Unique(Box::new(row)))
+    }
+
+    /// Promote a uniquely owned row to shared copy-on-write storage.
+    #[inline]
+    pub fn share(&mut self) {
+        if matches!(self.0, MatrixRowStorage::Unique(_)) {
+            self.share_slow();
+        }
+    }
+
+    #[cold]
+    fn share_slow(&mut self) {
+        let placeholder = MatrixRowStorage::Unique(Box::new(GlyphRow::new(GlyphRowRole::Text)));
+        if let MatrixRowStorage::Unique(boxed) = std::mem::replace(&mut self.0, placeholder) {
+            self.0 = MatrixRowStorage::Shared(std::sync::Arc::new(*boxed));
+        }
+    }
+
+    /// Mutable access: in-place without atomics when uniquely owned (rows under
+    /// construction), copy-on-write into unique storage on first mutation when
+    /// shared (reused rows).
+    #[inline]
     pub fn make_mut(this: &mut Self) -> &mut GlyphRow {
-        std::sync::Arc::make_mut(&mut this.0)
+        if matches!(this.0, MatrixRowStorage::Shared(_)) {
+            return Self::make_mut_shared(this);
+        }
+        match &mut this.0 {
+            MatrixRowStorage::Unique(row) => row,
+            MatrixRowStorage::Shared(_) => unreachable!(),
+        }
+    }
+
+    #[cold]
+    fn make_mut_shared(this: &mut Self) -> &mut GlyphRow {
+        let row = match &mut this.0 {
+            MatrixRowStorage::Shared(arc) => match std::sync::Arc::get_mut(arc) {
+                Some(inner) => std::mem::replace(inner, GlyphRow::new(GlyphRowRole::Text)),
+                None => (**arc).clone(),
+            },
+            MatrixRowStorage::Unique(_) => unreachable!(),
+        };
+        this.0 = MatrixRowStorage::Unique(Box::new(row));
+        match &mut this.0 {
+            MatrixRowStorage::Unique(row) => row,
+            MatrixRowStorage::Shared(_) => unreachable!(),
+        }
+    }
+
+    /// Borrow a read-only shared `Arc<GlyphRow>` handle (zero-copy when the row
+    /// has been sealed into shared storage).
+    #[inline]
+    pub fn to_shared_arc(&self) -> std::sync::Arc<GlyphRow> {
+        match &self.0 {
+            MatrixRowStorage::Shared(arc) => std::sync::Arc::clone(arc),
+            MatrixRowStorage::Unique(row) => std::sync::Arc::new((**row).clone()),
+        }
     }
 
     /// Whether both handles name one shared row, not merely equal ones.
+    #[inline]
     pub fn is_same_row(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
+        match (&self.0, &other.0) {
+            (MatrixRowStorage::Shared(a), MatrixRowStorage::Shared(b)) => {
+                std::sync::Arc::ptr_eq(a, b)
+            }
+            _ => false,
+        }
     }
 }
 
 impl std::ops::Deref for MatrixRow {
     type Target = GlyphRow;
 
+    #[inline]
     fn deref(&self) -> &GlyphRow {
-        &self.0
+        match &self.0 {
+            MatrixRowStorage::Unique(row) => row,
+            MatrixRowStorage::Shared(arc) => arc,
+        }
     }
 }
 
 impl AsRef<GlyphRow> for MatrixRow {
+    #[inline]
     fn as_ref(&self) -> &GlyphRow {
-        &self.0
+        self
     }
 }
 
@@ -2115,6 +2224,14 @@ impl GlyphMatrix {
                 let row = MatrixRow::make_mut(row);
                 row.hash = row.compute_hash();
             }
+        }
+    }
+
+    /// Promote every uniquely owned row in this matrix into shared copy-on-write
+    /// storage before sealing/retaining the matrix.
+    pub fn share_rows(&mut self) {
+        for row in &mut self.rows {
+            row.share();
         }
     }
 }

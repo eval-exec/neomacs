@@ -236,7 +236,7 @@ impl DisplayMediaReplacementProperty {
             (self, &media.kind),
             (
                 Self::Image,
-                crate::display_item::DisplayMediaReplacementKind::Image { .. }
+                crate::display_item::DisplayMediaReplacementKind::Image(_)
                     | crate::display_item::DisplayMediaReplacementKind::EmptyImageSlice
             ) | (
                 Self::Video,

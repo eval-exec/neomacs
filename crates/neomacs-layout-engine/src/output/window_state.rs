@@ -857,7 +857,8 @@ impl OutputWindowRowGrid {
         }
     }
 
-    fn into_matrix(self) -> GlyphMatrix {
+    fn into_matrix(mut self) -> GlyphMatrix {
+        self.matrix.share_rows();
         self.matrix
     }
 
@@ -990,9 +991,10 @@ impl OutputWindowRowGrid {
         let Some(slot) = self.matrix.rows.get_mut(row) else {
             return;
         };
-        // A freshly built row replaces the slot wholesale; assigning the Arc
-        // avoids a make_mut copy of whatever shared row was there before.
-        *slot = MatrixRow::new(source);
+        // A freshly built row replaces the slot wholesale; assigning a unique
+        // row avoids both a make_mut copy of any shared row and atomic refcount
+        // operations during subsequent edits before sealing.
+        *slot = MatrixRow::new_unique(source);
     }
 
     /// Install a complete, ALREADY bidi-finalized (visual-order) row verbatim
@@ -1025,9 +1027,13 @@ impl OutputWindowRowGrid {
             self.pending_paragraph_directions.resize(rows, None);
         }
         self.clear_finalized(begin.row);
-        let Some(row) = self.row_mut(begin.row) else {
+        let Some(slot) = self.matrix.rows.get_mut(begin.row) else {
             return;
         };
+        if !slot.enabled {
+            *slot = MatrixRow::new_unique(GlyphRow::new(GlyphRowRole::Text));
+        }
+        let row = MatrixRow::make_mut(slot);
         begin.apply_to_row(row);
     }
 

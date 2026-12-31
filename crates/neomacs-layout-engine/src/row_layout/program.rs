@@ -259,10 +259,10 @@ impl Measurements {
             .chars()
             .chain(std::iter::once(' '))
             .chain(match &item.kind {
-                DisplayItemKind::Stretch(DisplayStretch {
-                    width: DisplayStretchWidth::RelativeToSource { source, .. },
-                    ..
-                }) => source.as_rust_char(),
+                DisplayItemKind::Stretch(stretch) => match &stretch.width {
+                    DisplayStretchWidth::RelativeToSource { source, .. } => source.as_rust_char(),
+                    _ => None,
+                },
                 _ => None,
             })
         {
@@ -472,11 +472,13 @@ impl RowProgram {
         items.iter().all(|item| match &item.kind {
             DisplayItemKind::TextRun(_) => true,
             DisplayItemKind::SourceMappedText(_) => true,
-            DisplayItemKind::Stretch(DisplayStretch {
-                width: DisplayStretchWidth::RelativeToSource { source, .. },
-                ..
-            }) => source.as_rust_char().is_some(),
-            DisplayItemKind::Stretch(_) | DisplayItemKind::RowBreak(_) => true,
+            DisplayItemKind::Stretch(stretch) => match &stretch.width {
+                DisplayStretchWidth::RelativeToSource { source, .. } => {
+                    source.as_rust_char().is_some()
+                }
+                _ => true,
+            },
+            DisplayItemKind::RowBreak(_) => true,
             _ => false,
         })
     }
@@ -1133,7 +1135,7 @@ impl RowProgram {
                 None
             };
             if let DisplayItemKind::SourceMappedText(mapped) = &render_item.source_item().kind
-                && let Some(measurement_face) = mapped.measurement_face
+                && let Some(measurement_face) = mapped.measurement_face()
             {
                 // A pushed `'display` string emits per-glyph hit slots (matching
                 // canonical layout and GNU `row->glyphs[TEXT_AREA][it.hpos]`),
@@ -1535,7 +1537,7 @@ fn measure_item_text_run(
 
 fn item_measurement_face(item: &DisplayItem, paint_face: FaceId) -> FaceId {
     match &item.kind {
-        DisplayItemKind::SourceMappedText(text) => text.measurement_face.unwrap_or(paint_face),
+        DisplayItemKind::SourceMappedText(text) => text.measurement_face().unwrap_or(paint_face),
         _ => paint_face,
     }
 }

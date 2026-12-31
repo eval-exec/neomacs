@@ -141,10 +141,9 @@ impl DisplayRowSourceState {
 
         let item = self.pending_item.as_ref()?;
         let position = match &item.kind {
-            DisplayItemKind::SourceMappedText(mapped) => mapped
-                .glyph_string_start
-                .as_ref()
-                .unwrap_or(&item.span.start),
+            DisplayItemKind::SourceMappedText(mapped) => {
+                mapped.glyph_string_start().unwrap_or(&item.span.start)
+            }
             DisplayItemKind::TextRun(_)
             | DisplayItemKind::ControlChar { .. }
             | DisplayItemKind::Glyphless(_)

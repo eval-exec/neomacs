@@ -2162,6 +2162,19 @@ impl BufferTextSnapshot {
             .text_props_get_property_at_emacs_byte_pos(pos, name)
     }
 
+    pub fn text_prop_at_char_pos(&self, pos: CharPos0, name: Value) -> Option<Value> {
+        self.text.text_props_get_property_at_char_pos(pos, name)
+    }
+
+    pub fn text_prop_at_char_pos_known_possible(
+        &self,
+        pos: CharPos0,
+        name: Value,
+    ) -> Option<Value> {
+        self.text
+            .text_props_get_property_at_char_pos_known_possible(pos, name)
+    }
+
     pub fn next_text_prop_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
@@ -2175,6 +2188,11 @@ impl BufferTextSnapshot {
     ) -> Option<EmacsBytePos> {
         self.text
             .text_props_next_interval_boundary_after_emacs_byte_pos(pos)
+    }
+
+    pub fn next_text_prop_boundary_after_char_pos(&self, pos: CharPos0) -> Option<CharPos0> {
+        self.text
+            .text_props_next_interval_boundary_after_char_pos(pos)
     }
 
     pub fn text_props_has_property_anywhere(&self, name: Value) -> bool {
@@ -4287,6 +4305,18 @@ impl Buffer {
             .text_props_get_property_at_char_pos(pos.min(self.total_char_end_pos()), name)
     }
 
+    pub fn text_props_get_property_at_char_pos_known_possible(
+        &self,
+        pos: CharPos0,
+        name: Value,
+    ) -> Option<Value> {
+        self.text
+            .text_props_get_property_at_char_pos_known_possible(
+                pos.min(self.total_char_end_pos()),
+                name,
+            )
+    }
+
     #[inline]
     pub(crate) fn with_point_text_property_read<R>(
         &self,
@@ -4940,6 +4970,14 @@ impl Buffer {
             .text_props_next_interval_boundary_after_emacs_byte_pos(
                 self.clamped_emacs_byte_pos(pos),
             )
+    }
+
+    pub fn text_props_next_interval_boundary_after_char_pos(
+        &self,
+        pos: CharPos0,
+    ) -> Option<CharPos0> {
+        self.text
+            .text_props_next_interval_boundary_after_char_pos(pos.min(self.total_char_end_pos()))
     }
 
     pub(crate) fn text_props_previous_interval_boundary_before_emacs_byte_pos(

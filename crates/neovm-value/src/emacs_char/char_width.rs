@@ -465,8 +465,14 @@ fn codepoint_in_sorted_ranges(cp: u32, ranges: &[(u32, u32)]) -> bool {
 }
 
 /// Character width for display purposes (East Asian width).
+#[inline]
 pub fn char_width(c: char) -> usize {
     let cp = c as u32;
+    // GNU `CHARACTER_WIDTH` returns 1 for printable ASCII before the
+    // char-width-table lookup. Check the common printable ASCII range first.
+    if (0x20..0x7f).contains(&cp) {
+        return 1;
+    }
     // Control characters with dedicated rendering widths.
     if cp == 0x09 {
         return 8; // TAB advances to tab stop
@@ -479,11 +485,6 @@ pub fn char_width(c: char) -> usize {
     }
     if (0x80..=0x9f).contains(&cp) {
         return 4; // octal escaped control bytes
-    }
-    // GNU `CHARACTER_WIDTH` returns 1 for printable ASCII before the
-    // char-width-table lookup.
-    if cp < 0x80 {
-        return 1;
     }
     // Non-spacing marks
     if is_zero_width(c) {

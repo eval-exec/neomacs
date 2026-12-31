@@ -103,7 +103,7 @@ impl DisplaySourceNaturalMeasurementRequest {
         SingleDisplayItemAppendContext::for_source_walk(base_face, face_id, frame)
             .measure_width_naturally(
                 state,
-                source_item.clone(),
+                source_item,
                 position,
                 self.source_item().append_kind(),
             )
@@ -722,12 +722,7 @@ impl DisplaySourceSpecialCharAppendOutcome {
         if !target.should_capture_visible_glyph_at(charpos, point_charpos) {
             return;
         }
-        let first_slot = self
-            .progress
-            .slots()
-            .iter()
-            .find(|slot| !slot.is_left_hscroll_hidden())
-            .or_else(|| self.progress.slots().first());
+        let first_slot = self.progress.first_visible_or_first_slot();
         let (Some(first_slot), Some(first_glyph)) = (first_slot, self.first_glyph.as_ref()) else {
             return;
         };
@@ -1016,7 +1011,7 @@ impl<'a> DisplaySourceItemAppendContext<'a> {
         fallback_kind: DisplayRowAppendKind,
     ) -> Option<f32> {
         self.single_item
-            .measure_width_naturally(state, item.clone(), position, fallback_kind)
+            .measure_width_naturally(state, item, position, fallback_kind)
     }
 
     pub(crate) fn measure_source_display_item_width_to_text_row(
@@ -1028,7 +1023,7 @@ impl<'a> DisplaySourceItemAppendContext<'a> {
     ) -> f32 {
         self.single_item.measure_width_with_source_fallback(
             state,
-            item.clone(),
+            item,
             position,
             source_item.append_kind(),
             source_item.fallback_width(),

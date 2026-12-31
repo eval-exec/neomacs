@@ -1642,7 +1642,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                 }
             };
             if progress.status() == DisplayRowAppendStatus::Clipped
-                && progress.slots().is_empty()
+                && !progress.has_slots()
                 && row.glyphs[GlyphArea::Text.index()].len() == before_text_glyph
                 && before_row_had_glyphs
                 && before_row_height > 0.0
@@ -1655,7 +1655,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
             }
             if may_advance_without_glyph
                 && row.glyphs[GlyphArea::Text.index()].len() == before_text_glyph
-                && progress.slots().is_empty()
+                && !progress.has_slots()
                 && progress.metrics().has_positive_width()
             {
                 glyphless_advances.push(DisplayRowGlyphlessAdvance {
