@@ -600,6 +600,17 @@ impl<'a> BufferManagerMut<'a> {
     }
 
     #[inline]
+    pub(crate) fn insert_measured_emacs_bytes_into_buffer(
+        &mut self,
+        permit: &super::ModificationPermit,
+        bytes: &[u8],
+        char_len: super::CharLen,
+    ) -> Option<()> {
+        self.manager
+            .insert_measured_emacs_bytes_into_buffer(permit, bytes, char_len)
+    }
+
+    #[inline]
     pub fn insert_text_before_markers(
         &mut self,
         permit: &super::ModificationPermit,

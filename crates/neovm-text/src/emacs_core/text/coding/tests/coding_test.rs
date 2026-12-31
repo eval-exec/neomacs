@@ -4426,3 +4426,93 @@ fn coding_public_plist_survives_gc_from_manager_roots_after_cache_invalidation()
     assert_eq!(payload.cons_car(), Value::fixnum(73));
     assert_eq!(payload.cons_cdr(), Value::fixnum(91));
 }
+
+#[test]
+fn swar_printable_ascii_word_matches_bytewise_across_all_lanes_and_bytes() {
+    for lane in 0..8 {
+        for byte in 0u8..=255 {
+            let mut buf = [b'a'; 8];
+            buf[lane] = byte;
+            let expected = (0x20..=0x7F).contains(&byte);
+            assert_eq!(
+                is_printable_ascii_word(u64::from_ne_bytes(buf)),
+                expected,
+                "lane={lane} byte={byte:#04x}"
+            );
+        }
+    }
+    // Check adjacent boundary pairs (`0x1f`/`0x20` and `0x7f`/`0x80`) cannot
+    // cancel borrows across lanes.
+    assert!(is_printable_ascii_word(u64::from_ne_bytes([
+        0x20, 0x7f, 0x20, 0x7f, 0x20, 0x7f, 0x20, 0x7f
+    ])));
+    assert!(!is_printable_ascii_word(u64::from_ne_bytes([
+        0x20, 0x1f, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20
+    ])));
+    assert!(!is_printable_ascii_word(u64::from_ne_bytes([
+        0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x00
+    ])));
+    assert!(!is_printable_ascii_word(u64::from_ne_bytes([
+        0x7f, 0x80, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f
+    ])));
+}
+
+#[test]
+fn swar_detect_utf8_and_scan_undecided_preserve_counts_across_alignments() {
+    crate::test_utils::init_test_tracing();
+    // Test UTF-8 detection and undecided scanning at every byte alignment 0..16,
+    // covering ASCII-only, 2/3/4-byte UTF-8, invalid trailing bytes, NUL, and CR/LF.
+    let mgr = CodingSystemManager::new();
+    for pad in 0..16 {
+        let mut valid = vec![b'x'; pad];
+        valid.extend_from_slice("café 好好 🚀\n".as_bytes());
+        valid.extend_from_slice(&vec![b'y'; 23]);
+        let expected_chars = pad + 10 + 23; // c,a,f,é,' ',好,好,' ',🚀,\n
+        let mut di = DetectInfo::default();
+        assert!(detect_utf_8::<true>(
+            &valid,
+            0,
+            false,
+            SourceBlock::Last,
+            &mut di
+        ));
+        assert_eq!(
+            di.utf8_extent,
+            CanonicalUtf8Extent::Complete {
+                chars: expected_chars
+            },
+            "pad={pad}"
+        );
+
+        let mut invalid = vec![b'x'; pad];
+        invalid.push(0xFF);
+        invalid.extend_from_slice(&vec![b'z'; 17]);
+        let mut di_bad = DetectInfo::default();
+        assert!(!detect_utf_8::<true>(
+            &invalid,
+            0,
+            false,
+            SourceBlock::Last,
+            &mut di_bad
+        ));
+
+        let mut with_nul = vec![b'x'; pad];
+        with_nul.push(0xC3);
+        with_nul.push(0xA9);
+        with_nul.extend_from_slice(&vec![b'a'; 17]);
+        with_nul.push(0x00);
+        let (detected, _) = detect_highest_coding_system_with_file_evidence::<true>(
+            &mgr,
+            &with_nul,
+            SourceBlock::More,
+            SymbolMode::Bare,
+            false,
+            false,
+        );
+        assert_eq!(
+            detected,
+            DetectedBase::Rebase(intern("no-conversion")),
+            "NUL after 8-bit must still trigger no-conversion at pad={pad}"
+        );
+    }
+}

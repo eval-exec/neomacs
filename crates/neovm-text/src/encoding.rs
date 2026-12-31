@@ -7144,6 +7144,19 @@ impl<'a> ProvenFileGap<'a> {
         }
     }
 
+    /// When this proof leaves the caller's exact input slice byte-for-byte
+    /// unchanged (valid canonical UTF-8 Unix or pure ASCII Unix), return its
+    /// exact character count so file-I/O callers can insert the source bytes
+    /// directly without allocating and copying a temporary `LispString`.
+    fn unchanged_source_chars(&self) -> Option<usize> {
+        use crate::emacs_core::coding::ResolvedEol;
+        match self {
+            Self::Unchanged(validated) => Some(validated.chars),
+            Self::Ascii(ascii) if ascii.eol.eol() == ResolvedEol::Unix => Some(ascii.bytes.len()),
+            Self::Ascii(_) => None,
+        }
+    }
+
     fn into_text(self, dst_multibyte: bool, run: &mut CodingRun<'_>) -> DecodedCoreText {
         match self {
             Self::Unchanged(validated) => DecodedCoreText::Owned(validated.into_text()),
@@ -8850,6 +8863,44 @@ pub fn encode_file_region_in_context<H: TextHost>(
     )
 }
 
+/// File decode output that preserves zero-copy unchanged source proofs for
+/// file-I/O callers that own the raw byte buffer.
+#[doc(hidden)]
+pub enum DecodedFileStorage {
+    /// The decoder proved the caller's exact input bytes decode unchanged
+    /// (valid canonical UTF-8 Unix or pure ASCII Unix) with `produced_chars`
+    /// characters and `multibyte` representation.
+    UnchangedSource {
+        coding_system: neovm_value::intern::SymId,
+        produced_chars: i64,
+        multibyte: bool,
+    },
+    Text {
+        text: neovm_value::heap_types::LispString,
+        coding_system: neovm_value::intern::SymId,
+        produced_chars: i64,
+    },
+    AlreadyInserted {
+        coding_system: neovm_value::intern::SymId,
+        produced_chars: i64,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RawDecodeOutput {
+    LispString,
+    AllowUnchangedSource,
+}
+
+enum RawDecodeResult {
+    Text(neovm_value::heap_types::LispString, SymId),
+    UnchangedSource {
+        coding_system: SymId,
+        chars: usize,
+        multibyte: bool,
+    },
+}
+
 /// A file decode result whose coding-system selection remains an interned
 /// protocol value until the file-I/O boundary needs its Lisp name.
 #[doc(hidden)]
@@ -8944,9 +8995,32 @@ fn decode_raw_bytes_in_context<H: TextHost>(
     entry: CodingEntry,
     run: &mut CodingRun<'_>,
 ) -> Result<(neovm_value::heap_types::LispString, SymId), neovm_value::error::Flow> {
+    match decode_raw_bytes_in_context_mode(
+        ctx,
+        bytes,
+        coding,
+        entry,
+        run,
+        RawDecodeOutput::LispString,
+    )? {
+        RawDecodeResult::Text(text, used) => Ok((text, used)),
+        RawDecodeResult::UnchangedSource { .. } => {
+            unreachable!("LispString mode never returns UnchangedSource")
+        }
+    }
+}
+
+fn decode_raw_bytes_in_context_mode<H: TextHost>(
+    ctx: &mut H,
+    bytes: &[u8],
+    coding: RuntimeCodingSystem,
+    entry: CodingEntry,
+    run: &mut CodingRun<'_>,
+    output_mode: RawDecodeOutput,
+) -> Result<RawDecodeResult, neovm_value::error::Flow> {
     let roots = ctx.save_specpdl_roots();
     ctx.push_specpdl_root(Value::from_sym_id(coding.symbol()));
-    let result = decode_raw_bytes_in_context_body(ctx, bytes, coding, entry, run);
+    let result = decode_raw_bytes_in_context_body(ctx, bytes, coding, entry, run, output_mode);
     ctx.restore_specpdl_roots(roots);
     result
 }
@@ -8957,7 +9031,8 @@ fn decode_raw_bytes_in_context_body<H: TextHost>(
     coding_name: RuntimeCodingSystem,
     entry: CodingEntry,
     run: &mut CodingRun<'_>,
-) -> Result<(neovm_value::heap_types::LispString, SymId), neovm_value::error::Flow> {
+    output_mode: RawDecodeOutput,
+) -> Result<RawDecodeResult, neovm_value::error::Flow> {
     debug_assert!(!entry.has_identity_fast_path());
     debug_assert!(entry.reports_coding_result());
 
@@ -9031,7 +9106,53 @@ fn decode_raw_bytes_in_context_body<H: TextHost>(
             .as_bare_symbol_id()
             .filter(|&symbol| symbol != intern("nil"))
             .expect("a successful context-aware decode records its concrete coding system");
-        return Ok((text, used));
+        return Ok(RawDecodeResult::Text(text, used));
+    }
+
+    if output_mode == RawDecodeOutput::AllowUnchangedSource {
+        let skips_decode_translation = effective_decoder == EffectiveDecoder::RetainedUndecided
+            || codecs.custom_raw_text
+            || matches!(codecs.fallback, NativeFallback::RawText)
+            || codecs.coding_type == intern("raw-text");
+        let prepare_mule_destination = codecs.emacs_mule
+            && matches!(run.mule_destination, Some(MuleDestination::Requested(_)));
+        let decode_translation = if skips_decode_translation || prepare_mule_destination {
+            crate::emacs_core::coding::ResolvedTranslationTables::empty()
+        } else {
+            crate::emacs_core::coding::ResolvedTranslationTables::resolve_registered(
+                ctx, coding, false,
+            )
+        };
+        let decoded_eol = runtime_coding_eol(ctx.coding_systems(), coding);
+        if let Some(proven) = ProvenFileGap::from_detected(
+            &input,
+            ctx,
+            entry,
+            coding,
+            &codecs,
+            run.dst_multibyte,
+            &decode_translation,
+            decoded_eol,
+            run,
+        ) {
+            run.record(SourceConsumed::all(proven.bytes()));
+            let reported =
+                adjusted_coding_name(ctx.coding_systems(), reported_coding, proven.eol());
+            let used = reported.symbol();
+            ctx.set_variable_by_name("last-coding-system-used", Value::from_sym_id(used));
+            if let Some(chars) = proven.unchanged_source_chars() {
+                if !run.dst_multibyte {
+                    run.record_produced_chars(chars as i64);
+                }
+                return Ok(RawDecodeResult::UnchangedSource {
+                    coding_system: used,
+                    chars,
+                    multibyte: run.dst_multibyte,
+                });
+            }
+            let text = proven.into_text(run.dst_multibyte, run).into_lisp_string();
+            return Ok(RawDecodeResult::Text(text, used));
+        }
     }
 
     let (decoded, reported_coding) = decode_non_hook_bytes_core(
@@ -9049,7 +9170,23 @@ fn decode_raw_bytes_in_context_body<H: TextHost>(
     let text = decoded.into_lisp_string();
     let used = reported_coding.symbol();
     ctx.set_variable_by_name("last-coding-system-used", Value::from_sym_id(used));
-    Ok((text, used))
+    Ok(RawDecodeResult::Text(text, used))
+}
+
+#[doc(hidden)]
+pub fn decode_file_storage_in_context<H: TextHost>(
+    ctx: &mut H,
+    bytes: &[u8],
+    coding: RuntimeCodingSystem,
+    target: FileDecodeTarget,
+) -> Result<DecodedFileStorage, neovm_value::error::Flow> {
+    decode_file_bytes_impl(
+        ctx,
+        bytes,
+        coding,
+        target,
+        RawDecodeOutput::AllowUnchangedSource,
+    )
 }
 
 #[doc(hidden)]
@@ -9059,6 +9196,36 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
     coding: RuntimeCodingSystem,
     target: FileDecodeTarget,
 ) -> Result<DecodedFileBytes, neovm_value::error::Flow> {
+    match decode_file_bytes_impl(ctx, bytes, coding, target, RawDecodeOutput::LispString)? {
+        DecodedFileStorage::Text {
+            text,
+            coding_system,
+            produced_chars,
+        } => Ok(DecodedFileBytes::Text {
+            text,
+            coding_system,
+            produced_chars,
+        }),
+        DecodedFileStorage::AlreadyInserted {
+            coding_system,
+            produced_chars,
+        } => Ok(DecodedFileBytes::AlreadyInserted {
+            coding_system,
+            produced_chars,
+        }),
+        DecodedFileStorage::UnchangedSource { .. } => {
+            unreachable!("LispString mode never returns UnchangedSource")
+        }
+    }
+}
+
+fn decode_file_bytes_impl<H: TextHost>(
+    ctx: &mut H,
+    bytes: &[u8],
+    coding: RuntimeCodingSystem,
+    target: FileDecodeTarget,
+    output_mode: RawDecodeOutput,
+) -> Result<DecodedFileStorage, neovm_value::error::Flow> {
     let visit_requirement = if let FileDecodeTarget::Visit(buffer) = target {
         let requirement = file_read_decoding_in_context(ctx, coding);
         // GNU fileio.c:5088-5105 changes VISIT (without REPLACE) to unibyte
@@ -9107,7 +9274,14 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
         };
         if !decode {
             let coding = context_coding_name(ctx, Value::from_sym_id(coding.symbol()))?;
-            return Ok(DecodedFileBytes::Text {
+            if output_mode == RawDecodeOutput::AllowUnchangedSource {
+                return Ok(DecodedFileStorage::UnchangedSource {
+                    coding_system: coding.symbol(),
+                    produced_chars: bytes.len() as i64,
+                    multibyte: false,
+                });
+            }
+            return Ok(DecodedFileStorage::Text {
                 text: neovm_value::heap_types::LispString::from_unibyte(bytes.to_vec()),
                 coding_system: coding.symbol(),
                 produced_chars: bytes.len() as i64,
@@ -9125,7 +9299,7 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
         FileDecodeTarget::Visit(buffer) => Some(mule_destination::Request::FileGap { buffer }),
     };
     run.mule_destination = request.map(MuleDestination::Requested);
-    let (text, coding_system) = decode_raw_bytes_in_context(
+    let decoded = decode_raw_bytes_in_context_mode(
         ctx,
         bytes,
         coding,
@@ -9136,9 +9310,20 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
         // `CODING_MODE_LAST_BLOCK` still CLEAR.
         CodingEntry::FileGap,
         &mut run,
+        output_mode,
     )?;
     if let Some(MuleDestination::Written(mut written)) = run.mule_destination.take() {
-        let produced_chars = run.produced_chars().unwrap_or(text.schars() as i64);
+        let (coding_system, produced_chars) = match decoded {
+            RawDecodeResult::Text(text, coding_system) => (
+                coding_system,
+                run.produced_chars().unwrap_or(text.schars() as i64),
+            ),
+            RawDecodeResult::UnchangedSource {
+                coding_system,
+                chars,
+                ..
+            } => (coding_system, run.produced_chars().unwrap_or(chars as i64)),
+        };
         if matches!(
             target,
             FileDecodeTarget::PreparedInsert(_, _, FileReadBudget::Positive)
@@ -9147,16 +9332,27 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
             written.notify_after_change(ctx, false)?;
         }
         written.finish(ctx, false)?;
-        Ok(DecodedFileBytes::AlreadyInserted {
+        Ok(DecodedFileStorage::AlreadyInserted {
             coding_system,
             produced_chars,
         })
     } else {
-        Ok(DecodedFileBytes::Text {
-            produced_chars: run.produced_chars().unwrap_or(text.schars() as i64),
-            text,
-            coding_system,
-        })
+        match decoded {
+            RawDecodeResult::Text(text, coding_system) => Ok(DecodedFileStorage::Text {
+                produced_chars: run.produced_chars().unwrap_or(text.schars() as i64),
+                text,
+                coding_system,
+            }),
+            RawDecodeResult::UnchangedSource {
+                coding_system,
+                chars,
+                multibyte,
+            } => Ok(DecodedFileStorage::UnchangedSource {
+                coding_system,
+                produced_chars: run.produced_chars().unwrap_or(chars as i64),
+                multibyte,
+            }),
+        }
     }
 }
 

@@ -6194,7 +6194,7 @@ struct DetectInfo {
 /// overlong encodings, surrogates and out-of-Unicode four-byte sequences;
 /// those retain the existing decoder path. Five-byte forms are rejected
 /// outright rather than accepted with unavailable reuse evidence.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 enum CanonicalUtf8Extent {
     #[default]
     Unavailable,
@@ -6320,6 +6320,21 @@ impl SourceBlock {
     }
 }
 
+/// True iff every byte in `word` is printable ASCII (`0x20..=0x7F`):
+/// neither high-bit (`>= 0x80`) nor control (`< 0x20`, including `\0`, `\n`,
+/// `\r`, `ESC`, `SO`, `SI`).
+///
+/// Proof: when `(word & HIGH_BITS) == 0`, every byte `b < 0x80`. Subtracting
+/// `0x20` from each lane borrows into bit 7 iff that lane has `b < 0x20`; the
+/// least-significant lane with `b < 0x20` receives no incoming borrow, so its
+/// bit 7 is guaranteed `1`.
+#[inline]
+fn is_printable_ascii_word(word: u64) -> bool {
+    const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
+    const CTRL_FLOOR: u64 = 0x2020_2020_2020_2020;
+    ((word & HIGH_BITS) | (word.wrapping_sub(CTRL_FLOOR) & HIGH_BITS)) == 0
+}
+
 /// Port of coding.c `detect_coding_utf_8`.
 fn detect_utf_8<const CARRY_FILE_GAP: bool>(
     bytes: &[u8],
@@ -6350,6 +6365,23 @@ fn detect_utf_8<const CARRY_FILE_GAP: bool>(
     let mut src = DetectSrc::new(bytes, start, multibytep);
 
     loop {
+        // Fast 8-byte ASCII skip for raw external bytes (`!multibytep`): every
+        // byte `< 0x80` (including `\r`, `\n`, `\t`, `\0`) advances both `pos`
+        // and `nchars` by 1 and leaves `canonical` unchanged.
+        if !multibytep {
+            while src.pos + 8 <= nbytes {
+                let word = u64::from_ne_bytes(
+                    bytes[src.pos..src.pos + 8]
+                        .try_into()
+                        .expect("8-byte slice"),
+                );
+                if (word & 0x8080_8080_8080_8080) != 0 {
+                    break;
+                }
+                src.pos += 8;
+                nchars += 8;
+            }
+        }
         let src_base = src.pos;
         let Some(c) = src.next() else {
             return detect_utf_8_no_more::<CARRY_FILE_GAP>(
@@ -7465,6 +7497,32 @@ fn scan_undecided<const CARRY_FILE_GAP: bool>(
     // detector when an ESC/SI/SO appears before any 8-bit byte.
     let mut i = 0usize;
     while i < bytes.len() {
+        // Skip 8-byte chunks of printable ASCII (`0x20..=0x7F`): none of them
+        // can be 8-bit, NUL, EOL (`\r`/`\n`), or ISO-2022 escape (`ESC`/`SO`/`SI`).
+        if !eight_bit_found {
+            while i + 8 <= bytes.len() {
+                let word = u64::from_ne_bytes(bytes[i..i + 8].try_into().expect("8-byte slice"));
+                if !is_printable_ascii_word(word) {
+                    break;
+                }
+                i += 8;
+                head_ascii += 8;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+        } else {
+            while i + 8 <= bytes.len() {
+                let word = u64::from_ne_bytes(bytes[i..i + 8].try_into().expect("8-byte slice"));
+                if !is_printable_ascii_word(word) {
+                    break;
+                }
+                i += 8;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+        }
         let c = bytes[i];
         if c & 0x80 != 0 {
             eight_bit_found = true;
