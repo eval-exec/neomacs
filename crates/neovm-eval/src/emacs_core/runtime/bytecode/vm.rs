@@ -10371,96 +10371,6 @@ impl<'a> Vm<'a> {
         self.ctx.assign_setq_dynamic_by_id(name_id, value).map(drop)
     }
 
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    #[doc(hidden)]
-    pub fn lookup_var(&mut self, name: &str) -> EvalResult {
-        if name.starts_with(':') {
-            return Ok(Value::from_kw_id(intern(&format!(":{name}"))));
-        }
-
-        let name_id = intern(name);
-        // Match GNU eval_sub: lexical environment lookup happens before
-        // alias resolution fallback.
-        if let Some(val) = self.ctx.lexenv_lookup_cached_in(self.ctx.lexenv, name_id) {
-            return Ok(val);
-        }
-        let resolved = crate::emacs_core::builtins::symbols::resolve_variable_alias_id_in_obarray(
-            &self.ctx.obarray,
-            name_id,
-        )?;
-        if resolved != name_id
-            && let Some(val) = self.ctx.lexenv_lookup_cached_in(self.ctx.lexenv, resolved)
-        {
-            return Ok(val);
-        }
-
-        // specbind writes directly to obarray, so dynamic stack lookup is
-        // no longer needed — fall through to obarray lookup.
-
-        // GNU `bytecode.c:Bvarref` falls back to `Fsymbol_value`,
-        // not the raw symbol cell. Use the shared runtime reader so
-        // bytecode observes the same forwarded/localized semantics as
-        // tree-walk eval.
-        if let Some(val) = self
-            .ctx
-            .visible_runtime_variable_value_by_id_resolved(resolved)
-        {
-            return Ok(val);
-        }
-
-        Err(signal(
-            LispCondition::VoidVariable,
-            vec![Value::from_sym_id(intern(name))],
-        ))
-    }
-
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    #[doc(hidden)]
-    pub fn assign_var(&mut self, name: &str, value: Value) -> Result<(), Flow> {
-        let name_id = intern(name);
-        let resolved = crate::emacs_core::builtins::symbols::resolve_variable_alias_id_in_obarray(
-            &self.ctx.obarray,
-            name_id,
-        )?;
-        if let Some(cell_id) = self.ctx.lexenv_assq_cached_in(self.ctx.lexenv, name_id) {
-            lexenv_set(cell_id, value);
-            return Ok(());
-        }
-        if resolved != name_id
-            && let Some(cell_id) = self.ctx.lexenv_assq_cached_in(self.ctx.lexenv, resolved)
-        {
-            lexenv_set(cell_id, value);
-            return Ok(());
-        }
-
-        // specbind writes directly to obarray, so dynamic stack mutation
-        // is no longer needed — fall through to obarray write.
-
-        // GNU `set_internal`'s `SYMBOL_NOWRITE` arm (`src/data.c:1687-1697`).
-        use neovm_value::symbol::ConstantWrite;
-        match self.ctx.obarray.classify_constant_write(resolved, value) {
-            ConstantWrite::Writable => {}
-            ConstantWrite::KeywordSelfAssign => return Ok(()),
-            ConstantWrite::Refused => {
-                return Err(signal(
-                    LispCondition::SettingConstant,
-                    vec![Value::from_sym_id(intern(name))],
-                ));
-            }
-        }
-
-        let where_value = self.ctx.variable_watcher_where_for_set_by_id(resolved);
-        self.run_variable_watchers_by_id_with_where(
-            resolved,
-            &value,
-            &Value::NIL,
-            "set",
-            &where_value,
-        )?;
-        crate::emacs_core::eval::set_runtime_binding_in_state(&mut *self.ctx, resolved, value)?;
-        Ok(())
-    }
-
     #[doc(hidden)]
     pub fn run_variable_watchers_by_id(
         &mut self,
@@ -10602,39 +10512,6 @@ impl<'a> Vm<'a> {
                 vec![Value::from_sym_id(intern(predicate)), *val],
             )),
         }
-    }
-
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    #[doc(hidden)]
-    pub fn case_fold_search_enabled(&mut self) -> bool {
-        self.lookup_var("case-fold-search")
-            .map(|value| !value.is_nil())
-            .unwrap_or(true)
-    }
-
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    #[doc(hidden)]
-    pub fn visible_variable_value_or_nil(&self, name: &str) -> Value {
-        let name_id = intern(name);
-        if let Some(value) = self.ctx.lexenv_lookup_cached_in(self.ctx.lexenv, name_id) {
-            return value;
-        }
-        // specbind writes directly to obarray, so no dynamic stack lookup needed.
-        if let Some(buffer) = self.ctx.edit.buffers.current_buffer()
-            && let Some(binding) = buffer.get_buffer_local_binding(name)
-        {
-            return binding.as_value().unwrap_or(Value::NIL);
-        }
-        if let Some(value) = self.ctx.builtin_var_value_by_name(name) {
-            return value;
-        }
-        if name == "nil" {
-            return Value::NIL;
-        }
-        if name == "t" {
-            return Value::T;
-        }
-        Value::NIL
     }
 
     /// GNU `bytecode.c:795-799`: a `Bcall` that found `debug_on_next_call` set
