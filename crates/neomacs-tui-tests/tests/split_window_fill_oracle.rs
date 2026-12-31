@@ -8,8 +8,11 @@ use neomacs_tui_tests::{TuiSession, compare_session_displays};
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/split_window_fill.el");
 
 /// The cases of the fixture, in its order.
-const CASES: [&str; 7] = [
+const CASES: [&str; 10] = [
     "short mode line",
+    "empty mode line",
+    "mode line that comes out empty",
+    "empty header line and tab line",
     "mode line of just that width",
     "space in the mode line",
     "short header line and tab line",

@@ -14,6 +14,16 @@
 (defvar split-fill-cases
   `(("short mode line"
      . ,(lambda () (setq mode-line-format "mode line") (split-fill-show t "text\n")))
+    ("empty mode line"
+     . ,(lambda () (setq mode-line-format "") (split-fill-show t "text\n")))
+    ("mode line that comes out empty"
+     . ,(lambda ()
+          (setq mode-line-format '("" (:eval nil) (nil "no")))
+          (split-fill-show t "text\n")))
+    ("empty header line and tab line"
+     . ,(lambda ()
+          (setq header-line-format "" tab-line-format "")
+          (split-fill-show t "text\n")))
     ("mode line of just that width"
      . ,(lambda ()
           (setq mode-line-format (make-string 39 ?m)) (split-fill-show t "text\n")))

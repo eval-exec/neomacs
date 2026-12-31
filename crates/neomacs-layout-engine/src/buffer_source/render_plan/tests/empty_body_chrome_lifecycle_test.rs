@@ -116,7 +116,6 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
         mode_line_display_row: 0,
         reserve_right_border_col: false,
         metrics,
-        buffer_name: "*empty-body-chrome*",
     };
     let face_attempt = crate::frame_face_arena::FrameFaceArena::default().begin_attempt();
     let mut builder = DisplayOutputBuilder::new();

@@ -134,15 +134,12 @@ impl MeasuredPositionChrome {
             evaluator.frame_manager().window_parameters_pairs(window),
             Some(window.0),
         );
-        let (plan, name) = {
+        let plan = {
             let source = evaluator
                 .buffer_manager()
                 .get(buffer)
                 .ok_or(MeasurementFailure::SourceChanged)?;
-            (
-                WindowChromeRowsPlan::new(params, source, resolver),
-                source.name_runtime_string_owned(),
-            )
+            WindowChromeRowsPlan::new(params, source, resolver)
         };
         builder.reset();
         let mut face_ids = match face_arena {
@@ -187,7 +184,6 @@ impl MeasuredPositionChrome {
             2,
             geometry.reserve_terminal_right_border_col,
             DisplayRowFallbackMetrics::from_window_defaults(params),
-            &name,
         );
         let services = ChromeRowRenderServices::new(
             font_metrics,
