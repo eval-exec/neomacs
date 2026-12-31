@@ -149,8 +149,101 @@ pub(crate) fn symbol_table_section_bytes(table: &DumpSymbolTable) -> Result<Vec<
     Ok(bytes)
 }
 
+fn decode_borrowed_name<'a>(
+    section: &'a [u8],
+    name_bytes: &[u8],
+    byte_data: &std::ops::Range<usize>,
+    idx: usize,
+) -> Result<neovm_value::intern::BorrowedDumpSymbolName<'a>, DumpError> {
+    let start = idx * NAME_ENTRY_SIZE;
+    let entry: SymbolNameEntry =
+        bytemuck::pod_read_unaligned(&name_bytes[start..start + NAME_ENTRY_SIZE]);
+    let byte_len = usize::try_from(entry.byte_len).map_err(|_| {
+        DumpError::ImageFormatError(format!("symbol name {idx} byte length overflows usize"))
+    })?;
+    let stored_len = byte_len.checked_add(1).ok_or_else(|| {
+        DumpError::ImageFormatError(format!("symbol name {idx} byte length overflows usize"))
+    })?;
+    let name_range = checked_range(
+        entry.byte_offset,
+        stored_len,
+        byte_data.len(),
+        "symbol name bytes",
+    )?;
+    let size = usize::try_from(entry.size).map_err(|_| {
+        DumpError::ImageFormatError(format!("symbol name {idx} char length overflows usize"))
+    })?;
+    validate_name_sizes(idx, entry.byte_len, entry.size, entry.size_byte)?;
+    let abs_start = byte_data.start + name_range.start;
+    if section[abs_start + byte_len] != 0 {
+        return Err(DumpError::ImageFormatError(format!(
+            "symbol name {idx} is missing GNU trailing NUL"
+        )));
+    }
+    Ok(neovm_value::intern::BorrowedDumpSymbolName {
+        bytes: &section[abs_start..abs_start + byte_len],
+        size,
+        size_byte: entry.size_byte,
+    })
+}
+
+fn decode_symbol_entry(
+    symbol_bytes: &[u8],
+    name_count: usize,
+    idx: usize,
+) -> Result<neovm_value::intern::BorrowedDumpSymbolEntry, DumpError> {
+    let start = idx * SYMBOL_ENTRY_SIZE;
+    let entry: SymbolEntry =
+        bytemuck::pod_read_unaligned(&symbol_bytes[start..start + SYMBOL_ENTRY_SIZE]);
+    if entry.flags & !SYMBOL_KNOWN_FLAGS != 0 {
+        return Err(DumpError::ImageFormatError(format!(
+            "symbol slot {idx} has unknown flags 0x{:x}",
+            entry.flags
+        )));
+    }
+    if entry.name_id as usize >= name_count {
+        return Err(DumpError::ImageFormatError(format!(
+            "symbol slot {idx} name id {} out of range for {name_count} names",
+            entry.name_id
+        )));
+    }
+    Ok(neovm_value::intern::BorrowedDumpSymbolEntry {
+        name_id: entry.name_id,
+        canonical: entry.flags & SYMBOL_CANONICAL_FLAG != 0,
+        multibyte_ascii: entry.flags & SYMBOL_MULTIBYTE_ASCII_FLAG != 0,
+    })
+}
+
+/// Zero-allocation read-only preflight over all name and symbol records so a
+/// malformed section fails BEFORE mutating the global symbol registry.
+fn validate_symbol_table_entries(
+    section: &[u8],
+    parsed: &ParsedSymbolTableLayout,
+) -> Result<(), DumpError> {
+    let name_bytes = &section[parsed.name_table.clone()];
+    let symbol_bytes = &section[parsed.symbol_table.clone()];
+    for idx in 0..parsed.name_count {
+        let _ = decode_borrowed_name(section, name_bytes, &parsed.byte_data, idx)?;
+    }
+    for idx in 0..parsed.symbol_count {
+        let sym = decode_symbol_entry(symbol_bytes, parsed.name_count, idx)?;
+        if sym.multibyte_ascii {
+            let name =
+                decode_borrowed_name(section, name_bytes, &parsed.byte_data, sym.name_id as usize)?;
+            if name.size_byte >= 0 || name.size != name.bytes.len() || !name.bytes.is_ascii() {
+                return Err(DumpError::ImageFormatError(format!(
+                    "symbol slot {idx} sets multibyte_ascii on non-unibyte-ASCII name {}",
+                    sym.name_id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn load_symbol_table_section(section: &[u8]) -> Result<(), DumpError> {
     let parsed = parse_section_layout(section)?;
+    validate_symbol_table_entries(section, &parsed)?;
     let name_bytes = &section[parsed.name_table.clone()];
     let symbol_bytes = &section[parsed.symbol_table.clone()];
     let byte_data = parsed.byte_data.clone();
@@ -158,64 +251,18 @@ pub(crate) fn load_symbol_table_section(section: &[u8]) -> Result<(), DumpError>
     let symbol_count = parsed.symbol_count;
 
     // SAFETY: `section` is backed by the process-lifetime mapped pdump image
-    // (`mmap_image::LoadedMmapImage`), and each name entry's trailing NUL byte
-    // is verified below before handing its slice to the interner.
+    // (`mmap_image::LoadedMmapImage`), and `validate_symbol_table_entries`
+    // verified every name entry's range, sizes, and trailing NUL byte plus
+    // every symbol entry's flags and name id above.
     unsafe {
         super::convert::load_symbol_table_mapped(
             name_count,
             |idx| {
-                let start = idx * NAME_ENTRY_SIZE;
-                let entry: SymbolNameEntry =
-                    bytemuck::pod_read_unaligned(&name_bytes[start..start + NAME_ENTRY_SIZE]);
-                let byte_len = usize::try_from(entry.byte_len)
-                    .map_err(|_| format!("symbol name {idx} byte length overflows usize"))?;
-                let stored_len = byte_len
-                    .checked_add(1)
-                    .ok_or_else(|| format!("symbol name {idx} byte length overflows usize"))?;
-                let name_range = checked_range(
-                    entry.byte_offset,
-                    stored_len,
-                    byte_data.len(),
-                    "symbol name bytes",
-                )
-                .map_err(|err| err.to_string())?;
-                let size = usize::try_from(entry.size)
-                    .map_err(|_| format!("symbol name {idx} char length overflows usize"))?;
-                validate_name_sizes(idx, entry.byte_len, entry.size, entry.size_byte)
-                    .map_err(|err| err.to_string())?;
-                let abs_start = byte_data.start + name_range.start;
-                if section[abs_start + byte_len] != 0 {
-                    return Err(format!("symbol name {idx} is missing GNU trailing NUL"));
-                }
-                Ok(neovm_value::intern::BorrowedDumpSymbolName {
-                    bytes: &section[abs_start..abs_start + byte_len],
-                    size,
-                    size_byte: entry.size_byte,
-                })
+                decode_borrowed_name(section, name_bytes, &byte_data, idx)
+                    .map_err(|err| err.to_string())
             },
             symbol_count,
-            |idx| {
-                let start = idx * SYMBOL_ENTRY_SIZE;
-                let entry: SymbolEntry =
-                    bytemuck::pod_read_unaligned(&symbol_bytes[start..start + SYMBOL_ENTRY_SIZE]);
-                if entry.flags & !SYMBOL_KNOWN_FLAGS != 0 {
-                    return Err(format!(
-                        "symbol slot {idx} has unknown flags 0x{:x}",
-                        entry.flags
-                    ));
-                }
-                if entry.name_id as usize >= name_count {
-                    return Err(format!(
-                        "symbol slot {idx} name id {} out of range for {name_count} names",
-                        entry.name_id
-                    ));
-                }
-                Ok(neovm_value::intern::BorrowedDumpSymbolEntry {
-                    name_id: entry.name_id,
-                    canonical: entry.flags & SYMBOL_CANONICAL_FLAG != 0,
-                    multibyte_ascii: entry.flags & SYMBOL_MULTIBYTE_ASCII_FLAG != 0,
-                })
-            },
+            |idx| decode_symbol_entry(symbol_bytes, name_count, idx).map_err(|err| err.to_string()),
         )
     }
 }

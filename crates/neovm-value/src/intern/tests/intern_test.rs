@@ -1747,3 +1747,26 @@ fn multibyte_ascii_atom_avoids_reader_name_storage_and_materializes_multibyte() 
         "dump must flag multibyte-ASCII symbols via multibyte_ascii metadata"
     );
 }
+
+#[test]
+fn restore_rejects_multibyte_ascii_flag_on_non_ascii_atom() {
+    let mut registry = SymbolRegistry::new();
+    let raw_unibyte = vec![LispString::from_unibyte(vec![0xff])];
+    let err = registry
+        .restore_dump_symbol_table_with_flags(&raw_unibyte, &[0], Some(&[true]), Some(&[true]))
+        .unwrap_err();
+    assert!(
+        err.contains("multibyte_ascii"),
+        "expected multibyte_ascii error, got {err}"
+    );
+
+    let mut registry2 = SymbolRegistry::new();
+    let utf8_non_ascii = vec![LispString::from_utf8("λ")];
+    let err2 = registry2
+        .restore_dump_symbol_table_with_flags(&utf8_non_ascii, &[0], Some(&[false]), Some(&[true]))
+        .unwrap_err();
+    assert!(
+        err2.contains("multibyte_ascii"),
+        "expected multibyte_ascii error, got {err2}"
+    );
+}

@@ -6096,8 +6096,8 @@ pub(crate) fn load_symbol_data(
     sym_id: SymId,
     sd: &DumpSymbolData,
 ) -> Result<LispSymbol, DumpError> {
-    let name_words = intern::open_symbol_slot_name_word_reader();
-    load_symbol_data_with_name_word(decoder, name_words.name_word(sym_id), sd)
+    let name_word = intern::open_symbol_slot_name_word_reader().name_word(sym_id);
+    load_symbol_data_with_name_word(decoder, name_word, sd)
 }
 
 #[deny(clippy::wildcard_enum_match_arm)]
@@ -6208,12 +6208,24 @@ pub(crate) fn load_obarray(
     let mut obj_forwarded_entries: Vec<(SymId, neovm_value::value::Value)> = Vec::new();
     let mut kboard_forwarded_entries: Vec<(SymId, neovm_value::value::Value)> = Vec::new();
     let mut symbols = Vec::with_capacity(dob.symbols.len());
-    // Hold one shared read lock over the global symbol registry for the entire
-    // obarray restore instead of acquiring two read locks per symbol (~36K
-    // locks on a shipping pdump load).
-    let name_words = intern::open_symbol_slot_name_word_reader();
-    for (id, sd) in &dob.symbols {
-        let sym_id = load_sym_id(id);
+    // Resolve `dob.symbols` name words in one shared read-lock pass, then drop
+    // the guard BEFORE decoding `DumpValue` fields: `decoder.load_value` can
+    // fall back to `intern(...)` for an uninterned `DumpValue::Subr`, which
+    // acquires the registry write lock and would deadlock if the read guard
+    // were still held on this thread.
+    let decoded_symbol_ids: Vec<(SymId, u32)> = if dob.symbols.is_empty() {
+        Vec::new()
+    } else {
+        let name_words = intern::open_symbol_slot_name_word_reader();
+        dob.symbols
+            .iter()
+            .map(|(id, _)| {
+                let sym_id = load_sym_id(id);
+                (sym_id, name_words.name_word(sym_id))
+            })
+            .collect()
+    };
+    for ((_, sd), (sym_id, name_word)) in dob.symbols.iter().zip(decoded_symbol_ids) {
         #[cfg(debug_assertions)]
         if !seen_symbol_ids.insert(sym_id) {
             return Err(DumpError::DeserializationError(format!(
@@ -6221,7 +6233,7 @@ pub(crate) fn load_obarray(
                 sym_id.to_raw()
             )));
         }
-        let symbol = load_symbol_data_with_name_word(decoder, name_words.name_word(sym_id), sd)?;
+        let symbol = load_symbol_data_with_name_word(decoder, name_word, sd)?;
         if matches!(sd.val, DumpSymbolVal::Localized { .. }) {
             // Carry already validated flags through BLV reconstruction.
             localized_entries.push((sym_id, sd, symbol.flags()));
@@ -6244,7 +6256,9 @@ pub(crate) fn load_obarray(
     // Fixed symbol rows (Plain/Varalias): the value words were patched to
     // live runtime Values by the relocation/fixup passes at heap preload, so
     // each row is a header unpack plus three word reads - no DumpValue
-    // decode. See `DumpObarray::plain_rows` for the layout.
+    // decode and no registry write-lock calls. Hold one shared read lock over
+    // the global symbol registry across all plain rows instead of acquiring
+    // two read locks per symbol (~36K locks on a shipping pdump load).
     if let Some((rows_offset, rows_count)) = dob.plain_rows {
         use neovm_value::symbol::{DumpedCell, DumpedSymbolFlags, SymbolRedirect};
         let mapped_heap = decoder.state.mapped_heap.ok_or_else(|| {
@@ -6269,6 +6283,7 @@ pub(crate) fn load_obarray(
             let _ = batch.word_ptr(rows_offset)?;
             let _ = batch.word_ptr(row_end - std::mem::size_of::<usize>() as u64)?;
         }
+        let name_words = intern::open_symbol_slot_name_word_reader();
         symbols.reserve(rows_count as usize);
         for i in 0..rows_count {
             let base = rows_offset + i * row_size;
@@ -6340,7 +6355,6 @@ pub(crate) fn load_obarray(
             symbols.push((sym_id, symbol));
         }
     }
-    drop(name_words);
 
     #[cfg(not(debug_assertions))]
     let load_member_set = |_label: &str, ids: &[DumpSymId]| -> Result<Vec<SymId>, DumpError> {

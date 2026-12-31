@@ -2224,6 +2224,26 @@ impl SymbolRegistry {
         }
     }
 
+    /// Verify that `runtime_name` is a plain unibyte ASCII identity atom with
+    /// matching character and byte counts before tagging a restored symbol as
+    /// [`NewSymbolName::MultibyteAsciiAtom`]. Rejects malformed dumps whose
+    /// `multibyte_ascii` flag targets a non-ASCII, multibyte, or
+    /// declared-char-count atom.
+    fn validate_multibyte_ascii_atom(
+        &self,
+        runtime_name: NameId,
+        slot: usize,
+    ) -> Result<NewSymbolName, String> {
+        let atom = self.names.resolve_lisp_string(runtime_name);
+        if !atom.is_multibyte() && atom.as_bytes().is_ascii() && atom.schars() == atom.sbytes() {
+            Ok(NewSymbolName::MultibyteAsciiAtom)
+        } else {
+            Err(format!(
+                "pdump symbol metadata is inconsistent: symbol slot {slot} sets multibyte_ascii on non-unibyte-ASCII atom"
+            ))
+        }
+    }
+
     #[cfg(test)]
     fn restore_dump_symbol_table(
         &mut self,
@@ -2342,6 +2362,9 @@ impl SymbolRegistry {
                 let is_mb_ascii = multibyte_ascii
                     .and_then(|flags| flags.get(slot).copied())
                     .unwrap_or(false);
+                if is_mb_ascii {
+                    self.validate_multibyte_ascii_atom(runtime_name, slot)?;
+                }
                 if let Some(seed_id) = seed_position_map(slot, runtime_name, is_canonical) {
                     if is_canonical
                         && let Some(previous_slot) =
@@ -2365,24 +2388,21 @@ impl SymbolRegistry {
                             self.names.resolve(runtime_name)
                         ));
                     }
-                    Ok::<SymId, String>(
-                        self.canonical
-                            .get(runtime_name)
-                            .unwrap_or_else(|| {
-                                let origin = if is_mb_ascii {
-                                    NewSymbolName::MultibyteAsciiAtom
-                                } else {
-                                    let exact = &names[dump_name_id as usize];
-                                    self.restored_reader_name_origin(exact, runtime_name)
-                                };
-                                self.alloc_symbol_restored(
-                                    runtime_name,
-                                    true,
-                                    origin,
-                                    &mut restore,
-                                )
-                            }),
-                    )
+                    if let Some(existing) = self.canonical.get(runtime_name) {
+                        return Ok(existing);
+                    }
+                    let origin = if is_mb_ascii {
+                        NewSymbolName::MultibyteAsciiAtom
+                    } else {
+                        let exact = &names[dump_name_id as usize];
+                        self.restored_reader_name_origin(exact, runtime_name)
+                    };
+                    Ok::<SymId, String>(self.alloc_symbol_restored(
+                        runtime_name,
+                        true,
+                        origin,
+                        &mut restore,
+                    ))
                 } else {
                     let origin = if is_mb_ascii {
                         NewSymbolName::MultibyteAsciiAtom
@@ -2522,6 +2542,12 @@ impl SymbolRegistry {
                 ));
                 break;
             };
+            if entry.multibyte_ascii
+                && let Err(err) = self.validate_multibyte_ascii_atom(runtime_name, slot)
+            {
+                result = Err(err);
+                break;
+            }
             if let Some(seed_id) = seed_position_map(slot, runtime_name, entry.canonical) {
                 if entry.canonical
                     && let Some(previous_slot) = claim_canonical(runtime_name, slot)
@@ -2553,12 +2579,7 @@ impl SymbolRegistry {
                 }
             }
             let origin = if entry.multibyte_ascii {
-                let atom = self.names.resolve_lisp_string(runtime_name);
-                if atom.is_multibyte() {
-                    NewSymbolName::AtomOnly
-                } else {
-                    NewSymbolName::MultibyteAsciiAtom
-                }
+                NewSymbolName::MultibyteAsciiAtom
             } else if special_name_reprs.is_empty() {
                 NewSymbolName::AtomOnly
             } else {
