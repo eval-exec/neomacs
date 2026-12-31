@@ -1,19 +1,171 @@
-//! Sans-IO incremental forward `scan-lists` and `scan-sexps` scanners
-//! (GNU `scan_lists`, `src/syntax.c:2675-2820`).
+//! GNU `scan_lists` (`src/syntax.c:2654-3057`), the one scan behind
+//! `scan-lists` and `scan-sexps`.
 //!
-//! Replaces the restart-from-`from_char` propertization loops with resumable
-//! state machines that pause on [`SyntaxScanPause::Propertize`] when reading
-//! past the propertized frontier and on [`SyntaxScanPause::PollQuit`] every
-//! 65,536 steps (GNU `rarely_quit (++quit_count)`).
+//! The scan holds no borrow between two steps. It pauses on
+//! [`SyntaxScanPause::Propertize`] before it reads past the propertized
+//! frontier, and on [`SyntaxScanPause::PollQuit`] every 65,536 steps (GNU
+//! `rarely_quit (++quit_count)`), and goes on from where it stopped.
 
 use super::comment_scan::{CommentScanPause, ForwardCommentScanner};
 use super::*;
 
-/// Why an incremental forward syntax scanner stopped.
+/// Why an incremental syntax scanner stopped.
 pub(super) enum SyntaxScanPause<T> {
     Finished(T),
     Propertize(CharPos0),
     PollQuit,
+}
+
+/// What a scan counts: GNU `sexpflag`, with the depth only `scan-lists` has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScanUnit {
+    /// Lists only, from a point that is `depth` lists deep.
+    Lists { depth: i64 },
+    /// Every expression: words, strings and paired delimiters as well.
+    Sexps,
+}
+
+impl ScanUnit {
+    const fn initial_depth(self) -> i64 {
+        match self {
+            Self::Lists { depth } => depth,
+            Self::Sexps => 0,
+        }
+    }
+
+    /// `multibyte-syntax-as-symbol` is for expressions only.
+    fn policy(self, policy: SexpScanPolicy) -> SexpScanPolicy {
+        SexpScanPolicy {
+            multibyte_syntax_as_symbol: policy.multibyte_syntax_as_symbol && self == Self::Sexps,
+            ..policy
+        }
+    }
+}
+
+pub(super) type ListScanOutcome = Result<Option<usize>, ScanListError>;
+
+/// Which half of a pair the next paired delimiter (class `$`) is: GNU
+/// `mathexit`. It lives as long as the scan, not as long as one expression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MathDelimiter {
+    Opens,
+    Closes,
+}
+
+impl MathDelimiter {
+    /// The role of the delimiter just met; the next one has the other role.
+    fn take(&mut self) -> Self {
+        let next = match self {
+            Self::Opens => Self::Closes,
+            Self::Closes => Self::Opens,
+        };
+        std::mem::replace(self, next)
+    }
+}
+
+/// What ends a string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StringEnd {
+    /// The same quote (class `"`).
+    Quote(EmacsChar),
+    /// Any fence (class `|`).
+    Fence,
+}
+
+impl StringEnd {
+    fn is(self, ch: EmacsChar, class: SyntaxClass) -> bool {
+        match self {
+            Self::Quote(quote) => class == SyntaxClass::StringDelim && ch == quote,
+            Self::Fence => class == SyntaxClass::StringFence,
+        }
+    }
+}
+
+/// Where the scan stands in the nesting of the text. Both directions share it.
+struct ListScanState {
+    unit: ScanUnit,
+    idx: usize,
+    remaining: u64,
+    depth: i64,
+    min_depth: i64,
+    last_good: usize,
+    math: MathDelimiter,
+    quit_steps: u32,
+}
+
+impl ListScanState {
+    fn new(unit: ScanUnit, from: usize, count: u64) -> Self {
+        let depth = unit.initial_depth();
+        Self {
+            unit,
+            idx: from,
+            remaining: count,
+            depth,
+            min_depth: if depth > 0 { 0 } else { depth },
+            last_good: from,
+            math: MathDelimiter::Opens,
+            quit_steps: 0,
+        }
+    }
+
+    /// Whether a word or a string that starts here is an expression to count.
+    fn counts_atoms(&self) -> bool {
+        self.unit == ScanUnit::Sexps && self.depth == 0
+    }
+
+    fn unbalanced(&self) -> ScanListError {
+        ScanListError::unbalanced(self.last_good, self.idx)
+    }
+
+    /// The end of the accessible text: fine between two objects only.
+    fn at_text_edge(&self) -> ListScanOutcome {
+        if self.depth == 0 {
+            Ok(None)
+        } else {
+            Err(self.unbalanced())
+        }
+    }
+
+    /// One object is complete.
+    fn finish_one(&mut self) {
+        self.remaining -= 1;
+    }
+
+    /// Step over the near end of a list, as seen in the scan's direction.
+    fn enter_list(&mut self) {
+        self.depth += 1;
+        if self.depth == 0 {
+            self.finish_one();
+        }
+    }
+
+    /// Step over the far end of a list.
+    fn leave_list(&mut self) -> Result<(), ScanListError> {
+        self.depth -= 1;
+        if self.depth == 0 {
+            self.finish_one();
+        } else if self.depth < self.min_depth {
+            return Err(ScanListError::containing_ends_prematurely(
+                self.last_good,
+                self.idx,
+            ));
+        }
+        Ok(())
+    }
+
+    fn cross_math_delimiter(&mut self) -> Result<(), ScanListError> {
+        match self.math.take() {
+            MathDelimiter::Opens => {
+                self.enter_list();
+                Ok(())
+            }
+            MathDelimiter::Closes => self.leave_list(),
+        }
+    }
+
+    fn tick_quit(&mut self) -> bool {
+        tick_quit(&mut self.quit_steps)
+    }
 }
 
 /// Check whether a character at `idx` begins a comment (single-char `<`,
@@ -76,70 +228,37 @@ fn tick_quit(quit_steps: &mut u32) -> bool {
 }
 
 // ===========================================================================
-// Forward `scan-lists`
+// Forward
 // ===========================================================================
 
-enum ScanListsForwardPhase {
-    Top,
+enum ForwardPhase {
+    /// Before a character that starts something: the top of GNU's loop.
+    Between,
+    /// Behind an escape, before the character it quotes.
+    AfterEscape,
+    /// In a word that is an expression.
+    InAtom {
+        escaped: bool,
+    },
     InString {
-        delimiter: EmacsChar,
-        delimiter_class: SyntaxClass,
+        end: StringEnd,
         escaped: bool,
     },
     InComment {
         scanner: ForwardCommentScanner,
     },
-    AfterEscape,
 }
 
-pub(super) struct ScanListsForwardScanner {
-    idx: usize,
-    remaining: i64,
-    depth: i64,
-    min_depth: i64,
-    last_good: usize,
-    phase: ScanListsForwardPhase,
-    quit_steps: u32,
+pub(super) struct ForwardListScan {
+    state: ListScanState,
+    phase: ForwardPhase,
 }
 
-impl ScanListsForwardScanner {
-    pub(super) const fn new(from: usize, count: i64, initial_depth: i64) -> Self {
-        let min_depth = if initial_depth > 0 { 0 } else { initial_depth };
+impl ForwardListScan {
+    pub(super) fn new(unit: ScanUnit, from: usize, count: u64) -> Self {
         Self {
-            idx: from,
-            remaining: count,
-            depth: initial_depth,
-            min_depth,
-            last_good: from,
-            phase: ScanListsForwardPhase::Top,
-            quit_steps: 0,
-        }
-    }
-
-    pub(super) fn clamp_to(&mut self, stop: usize, stop_byte: EmacsBytePos) {
-        if self.idx > stop {
-            self.idx = stop;
-        }
-        if let ScanListsForwardPhase::InComment { scanner } = &mut self.phase {
-            scanner.clamp_pos(stop_byte);
-        }
-    }
-
-    pub(super) fn run_to_end(
-        &mut self,
-        buf: &Buffer,
-        table: &SyntaxTable,
-        prop_cache: &SyntaxPropRange<'_>,
-        policy: SexpScanPolicy,
-    ) -> Result<Option<usize>, ScanListError> {
-        loop {
-            match self.step(buf, table, prop_cache, policy, None) {
-                SyntaxScanPause::Finished(outcome) => return outcome,
-                SyntaxScanPause::PollQuit => {}
-                SyntaxScanPause::Propertize(_) => {
-                    unreachable!("propertized_end is None")
-                }
-            }
+            state: ListScanState::new(unit, from, count),
+            phase: ForwardPhase::Between,
         }
     }
 
@@ -150,40 +269,46 @@ impl ScanListsForwardScanner {
         prop_cache: &SyntaxPropRange<'_>,
         policy: SexpScanPolicy,
         propertized_end: Option<usize>,
-    ) -> SyntaxScanPause<Result<Option<usize>, ScanListError>> {
+    ) -> SyntaxScanPause<ListScanOutcome> {
+        let Self { state, phase } = self;
+        let policy = state.unit.policy(policy);
         let mut chars = BufferChars::new(buf, CharPos0::ZERO);
-        let stop = buf.accessible_char_region().end().get();
+        let accessible = buf.accessible_char_region();
+        let stop = accessible.end().get();
         let comment_prop_byte = propertized_end_byte(buf, propertized_end);
 
-        while self.remaining > 0 {
-            match &mut self.phase {
-                ScanListsForwardPhase::Top => {
-                    if self.idx >= stop {
-                        if self.depth != 0 {
-                            return SyntaxScanPause::Finished(Err(ScanListError::unbalanced(
-                                self.last_good,
-                                self.idx,
-                            )));
-                        }
-                        return SyntaxScanPause::Finished(Ok(None));
+        // The text can change while Lisp runs between two steps.
+        state.idx = state.idx.clamp(accessible.start().get(), stop);
+        if let ForwardPhase::InComment { scanner } = phase {
+            scanner.clamp_pos(buf.accessible_emacs_byte_region().end());
+        }
+
+        while state.remaining > 0 {
+            match phase {
+                ForwardPhase::Between => {
+                    if state.idx >= stop {
+                        return SyntaxScanPause::Finished(state.at_text_edge());
                     }
-                    if propertized_end.is_some_and(|limit| self.idx >= limit) {
-                        return SyntaxScanPause::Propertize(CharPos0::new(self.idx));
+                    if propertized_end.is_some_and(|limit| state.idx >= limit) {
+                        return SyntaxScanPause::Propertize(CharPos0::new(state.idx));
                     }
 
-                    let ch = chars.char_at(self.idx);
+                    let ch = chars.char_at(state.idx);
                     let entry =
-                        effective_syntax_entry_for_abs_char(buf, table, ch, self.idx, prop_cache);
-                    let class = entry.class;
-                    if self.depth == self.min_depth {
-                        self.last_good = self.idx;
+                        effective_syntax_entry_for_abs_char(buf, table, ch, state.idx, prop_cache);
+                    let class = sexp_syntax_class(ch, entry.class, policy);
+                    // GNU reads the `p` flag of the raw entry, and it hides a
+                    // comment that starts here.
+                    let prefix = entry.flags.contains(SyntaxFlags::PREFIX);
+                    if state.depth == state.min_depth {
+                        state.last_good = state.idx;
                     }
 
                     if policy.ignore_comments {
                         match try_enter_comment_forward(
                             buf,
                             &mut chars,
-                            self.idx,
+                            state.idx,
                             stop,
                             table,
                             prop_cache,
@@ -192,8 +317,12 @@ impl ScanListsForwardScanner {
                             propertized_end,
                         ) {
                             Ok(Some(scanner)) => {
-                                self.phase = ScanListsForwardPhase::InComment { scanner };
-                                if tick_quit(&mut self.quit_steps) {
+                                if prefix {
+                                    state.idx = buffer_byte_to_char_pos(buf, scanner.pos());
+                                } else {
+                                    *phase = ForwardPhase::InComment { scanner };
+                                }
+                                if state.tick_quit() {
                                     return SyntaxScanPause::PollQuit;
                                 }
                                 continue;
@@ -203,152 +332,438 @@ impl ScanListsForwardScanner {
                         }
                     }
 
-                    self.idx += 1;
-
+                    state.idx += 1;
                     match class {
-                        SyntaxClass::Open => {
-                            self.depth += 1;
-                            if self.depth == 0 {
-                                self.remaining -= 1;
-                            }
-                        }
+                        _ if prefix => {}
+                        SyntaxClass::Open => state.enter_list(),
                         SyntaxClass::Close => {
-                            self.depth -= 1;
-                            if self.depth == 0 {
-                                self.remaining -= 1;
-                            } else if self.depth < self.min_depth {
-                                return SyntaxScanPause::Finished(Err(
-                                    ScanListError::containing_ends_prematurely(
-                                        self.last_good,
-                                        self.idx,
-                                    ),
-                                ));
+                            if let Err(error) = state.leave_list() {
+                                return SyntaxScanPause::Finished(Err(error));
                             }
                         }
-                        SyntaxClass::StringDelim | SyntaxClass::StringFence => {
-                            self.phase = ScanListsForwardPhase::InString {
-                                delimiter: ch,
-                                delimiter_class: class,
+                        SyntaxClass::Math if state.unit == ScanUnit::Sexps => {
+                            // GNU keeps the character it last read, and that is
+                            // already the next one when it looked for the second
+                            // half of a comment starter.
+                            if state.idx < stop
+                                && (entry.flags.contains(SyntaxFlags::COMMENT_START_FIRST)
+                                    || chars.char_at(state.idx) == ch)
+                            {
+                                state.idx += 1;
+                            }
+                            if let Err(error) = state.cross_math_delimiter() {
+                                return SyntaxScanPause::Finished(Err(error));
+                            }
+                        }
+                        SyntaxClass::StringDelim => {
+                            *phase = ForwardPhase::InString {
+                                end: StringEnd::Quote(ch),
+                                escaped: false,
+                            };
+                        }
+                        SyntaxClass::StringFence => {
+                            *phase = ForwardPhase::InString {
+                                end: StringEnd::Fence,
                                 escaped: false,
                             };
                         }
                         SyntaxClass::Escape | SyntaxClass::CharQuote => {
-                            self.phase = ScanListsForwardPhase::AfterEscape;
+                            *phase = ForwardPhase::AfterEscape;
                         }
-                        _ => {}
-                    }
-
-                    if tick_quit(&mut self.quit_steps) {
-                        return SyntaxScanPause::PollQuit;
-                    }
-                }
-
-                ScanListsForwardPhase::AfterEscape => {
-                    if self.idx >= stop {
-                        return SyntaxScanPause::Finished(Err(ScanListError::unbalanced(
-                            self.last_good,
-                            stop,
-                        )));
-                    }
-                    self.idx += 1;
-                    self.phase = ScanListsForwardPhase::Top;
-                    if tick_quit(&mut self.quit_steps) {
-                        return SyntaxScanPause::PollQuit;
+                        SyntaxClass::Word | SyntaxClass::Symbol if state.counts_atoms() => {
+                            *phase = ForwardPhase::InAtom { escaped: false };
+                        }
+                        SyntaxClass::Word
+                        | SyntaxClass::Symbol
+                        | SyntaxClass::Math
+                        | SyntaxClass::Whitespace
+                        | SyntaxClass::Punctuation
+                        | SyntaxClass::Quote
+                        | SyntaxClass::Comment
+                        | SyntaxClass::EndComment
+                        | SyntaxClass::InheritStd
+                        | SyntaxClass::CommentFence => {}
                     }
                 }
 
-                ScanListsForwardPhase::InString {
-                    delimiter,
-                    delimiter_class,
-                    escaped,
-                } => {
-                    if self.idx >= stop {
-                        return SyntaxScanPause::Finished(Err(ScanListError::unbalanced(
-                            self.last_good,
-                            stop,
-                        )));
+                ForwardPhase::AfterEscape => {
+                    if state.idx >= stop {
+                        return SyntaxScanPause::Finished(Err(state.unbalanced()));
+                    }
+                    state.idx += 1;
+                    *phase = if state.counts_atoms() {
+                        ForwardPhase::InAtom { escaped: false }
+                    } else {
+                        ForwardPhase::Between
+                    };
+                }
+
+                ForwardPhase::InAtom { escaped } => {
+                    if state.idx >= stop {
+                        if *escaped {
+                            return SyntaxScanPause::Finished(Err(state.unbalanced()));
+                        }
+                        state.finish_one();
+                        *phase = ForwardPhase::Between;
+                        continue;
                     }
                     if *escaped {
                         *escaped = false;
-                        self.idx += 1;
-                        if tick_quit(&mut self.quit_steps) {
-                            return SyntaxScanPause::PollQuit;
+                        state.idx += 1;
+                    } else {
+                        if propertized_end.is_some_and(|limit| state.idx >= limit) {
+                            return SyntaxScanPause::Propertize(CharPos0::new(state.idx));
                         }
-                        continue;
-                    }
-                    if propertized_end.is_some_and(|limit| self.idx >= limit) {
-                        return SyntaxScanPause::Propertize(CharPos0::new(self.idx));
-                    }
-                    let c = chars.char_at(self.idx);
-                    let class =
-                        effective_syntax_entry_for_abs_char(buf, table, c, self.idx, prop_cache)
-                            .class;
-                    self.idx += 1;
-                    if class == *delimiter_class
-                        && (*delimiter_class == SyntaxClass::StringFence || c == *delimiter)
-                    {
-                        self.phase = ScanListsForwardPhase::Top;
-                    } else if matches!(class, SyntaxClass::Escape | SyntaxClass::CharQuote) {
-                        *escaped = true;
-                    }
-                    if tick_quit(&mut self.quit_steps) {
-                        return SyntaxScanPause::PollQuit;
+                        let c = chars.char_at(state.idx);
+                        let raw = effective_syntax_entry_for_abs_char(
+                            buf, table, c, state.idx, prop_cache,
+                        )
+                        .class;
+                        match sexp_syntax_class(c, raw, policy) {
+                            SyntaxClass::Escape | SyntaxClass::CharQuote => {
+                                state.idx += 1;
+                                *escaped = true;
+                            }
+                            SyntaxClass::Word | SyntaxClass::Symbol | SyntaxClass::Quote => {
+                                state.idx += 1;
+                            }
+                            _ => {
+                                state.finish_one();
+                                *phase = ForwardPhase::Between;
+                            }
+                        }
                     }
                 }
 
-                ScanListsForwardPhase::InComment { scanner } => {
+                ForwardPhase::InString { end, escaped } => {
+                    if state.idx >= stop {
+                        // GNU steps over an escape and the character it quotes
+                        // before it looks for the end of the text.
+                        if *escaped {
+                            state.idx += 1;
+                        }
+                        return SyntaxScanPause::Finished(Err(state.unbalanced()));
+                    }
+                    if *escaped {
+                        *escaped = false;
+                        state.idx += 1;
+                    } else {
+                        if propertized_end.is_some_and(|limit| state.idx >= limit) {
+                            return SyntaxScanPause::Propertize(CharPos0::new(state.idx));
+                        }
+                        let c = chars.char_at(state.idx);
+                        let raw = effective_syntax_entry_for_abs_char(
+                            buf, table, c, state.idx, prop_cache,
+                        )
+                        .class;
+                        let class = sexp_syntax_class(c, raw, policy);
+                        state.idx += 1;
+                        if end.is(c, class) {
+                            if state.counts_atoms() {
+                                state.finish_one();
+                            }
+                            *phase = ForwardPhase::Between;
+                        } else if matches!(class, SyntaxClass::Escape | SyntaxClass::CharQuote) {
+                            *escaped = true;
+                        }
+                    }
+                }
+
+                ForwardPhase::InComment { scanner } => {
                     let byte_prop_cache = SyntaxPropByteRun::new(prop_cache.props());
-                    match scanner.step(
+                    let pause = scanner.step(
                         buf,
                         table,
                         &byte_prop_cache,
                         policy.comment_end_escape,
                         comment_prop_byte,
-                        &mut self.quit_steps,
-                    ) {
+                        &mut state.quit_steps,
+                    );
+                    state.idx = buffer_byte_to_char_pos(buf, scanner.pos());
+                    match pause {
                         CommentScanPause::Finished(complete) => {
-                            self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
-                            self.phase = ScanListsForwardPhase::Top;
-                            if !complete && self.depth == 0 {
-                                self.remaining -= 1;
+                            *phase = ForwardPhase::Between;
+                            // An open comment at the end of the text counts as
+                            // an object, unless a list is still open.
+                            if !complete && state.depth == 0 {
+                                state.finish_one();
                             }
+                            continue;
                         }
-                        CommentScanPause::Propertize(at) => {
-                            self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
-                            return SyntaxScanPause::Propertize(at);
-                        }
-                        CommentScanPause::PollQuit => {
-                            self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
-                            return SyntaxScanPause::PollQuit;
-                        }
+                        CommentScanPause::Propertize(at) => return SyntaxScanPause::Propertize(at),
+                        CommentScanPause::PollQuit => return SyntaxScanPause::PollQuit,
                     }
                 }
             }
+
+            if state.tick_quit() {
+                return SyntaxScanPause::PollQuit;
+            }
         }
 
-        SyntaxScanPause::Finished(Ok(Some(self.idx)))
+        SyntaxScanPause::Finished(Ok(Some(state.idx)))
     }
 }
 
-/// Drive forward `scan-lists` incrementally, running `syntax-propertize` only
-/// when crossing the propertized frontier and polling `maybe_quit()`.
-pub(super) fn drive_scan_lists_forward<H: TextHost>(
+// ===========================================================================
+// Backward
+// ===========================================================================
+
+pub(super) struct BackwardListScan {
+    state: ListScanState,
+}
+
+impl BackwardListScan {
+    pub(super) fn new(unit: ScanUnit, from: usize, count: u64) -> Self {
+        Self {
+            state: ListScanState::new(unit, from, count),
+        }
+    }
+
+    /// Scan until the end or the next poll for a quit. A backward scan reads
+    /// only text before its start, which is propertized before it begins.
+    pub(super) fn step(
+        &mut self,
+        buf: &Buffer,
+        table: &SyntaxTable,
+        prop_cache: &SyntaxPropRange<'_>,
+        policy: SexpScanPolicy,
+    ) -> SyntaxScanPause<ListScanOutcome> {
+        let accessible = buf.accessible_char_region();
+        let mut text = BackwardText {
+            buf,
+            chars: BufferChars::new(buf, CharPos0::ZERO),
+            table,
+            prop_cache,
+            policy: self.state.unit.policy(policy),
+            stop: accessible.start().get(),
+        };
+        self.state.idx = self.state.idx.clamp(text.stop, accessible.end().get());
+
+        while self.state.remaining > 0 {
+            if self.state.idx <= text.stop {
+                return SyntaxScanPause::Finished(self.state.at_text_edge());
+            }
+            if let Err(error) = self.scan_one(&mut text) {
+                return SyntaxScanPause::Finished(Err(error));
+            }
+            if self.state.tick_quit() {
+                return SyntaxScanPause::PollQuit;
+            }
+        }
+        SyntaxScanPause::Finished(Ok(Some(self.state.idx)))
+    }
+
+    /// One round of GNU's `while (from > stop)`.
+    fn scan_one(&mut self, text: &mut BackwardText<'_>) -> Result<(), ScanListError> {
+        let state = &mut self.state;
+        state.idx -= 1;
+        let (ch, entry) = text.entry_at(state.idx);
+        if state.depth == state.min_depth {
+            state.last_good = state.idx;
+        }
+
+        let mut class = sexp_syntax_class(ch, entry.class, text.policy);
+        let mut flavor = CommentFlavor::single(entry.flags);
+        if text.policy.ignore_comments
+            && state.idx > text.stop
+            && entry.flags.contains(SyntaxFlags::COMMENT_END_SECOND)
+        {
+            let (_, first) = text.entry_at(state.idx - 1);
+            if let Some(two_char) =
+                CommentMarkerCapabilities::between(first.flags, entry.flags).ender
+            {
+                state.idx -= 1;
+                class = SyntaxClass::EndComment;
+                flavor = two_char;
+            }
+        }
+
+        // Quoting turns anything except a comment-ender into a word character.
+        if class != SyntaxClass::EndComment && text.quoted(state.idx) {
+            state.idx -= 1;
+            class = SyntaxClass::Word;
+        } else if entry.flags.contains(SyntaxFlags::PREFIX) {
+            return Ok(());
+        }
+
+        match class {
+            SyntaxClass::Word
+            | SyntaxClass::Symbol
+            | SyntaxClass::Escape
+            | SyntaxClass::CharQuote => {
+                if state.counts_atoms() {
+                    while let Some(before) = text.atom_goes_on_before(state.idx) {
+                        state.idx = before;
+                    }
+                    state.finish_one();
+                }
+            }
+            SyntaxClass::Math => {
+                if state.unit == ScanUnit::Sexps {
+                    if state.idx > text.stop && text.chars.char_at(state.idx - 1) == ch {
+                        state.idx -= 1;
+                    }
+                    state.cross_math_delimiter()?;
+                }
+            }
+            SyntaxClass::Close => state.enter_list(),
+            SyntaxClass::Open => state.leave_list()?,
+            SyntaxClass::EndComment => {
+                // An ender without a comment is an ordinary character.
+                if text.policy.ignore_comments
+                    && let Some(start) = text.comment_start(state.idx, flavor)
+                {
+                    state.idx = start;
+                }
+            }
+            SyntaxClass::StringDelim | SyntaxClass::StringFence | SyntaxClass::CommentFence => {
+                loop {
+                    if state.idx <= text.stop {
+                        return Err(state.unbalanced());
+                    }
+                    state.idx -= 1;
+                    if text.quoted(state.idx) {
+                        continue;
+                    }
+                    let (c, entry) = text.entry_at(state.idx);
+                    if sexp_syntax_class(c, entry.class, text.policy) == class
+                        && (class != SyntaxClass::StringDelim || c == ch)
+                    {
+                        break;
+                    }
+                }
+                if class != SyntaxClass::CommentFence && state.counts_atoms() {
+                    state.finish_one();
+                }
+            }
+            // A comment is entered through its end, so a starter met here is
+            // text inside a comment.
+            SyntaxClass::Whitespace
+            | SyntaxClass::Punctuation
+            | SyntaxClass::Quote
+            | SyntaxClass::Comment
+            | SyntaxClass::InheritStd => {}
+        }
+        Ok(())
+    }
+}
+
+/// The text a backward scan reads, with the rules it reads it by.
+struct BackwardText<'a> {
+    buf: &'a Buffer,
+    chars: BufferChars<'a>,
+    table: &'a SyntaxTable,
+    prop_cache: &'a SyntaxPropRange<'a>,
+    policy: SexpScanPolicy,
+    stop: usize,
+}
+
+impl BackwardText<'_> {
+    fn entry_at(&mut self, idx: usize) -> (EmacsChar, SyntaxEntry) {
+        let ch = self.chars.char_at(idx);
+        let entry =
+            effective_syntax_entry_for_abs_char(self.buf, self.table, ch, idx, self.prop_cache);
+        (ch, entry)
+    }
+
+    /// GNU `char_quoted`: an odd number of escapes stands before `idx`.
+    fn quoted(&mut self, idx: usize) -> bool {
+        let mut pos = idx;
+        let mut quoted = false;
+        while pos > self.stop {
+            pos -= 1;
+            let (_, entry) = self.entry_at(pos);
+            if !matches!(entry.class, SyntaxClass::Escape | SyntaxClass::CharQuote) {
+                break;
+            }
+            quoted = !quoted;
+        }
+        quoted
+    }
+
+    /// The start of the character before `idx`, with its escape, if it belongs
+    /// to the same word.
+    fn atom_goes_on_before(&mut self, idx: usize) -> Option<usize> {
+        if idx <= self.stop {
+            return None;
+        }
+        let before = idx - 1;
+        let (c, entry) = self.entry_at(before);
+        match sexp_syntax_class(c, entry.class, self.policy) {
+            // A comment-ender cannot be quoted.
+            SyntaxClass::EndComment => None,
+            _ if self.quoted(before) => Some(before - 1),
+            SyntaxClass::Word | SyntaxClass::Symbol | SyntaxClass::Quote => Some(before),
+            _ => None,
+        }
+    }
+
+    /// GNU `back_comment`: where the comment starts whose ender is at `idx`.
+    fn comment_start(&self, idx: usize, flavor: CommentFlavor) -> Option<usize> {
+        let mut cursor = ForwardCommentCursor {
+            buffer: self.buf,
+            point: buffer_char_to_emacs_byte_pos(self.buf, CharPos0::new(idx)),
+        };
+        match scan_backward_comment_body(
+            &mut cursor,
+            flavor,
+            &SyntaxPropByteRun::new(self.prop_cache.props()),
+            self.policy.comment_end_escape,
+            CommentUseSyntaxPpss::NativeReparse,
+        ) {
+            BackwardCommentBodyOutcome::Matched => {
+                Some(buffer_byte_to_char_pos(self.buf, cursor.point))
+            }
+            BackwardCommentBodyOutcome::NotMatched => None,
+            BackwardCommentBodyOutcome::NeedSyntaxPpss { .. } => {
+                unreachable!("NativeReparse never asks for syntax-ppss")
+            }
+        }
+    }
+}
+
+// ===========================================================================
+// Driver
+// ===========================================================================
+
+enum ListScan {
+    Forward(ForwardListScan),
+    Backward(BackwardListScan),
+}
+
+/// GNU `scan_lists`: the character position `count` objects away from `from`,
+/// `None` when the text ends between two objects.
+///
+/// Runs `syntax-propertize` only when the scan crosses the propertized
+/// frontier, and polls for a quit.
+pub(super) fn scan_lists<H: TextHost>(
     ctx: &mut H,
-    from_char: usize,
+    unit: ScanUnit,
+    from: LispCharPos1,
     count: i64,
-    depth: i64,
-    honor: bool,
-) -> Result<Result<Option<usize>, ScanListError>, Flow> {
+) -> Result<Option<usize>, Flow> {
+    let honor = parse_sexp_lookup_properties_enabled(ctx);
+    let from = {
+        let accessible = scanned_buffer(ctx)?.accessible_char_region();
+        from.to_char_pos()
+            .get()
+            .clamp(accessible.start().get(), accessible.end().get())
+    };
     ctx.maybe_quit()?;
     if honor {
         syntax_propertize_for_scan_start(
             ctx,
-            CharPos0::new(from_char),
-            SyntaxScanDirection::Forward,
+            CharPos0::new(from),
+            SyntaxScanDirection::of_count(count),
         )?;
     }
 
-    let mut scanner = ScanListsForwardScanner::new(from_char, count, depth);
+    let mut scan = if count > 0 {
+        ListScan::Forward(ForwardListScan::new(unit, from, count.unsigned_abs()))
+    } else {
+        ListScan::Backward(BackwardListScan::new(unit, from, count.unsigned_abs()))
+    };
     let mut propertize_stalled = false;
 
     loop {
@@ -356,695 +771,86 @@ pub(super) fn drive_scan_lists_forward<H: TextHost>(
         let policy = SexpScanPolicy::for_context(ctx);
         let symbol_mode = ctx.symbol_mode();
         let pause = {
-            let buf = ctx
-                .buffers()
-                .current_buffer()
-                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-            let end_char = buf.accessible_char_region().end().get();
-            let end_byte = buf.accessible_emacs_byte_region().end();
-            scanner.clamp_to(end_char, end_byte);
-            let propertized_end = if honor_now && !propertize_stalled {
-                let frontier = syntax_propertize_covered_end(ctx, end_char);
-                (frontier < end_char).then_some(frontier)
-            } else {
-                None
-            };
+            let buf = scanned_buffer(ctx)?;
             let table = SyntaxTable::for_buffer(buf);
-            let props = SyntaxProperties::for_scan_with_symbols(
+            let prop_cache = SyntaxPropRange::new(SyntaxProperties::for_scan_with_symbols(
                 honor_now,
                 ctx.variables(),
                 ctx.buffers(),
                 symbol_mode,
-            );
-            let prop_cache = SyntaxPropRange::new(props);
-            scanner.step(buf, &table, &prop_cache, policy, propertized_end)
+            ));
+            match &mut scan {
+                ListScan::Forward(scan) => {
+                    let end_char = buf.accessible_char_region().end().get();
+                    let propertized_end = if honor_now && !propertize_stalled {
+                        let frontier = syntax_propertize_covered_end(ctx, end_char);
+                        (frontier < end_char).then_some(frontier)
+                    } else {
+                        None
+                    };
+                    scan.step(buf, &table, &prop_cache, policy, propertized_end)
+                }
+                ListScan::Backward(scan) => scan.step(buf, &table, &prop_cache, policy),
+            }
         };
 
         match pause {
             SyntaxScanPause::Finished(outcome) => {
-                // GNU `scan_lists` (`src/syntax.c:2703-2704`) calls
-                // `UPDATE_SYNTAX_TABLE_FORWARD (from)` right after stepping
-                // over the closing delimiter before breaking out.
-                if honor_now
+                let found =
+                    outcome.map_err(|err| signal(LispCondition::ScanError, err.signal_data()))?;
+                // GNU calls `UPDATE_SYNTAX_TABLE_FORWARD (from)` right after it
+                // steps over a character, so also behind the last one.
+                if let (ListScan::Forward(_), Some(end)) = (&scan, found)
+                    && honor_now
                     && !propertize_stalled
-                    && let Ok(Some(final_char)) = &outcome
                 {
-                    let end_char = ctx
-                        .buffers()
-                        .current_buffer()
-                        .map(|buf| buf.accessible_char_region().end().get())
-                        .unwrap_or(0);
-                    if *final_char < end_char
-                        && syntax_propertize_covered_end(ctx, end_char) <= *final_char
-                    {
-                        syntax_propertize_for_char(ctx, CharPos0::new(*final_char))?;
+                    let end_char = scanned_buffer(ctx)?.accessible_char_region().end().get();
+                    if end < end_char && syntax_propertize_covered_end(ctx, end_char) <= end {
+                        syntax_propertize_for_char(ctx, CharPos0::new(end))?;
                     }
                 }
-                return Ok(outcome);
+                return Ok(found);
             }
             SyntaxScanPause::PollQuit => ctx.maybe_quit()?,
             SyntaxScanPause::Propertize(at) => {
                 syntax_propertize_for_char(ctx, at)?;
-                let end_char = ctx
-                    .buffers()
-                    .current_buffer()
-                    .map(|buf| buf.accessible_char_region().end().get())
-                    .unwrap_or(0);
-                let after = syntax_propertize_covered_end(ctx, end_char);
-                if after <= at.get() {
-                    propertize_stalled = true;
-                }
+                let end_char = scanned_buffer(ctx)?.accessible_char_region().end().get();
+                propertize_stalled = syntax_propertize_covered_end(ctx, end_char) <= at.get();
             }
         }
     }
 }
 
-// ===========================================================================
-// Forward `scan-sexps`
-// ===========================================================================
-
-enum ScanSexpsForwardPhase {
-    /// Skipping whitespace, punctuation, quote, prefix, and comments before a sexp.
-    SkipIgnored { skipped_unterminated_comment: bool },
-    /// Skipping a comment encountered during `SkipIgnored`.
-    SkipIgnoredComment { scanner: ForwardCommentScanner },
-    /// Inside a parenthesized list sexp (`depth > 0`).
-    InList { depth: i32 },
-    /// Inside a comment nested inside `InList`.
-    InListComment {
-        depth: i32,
-        scanner: ForwardCommentScanner,
-    },
-    /// Inside a string literal nested inside `InList`.
-    InListString {
-        depth: i32,
-        delimiter: EmacsChar,
-        delimiter_class: SyntaxClass,
-        escaped: bool,
-    },
-    /// Consuming the escaped character inside `InList`.
-    InListAfterEscape { depth: i32 },
-    /// Inside a top-level string sexp.
-    InString {
-        delimiter: EmacsChar,
-        delimiter_class: SyntaxClass,
-        escaped: bool,
-    },
-    /// Inside a word/symbol sexp (`escaped == true` means next char is quoted).
-    InAtom { escaped: bool },
-    /// Inside a math-delimiter sexp.
-    InMath { delimiter: EmacsChar },
+fn scanned_buffer<H: TextHost>(ctx: &H) -> Result<&Buffer, Flow> {
+    ctx.buffers()
+        .current_buffer()
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))
 }
 
-pub(super) struct ScanSexpsForwardScanner {
-    idx: usize,
-    remaining: i64,
-    sexp_start: usize,
-    phase: ScanSexpsForwardPhase,
-    quit_steps: u32,
-}
-
-impl ScanSexpsForwardScanner {
-    pub(super) const fn new(from: usize, count: i64) -> Self {
-        Self {
-            idx: from,
-            remaining: count,
-            sexp_start: from,
-            phase: ScanSexpsForwardPhase::SkipIgnored {
-                skipped_unterminated_comment: false,
-            },
-            quit_steps: 0,
-        }
-    }
-
-    pub(super) fn clamp_to(&mut self, stop: usize, stop_byte: EmacsBytePos) {
-        if self.idx > stop {
-            self.idx = stop;
-        }
-        match &mut self.phase {
-            ScanSexpsForwardPhase::SkipIgnoredComment { scanner }
-            | ScanSexpsForwardPhase::InListComment { scanner, .. } => {
-                scanner.clamp_pos(stop_byte);
-            }
-            _ => {}
-        }
-    }
-
-    pub(super) fn run_to_end(
-        &mut self,
-        buf: &Buffer,
-        table: &SyntaxTable,
-        prop_cache: &SyntaxPropRange<'_>,
-        policy: SexpScanPolicy,
-    ) -> Result<Option<usize>, ScanListError> {
-        loop {
-            match self.step(buf, table, prop_cache, policy, None) {
-                SyntaxScanPause::Finished(outcome) => return outcome,
-                SyntaxScanPause::PollQuit => {}
-                SyntaxScanPause::Propertize(_) => {
-                    unreachable!("propertized_end is None")
-                }
-            }
-        }
-    }
-
-    fn finish_one_sexp(&mut self) {
-        self.remaining -= 1;
-        self.sexp_start = self.idx;
-        self.phase = ScanSexpsForwardPhase::SkipIgnored {
-            skipped_unterminated_comment: false,
-        };
-    }
-
-    pub(super) fn step(
-        &mut self,
-        buf: &Buffer,
-        table: &SyntaxTable,
-        prop_cache: &SyntaxPropRange<'_>,
-        policy: SexpScanPolicy,
-        propertized_end: Option<usize>,
-    ) -> SyntaxScanPause<Result<Option<usize>, ScanListError>> {
-        let mut chars = BufferChars::new(buf, CharPos0::ZERO);
-        let stop = buf.accessible_char_region().end().get();
-        let comment_prop_byte = propertized_end_byte(buf, propertized_end);
-
-        while self.remaining > 0 {
-            match &mut self.phase {
-                ScanSexpsForwardPhase::SkipIgnored {
-                    skipped_unterminated_comment,
-                } => {
-                    if self.idx >= stop {
-                        if *skipped_unterminated_comment {
-                            self.finish_one_sexp();
-                            continue;
-                        }
-                        return SyntaxScanPause::Finished(Ok(None));
-                    }
-                    if propertized_end.is_some_and(|limit| self.idx >= limit) {
-                        return SyntaxScanPause::Propertize(CharPos0::new(self.idx));
-                    }
-
-                    let c = chars.char_at(self.idx);
-                    let entry =
-                        effective_syntax_entry_for_abs_char(buf, table, c, self.idx, prop_cache);
-                    let class = sexp_syntax_class(c, entry.class, policy);
-
-                    if policy.ignore_comments {
-                        match try_enter_comment_forward(
-                            buf,
-                            &mut chars,
-                            self.idx,
-                            stop,
-                            table,
-                            prop_cache,
-                            class,
-                            entry.flags,
-                            propertized_end,
-                        ) {
-                            Ok(Some(scanner)) => {
-                                self.phase = ScanSexpsForwardPhase::SkipIgnoredComment { scanner };
-                                if tick_quit(&mut self.quit_steps) {
-                                    return SyntaxScanPause::PollQuit;
-                                }
-                                continue;
-                            }
-                            Ok(None) => {}
-                            Err(need_prop) => return SyntaxScanPause::Propertize(need_prop),
-                        }
-                    }
-
-                    // GNU `scan_lists` (`src/syntax.c:2723-2724`) checks the
-                    // raw `p` prefix flag independently of `syntax_multibyte`.
-                    if entry.flags.contains(SyntaxFlags::PREFIX)
-                        || is_sexp_ignored_syntax(
-                            class,
-                            policy.ignore_comments,
-                            ScanDirection::Forward,
-                        )
-                    {
-                        self.idx += 1;
-                        if tick_quit(&mut self.quit_steps) {
-                            return SyntaxScanPause::PollQuit;
-                        }
-                        continue;
-                    }
-
-                    // Reached the start of a real sexp token.
-                    self.sexp_start = self.idx;
-                    match class {
-                        SyntaxClass::Open => {
-                            self.idx += 1;
-                            self.phase = ScanSexpsForwardPhase::InList { depth: 1 };
-                        }
-                        SyntaxClass::Close => {
-                            return SyntaxScanPause::Finished(Err(
-                                ScanListError::containing_ends_prematurely(
-                                    self.sexp_start,
-                                    self.idx + 1,
-                                ),
-                            ));
-                        }
-                        SyntaxClass::StringDelim | SyntaxClass::StringFence => {
-                            self.idx += 1;
-                            self.phase = ScanSexpsForwardPhase::InString {
-                                delimiter: c,
-                                delimiter_class: class,
-                                escaped: false,
-                            };
-                        }
-                        SyntaxClass::Escape | SyntaxClass::CharQuote => {
-                            self.idx += 1;
-                            self.phase = ScanSexpsForwardPhase::InAtom { escaped: true };
-                        }
-                        SyntaxClass::Word | SyntaxClass::Symbol => {
-                            self.idx += 1;
-                            self.phase = ScanSexpsForwardPhase::InAtom { escaped: false };
-                        }
-                        SyntaxClass::Math => {
-                            self.idx += 1;
-                            self.phase = ScanSexpsForwardPhase::InMath { delimiter: c };
-                        }
-                        _ => {
-                            self.idx += 1;
-                            self.finish_one_sexp();
-                        }
-                    }
-
-                    if tick_quit(&mut self.quit_steps) {
-                        return SyntaxScanPause::PollQuit;
-                    }
-                }
-
-                ScanSexpsForwardPhase::SkipIgnoredComment { scanner } => {
-                    let byte_prop_cache = SyntaxPropByteRun::new(prop_cache.props());
-                    match scanner.step(
-                        buf,
-                        table,
-                        &byte_prop_cache,
-                        policy.comment_end_escape,
-                        comment_prop_byte,
-                        &mut self.quit_steps,
-                    ) {
-                        CommentScanPause::Finished(complete) => {
-                            self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
-                            self.phase = ScanSexpsForwardPhase::SkipIgnored {
-                                skipped_unterminated_comment: !complete,
-                            };
-                        }
-                        CommentScanPause::Propertize(at) => {
-                            self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
-                            return SyntaxScanPause::Propertize(at);
-                        }
-                        CommentScanPause::PollQuit => {
-                            self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
-                            return SyntaxScanPause::PollQuit;
-                        }
-                    }
-                }
-
-                ScanSexpsForwardPhase::InList { depth } => {
-                    if *depth <= 0 {
-                        self.finish_one_sexp();
-                        continue;
-                    }
-                    if self.idx >= stop {
-                        return SyntaxScanPause::Finished(Err(ScanListError::unbalanced(
-                            self.sexp_start,
-                            self.idx,
-                        )));
-                    }
-                    if propertized_end.is_some_and(|limit| self.idx >= limit) {
-                        return SyntaxScanPause::Propertize(CharPos0::new(self.idx));
-                    }
-
-                    let c = chars.char_at(self.idx);
-                    let entry =
-                        effective_syntax_entry_for_abs_char(buf, table, c, self.idx, prop_cache);
-                    let s = sexp_syntax_class(c, entry.class, policy);
-
-                    if policy.ignore_comments {
-                        match try_enter_comment_forward(
-                            buf,
-                            &mut chars,
-                            self.idx,
-                            stop,
-                            table,
-                            prop_cache,
-                            s,
-                            entry.flags,
-                            propertized_end,
-                        ) {
-                            Ok(Some(scanner)) => {
-                                let cur_depth = *depth;
-                                self.phase = ScanSexpsForwardPhase::InListComment {
-                                    depth: cur_depth,
-                                    scanner,
-                                };
-                                if tick_quit(&mut self.quit_steps) {
-                                    return SyntaxScanPause::PollQuit;
-                                }
-                                continue;
-                            }
-                            Ok(None) => {}
-                            Err(need_prop) => return SyntaxScanPause::Propertize(need_prop),
-                        }
-                    }
-
-                    self.idx += 1;
-                    match s {
-                        SyntaxClass::Open => {
-                            *depth += 1;
-                        }
-                        SyntaxClass::Close => {
-                            *depth -= 1;
-                            if *depth == 0 {
-                                self.finish_one_sexp();
-                            }
-                        }
-                        SyntaxClass::StringDelim | SyntaxClass::StringFence => {
-                            let cur_depth = *depth;
-                            self.phase = ScanSexpsForwardPhase::InListString {
-                                depth: cur_depth,
-                                delimiter: c,
-                                delimiter_class: s,
-                                escaped: false,
-                            };
-                        }
-                        SyntaxClass::Escape | SyntaxClass::CharQuote => {
-                            let cur_depth = *depth;
-                            self.phase =
-                                ScanSexpsForwardPhase::InListAfterEscape { depth: cur_depth };
-                        }
-                        _ => {}
-                    }
-
-                    if tick_quit(&mut self.quit_steps) {
-                        return SyntaxScanPause::PollQuit;
-                    }
-                }
-
-                ScanSexpsForwardPhase::InListComment { depth, scanner } => {
-                    let cur_depth = *depth;
-                    let byte_prop_cache = SyntaxPropByteRun::new(prop_cache.props());
-                    match scanner.step(
-                        buf,
-                        table,
-                        &byte_prop_cache,
-                        policy.comment_end_escape,
-                        comment_prop_byte,
-                        &mut self.quit_steps,
-                    ) {
-                        CommentScanPause::Finished(_) => {
-                            self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
-                            self.phase = ScanSexpsForwardPhase::InList { depth: cur_depth };
-                        }
-                        CommentScanPause::Propertize(at) => {
-                            self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
-                            return SyntaxScanPause::Propertize(at);
-                        }
-                        CommentScanPause::PollQuit => {
-                            self.idx = buffer_byte_to_char_pos(buf, scanner.pos());
-                            return SyntaxScanPause::PollQuit;
-                        }
-                    }
-                }
-
-                ScanSexpsForwardPhase::InListString {
-                    depth,
-                    delimiter,
-                    delimiter_class,
-                    escaped,
-                } => {
-                    if self.idx >= stop {
-                        return SyntaxScanPause::Finished(Err(ScanListError::unbalanced(
-                            self.sexp_start,
-                            stop,
-                        )));
-                    }
-                    if *escaped {
-                        *escaped = false;
-                        self.idx += 1;
-                        if tick_quit(&mut self.quit_steps) {
-                            return SyntaxScanPause::PollQuit;
-                        }
-                        continue;
-                    }
-                    if propertized_end.is_some_and(|limit| self.idx >= limit) {
-                        return SyntaxScanPause::Propertize(CharPos0::new(self.idx));
-                    }
-                    let c = chars.char_at(self.idx);
-                    let sc =
-                        effective_syntax_entry_for_abs_char(buf, table, c, self.idx, prop_cache)
-                            .class;
-                    self.idx += 1;
-                    if sc == *delimiter_class
-                        && (*delimiter_class == SyntaxClass::StringFence || c == *delimiter)
-                    {
-                        let cur_depth = *depth;
-                        self.phase = ScanSexpsForwardPhase::InList { depth: cur_depth };
-                    } else if matches!(sc, SyntaxClass::Escape | SyntaxClass::CharQuote) {
-                        *escaped = true;
-                    }
-                    if tick_quit(&mut self.quit_steps) {
-                        return SyntaxScanPause::PollQuit;
-                    }
-                }
-
-                ScanSexpsForwardPhase::InListAfterEscape { depth } => {
-                    if self.idx >= stop {
-                        return SyntaxScanPause::Finished(Err(ScanListError::unbalanced(
-                            self.sexp_start,
-                            stop,
-                        )));
-                    }
-                    let cur_depth = *depth;
-                    self.idx += 1;
-                    self.phase = ScanSexpsForwardPhase::InList { depth: cur_depth };
-                    if tick_quit(&mut self.quit_steps) {
-                        return SyntaxScanPause::PollQuit;
-                    }
-                }
-
-                ScanSexpsForwardPhase::InString {
-                    delimiter,
-                    delimiter_class,
-                    escaped,
-                } => {
-                    if self.idx >= stop {
-                        return SyntaxScanPause::Finished(Err(ScanListError::unbalanced(
-                            self.sexp_start,
-                            stop,
-                        )));
-                    }
-                    if *escaped {
-                        *escaped = false;
-                        self.idx += 1;
-                        if tick_quit(&mut self.quit_steps) {
-                            return SyntaxScanPause::PollQuit;
-                        }
-                        continue;
-                    }
-                    if propertized_end.is_some_and(|limit| self.idx >= limit) {
-                        return SyntaxScanPause::Propertize(CharPos0::new(self.idx));
-                    }
-                    let c = chars.char_at(self.idx);
-                    let s =
-                        effective_syntax_entry_for_abs_char(buf, table, c, self.idx, prop_cache)
-                            .class;
-                    self.idx += 1;
-                    if s == *delimiter_class
-                        && (*delimiter_class == SyntaxClass::StringFence || c == *delimiter)
-                    {
-                        self.finish_one_sexp();
-                    } else if matches!(s, SyntaxClass::Escape | SyntaxClass::CharQuote) {
-                        *escaped = true;
-                    }
-                    if tick_quit(&mut self.quit_steps) {
-                        return SyntaxScanPause::PollQuit;
-                    }
-                }
-
-                ScanSexpsForwardPhase::InAtom { escaped } => {
-                    if *escaped {
-                        if self.idx >= stop {
-                            return SyntaxScanPause::Finished(Err(ScanListError::unbalanced(
-                                self.sexp_start,
-                                stop,
-                            )));
-                        }
-                        *escaped = false;
-                        self.idx += 1;
-                        if tick_quit(&mut self.quit_steps) {
-                            return SyntaxScanPause::PollQuit;
-                        }
-                        continue;
-                    }
-                    if self.idx >= stop {
-                        self.finish_one_sexp();
-                        continue;
-                    }
-                    if propertized_end.is_some_and(|limit| self.idx >= limit) {
-                        return SyntaxScanPause::Propertize(CharPos0::new(self.idx));
-                    }
-                    let c = chars.char_at(self.idx);
-                    let raw =
-                        effective_syntax_entry_for_abs_char(buf, table, c, self.idx, prop_cache)
-                            .class;
-                    let s = sexp_syntax_class(c, raw, policy);
-                    match s {
-                        SyntaxClass::Escape | SyntaxClass::CharQuote => {
-                            self.idx += 1;
-                            *escaped = true;
-                        }
-                        SyntaxClass::Word | SyntaxClass::Symbol | SyntaxClass::Quote => {
-                            self.idx += 1;
-                        }
-                        _ => {
-                            self.finish_one_sexp();
-                        }
-                    }
-                    if tick_quit(&mut self.quit_steps) {
-                        return SyntaxScanPause::PollQuit;
-                    }
-                }
-
-                ScanSexpsForwardPhase::InMath { delimiter } => {
-                    if self.idx >= stop {
-                        return SyntaxScanPause::Finished(Err(ScanListError::unbalanced(
-                            self.sexp_start,
-                            stop,
-                        )));
-                    }
-                    if propertized_end.is_some_and(|limit| self.idx >= limit) {
-                        return SyntaxScanPause::Propertize(CharPos0::new(self.idx));
-                    }
-                    let c = chars.char_at(self.idx);
-                    self.idx += 1;
-                    if c == *delimiter {
-                        self.finish_one_sexp();
-                    }
-                    if tick_quit(&mut self.quit_steps) {
-                        return SyntaxScanPause::PollQuit;
-                    }
-                }
-            }
-        }
-
-        SyntaxScanPause::Finished(Ok(Some(self.idx)))
-    }
-}
-
-/// Drive forward `scan-sexps` incrementally, running `syntax-propertize` only
-/// when crossing the propertized frontier and polling `maybe_quit()`.
-pub(super) fn drive_scan_sexps_forward<H: TextHost>(
-    eval: &mut H,
-    from_byte: usize,
+/// The whole scan over a buffer whose text properties need no Lisp.
+#[cfg(test)]
+pub(super) fn scan_lists_in_buffer(
+    buf: &Buffer,
+    table: &SyntaxTable,
+    unit: ScanUnit,
+    from: usize,
     count: i64,
-    honor: bool,
-) -> Result<Option<usize>, Flow> {
-    eval.maybe_quit()?;
-    if count == 0 {
-        return Ok(Some(from_byte));
-    }
-
-    let from_char = {
-        let buf = eval
-            .buffers()
-            .current_buffer()
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let accessible = buf.accessible_char_region();
-        buffer_byte_to_char_pos(buf, EmacsBytePos::new(from_byte))
-            .clamp(accessible.start().get(), accessible.end().get())
-    };
-
-    if honor {
-        syntax_propertize_for_scan_start(
-            eval,
-            CharPos0::new(from_char),
-            SyntaxScanDirection::Forward,
-        )?;
-    }
-
-    let mut scanner = ScanSexpsForwardScanner::new(from_char, count);
-    let mut propertize_stalled = false;
-
+    policy: SexpScanPolicy,
+) -> ListScanOutcome {
+    let prop_cache = SyntaxPropRange::new(SyntaxProperties::Ignore);
+    let objects = count.unsigned_abs();
+    let mut forward = ForwardListScan::new(unit, from, objects);
+    let mut backward = BackwardListScan::new(unit, from, objects);
     loop {
-        let honor_now = parse_sexp_lookup_properties_enabled(eval);
-        let policy = SexpScanPolicy::for_context(eval);
-        let symbol_mode = eval.symbol_mode();
-        let pause = {
-            let buf = eval
-                .buffers()
-                .current_buffer()
-                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-            let end_char = buf.accessible_char_region().end().get();
-            let end_byte = buf.accessible_emacs_byte_region().end();
-            scanner.clamp_to(end_char, end_byte);
-            let propertized_end = if honor_now && !propertize_stalled {
-                let frontier = syntax_propertize_covered_end(eval, end_char);
-                (frontier < end_char).then_some(frontier)
-            } else {
-                None
-            };
-            let table = SyntaxTable::for_buffer(buf);
-            let props = SyntaxProperties::for_scan_with_symbols(
-                honor_now,
-                eval.variables(),
-                eval.buffers(),
-                symbol_mode,
-            );
-            let prop_cache = SyntaxPropRange::new(props);
-            scanner.step(buf, &table, &prop_cache, policy, propertized_end)
+        let pause = if count > 0 {
+            forward.step(buf, table, &prop_cache, policy, None)
+        } else {
+            backward.step(buf, table, &prop_cache, policy)
         };
-
         match pause {
-            SyntaxScanPause::Finished(outcome) => {
-                let found_char =
-                    outcome.map_err(|err| signal(LispCondition::ScanError, err.signal_data()))?;
-                let Some(char_idx) = found_char else {
-                    return Ok(None);
-                };
-                // GNU `scan_lists` (`src/syntax.c:2703-2704`) calls
-                // `UPDATE_SYNTAX_TABLE_FORWARD (from)` right after stepping
-                // over a closing delimiter (atoms already read `char_idx`, so
-                // `covered_end > char_idx` and this is a no-op for them).
-                if honor_now && !propertize_stalled {
-                    let end_char = eval
-                        .buffers()
-                        .current_buffer()
-                        .map(|buf| buf.accessible_char_region().end().get())
-                        .unwrap_or(0);
-                    if char_idx < end_char
-                        && syntax_propertize_covered_end(eval, end_char) <= char_idx
-                    {
-                        syntax_propertize_for_char(eval, CharPos0::new(char_idx))?;
-                    }
-                }
-                let buf = eval
-                    .buffers()
-                    .current_buffer()
-                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-                return Ok(Some(
-                    buffer_char_to_emacs_byte_pos(
-                        buf,
-                        CharPos0::ZERO.add_len(CharLen::new(char_idx)),
-                    )
-                    .get(),
-                ));
-            }
-            SyntaxScanPause::PollQuit => eval.maybe_quit()?,
-            SyntaxScanPause::Propertize(at) => {
-                syntax_propertize_for_char(eval, at)?;
-                let end_char = eval
-                    .buffers()
-                    .current_buffer()
-                    .map(|buf| buf.accessible_char_region().end().get())
-                    .unwrap_or(0);
-                let after = syntax_propertize_covered_end(eval, end_char);
-                if after <= at.get() {
-                    propertize_stalled = true;
-                }
-            }
+            SyntaxScanPause::Finished(outcome) => return outcome,
+            SyntaxScanPause::PollQuit => {}
+            SyntaxScanPause::Propertize(_) => unreachable!("nothing to propertize"),
         }
     }
 }
@@ -1104,9 +910,9 @@ mod tests {
             comment_end_escape: CommentEndEscapePolicy::EnderAlwaysTerminates,
         };
 
-        // 1. `ScanListsForwardScanner` must pause with `PollQuit` while skipping
+        // 1. A scan of lists must pause with `PollQuit` while skipping
         //    adjacent comments and finish at the closing `)`.
-        let mut lists = ScanListsForwardScanner::new(0, 1, 0);
+        let mut lists = ForwardListScan::new(ScanUnit::Lists { depth: 0 }, 0, 1);
         let mut list_quit_polls = 0usize;
         let list_result = loop {
             match lists.step(&buf, &table, &prop_cache, policy, None) {
@@ -1121,9 +927,8 @@ mod tests {
             "expected PollQuit across 20,000 adjacent comments in scan-lists, got {list_quit_polls}"
         );
 
-        // 2. `ScanSexpsForwardScanner` must also pause with `PollQuit` inside
-        //    `InListComment` and finish at the closing `)`.
-        let mut sexps = ScanSexpsForwardScanner::new(0, 1);
+        // 2. A scan of expressions must also pause with `PollQuit` and finish at the closing `)`.
+        let mut sexps = ForwardListScan::new(ScanUnit::Sexps, 0, 1);
         let mut sexp_quit_polls = 0usize;
         let sexp_result = loop {
             match sexps.step(&buf, &table, &prop_cache, policy, None) {

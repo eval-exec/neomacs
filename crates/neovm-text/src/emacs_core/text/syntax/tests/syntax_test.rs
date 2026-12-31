@@ -560,15 +560,7 @@ fn scan_sexps_trailing_escape_signals_error() {
     // GNU signals scan-error ("Unbalanced parentheses" 1 5).
     let buf = buf_with_text("foo\\");
     let table = SyntaxTable::new_standard();
-    let err = scan_sexps_with_options(
-        &buf,
-        &table,
-        0,
-        1,
-        SyntaxProperties::Ignore,
-        SexpScanPolicy::default(),
-    )
-    .unwrap_err();
+    let err = scan_sexps(&buf, &table, 0, 1).unwrap_err();
     assert_eq!(err.message, "Unbalanced parentheses");
     // last_good = GNU 1 -> char index 0; at = GNU 5 -> char index 4 (EOB).
     assert_eq!(err.last_good, 0);
@@ -581,17 +573,7 @@ fn scan_sexps_lone_escape_forward_signals_error() {
     // A lone escape at the very start (nothing absorbed yet) also errors.
     let buf = buf_with_text("\\");
     let table = SyntaxTable::new_standard();
-    assert!(
-        scan_sexps_with_options(
-            &buf,
-            &table,
-            0,
-            1,
-            SyntaxProperties::Ignore,
-            SexpScanPolicy::default(),
-        )
-        .is_err()
-    );
+    assert!(scan_sexps(&buf, &table, 0, 1).is_err());
 }
 
 #[test]
