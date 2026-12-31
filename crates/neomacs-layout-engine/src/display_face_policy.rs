@@ -1,10 +1,17 @@
 use crate::display_origin::DisplayOrigin;
+use crate::display_row::face_environment::FrameFaces;
 use crate::display_row::face_state::stable_face_id_for_resolved;
 use crate::display_source_resolver::same_resolved_face;
 use crate::frame_face_arena::FrameFaceAttempt;
-use crate::neovm_bridge::{FaceResolver, ResolvedFace};
+use crate::neovm_bridge::{FaceResolver, LayoutBufferView, ResolvedFace};
+use crate::types::WindowParams;
+use crate::window_layout::WindowLayoutBox;
+use crate::window_output::TextWindowOutputTarget;
 use neomacs_display_protocol::face::BasicFaceId;
-use neomacs_display_protocol::types::FaceId;
+use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+use neomacs_display_protocol::glyph_matrix::FaceFillItem;
+use neomacs_display_protocol::types::{DisplayWindowId, FaceId};
+use neovm_core::window::MarginBlanks;
 
 /// The realized default face owned by one buffer window.
 ///
@@ -56,6 +63,127 @@ impl EffectiveWindowDefaultFace {
         match &self.kind {
             EffectiveWindowDefaultFaceKind::FrameDefault { face }
             | EffectiveWindowDefaultFaceKind::BufferRemapped { face, .. } => face,
+        }
+    }
+}
+
+/// What the empty cells of a window's margins are painted in.
+///
+/// GNU's `extend_face_to_end_of_line` (src/xdisp.c) fills them in the `margin`
+/// face, on every row down to the bottom of the window, once that face has a
+/// background of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum WindowMarginFill {
+    /// Nothing is painted: the background of the frame shows.
+    FrameBackground,
+    MarginFace {
+        face_id: FaceId,
+        face: ResolvedFace,
+    },
+}
+
+impl WindowMarginFill {
+    fn resolve(
+        face_resolver: &FaceResolver,
+        buffer: &impl LayoutBufferView,
+        params: &WindowParams,
+        face_ids: &mut FrameFaceAttempt,
+    ) -> Self {
+        if params.left_margin_columns <= 0 && params.right_margin_columns <= 0 {
+            return Self::FrameBackground;
+        }
+        let face = FrameFaces::new(face_resolver)
+            .for_window(buffer)
+            .resolve_fixed_face(neovm_core::emacs_core::intern::WellKnown::Margin);
+        let frame = face_resolver.default_face();
+        if face.bg == frame.bg && face.use_default_background == frame.use_default_background {
+            return Self::FrameBackground;
+        }
+        Self::MarginFace {
+            face_id: stable_face_id_for_resolved(face_ids, &face),
+            face,
+        }
+    }
+
+    pub(crate) fn blanks(&self) -> MarginBlanks {
+        match self {
+            Self::FrameBackground => MarginBlanks::Empty,
+            Self::MarginFace { .. } => MarginBlanks::Filled,
+        }
+    }
+
+    /// Paint the margins of a window from the top of its text area to the
+    /// bottom, under what its rows show there.
+    pub(crate) fn publish(
+        &self,
+        output: &mut TextWindowOutputTarget<'_>,
+        params: &WindowParams,
+        layout_box: &WindowLayoutBox,
+    ) {
+        let Self::MarginFace { face_id, face } = self else {
+            return;
+        };
+        let bound = output.builder().bind_resolved_face(*face_id, face);
+        output.install_resolved_face(&bound, None);
+        let regions = layout_box.regions();
+        for bounds in [regions.left_margin, regions.right_margin]
+            .into_iter()
+            .flatten()
+        {
+            output.builder().add_output_face_fill(FaceFillItem {
+                window_id: DisplayWindowId::new(params.window_id),
+                row_role: GlyphRowRole::Text,
+                clip_rect: Some(params.bounds),
+                bounds,
+                face_id: *face_id,
+            });
+        }
+    }
+}
+
+/// The faces of the cells of a window that show nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WindowBlankFaces {
+    text: EffectiveWindowDefaultFace,
+    margin: WindowMarginFill,
+}
+
+impl WindowBlankFaces {
+    pub(crate) fn resolve(
+        text: EffectiveWindowDefaultFace,
+        face_resolver: &FaceResolver,
+        buffer: &impl LayoutBufferView,
+        params: &WindowParams,
+        face_ids: &mut FrameFaceAttempt,
+    ) -> Self {
+        Self {
+            text,
+            margin: WindowMarginFill::resolve(face_resolver, buffer, params, face_ids),
+        }
+    }
+
+    /// A window without margins.
+    #[cfg(test)]
+    pub(crate) fn of_text(text: EffectiveWindowDefaultFace) -> Self {
+        Self {
+            text,
+            margin: WindowMarginFill::FrameBackground,
+        }
+    }
+
+    pub(crate) fn text(&self) -> &EffectiveWindowDefaultFace {
+        &self.text
+    }
+
+    pub(crate) fn margin(&self) -> &WindowMarginFill {
+        &self.margin
+    }
+
+    /// The face of a blank glyph in a margin.
+    pub(crate) fn margin_blank_face_id(&self) -> FaceId {
+        match &self.margin {
+            WindowMarginFill::FrameBackground => self.text.face_id(),
+            WindowMarginFill::MarginFace { face_id, .. } => *face_id,
         }
     }
 }

@@ -205,6 +205,36 @@
   (insert "\n")
   (posn-grid-settle)
   (posn-grid-margins "margin-strings-above")
+  (posn-grid-text "margin-order"
+                  (lambda ()
+                    (let ((show (lambda (margin string)
+                                  (propertize " " 'display
+                                              (list (list 'margin margin) string)))))
+                      (insert (funcall show 'left-margin "A")
+                              (funcall show 'left-margin "BC")
+                              (funcall show 'right-margin "D")
+                              (funcall show 'right-margin "EF") "at the start\n"
+                              (funcall show 'left-margin "G") "x"
+                              (funcall show 'left-margin "HI") "start and middle\n"
+                              (funcall show 'left-margin "ABCDEF")
+                              (funcall show 'left-margin "GHIJ") "too long\n")
+                      (dolist (priority '(1 2))
+                        (let ((overlay (make-overlay (point) (point) nil t)))
+                          (overlay-put overlay 'priority priority)
+                          (overlay-put overlay 'before-string
+                                       (funcall show 'left-margin
+                                                (number-to-string priority)))))
+                      (insert "overlays\n"))
+                    (set-window-margins nil 8 6)))
+  (posn-grid-margins "margin-order")
+  (setq display-line-numbers t)
+  (posn-grid-settle)
+  (posn-grid-margins "margin-order-numbers")
+  (setq display-line-numbers nil)
+  (set-face-background 'margin "red")
+  (posn-grid-settle)
+  (posn-grid-margins "margin-face")
+  (set-face-background 'margin 'unspecified)
   (posn-grid-text "header"
                   (lambda ()
                     (setq header-line-format "HEAD")

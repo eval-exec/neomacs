@@ -1432,11 +1432,6 @@ impl DisplayPropertyReplacementAtomicAppendPlanItem {
                     &frame,
                     face_ids,
                     face_id,
-                    if position.col() == 0 {
-                        crate::display_row::source_render::DisplayStructuralAreaOrder::BeforeExisting
-                    } else {
-                        crate::display_row::source_render::DisplayStructuralAreaOrder::AfterExisting
-                    },
                 );
                 (position, DisplayReplacementPlacement::Placed)
             }

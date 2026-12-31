@@ -100,11 +100,6 @@ fn apply_produced_step_to_render_progress<
     )
     .active_face_frame();
     for emission in std::mem::take(&mut step.pending_non_text_area) {
-        let structural_order = if progress.row_position().col() == 0 {
-            crate::display_row::source_render::DisplayStructuralAreaOrder::BeforeExisting
-        } else {
-            crate::display_row::source_render::DisplayStructuralAreaOrder::AfterExisting
-        };
         source_render.render_non_text_area_emission(
             emission,
             crate::display_source_resolver::DisplaySourceFaceScope::for_buffer(
@@ -113,7 +108,6 @@ fn apply_produced_step_to_render_progress<
             &frame,
             face_ids,
             active_face_state.face_id(),
-            structural_order,
         );
     }
 }

@@ -5,7 +5,7 @@ use crate::buffer_source::tail_render::{
 };
 use crate::buffer_source::window_source::ResolvedWindowStart;
 use crate::coords::layout_i64_char_pos_to_lisp_char_pos;
-use crate::display_face_policy::EffectiveWindowDefaultFace;
+use crate::display_face_policy::WindowBlankFaces;
 use crate::display_frame_output::FrameOutputOwner;
 use crate::display_row::face_environment::WindowFaces;
 use crate::display_row::face_state::DisplayRowMeasurementMode;
@@ -485,10 +485,10 @@ pub(crate) enum BufferSourceRenderAttemptOutcome {
         /// Proven native chrome can pass the same complete token through the
         /// subsequent snapshot publication. All live formatters remain fresh.
         chrome_lisp_admission: crate::attempt_freshness::LayoutLispAdmission,
-        /// The exact window-local default face used to produce this accepted
-        /// body. Late TTY padding must consume this artifact rather than
+        /// The exact window-local faces of the blanks of this accepted body.
+        /// Late TTY padding must consume this artifact rather than
         /// independently falling back to the frame default.
-        effective_default_face: EffectiveWindowDefaultFace,
+        blank_faces: WindowBlankFaces,
         /// Whether this window took the Phase 1 cursor-only fast path (body rows
         /// reused verbatim) rather than a full body walk.
         cursor_only: bool,

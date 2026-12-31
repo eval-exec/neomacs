@@ -15,7 +15,7 @@ use crate::display_mock_frame::protocol_color_to_pixel;
 use crate::display_origin::DisplayOrigin;
 use crate::display_property::DisplayReplacementProperty;
 use crate::display_row::append_context::{
-    DisplayMarginAreaCapacity, DisplayRowAppendFrame, DisplayRowAppendSourceRenderRequest,
+    DisplayRowAppendFrame, DisplayRowAppendSourceRenderRequest,
 };
 use crate::display_row::builder::{
     DisplayRowGlyphCheckpoint, DisplayRowPosition, DisplayRowVerticalMetrics,
@@ -61,8 +61,7 @@ use crate::window_output::{
     WindowOutputEmitter, transition_text_window_row_with_limit,
 };
 use neomacs_display_protocol::glyph_matrix::{
-    FringeBitmapInfo, GlyphArea, GlyphProvenance, GlyphRow, GlyphStringId, GlyphStringSourceId,
-    GlyphType,
+    FringeBitmapInfo, GlyphArea, GlyphRow, GlyphStringId, GlyphStringSourceId, GlyphType,
 };
 use neomacs_display_protocol::types::Color;
 use neomacs_display_protocol::types::FaceId;
@@ -145,27 +144,6 @@ impl DisplayCurrentRowMutation for RecordOmittedFastSegmentMutation {
     }
 }
 
-/// Complete a structural margin segment to its authoritative window-owned
-/// extent.  Explicit margin content paints inside this segment; it must never
-/// become extra horizontal flow that moves line numbers or buffer text.
-struct FillMarginLaneToCapacityMutation {
-    area: GlyphArea,
-    capacity: DisplayMarginAreaCapacity,
-    face_id: FaceId,
-}
-
-struct TakeGlyphAreaMutation {
-    area: GlyphArea,
-}
-
-impl DisplayCurrentRowMutation for TakeGlyphAreaMutation {
-    type Output = Vec<neomacs_display_protocol::glyph_matrix::Glyph>;
-
-    fn apply(self, row: &mut GlyphRow) -> Self::Output {
-        std::mem::take(&mut row.glyphs[self.area.index()])
-    }
-}
-
 /// The source id of the string that a `(margin ...)` display shows.
 const MARGIN_STRING_ID: GlyphStringId = GlyphStringId::new(0x6d61_7267);
 
@@ -199,11 +177,6 @@ impl DisplayCurrentRowMutation for CountStringSourcesMutation {
     }
 }
 
-struct AppendGlyphAreaMutation {
-    area: GlyphArea,
-    glyphs: Vec<neomacs_display_protocol::glyph_matrix::Glyph>,
-}
-
 struct FirstTextGlyphAfterCheckpointMutation {
     checkpoint: DisplayRowGlyphCheckpoint,
 }
@@ -235,22 +208,6 @@ impl DisplayCurrentRowMutation for FirstTextGlyphAfterCheckpointMutation {
     fn apply(self, row: &mut GlyphRow) -> Self::Output {
         self.checkpoint.first_new_text_glyph(row).cloned()
     }
-}
-
-impl DisplayCurrentRowMutation for AppendGlyphAreaMutation {
-    type Output = ();
-
-    fn apply(mut self, row: &mut GlyphRow) -> Self::Output {
-        row.glyphs[self.area.index()].append(&mut self.glyphs);
-    }
-}
-
-/// Source-order relation between an explicit margin spec and structural
-/// decorations already emitted for the row (notably display line numbers).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum DisplayStructuralAreaOrder {
-    BeforeExisting,
-    AfterExisting,
 }
 
 impl DisplayCurrentRowMutation for FitGlyphAreaPaddingToExtentMutation {
@@ -303,46 +260,6 @@ impl DisplayCurrentRowMutation for FitGlyphAreaPaddingToExtentMutation {
                 last_padding.pixel_width = corrected;
             }
         }
-        true
-    }
-}
-
-impl DisplayCurrentRowMutation for FillMarginLaneToCapacityMutation {
-    type Output = bool;
-
-    fn apply(self, row: &mut GlyphRow) -> Self::Output {
-        if self.capacity.is_empty() {
-            return false;
-        }
-        let glyphs = &mut row.glyphs[self.area.index()];
-        let content_width = glyphs
-            .iter()
-            .filter(|glyph| !glyph.padding)
-            .map(|glyph| glyph.pixel_width.max(0.0))
-            .sum::<f32>();
-        let remaining_width = (self.capacity.width_px() - content_width).max(0.0);
-        if !remaining_width.is_finite() || remaining_width <= f32::EPSILON {
-            return false;
-        }
-        let used_columns = glyphs
-            .iter()
-            .filter(|glyph| !glyph.padding)
-            .map(|glyph| match glyph.glyph_type {
-                GlyphType::Stretch { width_cols } => usize::from(width_cols),
-                _ if glyph.wide => 2,
-                _ => 1,
-            })
-            .sum::<usize>();
-        let remaining_columns = self.capacity.columns().saturating_sub(used_columns);
-        glyphs.push(
-            neomacs_display_protocol::glyph_matrix::Glyph::stretch(
-                remaining_columns.min(u16::MAX as usize) as u16,
-                self.face_id,
-            )
-            // GNU gives the fill no object and no position.
-            .with_provenance(GlyphProvenance::line_end())
-            .with_pixel_width(remaining_width),
-        );
         true
     }
 }
@@ -1854,14 +1771,13 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         frame: &DisplayRowAppendFrame,
         face_ids: &mut FrameFaceAttempt,
         _fallback_face_id: FaceId,
-        structural_order: DisplayStructuralAreaOrder,
     ) {
         match emission {
             DisplayNonTextAreaEmission::Fringe(layout) => {
                 self.record_fringe_bitmap_layout(&layout, face_ids);
             }
             DisplayNonTextAreaEmission::Margin(margin) => {
-                self.render_margin_emission(margin, face_scope, frame, face_ids, structural_order);
+                self.render_margin_emission(margin, face_scope, frame, face_ids);
             }
         }
     }
@@ -1899,13 +1815,15 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         }
     }
 
+    /// Append a margin display to what the margin already shows. The cells that
+    /// stay empty belong to the window
+    /// ([`crate::display_face_policy::WindowMarginFill`]), not to this row.
     fn render_margin_emission(
         &mut self,
         emission: DisplayMarginEmission,
         face_scope: crate::display_source_resolver::DisplaySourceFaceScope,
         frame: &DisplayRowAppendFrame,
         face_ids: &mut FrameFaceAttempt,
-        structural_order: DisplayStructuralAreaOrder,
     ) {
         let area = emission.side().glyph_area();
         let Some(capacity) = frame.margin_capacity(area) else {
@@ -1940,21 +1858,6 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
             crate::display_row::append_context::DisplayRowLineWrap::chrome_row(),
         )
         .render_request_from_column_for_area(0, columns, area);
-
-        // GNU encounters a BOL before-string before it calls
-        // `maybe_produce_line_number`. Neomacs' prelude currently materializes
-        // the line number eagerly, so temporarily detach existing structural
-        // glyphs and restore them after the explicit margin content. The enum
-        // makes this source-order choice explicit; later-in-line margin specs
-        // retain append order.
-        let trailing_glyphs = match structural_order {
-            DisplayStructuralAreaOrder::BeforeExisting => self
-                .output_render
-                .current_row_output()
-                .apply_current_row_mutation(TakeGlyphAreaMutation { area })
-                .unwrap_or_default(),
-            DisplayStructuralAreaOrder::AfterExisting => Vec::new(),
-        };
 
         let mut source_state = DisplayRowSourceState::with_face_scope(face_scope);
         match emission.content() {
@@ -1996,23 +1899,6 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
                     face_ids,
                 );
             }
-        }
-        if structural_order == DisplayStructuralAreaOrder::BeforeExisting {
-            self.output_render
-                .current_row_output()
-                .apply_current_row_mutation(FillMarginLaneToCapacityMutation {
-                    area,
-                    capacity,
-                    face_id: margin_face_id,
-                });
-        }
-        if !trailing_glyphs.is_empty() {
-            self.output_render
-                .current_row_output()
-                .apply_current_row_mutation(AppendGlyphAreaMutation {
-                    area,
-                    glyphs: trailing_glyphs,
-                });
         }
     }
 

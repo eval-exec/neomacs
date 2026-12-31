@@ -5,7 +5,7 @@
 //! metrics.  A mismatch is a layout invalidation: callers must discard the
 //! attempt and retry before publishing any body/cursor/spatial output.
 
-use crate::display_face_policy::EffectiveWindowDefaultFace;
+use crate::display_face_policy::WindowBlankFaces;
 use crate::display_frame_output::WindowFrameGeometry;
 use crate::neovm_bridge::DividerCornerPolicy;
 use crate::types::{FrameParams, WindowParams};
@@ -496,7 +496,7 @@ pub(crate) enum WindowLayoutOutcome {
     /// `exhaustion` constructor.
     Stable {
         layout_box: WindowLayoutBox,
-        effective_default_face: EffectiveWindowDefaultFace,
+        blank_faces: WindowBlankFaces,
         chrome: SizedChromeMetrics,
     },
     /// Shaping discovered different intrinsic metrics on a settled walk. The
@@ -513,13 +513,10 @@ pub(crate) enum WindowLayoutOutcome {
 }
 
 impl WindowLayoutOutcome {
-    pub(crate) fn exhaustion(
-        layout_box: WindowLayoutBox,
-        effective_default_face: EffectiveWindowDefaultFace,
-    ) -> Self {
+    pub(crate) fn exhaustion(layout_box: WindowLayoutBox, blank_faces: WindowBlankFaces) -> Self {
         Self::Stable {
             layout_box,
-            effective_default_face,
+            blank_faces,
             chrome: SizedChromeMetrics::exhaustion(layout_box.chrome()),
         }
     }
@@ -527,7 +524,7 @@ impl WindowLayoutOutcome {
     pub(crate) fn from_walk_measurement(
         layout_box: WindowLayoutBox,
         measured: WindowChromeMetrics,
-        effective_default_face: EffectiveWindowDefaultFace,
+        blank_faces: WindowBlankFaces,
         pass: ResolvePass,
         settlement: PendingImageSettlement,
     ) -> Self {
@@ -538,7 +535,7 @@ impl WindowLayoutOutcome {
         if assumed.is_stable_with(measured) {
             Self::Stable {
                 layout_box,
-                effective_default_face,
+                blank_faces,
                 chrome: sized_measured,
             }
         } else {
