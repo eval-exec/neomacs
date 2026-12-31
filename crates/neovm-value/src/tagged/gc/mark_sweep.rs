@@ -15,10 +15,50 @@ pub(super) static WEAK_ENTRY_VISITS: std::sync::atomic::AtomicUsize =
 /// time, or a run at once, which a vector collects with one reservation.
 pub(super) trait ChildSink {
     fn child(&mut self, value: TaggedValue);
+    #[inline(always)]
+    fn is_done(&self) -> bool {
+        false
+    }
+    #[inline]
     fn children(&mut self, values: impl IntoIterator<Item = TaggedValue>) {
+        if self.is_done() {
+            return;
+        }
         for value in values {
             self.child(value);
+            if self.is_done() {
+                break;
+            }
         }
+    }
+}
+
+/// Short-circuiting child sink for permanent-owner promotion scans: stops
+/// traversing a veclike as soon as the first collectible child is observed.
+struct FindCollectibleChild<'a> {
+    heap: &'a TaggedHeap,
+    single_mapped: Option<(usize, usize)>,
+    canonical_batch: Option<&'a crate::intern::CanonicalBatchSnapshot>,
+    found: bool,
+}
+
+impl ChildSink for FindCollectibleChild<'_> {
+    #[inline(always)]
+    fn child(&mut self, value: TaggedValue) {
+        if !self.found
+            && self.heap.permanent_child_needs_trace_with_span(
+                value,
+                self.single_mapped,
+                self.canonical_batch,
+            )
+        {
+            self.found = true;
+        }
+    }
+
+    #[inline(always)]
+    fn is_done(&self) -> bool {
+        self.found
     }
 }
 
@@ -632,52 +672,23 @@ impl TaggedHeap {
     /// young heap objects and add such permanents to the remembered set. Used
     /// at promotion and re-buildable on demand; the result is seeded each cycle.
     pub(super) fn scan_permanents_for_young_children(&mut self) {
-        // -- mapped vectorlike --
-        let veclike: Vec<*mut VecLikeHeader> = self
-            .mapped_veclike_objects
-            .iter()
-            .map(MappedVecLikeObject::header)
-            .collect();
-        for ptr in veclike {
-            // SAFETY: object header was walked from `self`'s live arena/boxed partition during world-stopped GC.
-            if unsafe { self.veclike_has_young_child(ptr) } {
-                let value = unsafe { TaggedValue::from_veclike_ptr(ptr as *const VecLikeHeader) };
-                self.remember_owner(value);
+        let single_mapped = self.mapped_spans.single_span();
+        let owners_to_remember = {
+            let batch = crate::intern::CanonicalBatchSnapshot::try_begin();
+            let scanned =
+                self.collect_mapped_owners_with_collectible_children(single_mapped, batch.as_ref());
+            if let Some(ref snapshot) = batch
+                && !snapshot.is_consistent()
+            {
+                // A concurrent symbol publication overlapped the speculative
+                // batch read; re-scan with per-symbol checked reads.
+                self.collect_mapped_owners_with_collectible_children(single_mapped, None)
+            } else {
+                scanned
             }
-        }
-        // -- mapped conses --
-        let cons_ranges: Vec<(*mut ConsCell, usize)> = self
-            .mapped_cons_ranges
-            .iter()
-            .map(|range| (range.start(), range.len()))
-            .collect();
-        for (start, len) in cons_ranges {
-            for i in 0..len {
-                let cell = unsafe { start.add(i) };
-                let car = unsafe { (*cell).load_car() };
-                let cdr = unsafe { (*cell).load_cdr() };
-                if self.permanent_child_needs_trace(car) || self.permanent_child_needs_trace(cdr) {
-                    let value = unsafe { TaggedValue::from_cons_ptr(cell) };
-                    self.remember_owner(value);
-                }
-            }
-        }
-        // -- mapped strings (text-prop intervals) --
-        let strings: Vec<*mut StringObj> = self
-            .mapped_string_objects
-            .iter()
-            .map(MappedStringObject::ptr)
-            .collect();
-        for ptr in strings {
-            let mut roots: Vec<TaggedValue> = Vec::new();
-            let intervals = unsafe { (*ptr).data.intervals() };
-            if !intervals.is_empty() {
-                intervals.for_each_root(|root| roots.push(root));
-            }
-            if roots.iter().any(|r| self.permanent_child_needs_trace(*r)) {
-                let value = unsafe { TaggedValue::from_string_ptr(ptr) };
-                self.remember_owner(value);
-            }
+        };
+        for owner in owners_to_remember {
+            self.remember_owner(owner);
         }
         // -- tenured heap objects (old generation) --
         let tenured: Vec<*mut GcHeader> = {
@@ -698,7 +709,9 @@ impl TaggedHeap {
         };
         for header in tenured {
             // SAFETY: object header was walked from `self`'s live arena/boxed partition during world-stopped GC.
-            unsafe { self.remember_tenured_owner_if_collectible_children(header) };
+            unsafe {
+                self.remember_tenured_owner_if_collectible_children_with_span(header, single_mapped)
+            };
         }
         // -- PAGE-TENURED objects (stage 3): the arenas' tenured slots are on
         //    no intrusive list, so the walk above never sees them. They MUST
@@ -717,8 +730,71 @@ impl TaggedHeap {
         //    remembering mutated page-tenured owners. --
         for header in self.collect_tenured_page_slot_headers() {
             // SAFETY: `collect_tenured_page_slot_headers` returns live allocated page slots.
-            unsafe { self.remember_tenured_owner_if_collectible_children(header) };
+            unsafe {
+                self.remember_tenured_owner_if_collectible_children_with_span(header, single_mapped)
+            };
         }
+    }
+
+    fn collect_mapped_owners_with_collectible_children(
+        &self,
+        single_mapped: Option<(usize, usize)>,
+        canonical_batch: Option<&crate::intern::CanonicalBatchSnapshot>,
+    ) -> Vec<TaggedValue> {
+        let mut owners_to_remember: Vec<TaggedValue> = Vec::new();
+        // -- mapped vectorlike --
+        for object in &self.mapped_veclike_objects {
+            let ptr = object.header();
+            // SAFETY: object header was walked from `self`'s live mapped partition during world-stopped GC.
+            if unsafe {
+                self.veclike_has_young_child_with_span(ptr, single_mapped, canonical_batch)
+            } {
+                owners_to_remember
+                    .push(unsafe { TaggedValue::from_veclike_ptr(ptr as *const VecLikeHeader) });
+            }
+        }
+        // -- mapped conses --
+        for range in &self.mapped_cons_ranges {
+            let start = range.start();
+            let len = range.len();
+            for i in 0..len {
+                let cell = unsafe { start.add(i) };
+                let car = unsafe { (*cell).load_car() };
+                let cdr = unsafe { (*cell).load_cdr() };
+                if self.permanent_child_needs_trace_with_span(car, single_mapped, canonical_batch)
+                    || self.permanent_child_needs_trace_with_span(
+                        cdr,
+                        single_mapped,
+                        canonical_batch,
+                    )
+                {
+                    owners_to_remember.push(unsafe { TaggedValue::from_cons_ptr(cell) });
+                }
+            }
+        }
+        // -- mapped strings (text-prop intervals) --
+        for object in &self.mapped_string_objects {
+            let ptr = object.ptr();
+            let intervals = unsafe { (*ptr).data.intervals() };
+            if !intervals.is_empty() {
+                let mut has_collectible = false;
+                intervals.for_each_root(|root| {
+                    if !has_collectible
+                        && self.permanent_child_needs_trace_with_span(
+                            root,
+                            single_mapped,
+                            canonical_batch,
+                        )
+                    {
+                        has_collectible = true;
+                    }
+                });
+                if has_collectible {
+                    owners_to_remember.push(unsafe { TaggedValue::from_string_ptr(ptr) });
+                }
+            }
+        }
+        owners_to_remember
     }
 
     /// Insert a tenured (list or page) owner into the remembered set if any
@@ -734,20 +810,38 @@ impl TaggedHeap {
     /// # Safety
     /// `header` must point to a live, initialized GC object owned by this heap
     /// while the mutator world is stopped for collector inspection.
-    pub(super) unsafe fn remember_tenured_owner_if_collectible_children(
+    unsafe fn remember_tenured_owner_if_collectible_children_with_span(
         &mut self,
         header: *mut GcHeader,
+        single_mapped: Option<(usize, usize)>,
     ) {
         let kind = unsafe { (*header).kind };
         let has_collectible = match kind {
             // SAFETY: caller guarantees `header` points to a live tenured `GcHeader` owned by `self`.
             HeapObjectKind::VecLike => unsafe {
-                self.veclike_has_young_child(header as *mut VecLikeHeader)
+                self.veclike_has_young_child_with_span(
+                    header as *mut VecLikeHeader,
+                    single_mapped,
+                    None,
+                )
             },
             // SAFETY: caller guarantees `header` points to a live tenured `GcHeader` owned by `self`.
-            HeapObjectKind::String => unsafe { self.heap_object_children(header) }
-                .iter()
-                .any(|c| self.permanent_child_needs_trace(*c)),
+            HeapObjectKind::String => {
+                let intervals = unsafe { (*(header as *const StringObj)).data.intervals() };
+                if intervals.is_empty() {
+                    false
+                } else {
+                    let mut found = false;
+                    intervals.for_each_root(|root| {
+                        if !found
+                            && self.permanent_child_needs_trace_with_span(root, single_mapped, None)
+                        {
+                            found = true;
+                        }
+                    });
+                    found
+                }
+            }
             HeapObjectKind::Float => false,
         };
         if has_collectible {
@@ -765,47 +859,69 @@ impl TaggedHeap {
     }
 
     /// Whether a direct child of the veclike at `ptr` is YOUNG
-    /// ([`Self::is_heap_young`]). Visits the children in place: collecting
-    /// them into a vector per owner cost an allocation and a push per child
-    /// for each of the ~12K image veclikes the first cycle's promotion scans.
+    /// ([`Self::is_heap_young`]). Visits the children in place and
+    /// short-circuits on the first collectible child.
     ///
     /// # Safety
     /// `ptr` must point to a live, initialized veclike object whose payload is
     /// readable under collector exclusivity.
-    unsafe fn veclike_has_young_child(&self, ptr: *mut VecLikeHeader) -> bool {
-        let mut young = false;
+    unsafe fn veclike_has_young_child_with_span(
+        &self,
+        ptr: *mut VecLikeHeader,
+        single_mapped: Option<(usize, usize)>,
+        canonical_batch: Option<&crate::intern::CanonicalBatchSnapshot>,
+    ) -> bool {
+        let mut sink = FindCollectibleChild {
+            heap: self,
+            single_mapped,
+            canonical_batch,
+            found: false,
+        };
         // SAFETY: caller guarantees `ptr` points to a live `VecLikeHeader` owned by `self`.
         unsafe {
-            Self::for_each_veclike_child(
-                self.collector_tables(),
-                ptr,
-                &mut VisitChild(|child| {
-                    if !young && self.permanent_child_needs_trace(child) {
-                        young = true;
-                    }
-                }),
-            );
+            Self::for_each_veclike_child(self.collector_tables(), ptr, &mut sink);
         }
-        young
+        sink.found
     }
 
     /// Cold first-partition scan: permanent owners never trace again, so
     /// preserve their edges to all collectible generations and symbol ids.
-    fn permanent_child_needs_trace(&self, value: TaggedValue) -> bool {
+    #[inline(always)]
+    fn permanent_child_needs_trace_with_span(
+        &self,
+        value: TaggedValue,
+        single_mapped: Option<(usize, usize)>,
+        canonical_batch: Option<&crate::intern::CanonicalBatchSnapshot>,
+    ) -> bool {
         if let crate::tagged::value::ValueKind::Symbol(id) = value.gc_kind() {
+            if let Some(batch) = canonical_batch
+                && let Some(is_canonical) = batch.is_canonical_speculative(id)
+            {
+                return !is_canonical;
+            }
             return !crate::intern::is_canonical_id_for_gc(id);
         }
-        if self.owner_is_mapped(value) {
+        let Some(addr) = Self::value_heap_addr(value) else {
+            return false;
+        };
+        if let Some((lo, hi)) = single_mapped {
+            if addr >= lo && addr < hi {
+                return false;
+            }
+        } else if self.is_mapped_addr(addr) {
             return false;
         }
         if value.is_cons() {
             return self.old_cons_trailer(value).is_some();
         }
-        if let Some(addr) = Self::value_heap_addr(value) {
-            return self.owns_heap_value_object(value, addr)
-                && !unsafe { (*(addr as *const GcHeader)).generation.permanent() };
+        // Every non-cons heap-tagged value points at a `GcHeader`-prefixed
+        // object (arena, boxed, or leaked static; mapped objects were excluded
+        // above). Checking the permanent bit straight from the header skips
+        // the 8-probe ownership oracle for every permanent tenured child.
+        if unsafe { (*(addr as *const GcHeader)).generation.permanent() } {
+            return false;
         }
-        false
+        self.owns_heap_value_object(value, addr)
     }
 
     /// True if `value` is a tenured (old-gen) heap non-cons object.
@@ -1700,7 +1816,13 @@ impl TaggedHeap {
                         if let Some(pending) = ht.data.pending_entries() {
                             // Un-hydrated dump table (see `trace_veclike`).
                             for (key, value) in pending {
+                                if sink.is_done() {
+                                    return;
+                                }
                                 sink.child(*value);
+                                if sink.is_done() {
+                                    return;
+                                }
                                 sink.child(*key);
                             }
                         }

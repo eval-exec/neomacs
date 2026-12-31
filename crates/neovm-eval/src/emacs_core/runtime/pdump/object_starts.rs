@@ -30,20 +30,20 @@ const HEADER_SIZE: usize = std::mem::size_of::<ObjectStartsHeader>();
 /// read with `pod_read_unaligned`, so the payload needs no alignment.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct SpanRow {
-    tag: u8,
+pub(crate) struct SpanRow {
+    pub(crate) tag: u8,
     /// Bit 0: String => self-contained byte data present; Vectorlike =>
     /// slot span present.
-    flags: u8,
-    reserved: [u8; 2],
-    a: u32,
-    b: u32,
-    c: u32,
-    d: u32,
+    pub(crate) flags: u8,
+    pub(crate) reserved: [u8; 2],
+    pub(crate) a: u32,
+    pub(crate) b: u32,
+    pub(crate) c: u32,
+    pub(crate) d: u32,
 }
 
-const ROW_SIZE: usize = std::mem::size_of::<SpanRow>();
-const FLAG_EXTRA_SPAN: u8 = 1;
+pub(crate) const ROW_SIZE: usize = std::mem::size_of::<SpanRow>();
+pub(crate) const FLAG_EXTRA_SPAN: u8 = 1;
 
 fn row_off(value: u64, what: &str) -> Result<u32, DumpError> {
     u32::try_from(value).map_err(|_| {
@@ -89,17 +89,17 @@ pub(crate) fn build_object_starts(heap: &DumpTaggedHeap) -> Result<Vec<u8>, Dump
 }
 
 // Type tags for span records.
-const SPAN_NONE: u8 = 0;
-const SPAN_CONS: u8 = 1;
-const SPAN_FLOAT: u8 = 2;
-const SPAN_STRING: u8 = 3;
-const SPAN_VECTORLIKE: u8 = 4;
+pub(crate) const SPAN_NONE: u8 = 0;
+pub(crate) const SPAN_CONS: u8 = 1;
+pub(crate) const SPAN_FLOAT: u8 = 2;
+pub(crate) const SPAN_STRING: u8 = 3;
+pub(crate) const SPAN_VECTORLIKE: u8 = 4;
 // Category C objects (no span).
-const SPAN_UNMAPPED: u8 = 5;
+pub(crate) const SPAN_UNMAPPED: u8 = 5;
 /// A bare slot span with no veclike header: the object itself is
 /// descriptor-driven (Category B), but one of its Value arrays lives in the
 /// mapped heap (bytecode constant pools).
-const SPAN_SLOTS_ONLY: u8 = 6;
+pub(crate) const SPAN_SLOTS_ONLY: u8 = 6;
 
 fn object_span_row(
     obj: &DumpHeapObject,
@@ -296,6 +296,14 @@ fn decode_span_row(row: SpanRow) -> LoadedObjectSpan {
     }
 }
 
+/// Single-pass summary of the `ObjectStarts` span table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpanSummary {
+    pub veclikes: usize,
+    pub strings: usize,
+    pub has_mapped_objects: bool,
+}
+
 pub(crate) struct LoadedSpansIter<'spans, 'data> {
     spans: &'spans LoadedSpans<'data>,
     index: usize,
@@ -338,23 +346,19 @@ impl<'data> LoadedSpans<'data> {
         }
     }
 
-    /// Count the spans that will need a heap-side registry slot.
-    ///
-    /// The registration pass pre-sizes two `FxHashMap`s, and obtaining those
-    /// two numbers used to mean decoding every span row into a
-    /// `LoadedObjectSpan` -- a `pod_read_unaligned` of the whole row plus the
-    /// tag dispatch that builds the variant -- only to read its tag and throw
-    /// the rest away.  The tag is the row's first byte (`SpanRow` is
-    /// `repr(C)` with `tag: u8` leading), so counting reads one byte per row.
+    /// Single-pass tag summary over the span table: counts vectorlikes and
+    /// strings for pre-sizing the mapped registries and reports whether any
+    /// mapped object (cons, float, string, or vectorlike) exists.
     #[doc(hidden)]
-    pub fn count_vectorlikes_and_strings(&self) -> (usize, usize) {
-        let (mut vectorlikes, mut strings) = (0usize, 0usize);
+    pub fn summary(&self) -> SpanSummary {
+        let (mut veclikes, mut strings, mut has_cons_or_float) = (0usize, 0usize, false);
         match &self.repr {
             SpansRepr::Mapped { payload, count } => {
-                for index in 0..*count {
-                    match payload[index * ROW_SIZE] {
-                        SPAN_VECTORLIKE => vectorlikes += 1,
+                for row in payload.chunks_exact(ROW_SIZE).take(*count) {
+                    match row[0] {
+                        SPAN_VECTORLIKE => veclikes += 1,
                         SPAN_STRING => strings += 1,
+                        SPAN_CONS | SPAN_FLOAT => has_cons_or_float = true,
                         _ => {}
                     }
                 }
@@ -362,18 +366,52 @@ impl<'data> LoadedSpans<'data> {
             SpansRepr::Owned(records) => {
                 for record in records {
                     match record {
-                        LoadedObjectSpan::Vectorlike { .. } => vectorlikes += 1,
+                        LoadedObjectSpan::Vectorlike { .. } => veclikes += 1,
                         LoadedObjectSpan::String { .. } => strings += 1,
+                        LoadedObjectSpan::Cons(_) | LoadedObjectSpan::Float(_) => {
+                            has_cons_or_float = true;
+                        }
                         LoadedObjectSpan::None
-                        | LoadedObjectSpan::Cons(_)
-                        | LoadedObjectSpan::Float(_)
                         | LoadedObjectSpan::Unmapped
                         | LoadedObjectSpan::SlotsOnly(_) => {}
                     }
                 }
             }
         }
-        (vectorlikes, strings)
+        SpanSummary {
+            veclikes,
+            strings,
+            has_mapped_objects: veclikes > 0 || strings > 0 || has_cons_or_float,
+        }
+    }
+
+    /// Direct access to the raw mapped `SpanRow` byte slice and row count for
+    /// tight inline registration loops that avoid materializing intermediate
+    /// 48-byte `LoadedObjectSpan` values for the ~130K mapped cons rows.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn mapped_payload(&self) -> Option<(&'data [u8], usize)> {
+        match &self.repr {
+            SpansRepr::Mapped { payload, count } => Some((payload, *count)),
+            SpansRepr::Owned(_) => None,
+        }
+    }
+
+    /// Direct access to the owned span slice for in-memory dump snapshots.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn owned_slice(&self) -> Option<&[LoadedObjectSpan]> {
+        match &self.repr {
+            SpansRepr::Mapped { .. } => None,
+            SpansRepr::Owned(records) => Some(records),
+        }
+    }
+
+    /// Count the spans that will need a heap-side registry slot.
+    #[doc(hidden)]
+    pub fn count_vectorlikes_and_strings(&self) -> (usize, usize) {
+        let summary = self.summary();
+        (summary.veclikes, summary.strings)
     }
 
     #[doc(hidden)]

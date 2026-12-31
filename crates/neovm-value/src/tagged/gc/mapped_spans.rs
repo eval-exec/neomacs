@@ -18,20 +18,41 @@ pub(super) struct MappedAddressRanges {
     spans: Vec<(usize, usize)>,
 }
 
+/// Outcome of inserting a mapped address range into [`MappedAddressRanges`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SpanInsertOutcome {
+    /// `[start, start + len_bytes)` was empty or already covered by an existing
+    /// registered span, so neither `spans` nor the convex hull changed.
+    AlreadyCovered,
+    /// `spans` changed (added or coalesced a range).
+    Extended,
+}
+
 impl MappedAddressRanges {
     pub(super) fn new() -> Self {
         Self { spans: Vec::new() }
     }
 
+    /// Return the sole contiguous mapped backing `[lo, hi)` when the map
+    /// consists of exactly one span (the production pdump case), allowing
+    /// hot-loop callers to hoist the two-compare check into registers.
+    #[inline(always)]
+    pub(super) fn single_span(&self) -> Option<(usize, usize)> {
+        match self.spans.as_slice() {
+            &[(lo, hi)] => Some((lo, hi)),
+            _ => None,
+        }
+    }
+
     /// Insert `[start, start + len_bytes)` and coalesce any overlapping or
     /// adjacent intervals.
-    pub(super) fn insert(&mut self, start: usize, len_bytes: usize) {
+    pub(super) fn insert(&mut self, start: usize, len_bytes: usize) -> SpanInsertOutcome {
         if len_bytes == 0 {
-            return;
+            return SpanInsertOutcome::AlreadyCovered;
         }
         let end = start.saturating_add(len_bytes);
         if end <= start {
-            return;
+            return SpanInsertOutcome::AlreadyCovered;
         }
         // Fast path: already contained in the single contiguous backing span
         // (every object registered inside a production pdump `MappedHeapView`).
@@ -39,22 +60,28 @@ impl MappedAddressRanges {
             && start >= lo
             && end <= hi
         {
-            return;
+            return SpanInsertOutcome::AlreadyCovered;
         }
         // Fast path: appending strictly after or adjacent to the last span.
         if let Some(&mut (_, ref mut last_hi)) = self.spans.last_mut() {
             if start == *last_hi {
                 *last_hi = end;
-                return;
+                return SpanInsertOutcome::Extended;
             }
             if start > *last_hi {
                 self.spans.push((start, end));
-                return;
+                return SpanInsertOutcome::Extended;
             }
         }
         // General case: binary-search first interval that could touch `[start, end)`
         // and coalesce all overlapping or adjacent intervals.
         let pos = self.spans.partition_point(|&(_, hi)| hi < start);
+        if let Some(&(lo, hi)) = self.spans.get(pos)
+            && start >= lo
+            && end <= hi
+        {
+            return SpanInsertOutcome::AlreadyCovered;
+        }
         let mut merged_lo = start;
         let mut merged_hi = end;
         let mut remove_end = pos;
@@ -65,6 +92,7 @@ impl MappedAddressRanges {
         }
         self.spans
             .splice(pos..remove_end, std::iter::once((merged_lo, merged_hi)));
+        SpanInsertOutcome::Extended
     }
 
     /// Exact membership test for an address ALREADY known to lie inside
@@ -95,5 +123,43 @@ impl MappedAddressRanges {
         } else {
             Some(Arc::new(self.spans.clone()))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MappedAddressRanges, SpanInsertOutcome};
+
+    #[test]
+    fn insert_reports_already_covered_vs_extended_and_tracks_single_span() {
+        let mut ranges = MappedAddressRanges::new();
+        assert_eq!(ranges.single_span(), None);
+        assert_eq!(ranges.insert(0x1000, 0), SpanInsertOutcome::AlreadyCovered);
+
+        assert_eq!(ranges.insert(0x1000, 0x2000), SpanInsertOutcome::Extended);
+        assert_eq!(ranges.single_span(), Some((0x1000, 0x3000)));
+        assert_eq!(
+            ranges.insert(0x1200, 0x100),
+            SpanInsertOutcome::AlreadyCovered
+        );
+        assert_eq!(
+            ranges.insert(0x1000, 0x2000),
+            SpanInsertOutcome::AlreadyCovered
+        );
+
+        // Adjacent extension coalesces into a single span.
+        assert_eq!(ranges.insert(0x3000, 0x500), SpanInsertOutcome::Extended);
+        assert_eq!(ranges.single_span(), Some((0x1000, 0x3500)));
+
+        // Disjoint span breaks single_span until bridged.
+        assert_eq!(ranges.insert(0x4000, 0x500), SpanInsertOutcome::Extended);
+        assert_eq!(ranges.single_span(), None);
+        assert_eq!(
+            ranges.insert(0x4100, 0x100),
+            SpanInsertOutcome::AlreadyCovered
+        );
+
+        assert_eq!(ranges.insert(0x3500, 0xb00), SpanInsertOutcome::Extended);
+        assert_eq!(ranges.single_span(), Some((0x1000, 0x4500)));
     }
 }

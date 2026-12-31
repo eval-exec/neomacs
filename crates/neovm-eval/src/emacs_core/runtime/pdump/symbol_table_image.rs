@@ -9,12 +9,18 @@ use bytemuck::{Pod, Zeroable};
 
 use super::DumpError;
 use super::types::DumpSymbolTable;
+#[cfg(test)]
 use neovm_value::heap_types::LispString;
 
 const SYMBOL_TABLE_MAGIC: [u8; 16] = *b"NEOSYMTABLE\0\0\0\0\0";
 const SYMBOL_TABLE_FORMAT_VERSION: u32 = 1;
 const SECTION_ALIGN: usize = 8;
 const SYMBOL_CANONICAL_FLAG: u32 = 1;
+/// Symbol's exact representation is the multibyte-ASCII form of its normalized
+/// unibyte-ASCII name atom. Avoids writing ~13K duplicate multibyte-ASCII
+/// strings into the dumped `SymbolTable` section.
+const SYMBOL_MULTIBYTE_ASCII_FLAG: u32 = 1 << 1;
+const SYMBOL_KNOWN_FLAGS: u32 = SYMBOL_CANONICAL_FLAG | SYMBOL_MULTIBYTE_ASCII_FLAG;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -88,10 +94,14 @@ pub(crate) fn symbol_table_section_bytes(table: &DumpSymbolTable) -> Result<Vec<
     }
 
     let mut symbol_entries = Vec::with_capacity(table.symbols.len());
-    for symbol in &table.symbols {
+    for (idx, symbol) in table.symbols.iter().enumerate() {
+        let mut flags = u32::from(symbol.canonical) * SYMBOL_CANONICAL_FLAG;
+        if table.multibyte_ascii.get(idx).copied().unwrap_or(false) {
+            flags |= SYMBOL_MULTIBYTE_ASCII_FLAG;
+        }
         symbol_entries.push(SymbolEntry {
             name_id: symbol.name.0,
-            flags: u32::from(symbol.canonical) * SYMBOL_CANONICAL_FLAG,
+            flags,
         });
     }
 
@@ -139,41 +149,133 @@ pub(crate) fn symbol_table_section_bytes(table: &DumpSymbolTable) -> Result<Vec<
     Ok(bytes)
 }
 
-pub(crate) fn load_symbol_table_section(section: &[u8]) -> Result<(), DumpError> {
-    with_symbol_table_section(section, |names, symbol_names, canonical| {
-        super::convert::load_symbol_table_parts(names, symbol_names, canonical)
+fn decode_borrowed_name<'a>(
+    section: &'a [u8],
+    name_bytes: &[u8],
+    byte_data: &std::ops::Range<usize>,
+    idx: usize,
+) -> Result<neovm_value::intern::BorrowedDumpSymbolName<'a>, DumpError> {
+    let start = idx * NAME_ENTRY_SIZE;
+    let entry: SymbolNameEntry =
+        bytemuck::pod_read_unaligned(&name_bytes[start..start + NAME_ENTRY_SIZE]);
+    let byte_len = usize::try_from(entry.byte_len).map_err(|_| {
+        DumpError::ImageFormatError(format!("symbol name {idx} byte length overflows usize"))
+    })?;
+    let stored_len = byte_len.checked_add(1).ok_or_else(|| {
+        DumpError::ImageFormatError(format!("symbol name {idx} byte length overflows usize"))
+    })?;
+    let name_range = checked_range(
+        entry.byte_offset,
+        stored_len,
+        byte_data.len(),
+        "symbol name bytes",
+    )?;
+    let size = usize::try_from(entry.size).map_err(|_| {
+        DumpError::ImageFormatError(format!("symbol name {idx} char length overflows usize"))
+    })?;
+    validate_name_sizes(idx, entry.byte_len, entry.size, entry.size_byte)?;
+    let abs_start = byte_data.start + name_range.start;
+    if section[abs_start + byte_len] != 0 {
+        return Err(DumpError::ImageFormatError(format!(
+            "symbol name {idx} is missing GNU trailing NUL"
+        )));
+    }
+    Ok(neovm_value::intern::BorrowedDumpSymbolName {
+        bytes: &section[abs_start..abs_start + byte_len],
+        size,
+        size_byte: entry.size_byte,
     })
 }
 
-/// Check the section contract without interning any dump names.
-pub(crate) fn validate_section_header(section: &[u8]) -> Result<u32, DumpError> {
-    read_header(section).map(|header| header.symbol_count)
-}
-
-fn read_header(section: &[u8]) -> Result<SymbolTableHeader, DumpError> {
-    let header = read_pod::<SymbolTableHeader>(section, 0, "symbol table header")?;
-    if header.magic != SYMBOL_TABLE_MAGIC {
-        return Err(DumpError::ImageFormatError(
-            "symbol table section has bad magic".into(),
-        ));
-    }
-    if header.version != SYMBOL_TABLE_FORMAT_VERSION {
-        return Err(DumpError::UnsupportedVersion(header.version));
-    }
-    if header.header_size != HEADER_SIZE as u32 {
+fn decode_symbol_entry(
+    symbol_bytes: &[u8],
+    name_count: usize,
+    idx: usize,
+) -> Result<neovm_value::intern::BorrowedDumpSymbolEntry, DumpError> {
+    let start = idx * SYMBOL_ENTRY_SIZE;
+    let entry: SymbolEntry =
+        bytemuck::pod_read_unaligned(&symbol_bytes[start..start + SYMBOL_ENTRY_SIZE]);
+    if entry.flags & !SYMBOL_KNOWN_FLAGS != 0 {
         return Err(DumpError::ImageFormatError(format!(
-            "symbol table header size {} does not match runtime header size {HEADER_SIZE}",
-            header.header_size
+            "symbol slot {idx} has unknown flags 0x{:x}",
+            entry.flags
         )));
     }
-
-    Ok(header)
+    if entry.name_id as usize >= name_count {
+        return Err(DumpError::ImageFormatError(format!(
+            "symbol slot {idx} name id {} out of range for {name_count} names",
+            entry.name_id
+        )));
+    }
+    Ok(neovm_value::intern::BorrowedDumpSymbolEntry {
+        name_id: entry.name_id,
+        canonical: entry.flags & SYMBOL_CANONICAL_FLAG != 0,
+        multibyte_ascii: entry.flags & SYMBOL_MULTIBYTE_ASCII_FLAG != 0,
+    })
 }
 
-fn with_symbol_table_section<R>(
+/// Zero-allocation read-only preflight over all name and symbol records so a
+/// malformed section fails BEFORE mutating the global symbol registry.
+fn validate_symbol_table_entries(
     section: &[u8],
-    f: impl FnOnce(&[LispString], &[u32], &[bool]) -> Result<R, DumpError>,
-) -> Result<R, DumpError> {
+    parsed: &ParsedSymbolTableLayout,
+) -> Result<(), DumpError> {
+    let name_bytes = &section[parsed.name_table.clone()];
+    let symbol_bytes = &section[parsed.symbol_table.clone()];
+    for idx in 0..parsed.name_count {
+        let _ = decode_borrowed_name(section, name_bytes, &parsed.byte_data, idx)?;
+    }
+    for idx in 0..parsed.symbol_count {
+        let sym = decode_symbol_entry(symbol_bytes, parsed.name_count, idx)?;
+        if sym.multibyte_ascii {
+            let name =
+                decode_borrowed_name(section, name_bytes, &parsed.byte_data, sym.name_id as usize)?;
+            if name.size_byte >= 0 || name.size != name.bytes.len() || !name.bytes.is_ascii() {
+                return Err(DumpError::ImageFormatError(format!(
+                    "symbol slot {idx} sets multibyte_ascii on non-unibyte-ASCII name {}",
+                    sym.name_id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn load_symbol_table_section(section: &[u8]) -> Result<(), DumpError> {
+    let parsed = parse_section_layout(section)?;
+    validate_symbol_table_entries(section, &parsed)?;
+    let name_bytes = &section[parsed.name_table.clone()];
+    let symbol_bytes = &section[parsed.symbol_table.clone()];
+    let byte_data = parsed.byte_data.clone();
+    let name_count = parsed.name_count;
+    let symbol_count = parsed.symbol_count;
+
+    // SAFETY: `section` is backed by the process-lifetime mapped pdump image
+    // (`mmap_image::LoadedMmapImage`), and `validate_symbol_table_entries`
+    // verified every name entry's range, sizes, and trailing NUL byte plus
+    // every symbol entry's flags and name id above.
+    unsafe {
+        super::convert::load_symbol_table_mapped(
+            name_count,
+            |idx| {
+                decode_borrowed_name(section, name_bytes, &byte_data, idx)
+                    .map_err(|err| err.to_string())
+            },
+            symbol_count,
+            |idx| decode_symbol_entry(symbol_bytes, name_count, idx).map_err(|err| err.to_string()),
+        )
+    }
+}
+
+struct ParsedSymbolTableLayout {
+    name_count: usize,
+    symbol_count: usize,
+    name_table: std::ops::Range<usize>,
+    symbol_table: std::ops::Range<usize>,
+    byte_data: std::ops::Range<usize>,
+}
+
+fn parse_section_layout(section: &[u8]) -> Result<ParsedSymbolTableLayout, DumpError> {
     let header = read_header(section)?;
     let name_count = usize::try_from(header.name_count).map_err(|_| {
         DumpError::ImageFormatError("symbol table name count overflows usize".into())
@@ -213,17 +315,59 @@ fn with_symbol_table_section<R>(
         ));
     }
 
-    let name_entries: Vec<_> = section[name_table.clone()]
-        .chunks_exact(NAME_ENTRY_SIZE)
-        .map(|chunk| *bytemuck::from_bytes::<SymbolNameEntry>(chunk))
-        .collect();
-    let symbol_entries: Vec<_> = section[symbol_table]
-        .chunks_exact(SYMBOL_ENTRY_SIZE)
-        .map(|chunk| *bytemuck::from_bytes::<SymbolEntry>(chunk))
-        .collect();
+    Ok(ParsedSymbolTableLayout {
+        name_count,
+        symbol_count,
+        name_table,
+        symbol_table,
+        byte_data,
+    })
+}
+
+/// Check the section contract without interning any dump names.
+pub(crate) fn validate_section_header(section: &[u8]) -> Result<u32, DumpError> {
+    read_header(section).map(|header| header.symbol_count)
+}
+
+fn read_header(section: &[u8]) -> Result<SymbolTableHeader, DumpError> {
+    let header = read_pod::<SymbolTableHeader>(section, 0, "symbol table header")?;
+    if header.magic != SYMBOL_TABLE_MAGIC {
+        return Err(DumpError::ImageFormatError(
+            "symbol table section has bad magic".into(),
+        ));
+    }
+    if header.version != SYMBOL_TABLE_FORMAT_VERSION {
+        return Err(DumpError::UnsupportedVersion(header.version));
+    }
+    if header.header_size != HEADER_SIZE as u32 {
+        return Err(DumpError::ImageFormatError(format!(
+            "symbol table header size {} does not match runtime header size {HEADER_SIZE}",
+            header.header_size
+        )));
+    }
+
+    Ok(header)
+}
+
+#[cfg(test)]
+fn with_symbol_table_section<R>(
+    section: &[u8],
+    f: impl FnOnce(&[LispString], &[u32], &[bool]) -> Result<R, DumpError>,
+) -> Result<R, DumpError> {
+    let ParsedSymbolTableLayout {
+        name_count,
+        symbol_count,
+        name_table,
+        symbol_table,
+        byte_data,
+    } = parse_section_layout(section)?;
 
     let mut names = Vec::with_capacity(name_count);
-    for (idx, entry) in name_entries.iter().copied().enumerate() {
+    for (idx, chunk) in section[name_table]
+        .chunks_exact(NAME_ENTRY_SIZE)
+        .enumerate()
+    {
+        let entry: SymbolNameEntry = bytemuck::pod_read_unaligned(chunk);
         let byte_len = usize::try_from(entry.byte_len).map_err(|_| {
             DumpError::ImageFormatError(format!("symbol name {idx} byte length overflows usize"))
         })?;
@@ -257,8 +401,12 @@ fn with_symbol_table_section<R>(
 
     let mut symbol_names = Vec::with_capacity(symbol_count);
     let mut canonical = Vec::with_capacity(symbol_count);
-    for (idx, entry) in symbol_entries.iter().copied().enumerate() {
-        if entry.flags & !SYMBOL_CANONICAL_FLAG != 0 {
+    for (idx, chunk) in section[symbol_table]
+        .chunks_exact(SYMBOL_ENTRY_SIZE)
+        .enumerate()
+    {
+        let entry: SymbolEntry = bytemuck::pod_read_unaligned(chunk);
+        if entry.flags & !SYMBOL_KNOWN_FLAGS != 0 {
             return Err(DumpError::ImageFormatError(format!(
                 "symbol slot {idx} has unknown flags 0x{:x}",
                 entry.flags

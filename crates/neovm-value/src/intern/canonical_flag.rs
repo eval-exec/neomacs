@@ -274,6 +274,60 @@ pub(in crate::intern) fn published(id: SymId) -> Option<bool> {
     Some(is_canonical)
 }
 
+/// Seqlock-guarded batch reader for hot collector scans (e.g., first-partition
+/// permanent-owner promotion).
+///
+/// Captures `seq` and `DIRECTORY[0]` once before scanning a veclike or mapped
+/// cons range, reads `chunk.flags[idx & (CHUNK_LEN - 1)]` directly per symbol
+/// without repeating the sequence/poison loads, and requires the caller to
+/// verify [`Self::is_consistent`] after the scan (re-checking via
+/// [`published`] if a concurrent publication ran during the batch).
+pub(crate) struct CanonicalBatchSnapshot {
+    start_seq: u64,
+    page0: &'static Page,
+}
+
+impl CanonicalBatchSnapshot {
+    #[inline]
+    pub(crate) fn try_begin() -> Option<Self> {
+        let control = publish_control();
+        if control.poisoned.load(Ordering::Acquire) {
+            return None;
+        }
+        let start_seq = control.seq.load(Ordering::Acquire);
+        if start_seq & 1 != 0 {
+            return None;
+        }
+        let page0_ptr = DIRECTORY[0].load(Ordering::Acquire);
+        // SAFETY: non-null directory slots point to leaked, immutable `Page`s.
+        let page0 = unsafe { page0_ptr.as_ref() }?;
+        Some(Self { start_seq, page0 })
+    }
+
+    /// Read a symbol's published canonical bit using the cached `page0`.
+    /// Callers MUST confirm [`Self::is_consistent`] before trusting `Some`.
+    #[inline(always)]
+    pub(crate) fn is_canonical_speculative(&self, id: SymId) -> Option<bool> {
+        let index = id.0 as usize;
+        let chunk_index = index / CHUNK_LEN;
+        if chunk_index >= PAGE_LEN {
+            return None;
+        }
+        let chunk_ptr = self.page0.chunks[chunk_index].load(Ordering::Acquire);
+        // SAFETY: non-null chunk slots point to leaked `Chunk`s of atomic bytes.
+        let chunk = unsafe { chunk_ptr.as_ref() }?;
+        Some(chunk.flags[index % CHUNK_LEN].load(Ordering::Relaxed) != 0)
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_consistent(&self) -> bool {
+        let control = publish_control();
+        std::sync::atomic::fence(Ordering::Acquire);
+        control.seq.load(Ordering::Acquire) == self.start_seq
+            && !control.poisoned.load(Ordering::Acquire)
+    }
+}
+
 /// Install the page and chunk on first use, then Release-store the bit.
 ///
 /// Call only while a global section is open and the registry write guard is

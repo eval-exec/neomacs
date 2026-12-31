@@ -1931,7 +1931,20 @@ impl TaggedHeap {
         if len_bytes == 0 {
             return;
         }
-        self.mapped_spans.insert(start, len_bytes);
+        // When the contiguous pdump image backing was registered up front,
+        // every individual mapped object lies strictly inside that backing
+        // span: neither `mapped_spans`, `[dump_addr_lo, dump_addr_hi)`, nor
+        // `partition_dump` changes, so skip redundant TLS writes and barrier
+        // window republication (~35K calls per pdump load).
+        match self.mapped_spans.insert(start, len_bytes) {
+            mapped_spans::SpanInsertOutcome::AlreadyCovered if self.partition_dump => {
+                debug_assert!(start >= self.dump_addr_lo);
+                debug_assert!(start.saturating_add(len_bytes) <= self.dump_addr_hi);
+                return;
+            }
+            mapped_spans::SpanInsertOutcome::AlreadyCovered
+            | mapped_spans::SpanInsertOutcome::Extended => {}
+        }
         self.dump_addr_lo = self.dump_addr_lo.min(start);
         self.dump_addr_hi = self.dump_addr_hi.max(start.saturating_add(len_bytes));
         TAGGED_HEAP_DUMP_SPAN.with(|s| s.set((self.dump_addr_lo, self.dump_addr_hi)));

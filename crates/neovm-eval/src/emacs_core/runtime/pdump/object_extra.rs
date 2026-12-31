@@ -187,6 +187,10 @@ pub(crate) struct FileObjectDescriptors {
     /// `Vec<Option<_>>` was 1.3MB of written pages carrying mostly `None`.
     by_object_index: rustc_hash::FxHashMap<u32, ObjectDescriptorId>,
     object_count: usize,
+    /// Object indices matching `descriptors` 1:1 in file order, letting the
+    /// post-fixup population pass visit only descriptor-backed objects instead
+    /// of scanning all 166K object slots and probing `by_object_index`.
+    object_indices: Vec<u32>,
     descriptors: Vec<DumpHeapObject>,
 }
 
@@ -198,6 +202,7 @@ impl FileObjectDescriptors {
         Self {
             by_object_index: rustc_hash::FxHashMap::default(),
             object_count,
+            object_indices: Vec::with_capacity(estimated_descriptor_count),
             descriptors: Vec::with_capacity(estimated_descriptor_count),
         }
     }
@@ -225,6 +230,7 @@ impl FileObjectDescriptors {
                 "object-extra has duplicate record for object {object_index}"
             )));
         }
+        self.object_indices.push(key);
         self.descriptors.push(descriptor);
         Ok(())
     }
@@ -262,6 +268,11 @@ impl FileObjectDescriptors {
     #[doc(hidden)]
     pub fn iter(&self) -> impl Iterator<Item = &DumpHeapObject> {
         self.descriptors.iter()
+    }
+
+    #[doc(hidden)]
+    pub fn object_indices(&self) -> &[u32] {
+        &self.object_indices
     }
 
     #[doc(hidden)]

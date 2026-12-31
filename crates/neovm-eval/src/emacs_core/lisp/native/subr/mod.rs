@@ -61,7 +61,7 @@ use crate::emacs_core::eval::subr_abi::{
     SubrFn, SubrFn0, SubrFn1, SubrFn2, SubrFn3, SubrFn4, SubrFn5, SubrFn6, SubrFn7, SubrFn8,
     SubrFnManySlice,
 };
-use neovm_value::intern::{SymId, intern};
+use neovm_value::intern::SymId;
 use neovm_value::tagged::header::SubrDispatchKind;
 use std::sync::{Mutex, OnceLock};
 
@@ -306,8 +306,7 @@ fn no_eval_policies() -> &'static Mutex<Vec<Option<NoEvalPolicy>>> {
     NO_EVAL_POLICIES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-pub(crate) fn record_no_eval_policy(name: &str, policy: NoEvalPolicy) {
-    let sym_id = intern(name);
+pub(crate) fn record_no_eval_policy_id(sym_id: SymId, policy: NoEvalPolicy) {
     let mut policies = no_eval_policies()
         .lock()
         .expect("subr no-eval policy registry poisoned");
@@ -316,6 +315,26 @@ pub(crate) fn record_no_eval_policy(name: &str, policy: NoEvalPolicy) {
         policies.resize(index + 1, None);
     }
     policies[index] = Some(policy);
+}
+
+pub(crate) fn record_no_eval_policies_batch(entries: &[(SymId, NoEvalPolicy)]) {
+    if entries.is_empty() {
+        return;
+    }
+    let mut policies = no_eval_policies()
+        .lock()
+        .expect("subr no-eval policy registry poisoned");
+    let max_index = entries
+        .iter()
+        .map(|(sym_id, _)| sym_id.to_raw() as usize)
+        .max()
+        .unwrap_or(0);
+    if policies.len() <= max_index {
+        policies.resize(max_index + 1, None);
+    }
+    for &(sym_id, policy) in entries {
+        policies[sym_id.to_raw() as usize] = Some(policy);
+    }
 }
 
 pub(crate) fn no_eval_policy(sym_id: SymId) -> NoEvalPolicy {

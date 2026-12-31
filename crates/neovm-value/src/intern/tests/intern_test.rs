@@ -965,7 +965,12 @@ fn reader_name_templates_round_trip_dump_without_changing_identity() {
     let dump = registry.dump_symbol_table();
     let mut restored = SymbolRegistry::new();
     let remap = restored
-        .restore_dump_symbol_table(&dump.names, &dump.symbol_names, Some(&dump.canonical))
+        .restore_dump_symbol_table_with_flags(
+            &dump.names,
+            &dump.symbol_names,
+            Some(&dump.canonical),
+            Some(&dump.multibyte_ascii),
+        )
         .unwrap();
     let restored_mb = remap.symbols[mb.0 as usize];
     let restored_ub = remap.symbols[ub.0 as usize];
@@ -979,7 +984,12 @@ fn reader_name_templates_round_trip_dump_without_changing_identity() {
     let mut existing = SymbolRegistry::new();
     let first = existing.intern("reader-dump-shared");
     let existing_remap = existing
-        .restore_dump_symbol_table(&dump.names, &dump.symbol_names, Some(&dump.canonical))
+        .restore_dump_symbol_table_with_flags(
+            &dump.names,
+            &dump.symbol_names,
+            Some(&dump.canonical),
+            Some(&dump.multibyte_ascii),
+        )
         .unwrap();
     assert_eq!(existing_remap.symbols[mb.0 as usize], first);
     assert!(!existing.resolve_name_template(first).is_multibyte());
@@ -1679,4 +1689,84 @@ fn gc_canonical_flag_agrees_under_concurrent_intern_and_unintern() {
         "stress readers observed {checks} stable phases"
     );
     assert!(lockfree > 0, "stress readers never took the lock-free path");
+}
+
+#[test]
+fn canonical_batch_snapshot_agrees_with_point_lookup() {
+    let canonical = intern("canonical-batch-snapshot-canonical-sym");
+    let uninterned = make_uninterned_symbol("canonical-batch-snapshot-uninterned-sym");
+    let batch = super::CanonicalBatchSnapshot::try_begin()
+        .expect("no concurrent publication should allow batch snapshot");
+    let canonical_spec = batch.is_canonical_speculative(canonical);
+    let uninterned_spec = batch.is_canonical_speculative(uninterned);
+    if batch.is_consistent() {
+        assert_eq!(canonical_spec, Some(true));
+        assert_eq!(uninterned_spec, Some(false));
+        assert_eq!(
+            super::is_canonical_id_for_gc(canonical),
+            canonical_spec.unwrap()
+        );
+        assert_eq!(
+            super::is_canonical_id_for_gc(uninterned),
+            uninterned_spec.unwrap()
+        );
+    }
+}
+
+#[test]
+fn symbol_slot_name_word_reader_matches_point_lookup() {
+    let s1 = intern("slot-name-word-reader-alpha");
+    let s2 = make_uninterned_symbol("slot-name-word-reader-beta");
+    let reader = super::open_symbol_slot_name_word_reader();
+    assert_eq!(reader.name_word(s1), super::symbol_slot_name_word(s1));
+    assert_eq!(reader.name_word(s2), super::symbol_slot_name_word(s2));
+}
+
+#[test]
+fn multibyte_ascii_atom_avoids_reader_name_storage_and_materializes_multibyte() {
+    let mut registry = SymbolRegistry::new();
+    let initial_reader_len = registry.reader_name_storage.len();
+    let sym = registry.intern_reader_name(
+        LispString::from_utf8("multibyte-ascii-no-dup-storage"),
+        ReaderSymbolKind::Canonical,
+    );
+    assert_eq!(
+        registry.reader_name_storage.len(),
+        initial_reader_len,
+        "multibyte-ASCII reader symbol must not duplicate bytes into reader_name_storage"
+    );
+    assert!(registry.resolve_name_template(sym).is_multibyte());
+    assert!(!registry.resolve_lisp_string(sym).is_multibyte());
+
+    let dump = registry.dump_symbol_table();
+    assert!(
+        dump.multibyte_ascii
+            .get(sym.0 as usize)
+            .copied()
+            .unwrap_or(false),
+        "dump must flag multibyte-ASCII symbols via multibyte_ascii metadata"
+    );
+}
+
+#[test]
+fn restore_rejects_multibyte_ascii_flag_on_non_ascii_atom() {
+    let mut registry = SymbolRegistry::new();
+    let raw_unibyte = vec![LispString::from_unibyte(vec![0xff])];
+    let err = registry
+        .restore_dump_symbol_table_with_flags(&raw_unibyte, &[0], Some(&[true]), Some(&[true]))
+        .unwrap_err();
+    assert!(
+        err.contains("multibyte_ascii"),
+        "expected multibyte_ascii error, got {err}"
+    );
+
+    let mut registry2 = SymbolRegistry::new();
+    let utf8_non_ascii = vec![LispString::from_utf8("λ")];
+    let err2 = registry2
+        .restore_dump_symbol_table_with_flags(&utf8_non_ascii, &[0], Some(&[false]), Some(&[true]))
+        .unwrap_err();
+    assert!(
+        err2.contains("multibyte_ascii"),
+        "expected multibyte_ascii error, got {err2}"
+    );
 }

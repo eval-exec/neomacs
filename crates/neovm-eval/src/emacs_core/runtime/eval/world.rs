@@ -1403,6 +1403,7 @@ macro_rules! obarray_method_proxies {
 obarray_method_proxies! {
     data; public_access;
     pub fn intern_member(name: &str) -> SymId;
+    pub fn intern_member_id(id: SymId) -> SymId;
     pub fn intern_member_lisp_string(name: &LispString) -> SymId;
     pub fn intern_member_lisp_value(name_value: neovm_value::tagged::value::TaggedValue) -> SymId;
     pub fn ensure_interned_global_id(id: SymId);

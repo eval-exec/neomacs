@@ -1018,6 +1018,56 @@ impl StringInterner {
         idx
     }
 
+    /// Dump-table bulk intern from a validated, process-lifetime mapped
+    /// `SymbolTable` entry (`bytes` is followed by a trailing NUL byte).
+    ///
+    /// Probes the interner map with a single hash before constructing any
+    /// `LispString`, and folds plain multibyte-ASCII spellings directly to
+    /// unibyte mapped storage without heap allocation.
+    ///
+    /// # Safety
+    /// `name.bytes` must remain valid and immutable for the process lifetime
+    /// and be immediately followed by a NUL byte (`0u8`).
+    unsafe fn intern_dump_mapped_name(
+        &mut self,
+        name: BorrowedDumpSymbolName<'_>,
+    ) -> Result<NameId, String> {
+        let bytes = name.bytes;
+        let chars = SymbolNameCharacterCount(name.size);
+        let hash = self.hash_name_parts(bytes, chars);
+        match self.map.raw_entry_mut().from_hash(hash, |candidate| {
+            candidate.name().schars() == chars.0 && candidate.name().as_bytes() == bytes
+        }) {
+            hashbrown::hash_map::RawEntryMut::Occupied(entry) => Ok(*entry.get()),
+            hashbrown::hash_map::RawEntryMut::Vacant(entry) => {
+                let normalized_size_byte =
+                    if name.size_byte >= 0 && name.size == bytes.len() && bytes.is_ascii() {
+                        -1
+                    } else {
+                        name.size_byte
+                    };
+                let atom = unsafe {
+                    LispString::from_mapped_bytes(
+                        bytes.as_ptr(),
+                        bytes.len(),
+                        name.size,
+                        normalized_size_byte,
+                    )
+                }
+                .map_err(|err| format!("mapped symbol name bytes: {err}"))?;
+                let idx = NameId(self.strings.len() as u32);
+                debug_assert!(
+                    idx.0 < crate::symbol::SYMBOL_NAME_COLLECTABLE_BIT,
+                    "NameId space exhausted: a real symbol name collided with the \
+                     obarray collectable/sentinel tag bit (1 << 31)",
+                );
+                let interned = self.strings.push(atom);
+                entry.insert_hashed_nocheck(hash, SymbolNameKey(interned), idx);
+                Ok(idx)
+            }
+        }
+    }
+
     /// Dump-table bulk intern: `name` was written by a valid interner, so it
     /// is already normalized (debug-checked), and a mapped name's bytes stay
     /// mapped for the process lifetime — so the general path's deep
@@ -1025,14 +1075,20 @@ impl StringInterner {
     /// startup) is replaced by a header-word [`LispString::borrowed_alias`].
     /// Owned or interval-carrying names fall back to the general path.
     pub(crate) fn intern_dump_lisp_string(&mut self, name: &LispString) -> NameId {
-        debug_assert!(
-            matches!(
-                Self::normalize_symbol_name_lisp_string(name),
-                Cow::Borrowed(_)
-            ),
-            "dump symbol name arrived unnormalized"
-        );
-        let Some(alias) = name.borrowed_alias() else {
+        let Some(alias) =
+            (if name.is_multibyte() && name.is_ascii() && name.schars() == name.sbytes() {
+                name.borrowed_unibyte_ascii_alias()
+            } else {
+                debug_assert!(
+                    matches!(
+                        Self::normalize_symbol_name_lisp_string(name),
+                        Cow::Borrowed(_)
+                    ),
+                    "dump symbol name arrived unnormalized"
+                );
+                name.borrowed_alias()
+            })
+        else {
             return self.intern_lisp_string(name);
         };
         let bytes = name.as_bytes();
@@ -1259,6 +1315,12 @@ enum NewSymbolName {
     /// No Lisp string object was involved; the interned name atom is the whole
     /// of the symbol's name.
     AtomOnly,
+    /// Reader/dump spelling that differs from its normalized unibyte-ASCII
+    /// identity atom ONLY by being plain multibyte ASCII (`schars == sbytes`,
+    /// `is_ascii()`, no properties). Kept in the existing 1-byte
+    /// [`SymbolNameOrigin`] discriminant without allocating a duplicate atom
+    /// or `reader_name_atoms` map entry (~13K dumped symbols at startup).
+    MultibyteAsciiAtom,
     /// A reader-created, frozen spelling with a different representation from
     /// the identity atom. No Lisp caller can already hold this name object.
     ReaderAtom(NameAtomRef),
@@ -1280,6 +1342,7 @@ enum NewSymbolName {
 #[repr(u8)]
 enum SymbolNameOrigin {
     AtomOnly,
+    MultibyteAsciiAtom,
     ReaderAtom,
     LispObject,
     HeapOnly,
@@ -1330,6 +1393,7 @@ impl NewSymbolName {
     fn origin(self) -> SymbolNameOrigin {
         match self {
             Self::AtomOnly => SymbolNameOrigin::AtomOnly,
+            Self::MultibyteAsciiAtom => SymbolNameOrigin::MultibyteAsciiAtom,
             Self::ReaderAtom(_) => SymbolNameOrigin::ReaderAtom,
             Self::LispObject(_) => SymbolNameOrigin::LispObject,
             Self::HeapOnly(_) => SymbolNameOrigin::HeapOnly,
@@ -1386,6 +1450,7 @@ pub struct DumpedSymbolTable {
     names: Vec<LispString>,
     symbol_names: Vec<u32>,
     canonical: Vec<bool>,
+    multibyte_ascii: Vec<bool>,
 }
 
 impl DumpedSymbolTable {
@@ -1395,6 +1460,42 @@ impl DumpedSymbolTable {
     pub fn into_parts(self) -> (Vec<LispString>, Vec<u32>, Vec<bool>) {
         (self.names, self.symbol_names, self.canonical)
     }
+
+    /// Transfer dump data including per-symbol multibyte-ASCII representation
+    /// flags, allowing file pdumps to omit duplicate multibyte-ASCII name
+    /// entries.
+    #[inline]
+    #[doc(hidden)]
+    pub fn into_parts_with_multibyte_ascii(
+        self,
+    ) -> (Vec<LispString>, Vec<u32>, Vec<bool>, Vec<bool>) {
+        (
+            self.names,
+            self.symbol_names,
+            self.canonical,
+            self.multibyte_ascii,
+        )
+    }
+}
+
+/// Borrowed view of one symbol-name entry inside a mapped pdump `SymbolTable`
+/// section, avoiding temporary `Vec<LispString>` allocation during startup.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub struct BorrowedDumpSymbolName<'a> {
+    pub bytes: &'a [u8],
+    pub size: usize,
+    pub size_byte: i64,
+}
+
+/// Borrowed metadata for one symbol slot inside a mapped pdump `SymbolTable`
+/// section.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub struct BorrowedDumpSymbolEntry {
+    pub name_id: u32,
+    pub canonical: bool,
+    pub multibyte_ascii: bool,
 }
 
 #[derive(Debug)]
@@ -1583,7 +1684,9 @@ impl SymbolRegistry {
                 NewSymbolName::LispObject(name_value) | NewSymbolName::HeapOnly(name_value) => {
                     Some(name_value.heap_id)
                 }
-                NewSymbolName::AtomOnly | NewSymbolName::ReaderAtom(_) => {
+                NewSymbolName::AtomOnly
+                | NewSymbolName::MultibyteAsciiAtom
+                | NewSymbolName::ReaderAtom(_) => {
                     crate::tagged::gc::current_tagged_heap_identity().map(SymbolNameHeapId)
                 }
             }
@@ -1634,7 +1737,7 @@ impl SymbolRegistry {
             NewSymbolName::ReaderAtom(atom) => {
                 self.reader_name_atoms.insert(id, atom);
             }
-            NewSymbolName::AtomOnly => {}
+            NewSymbolName::AtomOnly | NewSymbolName::MultibyteAsciiAtom => {}
         }
         id
     }
@@ -1729,7 +1832,8 @@ impl SymbolRegistry {
 
     /// A reader token has no pre-existing Lisp string identity to retain.
     /// Freeze only a representation that the identity atom would normalize;
-    /// the existing per-heap materializer supplies its first observable object.
+    /// plain multibyte-ASCII tokens record [`NewSymbolName::MultibyteAsciiAtom`]
+    /// in the existing slot tag without allocating a duplicate atom or map entry.
     fn reader_name_origin(&mut self, name: LispString, identity: NameId) -> NewSymbolName {
         assert!(
             !name.has_intervals(),
@@ -1740,6 +1844,13 @@ impl SymbolRegistry {
             && name.character_count_kind() == atom.character_count_kind()
         {
             NewSymbolName::AtomOnly
+        } else if name.is_multibyte()
+            && !atom.is_multibyte()
+            && name.is_ascii()
+            && name.schars() == name.sbytes()
+            && atom.schars() == atom.sbytes()
+        {
+            NewSymbolName::MultibyteAsciiAtom
         } else {
             NewSymbolName::ReaderAtom(self.reader_name_storage.push(name))
         }
@@ -1755,6 +1866,17 @@ impl SymbolRegistry {
             && exact.character_count_kind() == atom.character_count_kind()
         {
             NewSymbolName::AtomOnly
+        } else if exact.is_multibyte()
+            && !atom.is_multibyte()
+            && exact.is_ascii()
+            && exact.schars() == exact.sbytes()
+            && atom.schars() == atom.sbytes()
+        {
+            assert!(
+                !exact.has_intervals(),
+                "reader symbol names carry no properties"
+            );
+            NewSymbolName::MultibyteAsciiAtom
         } else {
             // The comparison above already proves the exact representation
             // differs from its identity atom; freeze it without repeating the
@@ -1768,6 +1890,32 @@ impl SymbolRegistry {
                     .push(exact.borrowed_alias().unwrap_or_else(|| exact.clone())),
             )
         }
+    }
+
+    /// Promote a [`SymbolNameOrigin::MultibyteAsciiAtom`] slot lazily into a
+    /// `'static` [`SymbolNameOrigin::ReaderAtom`] when a caller needs a
+    /// borrowed `&'static LispString` view (e.g., `resolve_lisp_visible_symbol_name`).
+    fn ensure_multibyte_ascii_reader_atom(&mut self, id: SymId) -> &'static LispString {
+        let slot = self.slot(id).expect("valid symbol id");
+        if slot.name_origin == SymbolNameOrigin::ReaderAtom {
+            return self
+                .reader_name_atoms
+                .get(&id)
+                .expect("reader name atom exists")
+                .0;
+        }
+        debug_assert_eq!(slot.name_origin, SymbolNameOrigin::MultibyteAsciiAtom);
+        let atom = self.names.resolve_lisp_string(slot.name);
+        let multibyte = atom.borrowed_multibyte_ascii_alias().unwrap_or_else(|| {
+            LispString::from_utf8(
+                std::str::from_utf8(atom.as_bytes()).expect("plain ASCII symbol atom"),
+            )
+        });
+        let stored = self.reader_name_storage.push(multibyte);
+        self.reader_name_atoms.insert(id, stored);
+        self.symbols
+            .set_name_origin(id, SymbolNameOrigin::ReaderAtom);
+        stored.0
     }
 
     fn intern_reader_name(&mut self, name: LispString, kind: ReaderSymbolKind) -> SymId {
@@ -1785,21 +1933,48 @@ impl SymbolRegistry {
 
     fn try_resolve_name_template(&self, id: SymId) -> Option<&'static LispString> {
         let slot = self.slot(id).expect("valid symbol id");
-        if slot.name_origin == SymbolNameOrigin::ReaderAtom {
-            Some(
+        match slot.name_origin {
+            SymbolNameOrigin::ReaderAtom => Some(
                 self.reader_name_atoms
                     .get(&id)
                     .expect("reader name atom exists")
                     .0,
-            )
-        } else {
-            self.try_resolve_lisp_string(id)
+            ),
+            // Lazy promotion on rare Lisp-visible template reads avoids
+            // populating `reader_name_atoms` for ~13K multibyte-ASCII symbols
+            // at pdump load.
+            SymbolNameOrigin::MultibyteAsciiAtom => None,
+            SymbolNameOrigin::AtomOnly
+            | SymbolNameOrigin::LispObject
+            | SymbolNameOrigin::HeapOnly => self.try_resolve_lisp_string(id),
         }
     }
 
-    fn resolve_name_template(&self, id: SymId) -> &'static LispString {
-        self.try_resolve_name_template(id)
-            .expect("symbol name atom must be materialized before resolve_name_template")
+    #[cfg(test)]
+    fn resolve_name_template(&self, id: SymId) -> Cow<'static, LispString> {
+        let slot = self.slot(id).expect("valid symbol id");
+        match slot.name_origin {
+            SymbolNameOrigin::ReaderAtom => Cow::Borrowed(
+                self.reader_name_atoms
+                    .get(&id)
+                    .expect("reader name atom exists")
+                    .0,
+            ),
+            SymbolNameOrigin::MultibyteAsciiAtom => {
+                let atom = self.names.resolve_lisp_string(slot.name);
+                Cow::Owned(atom.borrowed_multibyte_ascii_alias().unwrap_or_else(|| {
+                    LispString::from_utf8(
+                        std::str::from_utf8(atom.as_bytes()).expect("plain ASCII symbol atom"),
+                    )
+                }))
+            }
+            SymbolNameOrigin::AtomOnly
+            | SymbolNameOrigin::LispObject
+            | SymbolNameOrigin::HeapOnly => Cow::Borrowed(
+                self.try_resolve_lisp_string(id)
+                    .expect("symbol name atom must be materialized before resolve_name_template"),
+            ),
+        }
     }
 
     fn lookup(&self, s: &str) -> Option<SymId> {
@@ -1948,6 +2123,12 @@ impl SymbolRegistry {
         if let Some(name) = self.try_resolve_lisp_visible_name(id) {
             return name;
         }
+        if self.slot(id).expect("valid symbol id").name_origin
+            == SymbolNameOrigin::MultibyteAsciiAtom
+        {
+            let string = self.ensure_multibyte_ascii_reader_atom(id);
+            return LispVisibleSymbolName::Atom { symbol: id, string };
+        }
         let atom = self.ensure_name_atom(id);
         LispVisibleSymbolName::Atom {
             symbol: id,
@@ -1986,6 +2167,7 @@ impl SymbolRegistry {
         let mut names: Vec<_> = self.names.strings.iter().map(LispString::clone).collect();
         let mut symbol_names = Vec::with_capacity(self.symbols.len());
         let mut canonical = Vec::with_capacity(self.symbols.len());
+        let mut multibyte_ascii = Vec::with_capacity(self.symbols.len());
         for (index, slot) in self.symbols.as_slice().iter().enumerate() {
             if slot.state != SymbolSlotState::Live {
                 // Image ids are positions in this table, so a reclaimed or
@@ -1993,14 +2175,31 @@ impl SymbolRegistry {
                 // restored placeholder is an unreferenced uninterned symbol.
                 symbol_names.push(0);
                 canonical.push(false);
+                multibyte_ascii.push(false);
                 continue;
             }
+            let mut is_mb_ascii = false;
             let name_index = match slot.name_origin {
+                SymbolNameOrigin::MultibyteAsciiAtom => {
+                    is_mb_ascii = true;
+                    slot.name.0
+                }
                 SymbolNameOrigin::ReaderAtom => {
                     let exact = self.reader_name_atoms[&SymId(index as u32)].0;
-                    let index = u32::try_from(names.len()).expect("dump name index fits u32");
-                    names.push(exact.clone());
-                    index
+                    let atom = self.names.resolve_lisp_string(slot.name);
+                    if exact.is_multibyte()
+                        && !atom.is_multibyte()
+                        && exact.is_ascii()
+                        && exact.schars() == exact.sbytes()
+                        && atom.schars() == atom.sbytes()
+                    {
+                        is_mb_ascii = true;
+                        slot.name.0
+                    } else {
+                        let index = u32::try_from(names.len()).expect("dump name index fits u32");
+                        names.push(exact.clone());
+                        index
+                    }
                 }
                 SymbolNameOrigin::HeapOnly => {
                     let name_val = self.name_values[&SymId(index as u32)].word.value();
@@ -2015,31 +2214,58 @@ impl SymbolRegistry {
             };
             symbol_names.push(name_index);
             canonical.push(slot.canonical.get());
+            multibyte_ascii.push(is_mb_ascii);
         }
         DumpedSymbolTable {
             names,
             symbol_names,
             canonical,
+            multibyte_ascii,
         }
     }
 
+    /// Verify that `runtime_name` is a plain unibyte ASCII identity atom with
+    /// matching character and byte counts before tagging a restored symbol as
+    /// [`NewSymbolName::MultibyteAsciiAtom`]. Rejects malformed dumps whose
+    /// `multibyte_ascii` flag targets a non-ASCII, multibyte, or
+    /// declared-char-count atom.
+    fn validate_multibyte_ascii_atom(
+        &self,
+        runtime_name: NameId,
+        slot: usize,
+    ) -> Result<NewSymbolName, String> {
+        let atom = self.names.resolve_lisp_string(runtime_name);
+        if !atom.is_multibyte() && atom.as_bytes().is_ascii() && atom.schars() == atom.sbytes() {
+            Ok(NewSymbolName::MultibyteAsciiAtom)
+        } else {
+            Err(format!(
+                "pdump symbol metadata is inconsistent: symbol slot {slot} sets multibyte_ascii on non-unibyte-ASCII atom"
+            ))
+        }
+    }
+
+    #[cfg(test)]
     fn restore_dump_symbol_table(
         &mut self,
         names: &[LispString],
         symbol_names: &[u32],
         canonical: Option<&[bool]>,
     ) -> Result<RestoredDumpSymbolTable, String> {
+        self.restore_dump_symbol_table_with_flags(names, symbol_names, canonical, None)
+    }
+
+    fn restore_dump_symbol_table_with_flags(
+        &mut self,
+        names: &[LispString],
+        symbol_names: &[u32],
+        canonical: Option<&[bool]>,
+        multibyte_ascii: Option<&[bool]>,
+    ) -> Result<RestoredDumpSymbolTable, String> {
         self.names.reserve_additional_names(names.len());
         self.symbols.reserve(symbol_names.len());
         let mut name_remap = Vec::with_capacity(names.len());
         for name in names {
-            name_remap.push(
-                if name.is_multibyte() && name.is_ascii() && name.schars() == name.sbytes() {
-                    self.names.intern_lisp_string(name)
-                } else {
-                    self.names.intern_dump_lisp_string(name)
-                },
-            );
+            name_remap.push(self.names.intern_dump_lisp_string(name));
         }
 
         let derived_flags;
@@ -2061,6 +2287,17 @@ impl SymbolRegistry {
                 ));
             }
         };
+
+        if let Some(mb_flags) = multibyte_ascii
+            && !mb_flags.is_empty()
+            && mb_flags.len() != symbol_names.len()
+        {
+            return Err(format!(
+                "pdump symbol metadata is inconsistent: {} symbols but {} multibyte-ascii flags",
+                symbol_names.len(),
+                mb_flags.len()
+            ));
+        }
 
         if symbol_names.len() != canonical.len() {
             return Err(format!(
@@ -2091,21 +2328,7 @@ impl SymbolRegistry {
             previous
         };
 
-        // Seed-prefix position map. A fresh registry holds exactly the
-        // constructor's seeds (nil, t, unbound, then the well-known table);
-        // the dump table is the full
-        // dumper interner in id order, so its leading slots are the SAME
-        // seeds. Interning them by name cannot reproduce that: `unbound` is
-        // deliberately NON-canonical (an uninterned sentinel), so name-intern
-        // allocates a fresh id and every later slot shifts by one — the
-        // NEOVM_PDUMP_REMAP_AUDIT measured a uniform +1 over 18,390 slots.
-        // Mapping a dump slot to the LIVE registry slot of the same position
-        // when name and canonicality match (validated against the registry,
-        // not a compile-time list, so a pre-load unintern of nil/t drops to
-        // the lenient path) makes the whole remap identity by construction on
-        // a fresh registry, which is what lets baked symbol words skip the
-        // 127K-entry fixup walk. Non-matching prefixes (hand-built test
-        // tables, legacy images) fall through per-slot to the ordinary path.
+        // Seed-prefix position map (see comment below).
         let seed_prefix: Vec<(NameId, bool)> = self
             .symbols
             .as_slice()
@@ -2136,10 +2359,13 @@ impl SymbolRegistry {
                             names.len()
                         )
                     })?;
+                let is_mb_ascii = multibyte_ascii
+                    .and_then(|flags| flags.get(slot).copied())
+                    .unwrap_or(false);
+                if is_mb_ascii {
+                    self.validate_multibyte_ascii_atom(runtime_name, slot)?;
+                }
                 if let Some(seed_id) = seed_position_map(slot, runtime_name, is_canonical) {
-                    // Keep the duplicate-canonical rejection intact for the
-                    // prefix: a malformed image with a second canonical
-                    // nil/t must still hard-error, not last-wins clobber.
                     if is_canonical
                         && let Some(previous_slot) =
                             claim_canonical(runtime_name, slot)
@@ -2162,23 +2388,28 @@ impl SymbolRegistry {
                             self.names.resolve(runtime_name)
                         ));
                     }
-                    Ok::<SymId, String>(
-                        self.canonical
-                            .get(runtime_name)
-                            .unwrap_or_else(|| {
-                                let exact = &names[dump_name_id as usize];
-                                let origin = self.restored_reader_name_origin(exact, runtime_name);
-                                self.alloc_symbol_restored(
-                                    runtime_name,
-                                    true,
-                                    origin,
-                                    &mut restore,
-                                )
-                            }),
-                    )
+                    if let Some(existing) = self.canonical.get(runtime_name) {
+                        return Ok(existing);
+                    }
+                    let origin = if is_mb_ascii {
+                        NewSymbolName::MultibyteAsciiAtom
+                    } else {
+                        let exact = &names[dump_name_id as usize];
+                        self.restored_reader_name_origin(exact, runtime_name)
+                    };
+                    Ok::<SymId, String>(self.alloc_symbol_restored(
+                        runtime_name,
+                        true,
+                        origin,
+                        &mut restore,
+                    ))
                 } else {
-                    let exact = &names[dump_name_id as usize];
-                    let origin = self.restored_reader_name_origin(exact, runtime_name);
+                    let origin = if is_mb_ascii {
+                        NewSymbolName::MultibyteAsciiAtom
+                    } else {
+                        let exact = &names[dump_name_id as usize];
+                        self.restored_reader_name_origin(exact, runtime_name)
+                    };
                     Ok::<SymId, String>(self.alloc_symbol_restored(
                         runtime_name,
                         false,
@@ -2189,15 +2420,199 @@ impl SymbolRegistry {
             })
             .collect::<Result<Vec<_>, _>>();
 
-        // Publish the restored span from the slots in ONE section on BOTH the
-        // success and the error path, then finish it. Binding the collect
-        // result first is what keeps a partially failed restore consistent:
-        // every id it registered is published before the error is returned.
-        // An exit that still skips this call poisons the table (RestoreBatch
-        // Drop), so the collector falls back to the registry instead of
-        // reading a wrong `false`.
         self.canonical.publish_restored(restore, &self.symbols);
         let symbol_remap = symbol_remap?;
+
+        Ok(RestoredDumpSymbolTable {
+            names: name_remap,
+            symbols: symbol_remap,
+        })
+    }
+
+    /// Zero-copy restore directly from validated, process-lifetime mapped
+    /// `SymbolTable` section iterators. Avoids temporary `Vec<LispString>`,
+    /// `Vec<SymbolNameEntry>`, `Vec<SymbolEntry>`, `Vec<u32>`, and `Vec<bool>`
+    /// allocations during file pdump load.
+    ///
+    /// # Safety
+    /// Every [`BorrowedDumpSymbolName`] yielded by `names` must point to
+    /// process-lifetime immutable bytes immediately followed by a NUL byte.
+    unsafe fn restore_dump_symbol_table_mapped<'a>(
+        &mut self,
+        name_count: usize,
+        mut next_name: impl FnMut(usize) -> Result<BorrowedDumpSymbolName<'a>, String>,
+        symbol_count: usize,
+        mut next_symbol: impl FnMut(usize) -> Result<BorrowedDumpSymbolEntry, String>,
+    ) -> Result<RestoredDumpSymbolTable, String> {
+        self.names.reserve_additional_names(name_count);
+        self.symbols.reserve(symbol_count);
+
+        // Sparse map of name slots whose exact representation differs from
+        // their normalized identity atom. On compact dumps with
+        // `SYMBOL_MULTIBYTE_ASCII_FLAG`, this map stays empty (0 bytes / 0
+        // page faults vs 756 KB for a dense Vec).
+        #[derive(Clone, Copy)]
+        enum RestoredNameRepr<'a> {
+            MultibyteAscii,
+            Custom(BorrowedDumpSymbolName<'a>),
+        }
+
+        let mut name_remap = Vec::with_capacity(name_count);
+        let mut special_name_reprs: FxHashMap<u32, RestoredNameRepr<'a>> = FxHashMap::default();
+        for idx in 0..name_count {
+            let entry = next_name(idx)?;
+            let runtime_name = unsafe { self.names.intern_dump_mapped_name(entry)? };
+            let is_multibyte = entry.size_byte >= 0;
+            if is_multibyte {
+                let atom = self.names.resolve_lisp_string(runtime_name);
+                if !atom.is_multibyte()
+                    && entry.size == entry.bytes.len()
+                    && entry.bytes.is_ascii()
+                    && atom.schars() == atom.sbytes()
+                {
+                    special_name_reprs.insert(idx as u32, RestoredNameRepr::MultibyteAscii);
+                } else if !atom.is_multibyte()
+                    || entry.size != atom.schars()
+                    || !entry.bytes.is_ascii()
+                    || entry.size != entry.bytes.len()
+                {
+                    let exact = unsafe {
+                        LispString::from_mapped_bytes(
+                            entry.bytes.as_ptr(),
+                            entry.bytes.len(),
+                            entry.size,
+                            entry.size_byte,
+                        )
+                    }
+                    .map_err(|err| format!("mapped symbol name bytes: {err}"))?;
+                    if exact.is_multibyte() != atom.is_multibyte()
+                        || exact.character_count_kind() != atom.character_count_kind()
+                    {
+                        special_name_reprs.insert(idx as u32, RestoredNameRepr::Custom(entry));
+                    }
+                }
+            } else {
+                let atom = self.names.resolve_lisp_string(runtime_name);
+                if atom.is_multibyte() || entry.size != atom.schars() {
+                    special_name_reprs.insert(idx as u32, RestoredNameRepr::Custom(entry));
+                }
+            }
+            name_remap.push(runtime_name);
+        }
+
+        self.canonical.reserve(symbol_count);
+        let mut restore = self.canonical.begin_restore(self.symbols.len());
+
+        let mut dump_canonical_slots: Vec<u32> = vec![0; self.names.strings.len()];
+        let mut claim_canonical = |name: NameId, slot: usize| -> Option<usize> {
+            let cell = &mut dump_canonical_slots[name.0 as usize];
+            let previous = (*cell != 0).then(|| *cell as usize - 1);
+            *cell = slot as u32 + 1;
+            previous
+        };
+
+        let seed_prefix: Vec<(NameId, bool)> = self
+            .symbols
+            .as_slice()
+            .iter()
+            .take(SEED_SYMBOL_COUNT)
+            .map(|live| (live.name, live.canonical.get()))
+            .collect();
+        let seed_position_map =
+            |slot: usize, runtime_name: NameId, is_canonical: bool| -> Option<SymId> {
+                let (live_name, live_canonical) = *seed_prefix.get(slot)?;
+                (live_name == runtime_name && live_canonical == is_canonical)
+                    .then_some(SymId(slot as u32))
+            };
+
+        let mut symbol_remap = Vec::with_capacity(symbol_count);
+        let mut result: Result<(), String> = Ok(());
+        for slot in 0..symbol_count {
+            let entry = match next_symbol(slot) {
+                Ok(entry) => entry,
+                Err(err) => {
+                    result = Err(err);
+                    break;
+                }
+            };
+            let Some(&runtime_name) = name_remap.get(entry.name_id as usize) else {
+                result = Err(format!(
+                    "pdump symbol metadata is inconsistent: symbol name id {} out of range for {} names",
+                    entry.name_id, name_count
+                ));
+                break;
+            };
+            if entry.multibyte_ascii
+                && let Err(err) = self.validate_multibyte_ascii_atom(runtime_name, slot)
+            {
+                result = Err(err);
+                break;
+            }
+            if let Some(seed_id) = seed_position_map(slot, runtime_name, entry.canonical) {
+                if entry.canonical
+                    && let Some(previous_slot) = claim_canonical(runtime_name, slot)
+                {
+                    result = Err(format!(
+                        "pdump symbol metadata is inconsistent: canonical symbol slots {} and {} both name {}",
+                        previous_slot,
+                        slot,
+                        self.names.resolve(runtime_name)
+                    ));
+                    break;
+                }
+                symbol_remap.push(seed_id);
+                continue;
+            }
+            if entry.canonical {
+                if let Some(previous_slot) = claim_canonical(runtime_name, slot) {
+                    result = Err(format!(
+                        "pdump symbol metadata is inconsistent: canonical symbol slots {} and {} both name {}",
+                        previous_slot,
+                        slot,
+                        self.names.resolve(runtime_name)
+                    ));
+                    break;
+                }
+                if let Some(existing) = self.canonical.get(runtime_name) {
+                    symbol_remap.push(existing);
+                    continue;
+                }
+            }
+            let origin = if entry.multibyte_ascii {
+                NewSymbolName::MultibyteAsciiAtom
+            } else if special_name_reprs.is_empty() {
+                NewSymbolName::AtomOnly
+            } else {
+                match special_name_reprs.get(&entry.name_id).copied() {
+                    None => NewSymbolName::AtomOnly,
+                    Some(RestoredNameRepr::MultibyteAscii) => NewSymbolName::MultibyteAsciiAtom,
+                    Some(RestoredNameRepr::Custom(raw)) => {
+                        let exact = match unsafe {
+                            LispString::from_mapped_bytes(
+                                raw.bytes.as_ptr(),
+                                raw.bytes.len(),
+                                raw.size,
+                                raw.size_byte,
+                            )
+                        } {
+                            Ok(s) => s,
+                            Err(err) => {
+                                result = Err(format!("mapped symbol name bytes: {err}"));
+                                break;
+                            }
+                        };
+                        NewSymbolName::ReaderAtom(self.reader_name_storage.push(exact))
+                    }
+                }
+            };
+            let sym_id =
+                self.alloc_symbol_restored(runtime_name, entry.canonical, origin, &mut restore);
+            symbol_remap.push(sym_id);
+        }
+
+        // Publish on BOTH success and error paths (see `RestoreBatch` contract).
+        self.canonical.publish_restored(restore, &self.symbols);
+        result?;
 
         Ok(RestoredDumpSymbolTable {
             names: name_remap,
@@ -2327,11 +2742,47 @@ pub fn restore_runtime_interner(
     symbol_names: &[u32],
     canonical: Option<&[bool]>,
 ) -> Result<RestoredDumpSymbolTable, String> {
+    restore_runtime_interner_with_flags(names, symbol_names, canonical, None)
+}
+
+#[doc(hidden)]
+pub fn restore_runtime_interner_with_flags(
+    names: &[LispString],
+    symbol_names: &[u32],
+    canonical: Option<&[bool]>,
+    multibyte_ascii: Option<&[bool]>,
+) -> Result<RestoredDumpSymbolTable, String> {
     let mut registry = global_symbol_registry().write();
-    let restored = registry.restore_dump_symbol_table(names, symbol_names, canonical);
+    let restored = registry.restore_dump_symbol_table_with_flags(
+        names,
+        symbol_names,
+        canonical,
+        multibyte_ascii,
+    );
     // The current restore merges an append-only registry. Publish anyway at
     // this boundary so fixed-symbol cells cannot retain an ID across a dump
     // restore, including one which made partial progress before an error.
+    symbol_registry_epoch().fetch_add(1, Ordering::AcqRel);
+    restored
+}
+
+/// Zero-copy runtime interner restore from validated, process-lifetime mapped
+/// `SymbolTable` section slices.
+///
+/// # Safety
+/// Every [`BorrowedDumpSymbolName`] yielded by `next_name` must point to
+/// process-lifetime immutable bytes immediately followed by a NUL byte (`0u8`).
+#[doc(hidden)]
+pub unsafe fn restore_runtime_interner_mapped<'a>(
+    name_count: usize,
+    next_name: impl FnMut(usize) -> Result<BorrowedDumpSymbolName<'a>, String>,
+    symbol_count: usize,
+    next_symbol: impl FnMut(usize) -> Result<BorrowedDumpSymbolEntry, String>,
+) -> Result<RestoredDumpSymbolTable, String> {
+    let mut registry = global_symbol_registry().write();
+    let restored = unsafe {
+        registry.restore_dump_symbol_table_mapped(name_count, next_name, symbol_count, next_symbol)
+    };
     symbol_registry_epoch().fetch_add(1, Ordering::AcqRel);
     restored
 }
@@ -2629,6 +3080,8 @@ pub fn is_canonical_id(id: SymId) -> bool {
 /// duration, so a fallback during it waits on the registry write guard the
 /// restore holds. The restore runs straight-line registry code with no
 /// safepoint, so that wait is bounded by the restore itself.
+pub(crate) use canonical_index::CanonicalBatchSnapshot;
+
 #[inline]
 pub(crate) fn is_canonical_id_for_gc(id: SymId) -> bool {
     reclaim::debug_assert_not_holding_reclaim_write_lock("is_canonical_id_for_gc");
@@ -2691,6 +3144,52 @@ pub fn is_keyword_id(id: SymId) -> bool {
 /// - Collectable uninterned symbols that already have a `NameId` store
 ///   `name.0 | SYMBOL_NAME_COLLECTABLE_BIT` so unconditional GC root scans
 ///   skip them in one compare (`raw < SYMBOL_NAME_COLLECTABLE_BIT`).
+/// Scoped RAII reader that holds a single shared read lock over the global
+/// symbol registry for resolving [`LispSymbol::name`] words during bulk
+/// obarray reconstruction (`load_obarray`), avoiding two lock acquisitions and
+/// TLS cache insertions per symbol (~36K locks per pdump load).
+#[doc(hidden)]
+pub struct SymbolSlotNameWordReader<'a> {
+    registry: parking_lot::RwLockReadGuard<'a, SymbolRegistry>,
+}
+
+impl SymbolSlotNameWordReader<'_> {
+    #[inline]
+    #[doc(hidden)]
+    pub fn name_word(&self, id: SymId) -> u32 {
+        if let Some(slot) = self.registry.slot(id) {
+            if slot.canonical.get() {
+                if slot.name != NO_NAME_ATOM {
+                    return slot.name.0;
+                }
+            } else {
+                if slot.lifetime == SymbolLifetime::Collectable {
+                    return if slot.name == NO_NAME_ATOM {
+                        crate::symbol::SYMBOL_NAME_HEAP_ONLY_SENTINEL.0
+                    } else {
+                        slot.name.0 | crate::symbol::SYMBOL_NAME_COLLECTABLE_BIT
+                    };
+                }
+                if slot.name != NO_NAME_ATOM {
+                    return slot.name.0;
+                }
+            }
+        }
+        self.registry
+            .try_name_id(id)
+            .expect("symbol name atom must be materialized before obarray load")
+            .0
+    }
+}
+
+/// Acquire a scoped [`SymbolSlotNameWordReader`] for bulk obarray restore.
+#[doc(hidden)]
+pub fn open_symbol_slot_name_word_reader() -> SymbolSlotNameWordReader<'static> {
+    SymbolSlotNameWordReader {
+        registry: global_symbol_registry().read(),
+    }
+}
+
 #[inline]
 pub(crate) fn symbol_slot_name_word(id: SymId) -> u32 {
     if is_canonical_id(id) {
@@ -3010,26 +3509,59 @@ pub fn materialize_symbol_name_value(id: SymId) -> TaggedValue {
         crate::tagged::gc::current_tagged_heap_identity()
             .expect("materializing a Lisp symbol name requires an installed tagged heap"),
     );
-    let atom = {
+    enum MaterializeNameSource {
+        Cached(TaggedValue),
+        Borrowed(&'static LispString),
+        MultibyteAsciiOf(&'static LispString),
+        NeedsEnsure,
+    }
+
+    let source = {
         let registry = global_symbol_registry().read();
         if let Some(value) = registry.resolve_name_value_in_heap(id, heap_id) {
-            return value;
-        }
-        registry.try_resolve_name_template(id)
-    };
-    let atom = match atom {
-        Some(atom) => atom,
-        None => {
-            let mut registry = global_symbol_registry().write();
-            if let Some(value) = registry.resolve_name_value_in_heap(id, heap_id) {
-                return value;
+            MaterializeNameSource::Cached(value)
+        } else if let Some(slot) = registry.slot(id) {
+            match slot.name_origin {
+                SymbolNameOrigin::MultibyteAsciiAtom => MaterializeNameSource::MultibyteAsciiOf(
+                    registry.names.resolve_lisp_string(slot.name),
+                ),
+                SymbolNameOrigin::ReaderAtom => MaterializeNameSource::Borrowed(
+                    registry
+                        .reader_name_atoms
+                        .get(&id)
+                        .expect("reader name atom exists")
+                        .0,
+                ),
+                SymbolNameOrigin::AtomOnly
+                | SymbolNameOrigin::LispObject
+                | SymbolNameOrigin::HeapOnly => match registry.try_resolve_lisp_string(id) {
+                    Some(atom) => MaterializeNameSource::Borrowed(atom),
+                    None => MaterializeNameSource::NeedsEnsure,
+                },
             }
-            let _ = registry.ensure_name_atom(id);
-            registry.resolve_name_template(id)
+        } else {
+            MaterializeNameSource::NeedsEnsure
         }
     };
-
-    let materialized = TaggedValue::heap_string(atom.clone());
+    let materialized = match source {
+        MaterializeNameSource::Cached(value) => return value,
+        MaterializeNameSource::Borrowed(atom) => TaggedValue::heap_string(atom.clone()),
+        MaterializeNameSource::MultibyteAsciiOf(atom) => {
+            let text = std::str::from_utf8(atom.as_bytes()).expect("plain ASCII symbol atom");
+            TaggedValue::heap_string(LispString::from_utf8(text))
+        }
+        MaterializeNameSource::NeedsEnsure => {
+            let atom = {
+                let mut registry = global_symbol_registry().write();
+                if let Some(value) = registry.resolve_name_value_in_heap(id, heap_id) {
+                    return value;
+                }
+                let name_id = registry.ensure_name_atom(id);
+                registry.names.resolve_lisp_string(name_id)
+            };
+            TaggedValue::heap_string(atom.clone())
+        }
+    };
     let mut registry = global_symbol_registry().write();
     if let Some(value) = registry.resolve_name_value_in_heap(id, heap_id) {
         return value;
