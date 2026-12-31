@@ -11309,21 +11309,7 @@ fn with_tty_posn_extent(
     window: WindowId,
     point: &crate::window::DisplayPointSnapshot,
 ) -> ExactVisibleMetrics {
-    if terminal && {
-        #[cfg(any(test, feature = "redisplay-test-policy"))]
-        {
-            frame.map_or_else(
-                crate::window::posn_object_extent_mode,
-                crate::window::Frame::posn_object_extent_mode,
-            )
-        }
-        #[cfg(not(any(test, feature = "redisplay-test-policy")))]
-        {
-            crate::window::posn_object_extent_mode()
-        }
-    }
-    .enabled()
-    {
+    if terminal {
         metrics.object_extent = Some(frame.map_or(
             neomacs_display_protocol::posn_object_extent::PosnObjectExtent::Undrawn,
             |frame| frame.retained_tty_posn_extent(window, point.row, point.col),
@@ -13525,7 +13511,6 @@ fn posn_at_x_y_impl(
                         ExactVisibleMetrics::of_window_posn(eval, &posn, (report_x, report_y));
                     if part == crate::window::WindowPart::Text
                         && frame.effective_window_system().is_none()
-                        && frame.posn_object_extent_mode().enabled()
                     {
                         let (row, column) = posn.matrix_entry;
                         metrics.object_extent =
@@ -13554,7 +13539,6 @@ fn posn_at_x_y_impl(
                     }
                     if part == crate::window::WindowPart::Text
                         && frame.effective_window_system().is_none()
-                        && frame.posn_object_extent_mode().enabled()
                     {
                         let first_visible_x = frame.find_window(hit.window).map_or(0, |window| {
                             let at_eob = window
@@ -13632,7 +13616,6 @@ fn posn_at_x_y_impl(
             if let Some(frame) = frames.get(fid)
                 && part == crate::window::WindowPart::Text
                 && frame.effective_window_system().is_none()
-                && frame.posn_object_extent_mode().enabled()
             {
                 metrics.object_extent =
                     Some(frame.retained_tty_posn_extent(hit.window, matrix_row, matrix_column));

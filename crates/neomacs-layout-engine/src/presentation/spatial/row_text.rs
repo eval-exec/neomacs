@@ -362,13 +362,7 @@ impl RowWindowText {
                             body.body_row,
                             point.col,
                         )
-                        .with_point_role(
-                            if self.snapshot.posn_object_extent_mode().enabled() {
-                                point.role
-                            } else {
-                                neomacs_display_protocol::posn_object_extent::PosnPointRole::Glyph
-                            },
-                        ),
+                        .with_point_role(point.role),
                     );
                     source_keys.push((point.buffer_pos.as_i64(), point.row, point.col, point.x));
                 }

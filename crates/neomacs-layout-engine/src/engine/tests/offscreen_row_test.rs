@@ -158,7 +158,6 @@ fn unseen_row_worker_glyphs_match_canonical_window_body() {
         .unwrap();
     let window_bounds = retained.display_snapshot.regions.outer;
     let ncols = retained.matrix.ncols;
-    let mode = retained.display_snapshot.posn_object_extent_mode();
     let mut directions = crate::row_directions::RowDirections::begin(
         &eval,
         crate::row_directions::WindowTextOrigin::of_retained(&eval, frame, window, &key, start),
@@ -176,7 +175,6 @@ fn unseen_row_worker_glyphs_match_canonical_window_body() {
             window_bounds,
             ncols,
             &directions,
-            mode,
         )
     })
     .join()

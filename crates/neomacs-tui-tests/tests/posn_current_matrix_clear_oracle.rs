@@ -71,7 +71,6 @@ fn capture(program: PathBuf, gnu: bool, case: &str) -> (String, neomacs_test_env
         .env("NEOMACS_MATRIX_CLEAR_CASE", case)
         .env("NEOMACS_MATRIX_CLEAR_OUT", &out)
         .env("NEOMACS_MATRIX_CLEAR_DONE", &done)
-        .env("NEOMACS_POSN_OBJECT_EXTENT", "on")
         .env("NEOMACS_POSN_BOUNDED_TEXT", "off");
     let mut session = TuiSession::spawn_launch_on_terminal(
         launch,

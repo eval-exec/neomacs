@@ -3070,7 +3070,6 @@ fn translate_rows_preserves_metadata_translates_geometry_and_resets_stale_caches
         line_number_row_capacity: 50,
         buffer_modiff: Some(7),
         display_when_status: SnapshotDisplayWhenStatus::NoSites,
-        test_posn_object_extent_mode: Some(neovm_core::window::PosnObjectExtentMode::On),
         rows: vec![row(0, 0, 1, 5), row(1, 16, 6, 10), row(2, 32, 11, 15)],
         points: vec![pt(0, 0, 1), pt(1, 16, 6), pt(2, 32, 11)],
         body_rows: vec![
@@ -3135,11 +3134,6 @@ fn translate_rows_preserves_metadata_translates_geometry_and_resets_stale_caches
     assert_eq!(suffix.line_number_row_capacity, 50);
     assert_eq!(suffix.buffer_modiff, Some(7));
     assert_eq!(suffix.display_when_status, base.display_when_status);
-    assert_eq!(
-        suffix.test_posn_object_extent_mode,
-        Some(neovm_core::window::PosnObjectExtentMode::On),
-        "translate_rows must preserve test_posn_object_extent_mode instead of zeroing via ..Default::default()"
-    );
     assert_eq!(suffix.rows.len(), 2);
     assert_eq!((suffix.rows[0].row, suffix.rows[0].y), (0, 0));
     assert_eq!((suffix.rows[1].row, suffix.rows[1].y), (1, 16));

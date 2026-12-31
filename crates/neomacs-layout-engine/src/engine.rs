@@ -7997,12 +7997,7 @@ impl LayoutEngine {
             );
         }
 
-        if window_system.is_none()
-            && evaluator
-                .frame_manager()
-                .posn_object_extent_mode(frame_id)
-                .enabled()
-        {
+        if window_system.is_none() {
             posn_object_extent::capture_terminal_object_extents(
                 &frame_display_state,
                 &mut self.window_snapshots,
@@ -8788,12 +8783,7 @@ impl LayoutEngine {
 
         // The sealed producer contains final New/Reused/Shifted row operations,
         // including the final chrome adjustments. Queries never reach this seam.
-        let accepted_tty_posn_pool = if window_system.is_none()
-            && evaluator
-                .frame_manager()
-                .posn_object_extent_mode(frame_id)
-                .enabled()
-        {
+        let accepted_tty_posn_pool = if window_system.is_none() {
             let previous = evaluator
                 .frame_manager()
                 .get(frame_id)

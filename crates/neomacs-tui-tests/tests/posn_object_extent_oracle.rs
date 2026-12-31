@@ -1,16 +1,9 @@
 #![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
-//! Fresh live GNU31.1 expectations for the TTY current-matrix posn contract.
-//! Boundary, stale-tail and split cases compare the new sidecar's TEXT
-//! object dimensions, canonical iterator offsets and source identity to fresh
-//! GNU, retaining full captures. So do the mode, header and tab lines, whose
-//! cells name their own strings. Main's documented col-row and hidden-EOB
-//! residuals are checked against the same binary with the extent
-//! knob OFF; this lane cannot change those residuals. The split-cold
-//! "unavailable" stage is not one of them: GNU hands a cold sibling the
-//! accepted frame cells through fake_current_matrices, so the sidecar's
-//! retained-partition answer owns that seam and is compared with live GNU.
-//! Other active cases retain their full normalized ten-cell comparisons.
+//! What positions on a terminal say, compared with a live GNU Emacs 31.1:
+//! the ends of lines and of the buffer, tabs, wide characters, rows that are
+//! older than the text, a window that has not been drawn since a split, mode,
+//! header and tab lines, and real mouse events.
 
 use neomacs_tui_tests::{TuiLaunch, TuiProcessOutcome, TuiSession, TuiTerminalConfig};
 use std::path::PathBuf;
@@ -19,41 +12,6 @@ use std::time::Duration;
 const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
 (require 'json)
 (defvar d5-extent-results nil)
-(defvar d5-extent-contract-results nil)
-(defvar d5-extent-residual-results nil)
-(defun d5-extent-main-residual (label posn)
-  ;; Only paths proven unchanged between e3941a387f and817b belong here.
-  ;; The Rust test also requires these values to equal the explicit OFF arm.
-  ;; The split-cold "unavailable" stage is deliberately absent: GNU's
-  ;; fake_current_matrices hands a cold sibling the accepted frame cells, so
-  ;; the retained-partition sidecar owns that answer. It is compared with live
-  ;; GNU below instead of being frozen to the approximate-walk fallback.
-  (let* ((case (getenv "NEOMACS_POSN_EXTENT_ORACLE_CASE"))
-         (stage (car-safe label))
-         (query (car-safe (cdr-safe label)))
-         (hidden-eob (and (equal case "stale-tail")
-                          (memq (car-safe stage) '(changed-hscroll new-matrix))
-                          (memq query '(point back))
-                          (= (nth 2 label) (point-max)))))
-    (cond (hidden-eob 'hidden-eob)
-          (t 'col-row))))
-(defun d5-extent-project-contract (label posn)
-  (let ((residual (d5-extent-main-residual label posn)))
-    (cond
-     ((eq residual 'hidden-eob) 'preexisting-hidden-eob-visibility)
-     (t (list (nth 0 posn) (nth 1 posn) (nth 2 posn) (nth 4 posn)
-              (nth 5 posn)
-              ;; The sidecar resolves a cold leaf from the accepted frame-pool
-              ;; partition, exactly where GNU's fake_current_matrices hands it
-              ;; accepted cells, so the offset cell is owned here too.
-              (nth 8 posn)
-              (nth 9 posn))))))
-(defun d5-extent-project-residual (label posn)
-  (let ((residual (d5-extent-main-residual label posn)))
-    (cond ((eq residual 'hidden-eob)
-           (list (nth 0 posn) (nth 1 posn) (nth 2 posn)
-                 (nth 4 posn) (nth 5 posn) (nth 6 posn)))
-          (t (list (nth 6 posn))))))
 (defun d5-extent-normalize (value)
   (cond ((windowp value) (list 'window (buffer-name (window-buffer value))))
         ((framep value) 'frame)
@@ -66,24 +24,12 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
   ;; is zero and all object dimensions, source values and coordinates remain.
   (d5-extent-normalize posn))
 (defun d5-extent-area-fields (posn)
-  ;; Source identity is already a separate ledger residual. Preserve the full
-  ;; ten cells in FULL; this projection tests the new matrix extent contract.
   (list (nth 1 posn) (nth 2 posn) (nth 5 posn) (nth 6 posn)
         (nth 8 posn) (nth 9 posn)))
 (defun d5-extent-record (label posn &optional area)
   (push (list label (if area (d5-extent-area-fields posn)
                      (d5-extent-body-posn posn))
-              (d5-extent-body-posn posn)) d5-extent-results)
-  (let ((residual (d5-extent-main-residual label posn)))
-    ;; The hidden-EOB visibility gap also creates an extra conditional back
-    ;; record in Neo. Preserve it in FULL and the ON/OFF residual invariant.
-    (unless (and (eq residual 'hidden-eob) (eq (cadr label) 'back))
-      (push (d5-extent-normalize
-             (list label (d5-extent-project-contract label posn)))
-            d5-extent-contract-results))
-    (push (d5-extent-normalize
-           (list label (d5-extent-project-residual label posn)))
-          d5-extent-residual-results)))
+              (d5-extent-body-posn posn)) d5-extent-results))
 (defun d5-extent-setup (text)
   ;; Fix the plain terminal origin before both editors prepare their matrix.
   (menu-bar-mode -1)
@@ -218,28 +164,14 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
    (t (error "Unknown extent case %S" case))))
 (let ((print-level nil) (print-length nil))
   (with-temp-file (getenv "NEOMACS_POSN_EXTENT_ORACLE_OUT")
-    (prin1 (nreverse d5-extent-results) (current-buffer)) (insert "\n"))
-  (with-temp-file (getenv "NEOMACS_POSN_EXTENT_ORACLE_CONTRACT")
-    (prin1 (nreverse d5-extent-contract-results) (current-buffer)) (insert "\n"))
-  (with-temp-file (getenv "NEOMACS_POSN_EXTENT_ORACLE_RESIDUAL")
-    (prin1 (nreverse d5-extent-residual-results) (current-buffer)) (insert "\n")))
+    (prin1 (nreverse d5-extent-results) (current-buffer)) (insert "\n")))
 (kill-emacs 0)
 "##;
 
-struct ProbeCapture {
-    // Keep complete evidence through the caller's comparison assertions.
-    _artifacts: neomacs_test_env::TestScratchDir,
-    full: String,
-    contract: String,
-    residual: String,
-}
-
-fn run_probe(program: PathBuf, case: &str, gnu: bool, setting: &str) -> ProbeCapture {
+fn run_probe(program: PathBuf, case: &str, gnu: bool) -> String {
     let home = neomacs_tui_tests::TuiTempDirectory::new("neomacs-posn-extent-oracle-");
     let script = home.path().join("posn-extent-oracle.el");
     let out = home.path().join("posn-extent-oracle.out");
-    let contract = home.path().join("posn-extent-oracle.contract");
-    let residual = home.path().join("posn-extent-oracle.residual");
     let ready = home.path().join("posn-extent-oracle.ready");
     std::fs::write(&script, PROBE_EL).expect("write extent probe");
     let mut launch = TuiLaunch::new(program.as_os_str()).arg("-nw").arg("-Q");
@@ -254,10 +186,7 @@ fn run_probe(program: PathBuf, case: &str, gnu: bool, setting: &str) -> ProbeCap
         .env("TMPDIR", home.path())
         .env("NEOMACS_POSN_EXTENT_ORACLE_CASE", case)
         .env("NEOMACS_POSN_EXTENT_ORACLE_OUT", &out)
-        .env("NEOMACS_POSN_EXTENT_ORACLE_CONTRACT", &contract)
-        .env("NEOMACS_POSN_EXTENT_ORACLE_RESIDUAL", &residual)
-        .env("NEOMACS_POSN_EXTENT_ORACLE_READY", &ready)
-        .env("NEOMACS_POSN_OBJECT_EXTENT", setting);
+        .env("NEOMACS_POSN_EXTENT_ORACLE_READY", &ready);
     let mut session = TuiSession::spawn_launch_on_terminal(
         launch,
         if gnu { "GNU" } else { "Neomacs" },
@@ -288,67 +217,18 @@ fn run_probe(program: PathBuf, case: &str, gnu: bool, setting: &str) -> ProbeCap
         if gnu { "GNU" } else { "Neomacs" },
         session.text_grid().join("\n")
     );
-    let capture = ProbeCapture {
-        _artifacts: neomacs_test_env::TestScratchDir::new("posn-object-extent-captures")
-            .expect("create extent capture artifacts"),
-        full: std::fs::read_to_string(out).expect("full probe output"),
-        contract: std::fs::read_to_string(contract).expect("owned contract output"),
-        residual: std::fs::read_to_string(residual).expect("main residual output"),
-    };
-    let artifacts = capture._artifacts.path();
-    let editor = if gnu { "gnu" } else { "neo" };
-    for (kind, contents) in [
-        ("full", &capture.full),
-        ("contract", &capture.contract),
-        ("residual", &capture.residual),
-    ] {
-        std::fs::write(
-            artifacts.join(format!("{case}-{editor}-{setting}-{kind}.el")),
-            contents,
-        )
-        .expect("retain complete extent evidence");
-    }
-    capture
-}
-
-fn compare_extent_contract(case: &str) {
-    let gnu = run_probe(
-        neomacs_tui_tests::oracle::gnu_oracle_program(),
-        case,
-        true,
-        "on",
-    );
-    let baseline = run_probe(neomacs_tui_tests::neomacs_binary(), case, false, "off");
-    let neo = run_probe(neomacs_tui_tests::neomacs_binary(), case, false, "on");
-    assert_eq!(
-        neo.residual, baseline.residual,
-        "{case}: extent ON changed a documented main residual; ON full:\n{}\nOFF full:\n{}",
-        neo.full, baseline.full,
-    );
-    assert_eq!(
-        neo.contract, gnu.contract,
-        "{case}: live GNU TEXT matrix extent/offset/source contract; Neo full:\n{}\nGNU full:\n{}\nOFF full:\n{}",
-        neo.full, gnu.full, baseline.full,
-    );
+    std::fs::read_to_string(out).expect("probe output")
 }
 
 fn compare(case: &str) {
-    let gnu = run_probe(
-        neomacs_tui_tests::oracle::gnu_oracle_program(),
-        case,
-        true,
-        "on",
-    );
-    let neo = run_probe(neomacs_tui_tests::neomacs_binary(), case, false, "on");
-    assert_eq!(
-        neo.full, gnu.full,
-        "{case}: live GNU expectation, including full captured posns"
-    );
+    let gnu = run_probe(neomacs_tui_tests::oracle::gnu_oracle_program(), case, true);
+    let neo = run_probe(neomacs_tui_tests::neomacs_binary(), case, false);
+    assert_eq!(neo, gnu, "{case}: positions differ");
 }
 
 #[test]
 fn tty_posn_line_end_newline_empty_and_nonempty_eob_like_gnu() {
-    compare_extent_contract("line-end");
+    compare("line-end");
 }
 #[test]
 fn tty_posn_tab_wide_and_composition_cells_like_gnu() {
@@ -356,11 +236,11 @@ fn tty_posn_tab_wide_and_composition_cells_like_gnu() {
 }
 #[test]
 fn tty_posn_stale_short_matrix_default_and_colored_tails_like_gnu() {
-    compare_extent_contract("stale-tail");
+    compare("stale-tail");
 }
 #[test]
 fn tty_posn_cold_unavailable_and_split_top_chrome_origins_like_gnu() {
-    compare_extent_contract("split-cold");
+    compare("split-cold");
 }
 #[test]
 fn tty_actual_mouse_and_query_current_matrix_dimensions_like_gnu() {

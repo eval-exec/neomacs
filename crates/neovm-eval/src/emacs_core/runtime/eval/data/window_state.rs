@@ -2691,14 +2691,6 @@ impl FringePlacement {
     }
 }
 
-/// Immutable process policy, safely published by OnceLock. Independent
-/// mutators share only this numeric enum; there is no Lisp state or TLS cache.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PosnObjectExtentMode {
-    Off,
-    On,
-}
-
 // --- E5-FM-3a tty posn records (stage-4 W2/E5) ---
 
 /// Which existing numeric producer GNU's current rows presently admit.
@@ -4299,12 +4291,6 @@ pub struct WindowDisplaySnapshot {
     /// window-system window, what a coordinate means. `None` for a
     /// measurement that drew nothing.
     pub shown_rows: Option<ShownRows>,
-    /// Test-only numeric policy captured by the snapshot's exclusive producer.
-    /// Published snapshots retain immutable copies; independent mutators share
-    /// no selector, Lisp value, or TLS state. Absent from shipping layouts.
-    #[cfg(any(test, feature = "redisplay-test-policy"))]
-    #[doc(hidden)]
-    pub test_posn_object_extent_mode: Option<PosnObjectExtentMode>,
     /// Exact end record produced by the same row walk as this snapshot.
     pub window_end_record: Option<WindowEndRecord>,
 }
@@ -5318,11 +5304,6 @@ pub struct Frame {
     pub tty_posn_pool: Option<Arc<TtyPosnCurrentOwner>>,
     /// GNU preserves pool-backed topology only when the accepted tree has no margins.
     pub tty_posn_pool_can_repartition: bool,
-    /// Test-only numeric policy owned by this Frame's exclusive mutator.
-    /// Independent contexts and frames never share mutable selectors; readers
-    /// borrow immutable state. No Lisp values, TLS, or shipping fields exist.
-    #[cfg(any(test, feature = "redisplay-test-policy"))]
-    pub(crate) test_posn_object_extent_mode: Option<PosnObjectExtentMode>,
     /// Last recorded redisplay state for GNU window change hooks.
     pub window_hook_record: FrameWindowHookRecord,
     /// GNU `frame-window-state-change` flag.
@@ -6347,8 +6328,6 @@ impl WindowDisplaySnapshot {
             full_points_from_row: None,
             posn_matrix: None,
             shown_rows: None,
-            #[cfg(any(test, feature = "redisplay-test-policy"))]
-            test_posn_object_extent_mode: None,
             window_end_record: None,
         }
     }
@@ -6396,8 +6375,6 @@ impl WindowDisplaySnapshot {
             full_points_from_row: _,
             posn_matrix: _,
             shown_rows,
-            #[cfg(any(test, feature = "redisplay-test-policy"))]
-            test_posn_object_extent_mode,
             window_end_record,
         } = self;
 
@@ -6569,8 +6546,6 @@ impl WindowDisplaySnapshot {
             shown_rows: shown_rows
                 .as_ref()
                 .and_then(|shown| shown.translated(plan.row_delta)),
-            #[cfg(any(test, feature = "redisplay-test-policy"))]
-            test_posn_object_extent_mode: *test_posn_object_extent_mode,
             window_end_record: next_window_end_record,
         })
     }
@@ -6990,11 +6965,7 @@ impl WindowDisplaySnapshot {
             return Some(point);
         }
         Some(DisplayPointSnapshot {
-            role: if self.posn_object_extent_mode().enabled() {
-                DisplayPointRole::SyntheticBoundary
-            } else {
-                DisplayPointRole::Glyph
-            },
+            role: DisplayPointRole::SyntheticBoundary,
             buffer_pos: end,
             x: row.end_x,
             y: row.y,
@@ -7088,11 +7059,7 @@ impl WindowDisplaySnapshot {
         let Some(p0) = row_points.next() else {
             return fallback_row.and_then(|row| {
                 row.start_buffer_pos.map(|buffer_pos| DisplayPointSnapshot {
-                    role: if self.posn_object_extent_mode().enabled() {
-                        DisplayPointRole::SyntheticBoundary
-                    } else {
-                        DisplayPointRole::Glyph
-                    },
+                    role: DisplayPointRole::SyntheticBoundary,
                     buffer_pos,
                     x: row.start_x,
                     y: row.y,
@@ -7338,10 +7305,6 @@ impl WindowDisplaySnapshot {
 
 impl PartialEq for WindowDisplaySnapshot {
     fn eq(&self, other: &Self) -> bool {
-        #[cfg(any(test, feature = "redisplay-test-policy"))]
-        if self.posn_object_extent_mode() != other.posn_object_extent_mode() {
-            return false;
-        }
         self.window_id == other.window_id
             && self.cell_origin == other.cell_origin
             && self.regions == other.regions
@@ -7408,8 +7371,6 @@ impl Default for WindowDisplaySnapshot {
             full_points_from_row: None,
             posn_matrix: None,
             shown_rows: None,
-            #[cfg(any(test, feature = "redisplay-test-policy"))]
-            test_posn_object_extent_mode: None,
             window_end_record: None,
         }
     }
@@ -10793,8 +10754,6 @@ impl Frame {
             scroll_carried_cache: HashMap::default(),
             tty_posn_pool: None,
             tty_posn_pool_can_repartition: false,
-            #[cfg(any(test, feature = "redisplay-test-policy"))]
-            test_posn_object_extent_mode: None,
             window_hook_record: FrameWindowHookRecord::default(),
             window_state_change: false,
             face_hash_table: Value::hash_table(HashTableTest::Eq),

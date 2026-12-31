@@ -8,7 +8,6 @@ use neomacs_display_protocol::glyph_matrix::GlyphArea;
 use neomacs_display_protocol::posn_object_extent::PosnObjectExtent;
 use neomacs_display_protocol::posn_object_extent::{PosnMatrixRow, PosnMatrixSnapshot};
 use neovm_edit::buffer::LispCharPos1;
-use std::ffi::OsStr;
 use std::sync::Arc;
 
 fn point(row: i64, col: i64, role: DisplayPointRole) -> DisplayPointSnapshot {
@@ -64,33 +63,6 @@ fn retained() -> WindowDisplaySnapshot {
         })),
         ..WindowDisplaySnapshot::default()
     }
-}
-
-#[test]
-fn extent_knob_parser_is_default_off_and_only_accepts_documented_aliases() {
-    assert_eq!(PosnObjectExtentMode::parse(None), PosnObjectExtentMode::Off);
-    for value in ["off", "", " ", "unknown", "2", "verify", "gnu"] {
-        assert_eq!(
-            PosnObjectExtentMode::parse(Some(OsStr::new(value))),
-            PosnObjectExtentMode::Off
-        );
-    }
-    for value in ["on", "1", "true", "yes", "  ON  ", "True"] {
-        assert_eq!(
-            PosnObjectExtentMode::parse(Some(OsStr::new(value))),
-            PosnObjectExtentMode::On
-        );
-    }
-}
-
-#[test]
-#[cfg(unix)]
-fn extent_knob_non_unicode_is_explicit_baseline_without_environment_mutation() {
-    use std::os::unix::ffi::OsStrExt;
-    assert_eq!(
-        PosnObjectExtentMode::parse(Some(OsStr::from_bytes(b"on\xff"))),
-        PosnObjectExtentMode::Off
-    );
 }
 
 #[test]

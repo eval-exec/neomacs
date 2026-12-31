@@ -1,20 +1,11 @@
 //! Real accepted TTY rows, Lisp buffer setters, and cold current-matrix queries.
-//! Every fixture has one exclusive Context/Frame mutator. Its numeric extent
-//! policy is injected locally; no test changes environment or process policy.
+//! Every fixture has one exclusive Context/Frame mutator.
 use super::*;
 use neovm_core::window::{FrameId, SplitDirection, SplitPlacement, WindowId};
 
-fn accepted_ascii_frame(enabled: bool) -> (Context, FrameId, BufferId, WindowId, LayoutEngine) {
+fn accepted_ascii_frame() -> (Context, FrameId, BufferId, WindowId, LayoutEngine) {
     let text = format!("{}\n", "a".repeat(80)).repeat(100);
     let (mut eval, frame_id, buffer_id, window) = incr_editing_frame(&text, 120, 40);
-    let mode = if enabled {
-        neovm_core::window::PosnObjectExtentMode::On
-    } else {
-        neovm_core::window::PosnObjectExtentMode::Off
-    };
-    let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
-    frame.set_posn_object_extent_mode_for_test(Some(mode));
-    assert_eq!(frame.posn_object_extent_mode().enabled(), enabled);
     eval.set_variable("noninteractive", Value::NIL);
     {
         let buffer = eval
@@ -50,7 +41,7 @@ fn accepted_ascii_frame(enabled: bool) -> (Context, FrameId, BufferId, WindowId,
         frame.redisplay_snapshot(window).is_some(),
         "actual accepted renderer rows"
     );
-    assert_eq!(frame.tty_posn_pool().is_some(), enabled);
+    assert!(frame.tty_posn_pool().is_some());
     (eval, frame_id, buffer_id, window, engine)
 }
 
@@ -124,7 +115,7 @@ fn same_buffer_setter(eval: &mut Context, window: WindowId, keep: &str) {
 
 #[test]
 fn tty_posn_default_same_buffer_setter_clears_cold_child_current_rows() {
-    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame(true);
+    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame();
     let child = split_cold_child(&mut eval, frame, buffer, root);
     let inherited = current_extents(&mut eval, child);
     assert!(
@@ -148,7 +139,7 @@ fn tty_posn_default_same_buffer_setter_clears_cold_child_current_rows() {
 
 #[test]
 fn tty_posn_keep_margins_same_buffer_setter_preserves_cold_child_current_rows() {
-    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame(true);
+    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame();
     let child = split_cold_child(&mut eval, frame, buffer, root);
     let inherited = current_extents(&mut eval, child);
     assert!(inherited.iter().any(|v| v != "(0 . 0)"));
@@ -158,7 +149,7 @@ fn tty_posn_keep_margins_same_buffer_setter_preserves_cold_child_current_rows() 
 
 #[test]
 fn tty_posn_default_same_buffer_setter_clears_accepted_local_current_rows() {
-    let (mut eval, frame, _, root, _) = accepted_ascii_frame(true);
+    let (mut eval, frame, _, root, _) = accepted_ascii_frame();
     let accepted = current_extents(&mut eval, root);
     assert!(accepted.iter().any(|v| v != "(0 . 0)"));
     assert!(
@@ -176,7 +167,7 @@ fn tty_posn_default_same_buffer_setter_clears_accepted_local_current_rows() {
 
 #[test]
 fn tty_posn_fresh_acceptance_restores_same_buffer_setter_current_rows() {
-    let (mut eval, frame, buffer, root, mut engine) = accepted_ascii_frame(true);
+    let (mut eval, frame, buffer, root, mut engine) = accepted_ascii_frame();
     let child = split_cold_child(&mut eval, frame, buffer, root);
     let inherited = current_extents(&mut eval, child);
     same_buffer_setter(&mut eval, child, "");
@@ -192,7 +183,7 @@ fn tty_posn_fresh_acceptance_restores_same_buffer_setter_current_rows() {
 
 #[test]
 fn tty_posn_later_split_repartitions_preserved_frame_pool_after_same_buffer_clear() {
-    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame(true);
+    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame();
     let child = split_cold_child(&mut eval, frame, buffer, root);
     let inherited = current_extents(&mut eval, child);
     same_buffer_setter(&mut eval, child, "");
@@ -231,25 +222,8 @@ fn tty_posn_later_split_repartitions_preserved_frame_pool_after_same_buffer_clea
 }
 
 #[test]
-fn tty_posn_buffer_setter_extent_off_preserves_legacy_cold_fallback() {
-    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame(false);
-    let child = split_cold_child(&mut eval, frame, buffer, root);
-    let legacy = current_extents(&mut eval, child);
-    assert_eq!(legacy, vec!["(0 . 0)"; 8]);
-    same_buffer_setter(&mut eval, child, "");
-    assert_eq!(current_extents(&mut eval, child), legacy);
-    assert!(
-        eval.frame_manager()
-            .get(frame)
-            .expect("frame")
-            .tty_posn_pool()
-            .is_none()
-    );
-}
-
-#[test]
 fn tty_posn_local_only_accepted_publication_is_cleared_without_allocating_a_frame_pool() {
-    let (mut eval, frame_id, _, root, engine) = accepted_ascii_frame(true);
+    let (mut eval, frame_id, _, root, engine) = accepted_ascii_frame();
     let snapshot = eval
         .frame_manager()
         .get(frame_id)
@@ -301,7 +275,7 @@ fn tty_posn_local_only_accepted_publication_is_cleared_without_allocating_a_fram
 
 #[test]
 fn tty_posn_setter_clear_is_visible_to_eager_hook_and_survives_hook_error() {
-    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame(true);
+    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame();
     let child = split_cold_child(&mut eval, frame, buffer, root);
     assert!(
         current_extents(&mut eval, child)
@@ -333,7 +307,7 @@ fn tty_posn_setter_clear_is_visible_to_eager_hook_and_survives_hook_error() {
 
 #[test]
 fn tty_posn_keep_margins_after_existing_clear_does_not_reenable_current_rows() {
-    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame(true);
+    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame();
     let child = split_cold_child(&mut eval, frame, buffer, root);
     assert!(
         current_extents(&mut eval, child)
@@ -347,7 +321,7 @@ fn tty_posn_keep_margins_after_existing_clear_does_not_reenable_current_rows() {
 
 #[test]
 fn tty_posn_unchanged_allocation_does_not_reenable_setter_cleared_current_rows() {
-    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame(true);
+    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame();
     let child = split_cold_child(&mut eval, frame, buffer, root);
     assert!(
         current_extents(&mut eval, child)
@@ -367,7 +341,7 @@ fn tty_posn_unchanged_allocation_does_not_reenable_setter_cleared_current_rows()
 
 #[test]
 fn tty_posn_other_frame_split_does_not_reenable_setter_cleared_current_rows() {
-    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame(true);
+    let (mut eval, frame, buffer, root, _) = accepted_ascii_frame();
     let child = split_cold_child(&mut eval, frame, buffer, root);
     assert!(
         current_extents(&mut eval, child)

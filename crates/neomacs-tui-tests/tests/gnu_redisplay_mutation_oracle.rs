@@ -258,9 +258,7 @@ fn run_probe(name: &str, program: PathBuf, scenario: Scenario, extra: &[&str]) -
         .env("D5_HOOK_ORDER_CASE", scenario.name())
         .env("D5_HOOK_ORDER_OUT", &out);
     if name == "Neomacs" {
-        launch = launch
-            .env("NEOMACS_POSN_OBJECT_EXTENT", "on")
-            .env("NEOMACS_MODE_LINE_GATE", "gnu");
+        launch = launch.env("NEOMACS_MODE_LINE_GATE", "gnu");
     }
     let mut session = TuiSession::spawn_launch_on_terminal(
         launch,

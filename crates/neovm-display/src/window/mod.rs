@@ -59,9 +59,7 @@ pub use point_rows::{
     DisplayPointRow, DisplayPointRowIter, DisplayPointRows, DisplayPointRowsIter,
     DisplayPointRowsMode, PointCell, display_point_rows_mode,
 };
-#[cfg(test)]
-pub(crate) use posn_object_extent::force_posn_object_extent_for_test;
-pub use posn_object_extent::{PosnObjectExtentMode, posn_object_extent_mode, retained_posn_extent};
+pub use posn_object_extent::retained_posn_extent;
 mod scroll_bar;
 mod scroll_margin;
 pub use scroll_margin::ScrollMargin;

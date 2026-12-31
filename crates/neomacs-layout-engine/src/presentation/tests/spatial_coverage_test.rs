@@ -10,7 +10,7 @@ use neomacs_display_protocol::{
 use neovm_core::buffer::LispCharPos1;
 use neovm_core::window::{
     DisplayPointRole, DisplayPointRows, DisplayPointSnapshot, DisplayRowSnapshot,
-    PosnObjectExtentMode, PresentedBodyRowSnapshot, WindowDisplaySnapshot,
+    PresentedBodyRowSnapshot, WindowDisplaySnapshot,
 };
 
 fn window() -> DisplayWindowId {
@@ -146,13 +146,12 @@ fn complex_fixture() -> (Arc<WindowDisplaySnapshot>, Rect) {
             body_y: row * 10,
         })
         .collect();
-    let mut snapshot = WindowDisplaySnapshot {
+    let snapshot = WindowDisplaySnapshot {
         point_rows: Some(DisplayPointRows::from_points(points)),
         rows,
         body_rows,
         ..Default::default()
     };
-    snapshot.set_posn_object_extent_mode_for_test(Some(PosnObjectExtentMode::On));
     (Arc::new(snapshot), Rect::new(12.0, 7.0, 80.0, 55.0))
 }
 

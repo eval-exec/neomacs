@@ -42800,7 +42800,13 @@ fn overlay_strings_emit_per_glyph_points_and_rooted_string_map() {
             (2, 16, 2, neovm_core::window::DisplayPointRole::Glyph, None),
             (3, 24, 3, neovm_core::window::DisplayPointRole::Glyph, None),
             (4, 32, 4, neovm_core::window::DisplayPointRole::Glyph, None),
-            (5, 40, 5, neovm_core::window::DisplayPointRole::Glyph, None),
+            (
+                5,
+                40,
+                5,
+                neovm_core::window::DisplayPointRole::InsertionBoundary,
+                None
+            ),
         ]
     );
 
