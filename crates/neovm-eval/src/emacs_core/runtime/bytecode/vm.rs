@@ -2730,6 +2730,70 @@ impl PreparedRecentCall {
 /// function cell roots `callee_value` for the duration of `function_epoch`,
 /// guaranteeing `function`, `ops_ptr`, and `constants_ptr` cannot dangle or
 /// suffer GC slot-reuse ABA while the epoch matches.
+/// Closed classification of a verified, env-less, iterative-eligible
+/// bytecode body that performs no calls, allocations, bindings, or signals
+/// before returning immediately.
+///
+/// Evaluated in `Op::Call` only after `poll_quit!`, `debug_on_next_call`,
+/// `max-lisp-eval-depth`, and `BC_STACK_POSITION_LIMIT` checks pass,
+/// preserving GNU Emacs 31.1's observable semantics while avoiding redundant
+/// `specpdl`, `InterpreterFrame`, and `bc_buf` argument push/pop traffic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrivialLeafBody {
+    /// General body — enter a full iterative `InterpreterFrame`.
+    None,
+    /// `[Op::Return]` returning the caller's `arg_index`-th argument directly.
+    ReturnArg1Op(u8),
+    /// `[Op::StackRef(k), Op::Return]` returning the caller's `arg_index`-th argument directly.
+    ReturnArg2Op(u8),
+    /// `[Op::Return]` whose top entry slot is a nil-filled optional parameter.
+    ReturnNil1Op,
+    /// `[Op::Nil, Op::Return]` or `[Op::StackRef(k), Op::Return]` hitting a nil-filled optional.
+    ReturnNil2Op,
+    /// `[Op::True, Op::Return]`.
+    ReturnTrue,
+    /// `[Op::Constant(const_index), Op::Return]` returning `constants[const_index]`
+    /// (admitted only while `bytecode_constants_mutation_epoch() == 0`).
+    ReturnConstant(u8),
+}
+
+impl TrivialLeafBody {
+    fn classify(ops: &[Op], constants_len: usize, nargs: usize, missing_optionals: usize) -> Self {
+        let Some(entry_slots) = nargs.checked_add(missing_optionals) else {
+            return Self::None;
+        };
+        match ops {
+            [Op::Return] => {
+                let Some(slot_index) = entry_slots.checked_sub(1) else {
+                    return Self::None;
+                };
+                if slot_index < nargs {
+                    u8::try_from(slot_index).map_or(Self::None, Self::ReturnArg1Op)
+                } else {
+                    Self::ReturnNil1Op
+                }
+            }
+            [Op::StackRef(n), Op::Return] => {
+                let offset = 1 + usize::from(*n);
+                let Some(slot_index) = entry_slots.checked_sub(offset) else {
+                    return Self::None;
+                };
+                if slot_index < nargs {
+                    u8::try_from(slot_index).map_or(Self::None, Self::ReturnArg2Op)
+                } else {
+                    Self::ReturnNil2Op
+                }
+            }
+            [Op::Nil, Op::Return] => Self::ReturnNil2Op,
+            [Op::True, Op::Return] => Self::ReturnTrue,
+            [Op::Constant(idx), Op::Return] if usize::from(*idx) < constants_len => {
+                u8::try_from(*idx).map_or(Self::None, Self::ReturnConstant)
+            }
+            _ => Self::None,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct RecentInterpreterCall {
     function_epoch: CachedFunctionEpoch,
@@ -2743,6 +2807,7 @@ struct RecentInterpreterCall {
     nargs: u16,
     max_stack: u16,
     missing_optionals: u16,
+    trivial_leaf: TrivialLeafBody,
 }
 
 /// The F1 row's armed redefinition: (target, source) symbols.
@@ -2875,6 +2940,7 @@ impl RecentInterpreterCall {
         nargs: 0,
         max_stack: 0,
         missing_optionals: 0,
+        trivial_leaf: TrivialLeafBody::None,
     };
 
     #[inline(always)]
@@ -2901,12 +2967,19 @@ impl RecentInterpreterCall {
         let Ok(nargs_u16) = u16::try_from(nargs) else {
             return;
         };
-        let ops_ptr = std::ptr::NonNull::from(call.code.ops()).cast::<Op>();
+        let ops_slice = call.code.ops();
+        let ops_ptr = std::ptr::NonNull::from(ops_slice).cast::<Op>();
         let Some(prepared) =
             PreparedRecentCall::from_admitted(call.callee.value(), code, ops_ptr, nargs)
         else {
             return;
         };
+        let trivial_leaf = TrivialLeafBody::classify(
+            ops_slice,
+            prepared.constants_len as usize,
+            nargs,
+            usize::from(prepared.missing_optionals),
+        );
         *self = Self {
             function_epoch: CachedFunctionEpoch::from_live(function_epoch),
             designator,
@@ -2919,6 +2992,7 @@ impl RecentInterpreterCall {
             nargs: nargs_u16,
             max_stack: prepared.max_stack,
             missing_optionals: prepared.missing_optionals,
+            trivial_leaf,
         };
     }
 }
@@ -3114,6 +3188,7 @@ const _: () = {
     assert!(std::mem::size_of::<CachedCalleeMeta>() == 4);
     // epoch (8) + symbol (4) + meta (4) + callee (8) + ops NonNull<[Op]> (16) = 40 bytes.
     assert!(std::mem::size_of::<SymbolByteCodeCallCacheEntry>() == 5 * std::mem::size_of::<u64>());
+    assert!(std::mem::size_of::<TrivialLeafBody>() == 2);
     assert!(std::mem::size_of::<RecentInterpreterCall>() <= 8 * std::mem::size_of::<u64>());
 };
 
@@ -7987,26 +8062,139 @@ impl<'a> Vm<'a> {
                             let val = unsafe { cursor.peek_back(offset) };
 
                             // GNU's Bstack_ref handlers perform PUSH + NEXT,
-                            // and an adjacent Breturn immediately reads TOP;
-                            // neither handler introduces a safe point.  Keep
-                            // Return independently addressable, but when
-                            // execution arrives through StackRef, return the
-                            // selected value without a temporary push or a
-                            // second Rust dispatch.  Validate the skipped push
-                            // first so malformed max-stack metadata retains
-                            // Neomacs's existing error behavior and site.
-                            // SAFETY: seal_ops — a non-Return op is never
-                            // last, so `pc_ptr` is in bounds here.
-                            let next = unsafe { pc_ptr.read() };
-                            if allow_skip_ops && matches!(next, Op::Return) {
-                                ensure_stack_push_capacity!();
-                                pc_ptr = unsafe { pc_ptr.add(1) };
-                                if OWNER {
-                                    owner_dispatches += 1;
+                            // and adjacent straight-line ops (Return; Sub1/Add1
+                            // + StackSet; or Constant + fixnum cmp + forward
+                            // GotoIfNil) introduce no safe point between them.
+                            // Keep every original instruction independently
+                            // addressable as a branch target, and fall back to
+                            // ordinary `stk_push!(val)` on non-fixnum, overflow,
+                            // or backward-branch cases.
+                            // SAFETY: seal_ops — `ops` ends with `Op::Return`,
+                            // so any non-Return op has another op in bounds.
+                            if allow_skip_ops {
+                                let next0 = unsafe { pc_ptr.read() };
+                                match next0 {
+                                    Op::Return => {
+                                        ensure_stack_push_capacity!();
+                                        pc_ptr = unsafe { pc_ptr.add(1) };
+                                        if OWNER {
+                                            owner_dispatches += 1;
+                                        }
+                                        #[cfg(feature = "vm-profile")]
+                                        vm_profile::bump(&next0);
+                                        return_value!(val);
+                                    }
+                                    Op::Sub1 | Op::Add1 => {
+                                        let next1 = unsafe { pc_ptr.add(1).read() };
+                                        if let Op::StackSet(dest) = next1
+                                            && val.is_fixnum()
+                                        {
+                                            let encoded = if matches!(next0, Op::Sub1) {
+                                                fixnum_tagged_i64(val)
+                                                    .checked_sub(1_i64 << FIXNUM_SHIFT)
+                                            } else {
+                                                fixnum_tagged_i64(val)
+                                                    .checked_add(1_i64 << FIXNUM_SHIFT)
+                                            };
+                                            if let Some(encoded) = encoded {
+                                                let dest = dest as usize;
+                                                if VERIFIED
+                                                    || (cursor.len_slots()
+                                                        < frame_base
+                                                            + function.code().max_stack().get()
+                                                        && dest <= depth!(frame_base))
+                                                {
+                                                    if dest > 0 {
+                                                        // SAFETY: `encoded` preserves fixnum tag
+                                                        // bits without overflow, and `dest <= depth`
+                                                        // targets the same post-pop slot that
+                                                        // `StackRef; Sub1/Add1; StackSet(dest)` writes.
+                                                        unsafe {
+                                                            *cursor.peek_back_mut(dest) =
+                                                                Value::from_bits(encoded as usize);
+                                                        }
+                                                    }
+                                                    #[cfg(feature = "vm-profile")]
+                                                    {
+                                                        vm_profile::bump(&next0);
+                                                        vm_profile::bump(&next1);
+                                                    }
+                                                    if let Op::Goto(target) =
+                                                        unsafe { pc_ptr.add(2).read() }
+                                                    {
+                                                        #[cfg(feature = "vm-profile")]
+                                                        vm_profile::bump(&Op::Goto(target));
+                                                        pc_ptr = unsafe { pc_ptr.add(3) };
+                                                        if OWNER {
+                                                            owner_dispatches += 3;
+                                                        }
+                                                        branch_to!(target as usize);
+                                                        continue;
+                                                    }
+                                                    pc_ptr = unsafe { pc_ptr.add(2) };
+                                                    if OWNER {
+                                                        owner_dispatches += 2;
+                                                    }
+                                                    continue;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Op::Constant(idx) if VERIFIED => {
+                                        let next1 = unsafe { pc_ptr.add(1).read() };
+                                        if matches!(
+                                            next1,
+                                            Op::Gtr | Op::Lss | Op::Leq | Op::Geq | Op::Eqlsign
+                                        ) {
+                                            let next2 = unsafe { pc_ptr.add(2).read() };
+                                            if let Op::GotoIfNil(target) = next2 {
+                                                let rhs = unsafe {
+                                                    *constants.get_unchecked(idx as usize)
+                                                };
+                                                let target_ptr =
+                                                    unsafe { ops_ptr.add(target as usize) };
+                                                let fallthrough_ptr = unsafe { pc_ptr.add(3) };
+                                                if (((val.bits() ^ FIXNUM_CHECK_VALUE)
+                                                    | (rhs.bits() ^ FIXNUM_CHECK_VALUE))
+                                                    & FIXNUM_CHECK_MASK)
+                                                    == 0
+                                                    && target_ptr >= fallthrough_ptr
+                                                {
+                                                    // Keep this as a direct branch ladder (not a
+                                                    // 5-way jump table) so the fused loop test
+                                                    // never adds a second indirect jump.
+                                                    let cond = if matches!(next1, Op::Gtr) {
+                                                        fixnum_gt(val, rhs)
+                                                    } else if matches!(next1, Op::Lss) {
+                                                        fixnum_lt(val, rhs)
+                                                    } else if matches!(next1, Op::Leq) {
+                                                        fixnum_le(val, rhs)
+                                                    } else if matches!(next1, Op::Geq) {
+                                                        fixnum_ge(val, rhs)
+                                                    } else {
+                                                        val.bits() == rhs.bits()
+                                                    };
+                                                    #[cfg(feature = "vm-profile")]
+                                                    {
+                                                        vm_profile::bump(&next0);
+                                                        vm_profile::bump(&next1);
+                                                        vm_profile::bump(&next2);
+                                                    }
+                                                    if OWNER {
+                                                        owner_dispatches += 3;
+                                                    }
+                                                    pc_ptr = if cond {
+                                                        fallthrough_ptr
+                                                    } else {
+                                                        target_ptr
+                                                    };
+                                                    continue;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    _ => {}
                                 }
-                                #[cfg(feature = "vm-profile")]
-                                vm_profile::bump(&next);
-                                return_value!(val);
                             }
                             stk_push!(val);
                         } else {
@@ -8258,6 +8446,120 @@ impl<'a> Vm<'a> {
                                 self.ctx.obarray.function_epoch(),
                             )
                         {
+                            let bc_position_after =
+                                bc_position + self.recent_interpreter_call.frame_bytes as usize;
+                            // Trivial leaf fast path: a verified, env-less,
+                            // iterative-eligible callee whose body returns an
+                            // argument, immediate, or unmutated constant without
+                            // any calls/allocations/bindings/signals. Depth and
+                            // bytecode-stack budgets are checked identically;
+                            // overflow falls through to the full frame path.
+                            #[cfg(not(feature = "vm-profile"))]
+                            if allow_skip_ops
+                                && !ITU_ACTIVE
+                                && self.ctx.depth < self.ctx.max_depth
+                                && bc_position_after <= BC_STACK_POSITION_LIMIT
+                            {
+                                let leaf_result = match self.recent_interpreter_call.trivial_leaf {
+                                    TrivialLeafBody::None => None,
+                                    TrivialLeafBody::ReturnArg1Op(arg_index) => {
+                                        #[cfg(test)]
+                                        {
+                                            observe_iterative_context_bc_frames_len(
+                                                self.ctx.bc_frames.len(),
+                                            );
+                                            OPCODE_DISPATCH_COUNT
+                                                .with(|count| count.set(count.get() + 1));
+                                        }
+                                        // SAFETY: `arg_index < n`, so `args_start + arg_index`
+                                        // is a live caller argument slot on `cursor`.
+                                        Some(unsafe {
+                                            *cursor.base.add(args_start + usize::from(arg_index))
+                                        })
+                                    }
+                                    TrivialLeafBody::ReturnArg2Op(arg_index) => {
+                                        #[cfg(test)]
+                                        {
+                                            observe_iterative_context_bc_frames_len(
+                                                self.ctx.bc_frames.len(),
+                                            );
+                                            OPCODE_DISPATCH_COUNT
+                                                .with(|count| count.set(count.get() + 2));
+                                        }
+                                        // SAFETY: `arg_index < n`, so `args_start + arg_index`
+                                        // is a live caller argument slot on `cursor`.
+                                        Some(unsafe {
+                                            *cursor.base.add(args_start + usize::from(arg_index))
+                                        })
+                                    }
+                                    TrivialLeafBody::ReturnNil1Op => {
+                                        #[cfg(test)]
+                                        {
+                                            observe_iterative_context_bc_frames_len(
+                                                self.ctx.bc_frames.len(),
+                                            );
+                                            OPCODE_DISPATCH_COUNT
+                                                .with(|count| count.set(count.get() + 1));
+                                        }
+                                        Some(Value::NIL)
+                                    }
+                                    TrivialLeafBody::ReturnNil2Op => {
+                                        #[cfg(test)]
+                                        {
+                                            observe_iterative_context_bc_frames_len(
+                                                self.ctx.bc_frames.len(),
+                                            );
+                                            OPCODE_DISPATCH_COUNT
+                                                .with(|count| count.set(count.get() + 2));
+                                        }
+                                        Some(Value::NIL)
+                                    }
+                                    TrivialLeafBody::ReturnTrue => {
+                                        #[cfg(test)]
+                                        {
+                                            observe_iterative_context_bc_frames_len(
+                                                self.ctx.bc_frames.len(),
+                                            );
+                                            OPCODE_DISPATCH_COUNT
+                                                .with(|count| count.set(count.get() + 2));
+                                        }
+                                        Some(Value::T)
+                                    }
+                                    TrivialLeafBody::ReturnConstant(const_index)
+                                        if neovm_value::tagged::mutate::bytecode_constants_mutation_epoch()
+                                            == 0 =>
+                                    {
+                                        #[cfg(test)]
+                                        {
+                                            observe_iterative_context_bc_frames_len(
+                                                self.ctx.bc_frames.len(),
+                                            );
+                                            OPCODE_DISPATCH_COUNT
+                                                .with(|count| count.set(count.get() + 2));
+                                        }
+                                        // SAFETY: `const_index < constants_len` and epoch == 0
+                                        // guarantees `constants_ptr` is the live immutable pool.
+                                        Some(unsafe {
+                                            *self
+                                                .recent_interpreter_call
+                                                .constants_ptr
+                                                .add(usize::from(const_index))
+                                        })
+                                    }
+                                    TrivialLeafBody::ReturnConstant(_) => None,
+                                };
+                                if let Some(result) = leaf_result {
+                                    // SAFETY: `stack_after_call = args_start - 1` is the
+                                    // caller's consumed function slot; writing `result` and
+                                    // advancing `top` by 1 delivers the return value cleanly.
+                                    unsafe {
+                                        let dst = cursor.base.add(stack_after_call);
+                                        dst.write(result);
+                                        cursor.top = dst.add(1);
+                                    }
+                                    continue;
+                                }
+                            }
                             self.ctx.depth += 1;
                             if self.ctx.depth > self.ctx.max_depth {
                                 match self.check_live_bytecode_call_depth() {
@@ -8285,8 +8587,6 @@ impl<'a> Vm<'a> {
                             // `bc_position <= BC_STACK_POSITION_LIMIT` (~4 MiB) and
                             // `frame_bytes <= BC_STACK_POSITION_LIMIT`, so their sum
                             // cannot overflow `usize`.
-                            let bc_position_after =
-                                bc_position + self.recent_interpreter_call.frame_bytes as usize;
                             if bc_position_after > BC_STACK_POSITION_LIMIT {
                                 release_bytecode_frame(self.ctx, bc_position);
                                 let flow = self.reject_bytecode_frame_for_budget(backtrace);
