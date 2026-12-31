@@ -55,6 +55,33 @@ pub enum PlatformScrollPolicy {
     },
 }
 
+/// How far one click turned the wheel, in columns and lines, before it was
+/// rounded to whole lines. Only the NS backend reports it with a line count.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelTravel {
+    pub columns: f64,
+    pub lines: f64,
+}
+
+impl WheelTravel {
+    /// The distance in pixels along x and y, for characters of the given size.
+    ///
+    /// GNU holds both in C `int`s (`src/nsterm.m:7905-7915`), so they lose
+    /// their fraction before FACTOR (`ns-scroll-event-delta-factor`) applies
+    /// and once more after it.
+    #[must_use]
+    pub fn pixels(self, char_width: f32, char_height: f32, factor: f64) -> (f64, f64) {
+        let scale = |travel: f64, unit: f32| {
+            let pixels = f64::from((travel * f64::from(unit)) as i32);
+            f64::from((pixels * factor) as i32)
+        };
+        (
+            scale(self.columns, char_width),
+            scale(self.lines, char_height),
+        )
+    }
+}
+
 /// Scroll-input policy published with a frame snapshot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
 pub struct ScrollInputPolicy {

@@ -12,7 +12,7 @@
 //!   suppression and `ns-scroll-event-delta-factor` are statically inactive.
 
 use crate::thread_comm::ScrollDelta;
-use neomacs_display_protocol::{DisplayWindowId, ScrollInputPolicy};
+use neomacs_display_protocol::{DisplayWindowId, ScrollInputPolicy, WheelTravel};
 use winit::event::{DeviceId, MouseScrollDelta, ScrollSource, TouchPhase};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -148,15 +148,21 @@ impl ScrollInput {
                     target.policy.ns_wheel_lines(y),
                 ) {
                     self.reset_accumulator();
+                    let travel = Some(WheelTravel {
+                        columns: x,
+                        lines: y,
+                    });
                     return match (columns, lines) {
                         (0.0, 0.0) => ScrollOutcome::Buffered,
                         (columns, 0.0) => ScrollOutcome::Emit(ScrollDelta::Lines {
                             x: columns as f32,
                             y: 0.0,
+                            travel,
                         }),
                         (_, lines) => ScrollOutcome::Emit(ScrollDelta::Lines {
                             x: 0.0,
                             y: lines as f32,
+                            travel,
                         }),
                     };
                 }
@@ -188,7 +194,7 @@ impl ScrollInput {
             return ScrollOutcome::Buffered;
         }
         ScrollOutcome::Emit(if units == Units::Lines {
-            ScrollDelta::Lines { x, y }
+            ScrollDelta::Lines { x, y, travel: None }
         } else {
             ScrollDelta::Pixels { x, y }
         })

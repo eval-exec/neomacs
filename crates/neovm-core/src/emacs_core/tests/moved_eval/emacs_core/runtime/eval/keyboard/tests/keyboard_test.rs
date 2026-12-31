@@ -30,6 +30,7 @@ use crate::emacs_core::load_boot::create_bootstrap_evaluator_cached;
 use crate::host_input::HostInputPublisher;
 use crate::keyboard::*;
 use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use neomacs_display_protocol::WheelTravel;
 use neomacs_display_protocol::frame_time::observe_platform_now;
 use neovm_value::system_vocab::input::TtyInputDecoding;
 use neovm_value::value::Value;
@@ -131,6 +132,7 @@ fn discrete_scroll_preserves_horizontal_direction_and_multiple_steps() {
             InputEvent::MouseScroll {
                 delta_x: -3.0,
                 delta_y: 0.0,
+                travel: None,
                 x: 30.0,
                 y: 40.0,
                 modifiers: Modifiers::default(),
@@ -151,6 +153,69 @@ fn discrete_scroll_preserves_horizontal_direction_and_multiple_steps() {
     );
 }
 
+/// Each row was read from GNU Emacs 31.1 on macOS with 7x14 characters.
+#[test]
+fn ns_wheel_click_reports_its_distance_in_pixels() {
+    neovm_eval::test_support::authority::with_platform_surface_for_test("ns", &mut || {
+        let mut eval = crate::test_utils::new_context();
+        let buffer = eval.buffer_manager_mut().create_buffer("wheel-pixels");
+        let id = eval
+            .frame_manager_mut()
+            .create_frame("wheel-pixels", 800, 600, buffer);
+        let frame = eval.frame_manager_mut().get_mut(id).unwrap();
+        (frame.char_width, frame.char_height) = (7.0, 14.0);
+        let mut click = |setup: &str, (columns, lines): (f64, f64)| {
+            eval.eval_str(setup).unwrap();
+            let event = eval
+                .handle_read_char_input_event(
+                    InputEvent::MouseScroll {
+                        delta_x: columns as f32,
+                        delta_y: lines as f32,
+                        travel: Some(WheelTravel { columns, lines }),
+                        x: 30.0,
+                        y: 40.0,
+                        modifiers: Modifiers::default(),
+                        target_frame_id: id.0,
+                        time: observe_platform_now(),
+                    },
+                    TtyInputDecoding::KeyboardCodingSystem,
+                )
+                .unwrap()
+                .expect("a wheel click is an event");
+            neovm_value::value::list_to_vec(&event)
+                .unwrap()
+                .get(4)
+                .map(crate::emacs_core::print_value)
+        };
+        for (travel, whole, half) in [
+            ((0.0, 0.1), "(0.0 . 1.0)", "(0.0 . 0.0)"),
+            ((0.0, -0.1), "(0.0 . -1.0)", "(0.0 . 0.0)"),
+            ((0.0, 3.4), "(0.0 . 47.0)", "(0.0 . 23.0)"),
+            ((0.0, -7.0), "(0.0 . -98.0)", "(0.0 . -49.0)"),
+            ((0.1, 0.0), "(0.0 . 0.0)", "(0.0 . 0.0)"),
+            ((-2.5, 0.0), "(-17.0 . 0.0)", "(-8.0 . 0.0)"),
+            ((5.0, 1.0), "(35.0 . 14.0)", "(17.0 . 7.0)"),
+        ] {
+            assert_eq!(
+                click("(setq ns-scroll-event-delta-factor 1.0)", travel).as_deref(),
+                Some(whole),
+                "{travel:?}"
+            );
+            assert_eq!(
+                click("(setq ns-scroll-event-delta-factor 0.5)", travel).as_deref(),
+                Some(half),
+                "{travel:?}, halved"
+            );
+        }
+        // `pixel-scroll-precision-mode', which is on by default, scrolls by
+        // these pixels. Without them one slow click still scrolls one line.
+        assert_eq!(
+            click("(setq mwheel-coalesce-scroll-events nil)", (0.0, 0.1)),
+            None
+        );
+    });
+}
+
 #[test]
 fn invalid_or_empty_wheel_motion_does_not_dispatch_a_command() {
     let mut eval = crate::test_utils::new_context();
@@ -164,6 +229,7 @@ fn invalid_or_empty_wheel_motion_does_not_dispatch_a_command() {
                 InputEvent::MouseScroll {
                     delta_x: x,
                     delta_y: y,
+                    travel: None,
                     x: 30.0,
                     y: 40.0,
                     modifiers: Modifiers::default(),
@@ -523,6 +589,7 @@ fn mouse_wheel_and_pixel_scroll_events_use_canonical_modifier_prefixes() {
                 InputEvent::MouseScroll {
                     delta_x: 0.0,
                     delta_y: 1.0,
+                    travel: None,
                     x: 20.0,
                     y: 30.0,
                     modifiers,
@@ -3973,6 +4040,7 @@ fn mouse_act(
         MouseAct::WheelUp => InputEvent::MouseScroll {
             delta_x: 0.0,
             delta_y: 1.0,
+            travel: None,
             x: 22.0,
             y,
             modifiers,
@@ -4480,6 +4548,7 @@ fn real_mouse_events_mark_their_heads_as_mouse_click_like_gnu() {
         InputEvent::MouseScroll {
             delta_x: 0.0,
             delta_y: 1.0,
+            travel: None,
             x: 22.0,
             y: 12.0,
             modifiers: Modifiers::none(),

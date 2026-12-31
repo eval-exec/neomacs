@@ -80,7 +80,11 @@ fn wheel_fractions_preserve_detents_and_horizontal_magnitude() {
             TouchPhase::Moved,
             ScrollSource::Wheel,
         ),
-        ScrollOutcome::Emit(ScrollDelta::Lines { x: 1.0, y: 0.0 })
+        ScrollOutcome::Emit(ScrollDelta::Lines {
+            x: 1.0,
+            y: 0.0,
+            travel: None
+        })
     );
     assert_eq!(
         input.convert(
@@ -89,7 +93,11 @@ fn wheel_fractions_preserve_detents_and_horizontal_magnitude() {
             TouchPhase::Moved,
             ScrollSource::Wheel,
         ),
-        ScrollOutcome::Emit(ScrollDelta::Lines { x: -3.0, y: 0.0 })
+        ScrollOutcome::Emit(ScrollDelta::Lines {
+            x: -3.0,
+            y: 0.0,
+            travel: None
+        })
     );
 }
 
@@ -278,7 +286,14 @@ fn ns_factor_scales_only_pixel_deltas_and_preserves_fractional_conservation() {
             TouchPhase::Moved,
             ScrollSource::Wheel,
         ),
-        ScrollOutcome::Emit(ScrollDelta::Lines { x: 0.0, y: -2.0 })
+        ScrollOutcome::Emit(ScrollDelta::Lines {
+            x: 0.0,
+            y: -2.0,
+            travel: Some(WheelTravel {
+                columns: 0.0,
+                lines: -2.0
+            })
+        })
     );
     assert_eq!(
         input.convert(
@@ -427,7 +442,7 @@ fn ns_wheel_clicks_scroll_whole_lines_like_gnu_nsterm() {
             ScrollSource::Wheel,
         )
     };
-    let emit = |x: f32, y: f32| ScrollOutcome::Emit(ScrollDelta::Lines { x, y });
+    let emit = |x: f32, y: f32| Some((x, y));
     for (x, y, accelerated, plain) in [
         (0.0, 0.1, emit(0.0, 1.0), emit(0.0, 1.0)),
         (0.0, 0.1, emit(0.0, 1.0), emit(0.0, 1.0)),
@@ -437,9 +452,23 @@ fn ns_wheel_clicks_scroll_whole_lines_like_gnu_nsterm() {
         (-2.5, 0.0, emit(-3.0, 0.0), emit(-1.0, 0.0)),
         // The vertical axis wins unless it is zero.
         (5.0, 1.0, emit(0.0, 1.0), emit(0.0, 1.0)),
-        (0.0, 0.0, ScrollOutcome::Buffered, ScrollOutcome::Buffered),
+        (0.0, 0.0, None, None),
     ] {
-        assert_eq!(lines(true, x, y), accelerated, "accelerated ({x}, {y})");
-        assert_eq!(lines(false, x, y), plain, "plain ({x}, {y})");
+        // Both axes keep the distance the platform reported.
+        let travel = Some(WheelTravel {
+            columns: f64::from(x),
+            lines: f64::from(y),
+        });
+        let outcome = |lines: Option<(f32, f32)>| {
+            lines.map_or(ScrollOutcome::Buffered, |(x, y)| {
+                ScrollOutcome::Emit(ScrollDelta::Lines { x, y, travel })
+            })
+        };
+        assert_eq!(
+            lines(true, x, y),
+            outcome(accelerated),
+            "accelerated ({x}, {y})"
+        );
+        assert_eq!(lines(false, x, y), outcome(plain), "plain ({x}, {y})");
     }
 }

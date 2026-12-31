@@ -83,6 +83,7 @@ use crate::emacs_core::eval::data::mouse_clicks::{
     ButtonGesture, ClickCount, ClickFuzz, ClickPoint, ClickSource, CoalescedScroll,
     CoalescedScrollStep, DoubleClickTime, ReleasedButton, WheelDirection, event_timestamp,
 };
+use neomacs_display_protocol::WheelTravel;
 use neomacs_display_protocol::frame_time::EventTime;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1792,6 +1793,8 @@ pub enum InputEvent {
     MouseScroll {
         delta_x: f32,
         delta_y: f32,
+        /// The distance before rounding to whole lines (NS only).
+        travel: Option<WheelTravel>,
         x: f32,
         y: f32,
         modifiers: Modifiers,
@@ -8306,6 +8309,7 @@ impl crate::emacs_core::eval::Context {
             InputEvent::MouseScroll {
                 delta_x,
                 delta_y,
+                travel,
                 x,
                 y,
                 modifiers,
@@ -8333,7 +8337,11 @@ impl crate::emacs_core::eval::Context {
                 // integral command boundary. Preserve multiple steps in GNU's
                 // LINE-COUNT field, keeping custom wheel bindings in control.
                 let count = delta_x.abs().max(delta_y.abs()).round().max(1.0) as i64;
-                let event = Value::list(vec![head, position, clicks.value(), Value::fixnum(count)]);
+                let mut event = vec![head, position, clicks.value(), Value::fixnum(count)];
+                if let Some((x, y)) = self.wheel_travel_pixels(travel, target_frame_id) {
+                    event.push(Value::cons(Value::make_float(x), Value::make_float(y)));
+                }
+                let event = Value::list(event);
                 self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
@@ -10666,6 +10674,34 @@ impl crate::emacs_core::eval::Context {
                 Value::list(vec![head, position])
             }
         }
+    }
+
+    /// The pixels in a wheel click's fifth element, as in GNU's `list3` at
+    /// `src/nsterm.m:7918`.
+    ///
+    /// GNU also adds them while `mwheel-coalesce-scroll-events` is nil. That
+    /// is the state `pixel-scroll-precision-mode` sets, which `neo-win.el`
+    /// turns on at startup and GNU does not. The mode scrolls by these pixels,
+    /// and macOS reports a slow click as a tenth of a line, so a click would
+    /// move the text by one pixel instead of one line.
+    fn wheel_travel_pixels(
+        &self,
+        travel: Option<WheelTravel>,
+        target_frame_id: u64,
+    ) -> Option<(f64, f64)> {
+        let travel = travel?;
+        if self
+            .visible_variable_value_or_nil("mwheel-coalesce-scroll-events")
+            .is_nil()
+        {
+            return None;
+        }
+        let frame = self.frames.get(self.event_frame_id(target_frame_id)?)?;
+        Some(travel.pixels(
+            frame.char_width,
+            frame.char_height,
+            self.scroll_input_policy().ns_pixel_delta_factor(),
+        ))
     }
 
     fn wheel_event_head(

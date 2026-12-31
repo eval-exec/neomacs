@@ -656,7 +656,11 @@ fn positioned_wheel_expands_to_observation_then_scroll_without_recomputing_the_h
                 hit,
             },
             action: neomacs_display_runtime::thread_comm::PointerAction::Scroll {
-                delta: neomacs_display_runtime::thread_comm::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+                delta: neomacs_display_runtime::thread_comm::ScrollDelta::Lines {
+                    x: 0.0,
+                    y: -1.0,
+                    travel: None,
+                },
                 modifiers: 0,
             },
         },
@@ -673,7 +677,7 @@ fn positioned_wheel_expands_to_observation_then_scroll_without_recomputing_the_h
             target_frame_id: 44,
         }, KbInputEvent::MouseScroll {
             delta_x: 0.0,
-            delta_y: -1.0,
+            delta_y: -1.0, travel: None,
             x: 5.0,
             y: 25.0,
             target_frame_id: 44,

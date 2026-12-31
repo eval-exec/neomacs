@@ -456,9 +456,10 @@ fn convert_positioned_pointer_input(input: PositionedPointerInput) -> EvaluatorI
         } => {
             let modifiers = keyboard::render_modifiers_to_modifiers(modifiers);
             match delta {
-                ScrollDelta::Lines { x, y } => KbInputEvent::MouseScroll {
+                ScrollDelta::Lines { x, y, travel } => KbInputEvent::MouseScroll {
                     delta_x: x,
                     delta_y: y,
+                    travel,
                     x: position.x,
                     y: position.y,
                     modifiers,
