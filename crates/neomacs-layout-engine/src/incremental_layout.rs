@@ -23,8 +23,8 @@ use crate::window_layout::{WindowLayoutBox, WindowPartitionSignature};
 use neomacs_display_protocol::frame_glyphs::{DisplaySlotId, PhysCursor};
 pub use neomacs_display_protocol::glyph_matrix::RowDamage;
 use neomacs_display_protocol::glyph_matrix::{
-    GlyphArea, GlyphMatrix, GlyphPointerOccurrenceIdentity, GlyphPointerSourceKind, GlyphRow,
-    MatrixRow,
+    GlyphArea, GlyphPointerOccurrenceIdentity, GlyphPointerSourceKind, GlyphRow, MatrixRow,
+    SealedGlyphMatrix,
 };
 use neomacs_display_protocol::types::FaceId;
 #[cfg(test)]
@@ -1003,7 +1003,7 @@ impl RecordedOverlayStartBound {
 #[derive(Clone, Debug)]
 pub struct RetainedWindowMatrix {
     /// The last clean pass's per-window matrix (the GNU "current matrix" analog).
-    pub matrix: GlyphMatrix,
+    pub matrix: SealedGlyphMatrix,
     /// Snapshot of every layout input for the reuse predicate.
     pub key: RetainedWindowKey,
     /// GNU accuracy stamped after callbacks at the accepted whole-frame seal.

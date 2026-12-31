@@ -3934,7 +3934,7 @@ fn realize_frame_char_fonts_stamps_cjk_fallback() {
     }
     state.window_matrices.push(WindowMatrixEntry {
         window_id: neomacs_display_protocol::types::DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 160.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 160.0, 16.0),
         text_clip_bounds: None,
@@ -4126,7 +4126,7 @@ fn realize_frame_fonts_publishes_shaped_clusters_for_composites() {
         .push(composite);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: neomacs_display_protocol::types::DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 160.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 160.0, 16.0),
         text_clip_bounds: None,
@@ -4819,7 +4819,7 @@ fn two_faces_in_one_frame_publish_different_fallback_fonts() {
     }
     state.window_matrices.push(WindowMatrixEntry {
         window_id: neomacs_display_protocol::types::DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 160.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 160.0, 16.0),
         text_clip_bounds: None,
@@ -7541,7 +7541,7 @@ fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
         }
         state.window_matrices.push(WindowMatrixEntry {
             window_id: neomacs_display_protocol::types::DisplayWindowId::new(1),
-            matrix,
+            matrix: matrix.seal(),
             pixel_bounds: Rect::new(0.0, 0.0, 640.0, 64.0),
             text_pixel_bounds: Rect::new(0.0, 0.0, 640.0, 64.0),
             text_clip_bounds: None,
@@ -8211,7 +8211,7 @@ fn face_zero_primary_and_char_publication_both_use_opened_frame_size_under_resca
     state.faces.insert(face1_id, face1);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 640.0, 384.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 640.0, 384.0),
         text_clip_bounds: None,

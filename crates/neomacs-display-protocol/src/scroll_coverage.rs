@@ -826,7 +826,7 @@ mod prepared_surface_tests {
         }
         let content = WindowMatrixEntry {
             window_id: window,
-            matrix,
+            matrix: matrix.seal(),
             pixel_bounds: Rect::new(0.0, 0.0, 120.0, 20.0),
             text_pixel_bounds: viewport,
             text_clip_bounds: Some(bounds),

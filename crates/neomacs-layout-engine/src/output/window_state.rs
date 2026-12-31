@@ -15,7 +15,7 @@ use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::frame_glyphs::PhysCursor;
 use neomacs_display_protocol::glyph_matrix::MatrixRow;
 use neomacs_display_protocol::glyph_matrix::{
-    GlyphMatrix, GlyphRow, TextGeometryUnits, WindowMatrixEntry,
+    GlyphMatrix, GlyphRow, SealedGlyphMatrix, TextGeometryUnits, WindowMatrixEntry,
 };
 use neomacs_display_protocol::types::{DisplayWindowId, Rect};
 
@@ -857,9 +857,8 @@ impl OutputWindowRowGrid {
         }
     }
 
-    fn into_matrix(mut self) -> GlyphMatrix {
-        self.matrix.share_rows();
-        self.matrix
+    fn into_matrix(self) -> SealedGlyphMatrix {
+        self.matrix.seal()
     }
 
     fn ensure_hashes(&mut self) {

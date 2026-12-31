@@ -62,7 +62,7 @@ fn tty_posn_split_without_local_output_reads_the_accepted_frame_pool() {
     matrix.rows[0] = MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(window_id.0 as i64),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: bounds,
         text_pixel_bounds: bounds,
         text_clip_bounds: Some(bounds),

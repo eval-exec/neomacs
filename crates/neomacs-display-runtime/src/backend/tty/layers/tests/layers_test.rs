@@ -356,7 +356,7 @@ fn child_frame_layer_composites_under_tooltip_and_menu_and_restores_root() {
         let window_id = DisplayWindowId::new((id + 100) as i64);
         state.window_matrices.push(WindowMatrixEntry {
             window_id,
-            matrix,
+            matrix: matrix.seal(),
             pixel_bounds: Rect::new(0.0, 0.0, cols as f32, rows as f32),
             text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32, rows as f32),
             text_clip_bounds: None,

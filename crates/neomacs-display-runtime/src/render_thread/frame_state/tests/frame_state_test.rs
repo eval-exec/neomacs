@@ -319,7 +319,7 @@ fn apply_extra_spacing_refreshes_validated_cursor_placement() {
     matrix.rows[0] = MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: window,
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: body,
         text_pixel_bounds: body,
         text_clip_bounds: None,

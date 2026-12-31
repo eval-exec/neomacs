@@ -316,7 +316,7 @@ impl SceneWindow {
         );
         WindowMatrixEntry {
             window_id: DisplayWindowId::new(self.id),
-            matrix,
+            matrix: matrix.seal(),
             pixel_bounds: bounds,
             text_pixel_bounds: bounds,
             text_clip_bounds: None,

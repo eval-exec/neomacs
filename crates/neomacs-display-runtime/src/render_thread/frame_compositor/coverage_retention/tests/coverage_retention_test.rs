@@ -40,7 +40,7 @@ fn surface(window: u64, epoch: u64, presentation: u64) -> Arc<ScrollSurface> {
     }
     let content = WindowMatrixEntry {
         window_id: window,
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: viewport,
         text_pixel_bounds: viewport,
         text_clip_bounds: Some(bounds),

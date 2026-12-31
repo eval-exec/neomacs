@@ -32,7 +32,7 @@ fn sparse_damage_keeps_fractional_window_origins_and_matrix_row_indices() {
         }
         state.window_matrices.push(WindowMatrixEntry {
             window_id: DisplayWindowId::new(1),
-            matrix,
+            matrix: matrix.seal(),
             pixel_bounds: Rect::new(0.0, 1.5, 24.0, 24.0),
             text_pixel_bounds: Rect::new(4.0, 7.5, 20.0, 9.0),
             text_clip_bounds: None,
@@ -49,7 +49,7 @@ fn sparse_damage_keeps_fractional_window_origins_and_matrix_row_indices() {
 
         // Only the middle row changes. Both neighboring rows retain their
         // identities and must survive the early sparse-placement rejection.
-        state.window_matrices[0].matrix.rows[1] = row(role, 'Z');
+        state.window_matrices[0].matrix.edit().rows[1] = row(role, 'Z');
         for rif in [&mut full, &mut sparse] {
             rif.rasterize(&state);
             rif.diff_and_render();

@@ -463,7 +463,7 @@ fn imprints_are_taken_per_window_and_exclude_rows_that_cannot_be_matched() {
         .window_matrices
         .push(neomacs_display_protocol::glyph_matrix::WindowMatrixEntry {
             window_id: DisplayWindowId::new(3),
-            matrix,
+            matrix: matrix.seal(),
             pixel_bounds: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 800.0, 600.0),
             text_pixel_bounds: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 800.0, 580.0),
             text_clip_bounds: None,

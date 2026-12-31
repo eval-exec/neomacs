@@ -318,7 +318,7 @@ fn rasterize_shows_placeholder_for_surface_glyph() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * 8.0, 3.0 * 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * 8.0, 3.0 * 16.0),
         text_clip_bounds: None,
@@ -353,7 +353,7 @@ fn make_simple_state(text: &str) -> FrameDisplayState {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * 8.0, 5.0 * 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * 8.0, 5.0 * 16.0),
         text_clip_bounds: None,
@@ -398,7 +398,7 @@ fn make_grid_state(
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new((frame_id + 100) as i64),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, cols as f32, rows as f32),
         text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32, rows as f32),
         text_clip_bounds: None,
@@ -450,7 +450,7 @@ fn rasterize_places_each_right_margin_at_the_reserved_columns() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: window,
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: outer,
         text_pixel_bounds: text_body,
         text_clip_bounds: Some(text_body),
@@ -532,7 +532,7 @@ fn rasterize_anchors_a_synthetic_right_border_after_short_text() {
     row.glyphs[GlyphArea::RightMargin.index()].push(Glyph::char('|', FaceId::new(0), 0));
     state.window_matrices.push(WindowMatrixEntry {
         window_id: window,
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: outer,
         text_pixel_bounds: outer,
         text_clip_bounds: Some(outer),
@@ -594,7 +594,7 @@ fn rasterize_places_a_mode_line_right_border_in_the_final_window_cell() {
     row.glyphs[GlyphArea::RightMargin.index()].push(Glyph::char('|', FaceId::new(0), 0));
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 5.0, 1.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 5.0, 1.0),
         text_clip_bounds: None,
@@ -641,7 +641,7 @@ fn later_window_blank_rows_do_not_inherit_an_overlapped_windows_face() {
     overflow.glyphs[GlyphArea::RightMargin.index()].push(Glyph::char('|', FaceId::new(2), 0));
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix: left_matrix,
+        matrix: left_matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 5.0, 2.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 5.0, 2.0),
         text_clip_bounds: Some(Rect::new(0.0, 0.0, 5.0, 1.0)),
@@ -655,7 +655,7 @@ fn later_window_blank_rows_do_not_inherit_an_overlapped_windows_face() {
     minibuffer_row.ends_at_zv = true;
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(2),
-        matrix: minibuffer_matrix,
+        matrix: minibuffer_matrix.seal(),
         pixel_bounds: Rect::new(0.0, 2.0, 5.0, 1.0),
         text_pixel_bounds: Rect::new(0.0, 2.0, 5.0, 1.0),
         text_clip_bounds: Some(Rect::new(0.0, 2.0, 5.0, 1.0)),
@@ -686,7 +686,7 @@ fn rasterize_clips_text_glyphs_and_reserved_border_to_the_text_band() {
     overflow.glyphs[GlyphArea::RightMargin.index()].push(Glyph::char('|', FaceId::new(0), 0));
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 5.0, 2.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 5.0, 2.0),
         text_clip_bounds: Some(Rect::new(0.0, 0.0, 5.0, 1.0)),
@@ -726,7 +726,7 @@ fn tty_line_end_filler_with_default_sgr_still_preserves_nondefault_face_identity
     ));
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 5.0, 1.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 5.0, 1.0),
         text_clip_bounds: None,
@@ -777,7 +777,7 @@ fn tty_line_end_filler_from_a_nonzero_default_style_face_remains_erasable() {
     ));
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 5.0, 1.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 5.0, 1.0),
         text_clip_bounds: None,
@@ -834,7 +834,7 @@ fn tty_nondefault_logical_face_with_default_paint_writes_its_blank_tail() {
     ));
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 5.0, 1.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 5.0, 1.0),
         text_clip_bounds: None,
@@ -873,7 +873,7 @@ fn rasterize_respects_matrix_position() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(40.0, 32.0, 80.0, 48.0),
         text_pixel_bounds: Rect::new(40.0, 32.0, 80.0, 48.0),
         text_clip_bounds: None,
@@ -920,7 +920,7 @@ fn rasterize_face_fill_paints_blank_cells_before_glyphs() {
     matrix.rows[0] = neomacs_display_protocol::glyph_matrix::MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 8.0, 1.0),
         text_pixel_bounds: Rect::new(2.0, 0.0, 6.0, 1.0),
         text_clip_bounds: None,
@@ -971,7 +971,7 @@ fn rasterize_uses_grid_rows_not_pixel_row_metrics() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 12.0, 5.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 12.0, 5.0),
         text_clip_bounds: None,
@@ -1003,7 +1003,7 @@ fn rasterize_text_rows_use_text_pixel_bounds_but_chrome_rows_do_not() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 96.0, 48.0),
         text_pixel_bounds: Rect::new(24.0, 0.0, 72.0, 32.0),
         text_clip_bounds: None,
@@ -1084,7 +1084,7 @@ fn rasterize_frame_tree_clips_negative_child_rows_without_shifting_the_source_ro
     let mut second_row = GlyphRow::new(GlyphRowRole::Text);
     second_row.glyphs[GlyphArea::Text as usize].push(Glyph::char('B', FaceId::new(0), 0));
     second_row.glyphs[GlyphArea::Text as usize].push(Glyph::char('B', FaceId::new(0), 1));
-    child.window_matrices[0].matrix.rows[1] =
+    child.window_matrices[0].matrix.edit().rows[1] =
         neomacs_display_protocol::glyph_matrix::MatrixRow::new(second_row);
 
     let mut rif = TtyRif::new(6, 3);
@@ -1179,13 +1179,13 @@ fn clipping_a_wide_child_glyph_does_not_leave_an_unrenderable_padding_cell() {
     let root = make_grid_state(1, 0, 0.0, 0.0, 4, 2, "root");
     let mut child = make_grid_state(2, 1, -1.0, 0.0, 2, 1, "");
     child.undecorated = true;
-    let row = neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(
-        &mut child.window_matrices[0].matrix.rows[0],
-    );
+    let mut edit = child.window_matrices[0].matrix.edit();
+    let row = neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut edit.rows[0]);
     let mut wide = Glyph::char('\u{4f60}', FaceId::new(0), 0);
     wide.wide = true;
     row.glyphs[GlyphArea::Text as usize].push(wide);
     row.glyphs[GlyphArea::Text as usize].push(Glyph::padding_for(FaceId::new(0), 0));
+    drop(edit);
 
     let mut rif = TtyRif::new(4, 2);
     rif.rasterize_frame_tree(&root, &[child]);
@@ -1207,7 +1207,7 @@ fn rasterize_disabled_rows_are_skipped() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_clip_bounds: None,
@@ -1242,7 +1242,7 @@ fn rasterize_wide_char_creates_padding() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_clip_bounds: None,
@@ -1278,7 +1278,7 @@ fn rasterize_explicit_padding_glyph_is_not_duplicated() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_clip_bounds: None,
@@ -1308,7 +1308,7 @@ fn rasterize_stretch_glyph_uses_declared_width() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_clip_bounds: None,
@@ -1345,7 +1345,7 @@ fn rasterize_tracks_phys_cursor_position() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_clip_bounds: None,
@@ -1403,7 +1403,7 @@ fn rasterize_prefers_phys_cursor_over_matrix_cursor_columns() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_clip_bounds: None,
@@ -1514,7 +1514,7 @@ fn rasterize_ignores_matrix_cursor_columns_without_phys_cursor() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_clip_bounds: None,
@@ -1544,7 +1544,7 @@ fn rasterize_keeps_phys_filled_box_cursor_out_of_cell_attrs() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_clip_bounds: None,
@@ -1597,7 +1597,7 @@ fn rasterize_ignores_nonselected_hollow_cursor_visual_on_tty() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(9),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 16.0, 80.0, 32.0),
         text_pixel_bounds: Rect::new(0.0, 16.0, 80.0, 32.0),
         text_clip_bounds: None,
@@ -1626,7 +1626,7 @@ fn rasterize_uses_hardware_bar_shape_for_phys_bar_cursor() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_clip_bounds: None,
@@ -1709,7 +1709,7 @@ fn rasterize_terminal_cursor_comes_from_selected_window_only() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix: top_matrix,
+        matrix: top_matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 32.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 32.0),
         text_clip_bounds: None,
@@ -1731,7 +1731,7 @@ fn rasterize_terminal_cursor_comes_from_selected_window_only() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(2),
-        matrix: bot_matrix,
+        matrix: bot_matrix.seal(),
         // Bottom half of the screen.
         pixel_bounds: Rect::new(0.0, 32.0, 80.0, 32.0),
         text_pixel_bounds: Rect::new(0.0, 32.0, 80.0, 32.0),
@@ -1799,7 +1799,7 @@ fn rasterize_terminal_cursor_comes_from_selected_window_regardless_of_order() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix: w1_matrix,
+        matrix: w1_matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 32.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 32.0),
         text_clip_bounds: None,
@@ -1818,7 +1818,7 @@ fn rasterize_terminal_cursor_comes_from_selected_window_regardless_of_order() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(2),
-        matrix: w2_matrix,
+        matrix: w2_matrix.seal(),
         pixel_bounds: Rect::new(0.0, 32.0, 80.0, 32.0),
         text_pixel_bounds: Rect::new(0.0, 32.0, 80.0, 32.0),
         text_clip_bounds: None,
@@ -2871,7 +2871,7 @@ fn state_with_text_glyphs(cols: usize, glyphs: Vec<Glyph>) -> FrameDisplayState 
     matrix.rows[0] = neomacs_display_protocol::glyph_matrix::MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * 8.0, 5.0 * 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * 8.0, 5.0 * 16.0),
         text_clip_bounds: None,
@@ -2998,7 +2998,7 @@ fn rtl_short_rows_are_right_aligned_in_the_terminal() {
     ];
     let mut state = state_with_text_glyphs(10, glyphs);
     neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(
-        &mut state.window_matrices[0].matrix.rows[0],
+        &mut state.window_matrices[0].matrix.edit().rows[0],
     )
     .reversed_p = true;
     add_text_row_fill(&mut state);
@@ -3038,7 +3038,7 @@ fn rtl_composite_run_is_right_aligned_in_the_terminal() {
     ];
     let mut state = state_with_text_glyphs(10, glyphs);
     neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(
-        &mut state.window_matrices[0].matrix.rows[0],
+        &mut state.window_matrices[0].matrix.edit().rows[0],
     )
     .reversed_p = true;
     add_text_row_fill(&mut state);
@@ -3098,7 +3098,7 @@ fn terminal_geometry_origin_matches_the_painted_reversed_start() {
     ];
     assert_eq!(geometry(&row).origin_x(), 72.0);
     let mut state = state_with_text_glyphs(10, row.glyphs[GlyphArea::Text.index()].clone());
-    MatrixRow::make_mut(&mut state.window_matrices[0].matrix.rows[0]).reversed_p = true;
+    MatrixRow::make_mut(&mut state.window_matrices[0].matrix.edit().rows[0]).reversed_p = true;
     add_text_row_fill(&mut state);
     let mut rif = TtyRif::new(10, 5);
     rif.rasterize(&state);
@@ -3116,7 +3116,7 @@ fn terminal_geometry_origin_matches_the_painted_reversed_start() {
     row.glyphs[GlyphArea::Text.index()] = glyphs.clone();
     assert_eq!(geometry(&row).origin_x(), 64.0);
     let mut state = state_with_text_glyphs(10, glyphs);
-    MatrixRow::make_mut(&mut state.window_matrices[0].matrix.rows[0]).reversed_p = true;
+    MatrixRow::make_mut(&mut state.window_matrices[0].matrix.edit().rows[0]).reversed_p = true;
     add_text_row_fill(&mut state);
     let mut rif = TtyRif::new(10, 5);
     rif.rasterize(&state);
@@ -4826,7 +4826,7 @@ fn wide_base_in_the_final_column_rasterizes_as_a_space() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
         text_clip_bounds: None,
@@ -4966,7 +4966,7 @@ fn layout_reused_shifted_damage_seeds_the_region_scroll() {
         }
         state.window_matrices.push(WindowMatrixEntry {
             window_id: DisplayWindowId::new(1),
-            matrix,
+            matrix: matrix.seal(),
             pixel_bounds: Rect::new(0.0, 0.0, cols as f32, rows as f32),
             text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32, rows as f32),
             text_clip_bounds: None,
@@ -5027,7 +5027,7 @@ fn reused_damage_rows_carry_verbatim_and_plan_nothing() {
         }
         state.window_matrices.push(WindowMatrixEntry {
             window_id: DisplayWindowId::new(1),
-            matrix,
+            matrix: matrix.seal(),
             pixel_bounds: Rect::new(0.0, 0.0, cols as f32, rows as f32),
             text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32, rows as f32),
             text_clip_bounds: None,

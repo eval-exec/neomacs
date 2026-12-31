@@ -40,7 +40,7 @@ fn frame_with_prediction(
     }
     let content = WindowMatrixEntry {
         window_id: window,
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: viewport,
         text_pixel_bounds: viewport,
         text_clip_bounds: Some(bounds),

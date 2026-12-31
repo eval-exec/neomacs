@@ -68,7 +68,7 @@ fn fixture_with_state(
     }
     let content = WindowMatrixEntry {
         window_id: window,
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 10.0, 80.0, 20.0),
         text_pixel_bounds: viewport,
         text_clip_bounds: Some(bounds),
@@ -598,7 +598,7 @@ fn changed_coverage_pixels_and_font_catalog_rebuild_the_raster() {
                 if change >= 2 {
                     let mut row = coverage.content.matrix.rows[0].as_ref().clone();
                     row.glyphs[1][0].pixel_width = 59.0;
-                    coverage.content.matrix.rows[0] = MatrixRow::new(row);
+                    coverage.content.matrix.edit().rows[0] = MatrixRow::new(row);
                 }
             },
         );

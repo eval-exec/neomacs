@@ -97,6 +97,7 @@ fn non_monotone_clipping_and_all_dropped_rows_match_legacy_installer() {
         let mut plan = populated_plan();
         for ((_, row), y) in plan.rows.ready_for_test_mut().iter_mut().zip(ys) {
             MatrixRow::make_mut(row).pixel_y = y;
+            row.share();
         }
         for (bottom, limit) in [(80.0, usize::MAX), (80.0, 6), (0.0, usize::MAX)] {
             let off = observed(plan.clone(), false, reached(5, 50.0), bottom, limit);

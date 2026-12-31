@@ -7,7 +7,8 @@ use std::cell::Cell;
 fn monospace_matrix(rows: usize) -> RetainedWindowMatrix {
     let mut matrix = synthetic_matrix(0, rows);
     for index in 0..rows {
-        let row = MatrixRow::make_mut(&mut matrix.matrix.rows[index]);
+        let mut edit = matrix.matrix.edit();
+        let row = MatrixRow::make_mut(&mut edit.rows[index]);
         for offset in 0..9 {
             let mut glyph = neomacs_display_protocol::glyph_matrix::Glyph::char(
                 'a',

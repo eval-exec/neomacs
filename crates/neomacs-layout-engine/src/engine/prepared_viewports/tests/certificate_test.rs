@@ -175,7 +175,7 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
         row.height_px = 16.0;
     }
     let mut retained = RetainedWindowMatrix {
-        matrix: prepared_matrix,
+        matrix: prepared_matrix.seal(),
         key: prepared_key,
         gnu_accuracy: None,
         validity: MatrixValidity::Valid,
@@ -729,7 +729,7 @@ fn prepared_measure_rows_declines_short_prefix_when_stop_after_uncovered() {
     // forces fallback (`None`) to the canonical walker.
     let next_row_start = fixture.retained.matrix.rows[1].start_charpos;
     neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(
-        &mut fixture.retained.matrix.rows[0],
+        &mut fixture.retained.matrix.edit().rows[0],
     )
     .end_charpos = next_row_start;
     std::sync::Arc::make_mut(&mut fixture.retained.display_snapshot)

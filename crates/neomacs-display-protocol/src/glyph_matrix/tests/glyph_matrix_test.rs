@@ -228,7 +228,7 @@ fn display_state_reports_image_dependencies_without_materializing() {
     }
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 16.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 16.0, 16.0),
         text_clip_bounds: None,
@@ -477,7 +477,7 @@ fn spatial_projection_validation_rejects_matrix_body_clip_divergence() {
     .unwrap();
     state.window_matrices.push(WindowMatrixEntry {
         window_id: window,
-        matrix: GlyphMatrix::new(1, 10),
+        matrix: GlyphMatrix::new(1, 10).seal(),
         pixel_bounds: body,
         text_pixel_bounds: body,
         text_clip_bounds: Some(Rect::new(8.0, 0.0, 72.0, 16.0)),
@@ -512,7 +512,7 @@ fn frame_display_state_carries_pointer_map_into_materialized_snapshot() {
     matrix.rows[0] = crate::glyph_matrix::MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 16.0),
         text_clip_bounds: None,
@@ -597,7 +597,7 @@ fn subcell_stretch_and_following_char_have_unique_materialized_pointer_slots() {
     matrix.rows[0] = crate::glyph_matrix::MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id,
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: body,
         text_pixel_bounds: body,
         text_clip_bounds: None,
@@ -691,7 +691,7 @@ fn face_fill_does_not_claim_the_pointer_slot_of_a_grid_glyph() {
     matrix.rows[7] = crate::glyph_matrix::MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id,
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: window_bounds,
         text_pixel_bounds: window_bounds,
         text_clip_bounds: None,
@@ -1065,7 +1065,7 @@ fn frame_display_state_add_window_matrix() {
     let matrix = GlyphMatrix::new(20, 80);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 640.0, 320.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 640.0, 320.0),
         text_clip_bounds: None,
@@ -1103,7 +1103,7 @@ fn state_with_text(text: &str) -> FrameDisplayState {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * char_w, char_h),
         text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * char_w, char_h),
         text_clip_bounds: None,
@@ -1164,7 +1164,7 @@ fn materialize_places_right_margin_glyphs_in_their_structural_area() {
     ]);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: window,
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: outer,
         text_pixel_bounds: text_body,
         text_clip_bounds: Some(text_body),
@@ -1206,7 +1206,7 @@ fn mode_line_reserves_the_final_window_cell_for_a_right_border() {
     let mut state = FrameDisplayState::new(5, 1, 8.0, 16.0);
     let entry = WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix: GlyphMatrix::new(1, 5),
+        matrix: GlyphMatrix::new(1, 5).seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 40.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 40.0, 16.0),
         text_clip_bounds: None,
@@ -1255,7 +1255,7 @@ fn materialize_emits_tab_line_row_at_window_top() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: win,
         text_pixel_bounds: text_area,
         text_clip_bounds: None,
@@ -1331,7 +1331,7 @@ fn materialize_right_aligns_reversed_row() {
         .push(Glyph::char('\u{05d1}', FaceId::new(0), 1));
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * char_w, char_h),
         text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * char_w, char_h),
         text_clip_bounds: None,
@@ -1545,7 +1545,7 @@ fn materialize_preserves_clipped_anchor_and_rejects_mismatched_window() {
     matrix.rows[0] = crate::glyph_matrix::MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: window,
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: body,
         text_pixel_bounds: body,
         text_clip_bounds: None,
@@ -1685,7 +1685,7 @@ fn right_fringe_bitmap_column_stops_at_the_scroll_bar_not_the_window_edge() {
         });
         state.window_matrices.push(WindowMatrixEntry {
             window_id: window,
-            matrix,
+            matrix: matrix.seal(),
             // window [0,640]; text area [16,624] -> right fringe+bar span = 16px.
             pixel_bounds: Rect::new(0.0, 0.0, 640.0, 16.0),
             text_pixel_bounds: Rect::new(16.0, 0.0, 608.0, 16.0),
@@ -1780,7 +1780,7 @@ fn for_each_glyph_matches_materialize_glyphs() {
     row_0.glyphs[GlyphArea::Text as usize].push(Glyph::stretch(2, FaceId::new(0)));
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * char_w, char_h),
         text_pixel_bounds: Rect::new(0.0, 0.0, cols as f32 * char_w, char_h),
         text_clip_bounds: None,
@@ -1862,7 +1862,7 @@ fn materialize_pixel_positions_from_grid() {
     let win_y = 3.0f32;
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(win_x, win_y, cols as f32 * char_w, rows as f32 * char_h),
         text_pixel_bounds: Rect::new(win_x, win_y, cols as f32 * char_w, rows as f32 * char_h),
         text_clip_bounds: None,
@@ -1928,7 +1928,7 @@ fn materialize_preserves_char_bidi_level() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 8.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 8.0, 16.0),
         text_clip_bounds: None,
@@ -1966,7 +1966,7 @@ fn materialize_preserves_stretch_bidi_level() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 32.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 32.0, 16.0),
         text_clip_bounds: None,
@@ -2003,7 +2003,7 @@ fn materialize_uses_explicit_row_metrics() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(5.0, 3.0, 20.0, 18.0),
         text_pixel_bounds: Rect::new(5.0, 3.0, 20.0, 18.0),
         text_clip_bounds: None,
@@ -2046,7 +2046,7 @@ fn materialize_applies_glyph_vertical_offset_to_char_baseline() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 20.0, 20.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 20.0, 20.0),
         text_clip_bounds: None,
@@ -2113,7 +2113,7 @@ fn materialize_disabled_rows_are_skipped() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 24.0, 32.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 24.0, 32.0),
         text_clip_bounds: None,
@@ -2148,7 +2148,7 @@ fn materialize_padding_glyphs_are_skipped() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 32.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 32.0, 16.0),
         text_clip_bounds: None,
@@ -2194,7 +2194,7 @@ fn materialize_uses_realized_pixel_width_for_text_positions() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 16.0),
         text_clip_bounds: None,
@@ -2248,7 +2248,7 @@ fn chrome_completion_moves_box_run_terminal_to_final_stretch() {
     row.glyphs[GlyphArea::Text.index()].push(glyph);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 24.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 24.0, 16.0),
         text_clip_bounds: None,
@@ -2285,7 +2285,7 @@ fn materialize_clips_overlong_window_rows_to_pixel_bounds() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 24.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 24.0, 16.0),
         text_clip_bounds: None,
@@ -2335,7 +2335,7 @@ fn materialize_text_rows_from_text_area_but_chrome_from_window_area() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 32.0),
         text_pixel_bounds: Rect::new(8.0, 0.0, 64.0, 16.0),
         text_clip_bounds: None,
@@ -2397,7 +2397,7 @@ fn text_area_clip_rect_narrows_to_band_between_chrome_rows() {
 
     let entry = WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 32.0, 100.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 32.0, 100.0),
         text_clip_bounds: None,
@@ -2428,7 +2428,7 @@ fn text_area_clip_rect_equals_text_pixel_bounds_without_chrome() {
     let text_pixel_bounds = Rect::new(8.0, 0.0, 64.0, 32.0);
     let entry = WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 32.0),
         text_pixel_bounds,
         text_clip_bounds: None,
@@ -2472,7 +2472,7 @@ fn materialize_clips_vscrolled_text_row_to_text_band() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 32.0, 100.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 32.0, 100.0),
         text_clip_bounds: None,
@@ -2539,7 +2539,7 @@ fn materialize_stretch_glyph() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 80.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 80.0, 16.0),
         text_clip_bounds: None,
@@ -2580,7 +2580,7 @@ fn materialize_stretch_paint_uses_row_geometry_after_explicit_layout_metrics() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 10.0, 80.0, 40.0),
         text_pixel_bounds: Rect::new(0.0, 10.0, 80.0, 40.0),
         text_clip_bounds: None,
@@ -2621,7 +2621,7 @@ fn materialize_stretch_face_paints_the_full_mixed_height_row() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 20.0, 80.0, 40.0),
         text_pixel_bounds: Rect::new(0.0, 20.0, 80.0, 40.0),
         text_clip_bounds: None,
@@ -2918,7 +2918,7 @@ fn materialize_emits_fringe_backgrounds_after_face_fills_and_before_fringe_bitma
             align: 0,
         },
     );
-    crate::glyph_matrix::MatrixRow::make_mut(&mut state.window_matrices[0].matrix.rows[0])
+    crate::glyph_matrix::MatrixRow::make_mut(&mut state.window_matrices[0].matrix.edit().rows[0])
         .left_fringe_bitmap = Some(FringeBitmapInfo {
         bitmap_index: 1,
         face_id: FaceId::new(1),
@@ -2995,7 +2995,7 @@ fn materialize_emits_left_fringe_bitmap_glyph_from_row() {
 
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: win,
         text_pixel_bounds: text_area,
         text_clip_bounds: None,
@@ -3422,11 +3422,41 @@ fn unused_matrix_rows_share_storage_but_writes_are_isolated() {
     assert_ne!(retained.rows[17].height_px, 42.0);
     assert!(matrix.rows[16].is_same_row(&matrix.rows[18]));
     assert!(!matrix.rows[17].is_same_row(&retained.rows[17]));
-    matrix.share_rows();
+    let matrix = matrix.seal();
     let sealed_copy = matrix.clone();
     assert!(matrix.rows[17].is_same_row(&sealed_copy.rows[17]));
     assert!(GlyphMatrix::new(0, 80).rows.is_empty());
 }
+
+#[test]
+fn a_sealed_matrix_shares_its_rows_again_after_an_edit() {
+    use super::{GlyphMatrix, MatrixRow, SealedGlyphMatrix};
+    let shares_rows = |matrix: &SealedGlyphMatrix| {
+        let copy = matrix.clone();
+        matrix.rows.iter().zip(&copy.rows).all(|(row, copied)| {
+            row.is_same_row(copied) && row.appearance_id() == copied.appearance_id()
+        })
+    };
+    let mut matrix = GlyphMatrix::new(3, 10);
+    MatrixRow::make_mut(&mut matrix.rows[0]).enabled = true;
+    let mut sealed = matrix.seal();
+    assert!(shares_rows(&sealed));
+
+    let before = sealed.clone();
+    MatrixRow::make_mut(&mut sealed.edit().rows[1]).enabled = true;
+    assert!(shares_rows(&sealed));
+    assert!(sealed.rows[0].is_same_row(&before.rows[0]));
+    assert!(!sealed.rows[1].is_same_row(&before.rows[1]));
+
+    sealed.edit().resize(5, 10);
+    assert!(shares_rows(&sealed));
+
+    let json = serde_json::to_string(&sealed).unwrap();
+    assert_eq!(json, serde_json::to_string(&*sealed).unwrap());
+    let decoded: SealedGlyphMatrix = serde_json::from_str(&json).unwrap();
+    assert!(shares_rows(&decoded));
+}
+
 #[test]
 fn scroll_input_policy_survives_matrix_materialization_and_legacy_json() {
     for policy in [
@@ -3576,7 +3606,7 @@ fn materialize_with_media_collects_deduplicated_images_and_videos_and_streams_te
     }
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 128.0, 48.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 128.0, 32.0),
         text_clip_bounds: None,
@@ -3610,7 +3640,7 @@ fn materialize_with_media_collects_deduplicated_images_and_videos_and_streams_te
     r0.glyphs[GlyphArea::Text as usize].push(Glyph::char('a', FaceId::new(0), 0));
     text_only.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix: text_matrix,
+        matrix: text_matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 64.0, 16.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 64.0, 16.0),
         text_clip_bounds: None,

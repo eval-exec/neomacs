@@ -19,7 +19,7 @@ fn coverage(window: i64, epoch: u64) -> Arc<ScrollCoverage> {
         origin: 0.0,
         content: WindowMatrixEntry {
             window_id: DisplayWindowId::new(window),
-            matrix: GlyphMatrix::new(1, 10),
+            matrix: GlyphMatrix::new(1, 10).seal(),
             pixel_bounds: viewport,
             text_pixel_bounds: viewport,
             text_clip_bounds: None,

@@ -74,7 +74,7 @@ fn synthetic_key(window_start: i64, point: i64) -> RetainedWindowKey {
 /// A retained matrix with `n_body` 16px Text rows (10 chars each, the first
 /// starting at `base`) plus a mode-line row.
 pub(super) fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
-    let mut matrix = GlyphMatrix::new(n_body + 1, 100);
+    let mut matrix = neomacs_display_protocol::glyph_matrix::GlyphMatrix::new(n_body + 1, 100);
     for i in 0..n_body {
         let row = MatrixRow::make_mut(&mut matrix.rows[i]);
         row.enabled = true;
@@ -93,7 +93,7 @@ pub(super) fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix
     ml.pixel_y = (n_body as f32) * 16.0;
     ml.height_px = 16.0;
     RetainedWindowMatrix {
-        matrix,
+        matrix: matrix.seal(),
         key: synthetic_key(base, 0),
         gnu_accuracy: None,
         validity: MatrixValidity::Valid,
@@ -147,7 +147,7 @@ fn cursor_only_reuses_an_untouched_window_whose_point_sits_on_the_last_row() {
         });
     // Point on the last body row, and the buffer does NOT end there.
     m.key.point = 45;
-    for row in m.matrix.rows.iter_mut() {
+    for row in m.matrix.edit().rows.iter_mut() {
         MatrixRow::make_mut(row).ends_at_zv = false;
     }
     let unchanged = m.key.clone();
@@ -184,7 +184,7 @@ fn cursor_only_reuses_an_untouched_window_whose_point_sits_on_the_last_row() {
             ..Default::default()
         });
     exact_fit.key.point = 35;
-    for row in exact_fit.matrix.rows.iter_mut() {
+    for row in exact_fit.matrix.edit().rows.iter_mut() {
         MatrixRow::make_mut(row).ends_at_zv = false;
     }
     let mut moved_exact = exact_fit.key.clone();
@@ -204,7 +204,7 @@ fn cursor_only_reuses_an_untouched_window_whose_point_sits_on_the_last_row() {
     // to 1 line = 32px (`last_y = 128`): row 4 (`y=128..160`) is inside the
     // pixel margin and must decline even though row ordinal 4 <= last_usable_row.
     let mut tall_margin = synthetic_matrix(0, 5);
-    for (idx, row) in tall_margin.matrix.rows.iter_mut().enumerate() {
+    for (idx, row) in tall_margin.matrix.edit().rows.iter_mut().enumerate() {
         let r = MatrixRow::make_mut(row);
         r.ends_at_zv = false;
         r.pixel_y = (idx as f32) * 32.0;
@@ -239,7 +239,7 @@ fn cursor_only_reuses_an_untouched_window_whose_point_sits_on_the_last_row() {
     //     is inside GNU's pixel margin even though row 8 <= last_usable_row(20) = 17,
     //     and must decline.
     let mut tall_interior = synthetic_matrix(0, 10);
-    for (idx, row) in tall_interior.matrix.rows.iter_mut().enumerate() {
+    for (idx, row) in tall_interior.matrix.edit().rows.iter_mut().enumerate() {
         let r = MatrixRow::make_mut(row);
         r.ends_at_zv = false;
         r.pixel_y = (idx as f32) * 32.0;
@@ -278,13 +278,15 @@ fn cursor_replay_declines_unmeasured_raised_and_lowered_cursor_rows() {
         let mut retained = synthetic_matrix(0, 5);
         let current = retained.key.clone();
         assert!(retained.cursor_only_replay(&current).is_ok());
-        let row = MatrixRow::make_mut(&mut retained.matrix.rows[0]);
+        let mut edit = retained.matrix.edit();
+        let row = MatrixRow::make_mut(&mut edit.rows[0]);
         let mut glyph = neomacs_display_protocol::glyph_matrix::Glyph::stretch(
             1,
             neomacs_display_protocol::types::FaceId::new(1),
         );
         glyph.vertical_offset_px = offset;
         row.glyphs[neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()].push(glyph);
+        drop(edit);
         assert_eq!(
             retained.cursor_only_replay(&current).err(),
             Some(CursorOnlyDecline::CursorRowNotReDecoratable),
@@ -302,7 +304,7 @@ fn forced_start_reuse_still_rejects_a_point_move_into_a_clipped_bottom_row() {
             .cursor_only_replay_with_forced_start(&current, true, None)
             .is_ok()
     );
-    MatrixRow::make_mut(&mut retained.matrix.rows[4]).pixel_y = 590.0;
+    MatrixRow::make_mut(&mut retained.matrix.edit().rows[4]).pixel_y = 590.0;
     assert_eq!(
         retained
             .cursor_only_replay_with_forced_start(&current, true, None)
@@ -342,7 +344,7 @@ fn cursor_replay_declines_zv_row_inside_bottom_scroll_margin() {
     retained.key.viewport_rows = 10;
     retained.key.scroll_margin = ScrollMargin::from_lisp_values(3, Some(0.5));
     // Mark the last row as ending at ZV (e.g. a 10-line buffer in a 10-row window).
-    MatrixRow::make_mut(retained.matrix.rows.last_mut().unwrap()).ends_at_zv = true;
+    MatrixRow::make_mut(retained.matrix.edit().rows.last_mut().unwrap()).ends_at_zv = true;
     let mut current = retained.key.clone();
     current.point = 95; // row 9 (ZV), past last_usable_row = 10 - 1 - 3 = 6
     assert_eq!(
@@ -409,9 +411,9 @@ fn replay_face_references_come_from_the_rows_being_reused() {
     use neomacs_display_protocol::glyph_matrix::Glyph;
 
     let mut retained = synthetic_matrix(0, 3);
-    MatrixRow::make_mut(&mut retained.matrix.rows[0]).glyphs[GlyphArea::Text.index()]
+    MatrixRow::make_mut(&mut retained.matrix.edit().rows[0]).glyphs[GlyphArea::Text.index()]
         .push(Glyph::char('a', FaceId::new(27), 0));
-    MatrixRow::make_mut(&mut retained.matrix.rows[1]).glyphs[GlyphArea::Text.index()]
+    MatrixRow::make_mut(&mut retained.matrix.edit().rows[1]).glyphs[GlyphArea::Text.index()]
         .push(Glyph::char('b', FaceId::new(31), 10));
 
     let replay = retained
@@ -604,9 +606,10 @@ fn edit_replay_below_reuse_shifts_rows_below_by_inserted_count() {
     for c in 0..10 {
         let mut g = Glyph::char('a', FaceId::new(0), (20 + c) as usize);
         g.pixel_width = 8.0;
-        MatrixRow::make_mut(&mut m.matrix.rows[2]).glyphs[GlyphArea::Text.index()].push(g);
+        MatrixRow::make_mut(&mut m.matrix.edit().rows[2]).glyphs[GlyphArea::Text.index()].push(g);
     }
-    let row3 = MatrixRow::make_mut(&mut m.matrix.rows[3]);
+    let mut edit = m.matrix.edit();
+    let row3 = MatrixRow::make_mut(&mut edit.rows[3]);
     let string_source = row3
         .push_string_source(GlyphStringSource::replacement(
             GlyphStringId::new(7),
@@ -617,6 +620,7 @@ fn edit_replay_below_reuse_shifts_rows_below_by_inserted_count() {
         Glyph::char('S', FaceId::new(0), 30)
             .with_provenance(GlyphProvenance::string(string_source, 4)),
     );
+    drop(edit);
     // A 1-char insert at charpos 25 (inside row 2): chars tick moved, point +
     // buffer_size grew by 1, everything else equal.
     let mut curr = synthetic_key(0, 25);
@@ -686,7 +690,7 @@ fn edit_replay_on_the_first_row_reuses_the_rows_below() {
     for c in 0..10 {
         let mut g = Glyph::char('a', FaceId::new(0), c as usize);
         g.pixel_width = 8.0;
-        MatrixRow::make_mut(&mut m.matrix.rows[0]).glyphs[GlyphArea::Text.index()].push(g);
+        MatrixRow::make_mut(&mut m.matrix.edit().rows[0]).glyphs[GlyphArea::Text.index()].push(g);
     }
     let mut curr = synthetic_key(0, 5);
     curr.chars_modified_tick = 6;
@@ -725,7 +729,7 @@ fn edit_replay_props_only_span_relays_span_rows_and_reuses_below_unshifted() {
         for c in 0..10 {
             let mut g = Glyph::char('a', FaceId::new(0), base + c);
             g.pixel_width = 8.0;
-            MatrixRow::make_mut(&mut m.matrix.rows[row_idx]).glyphs[GlyphArea::Text.index()]
+            MatrixRow::make_mut(&mut m.matrix.edit().rows[row_idx]).glyphs[GlyphArea::Text.index()]
                 .push(g);
         }
     }
@@ -771,7 +775,7 @@ fn edit_replay_face_change_at_row_start_invalidates_predecessor_box_terminal() {
         for charpos in base..base + 10 {
             let mut glyph = Glyph::char('a', FaceId::new(0), charpos);
             glyph.pixel_width = 8.0;
-            MatrixRow::make_mut(&mut m.matrix.rows[row_idx]).glyphs[GlyphArea::Text.index()]
+            MatrixRow::make_mut(&mut m.matrix.edit().rows[row_idx]).glyphs[GlyphArea::Text.index()]
                 .push(glyph);
         }
     }
@@ -809,7 +813,7 @@ fn edit_replay_insert_with_multi_row_span_shifts_only_below_span() {
         for c in 0..10 {
             let mut g = Glyph::char('a', FaceId::new(0), base + c);
             g.pixel_width = 8.0;
-            MatrixRow::make_mut(&mut m.matrix.rows[row_idx]).glyphs[GlyphArea::Text.index()]
+            MatrixRow::make_mut(&mut m.matrix.edit().rows[row_idx]).glyphs[GlyphArea::Text.index()]
                 .push(g);
         }
     }
@@ -925,7 +929,7 @@ fn edit_replay_delete_reuses_below_rows_with_negative_shift() {
     for c in 0..10 {
         let mut g = Glyph::char('a', FaceId::new(0), 20 + c);
         g.pixel_width = 8.0;
-        MatrixRow::make_mut(&mut m.matrix.rows[2]).glyphs[GlyphArea::Text.index()].push(g);
+        MatrixRow::make_mut(&mut m.matrix.edit().rows[2]).glyphs[GlyphArea::Text.index()].push(g);
     }
     // 1 char deleted at 25: old span [25, 26), new span empty; size -1.
     let mut curr = synthetic_key(0, 25);
@@ -1050,7 +1054,7 @@ fn fractional_row_content_reuse_keeps_intrinsic_layout_invalidators() {
 #[test]
 fn wrapped_projection_requires_the_same_source_origin_and_a_complete_join() {
     let mut retained = synthetic_matrix(0, 5);
-    MatrixRow::make_mut(&mut retained.matrix.rows[0]).continued = true;
+    MatrixRow::make_mut(&mut retained.matrix.edit().rows[0]).continued = true;
     let mut same_origin = retained.key.clone();
     same_origin.vscroll = VscrollMode::ShiftContentUp { pixels: 4 };
     assert!(
@@ -1097,7 +1101,8 @@ fn font_capacity_changes_refuse_cursor_and_scroll_reuse() {
 fn cursor_only_and_gnu_skip_cached_face_ids_match_raw_glyph_scan() {
     let mut retained = synthetic_matrix(0, 4);
     for (row_idx, face_id) in [(0, 3u32), (1, 7u32), (2, 3u32), (3, 11u32)] {
-        let row = MatrixRow::make_mut(&mut retained.matrix.rows[row_idx]);
+        let mut edit = retained.matrix.edit();
+        let row = MatrixRow::make_mut(&mut edit.rows[row_idx]);
         row.glyphs[GlyphArea::Text.index()].push(
             neomacs_display_protocol::glyph_matrix::Glyph::char(
                 'a',
@@ -1107,12 +1112,14 @@ fn cursor_only_and_gnu_skip_cached_face_ids_match_raw_glyph_scan() {
         );
     }
     // Mode-line row carries a distinct face (19) not present in body rows.
-    let ml = MatrixRow::make_mut(&mut retained.matrix.rows[4]);
+    let mut edit = retained.matrix.edit();
+    let ml = MatrixRow::make_mut(&mut edit.rows[4]);
     ml.glyphs[GlyphArea::Text.index()].push(neomacs_display_protocol::glyph_matrix::Glyph::char(
         '-',
         FaceId::new(19),
         0,
     ));
+    drop(edit);
 
     let replay1 = retained
         .cursor_only_replay(&retained.key)

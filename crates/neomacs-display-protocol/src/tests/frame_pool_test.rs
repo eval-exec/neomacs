@@ -100,7 +100,7 @@ fn terminal_eob_rows_have_full_used_counts_and_reused_exact_metrics() {
     matrix.rows[0] = MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 12.0, 5.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 12.0, 5.0),
         text_clip_bounds: Some(Rect::new(0.0, 0.0, 12.0, 5.0)),
@@ -170,7 +170,7 @@ fn new_terminal_partition_replaces_long_row_tail_with_explicit_zero_spaces() {
     matrix.rows[0] = MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 12.0, 5.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 12.0, 5.0),
         text_clip_bounds: Some(Rect::new(0.0, 0.0, 12.0, 5.0)),
@@ -183,7 +183,7 @@ fn new_terminal_partition_replaces_long_row_tail_with_explicit_zero_spaces() {
             .iter()
             .all(|cell| cell.dimensions() == (1, 0))
     );
-    MatrixRow::make_mut(&mut state.window_matrices[0].matrix.rows[0]).ends_at_zv = true;
+    MatrixRow::make_mut(&mut state.window_matrices[0].matrix.edit().rows[0]).ends_at_zv = true;
     let empty = PosnFramePool::from_terminal_frame(&state, Some(&long), |_| 1);
     assert_eq!(empty.rows[0].used_text, 12);
     assert_eq!(empty.rows[0].cells[0].dimensions(), (1, 0));
@@ -214,7 +214,7 @@ fn terminal_reuse_and_shift_require_the_same_window_allocation_and_integral_sour
     matrix.rows[0] = MatrixRow::new(row);
     state.window_matrices.push(WindowMatrixEntry {
         window_id: DisplayWindowId::new(1),
-        matrix,
+        matrix: matrix.seal(),
         pixel_bounds: Rect::new(0.0, 0.0, 12.0, 5.0),
         text_pixel_bounds: Rect::new(0.0, 0.0, 12.0, 5.0),
         text_clip_bounds: Some(Rect::new(0.0, 0.0, 12.0, 5.0)),

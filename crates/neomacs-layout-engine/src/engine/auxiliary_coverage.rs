@@ -61,7 +61,7 @@ impl AuxiliaryCoverageBase {
                 .iter()
                 .map(|entry| neomacs_display_protocol::WindowMatrixEntry {
                     window_id: entry.window_id,
-                    matrix: neomacs_display_protocol::glyph_matrix::GlyphMatrix::new(0, 0),
+                    matrix: neomacs_display_protocol::glyph_matrix::GlyphMatrix::new(0, 0).seal(),
                     pixel_bounds: entry.pixel_bounds,
                     text_pixel_bounds: entry.text_pixel_bounds,
                     text_clip_bounds: entry.text_clip_bounds,

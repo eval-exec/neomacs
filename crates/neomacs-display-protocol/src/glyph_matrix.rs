@@ -2010,7 +2010,7 @@ enum MatrixRowStorage {
 /// Rows actively under construction live in [`MatrixRowStorage::Unique`], so
 /// every glyph append and metric update mutates in place with zero atomic
 /// operations (`make_mut` avoids `Arc::make_mut`'s `lock cmpxchg`). Once a
-/// matrix is sealed for presentation/retention, [`GlyphMatrix::share_rows`]
+/// matrix is sealed for presentation/retention, [`GlyphMatrix::seal`]
 /// promotes unique rows into [`MatrixRowStorage::Shared`] (`Arc<GlyphRow>`) so
 /// cloning a matrix or reusing a row costs a refcount bump rather than a
 /// per-glyph deep copy.
@@ -2227,12 +2227,84 @@ impl GlyphMatrix {
         }
     }
 
-    /// Promote every uniquely owned row in this matrix into shared copy-on-write
-    /// storage before sealing/retaining the matrix.
-    pub fn share_rows(&mut self) {
+    /// End the construction of this matrix: every row becomes shared
+    /// copy-on-write storage.
+    pub fn seal(mut self) -> SealedGlyphMatrix {
+        self.share_rows();
+        SealedGlyphMatrix(self)
+    }
+
+    fn share_rows(&mut self) {
         for row in &mut self.rows {
             row.share();
         }
+    }
+}
+
+/// A matrix whose construction is over: every row is shared.
+///
+/// Copying it, or one of its rows, costs refcounts, and the copy keeps the
+/// row's [`RowAppearance`]. A row still under construction has neither
+/// property: its copy is a new row for the renderer. [`GlyphMatrix::seal`] is
+/// the only way to make one, so a published or retained matrix cannot hold
+/// such a row.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(transparent)]
+pub struct SealedGlyphMatrix(GlyphMatrix);
+
+// A plain `&mut` to the matrix could leave a row unshared.
+static_assertions::assert_not_impl_any!(SealedGlyphMatrix: std::ops::DerefMut);
+
+impl SealedGlyphMatrix {
+    /// Change the matrix. The rows are shared again when the guard is dropped.
+    pub fn edit(&mut self) -> SealedMatrixEdit<'_> {
+        SealedMatrixEdit(&mut self.0)
+    }
+
+    /// The damage lives beside the rows, so this needs no [`Self::edit`].
+    pub fn set_row_damage(&mut self, idx: usize, damage: RowDamage) {
+        self.0.set_row_damage(idx, damage);
+    }
+}
+
+/// Mutable access to a [`SealedGlyphMatrix`], which is sealed again on drop.
+#[must_use = "dropping the guard ends the edit"]
+pub struct SealedMatrixEdit<'a>(&'a mut GlyphMatrix);
+
+impl std::ops::Deref for SealedMatrixEdit<'_> {
+    type Target = GlyphMatrix;
+
+    #[inline]
+    fn deref(&self) -> &GlyphMatrix {
+        self.0
+    }
+}
+
+impl std::ops::DerefMut for SealedMatrixEdit<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut GlyphMatrix {
+        self.0
+    }
+}
+
+impl Drop for SealedMatrixEdit<'_> {
+    fn drop(&mut self) {
+        self.0.share_rows();
+    }
+}
+
+impl std::ops::Deref for SealedGlyphMatrix {
+    type Target = GlyphMatrix;
+
+    #[inline]
+    fn deref(&self) -> &GlyphMatrix {
+        &self.0
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SealedGlyphMatrix {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        GlyphMatrix::deserialize(deserializer).map(GlyphMatrix::seal)
     }
 }
 
@@ -2260,7 +2332,7 @@ impl RowDamage {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WindowMatrixEntry {
     pub window_id: DisplayWindowId,
-    pub matrix: GlyphMatrix,
+    pub matrix: SealedGlyphMatrix,
     /// Frame-relative bounds of the whole Emacs window area owned by
     /// this matrix, including margins/fringes and chrome rows.
     pub pixel_bounds: Rect,
