@@ -597,6 +597,60 @@ impl CertificateLease {
         true
     }
 
+    /// Merge a validated capture directly into `self` without allocating or
+    /// filling an intermediate certificate `FxHashSet`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_merge_capture(
+        &mut self,
+        captured: &CaptureReads,
+        captured_revision: LispCollectionRevision,
+        captured_category_watched_tick: Option<u64>,
+        captured_text_prop_watched_tick: Option<u64>,
+        captured_exposed_plist_epoch: Option<ExposedPlistMutationEpoch>,
+        store: &super::StoreState,
+        current_category_watched_tick: u64,
+        current_text_prop_watched_tick: u64,
+        current_exposed_plist_epoch: ExposedPlistMutationEpoch,
+    ) -> bool {
+        if !self.validate(
+            store,
+            current_category_watched_tick,
+            current_text_prop_watched_tick,
+            current_exposed_plist_epoch,
+        ) {
+            self.invalidate();
+            return false;
+        }
+        let Some(dst) = self.storage.as_mut() else {
+            return false;
+        };
+        let sequence = store.sequence();
+        if captured.len() > 0 {
+            if dst.reads.is_empty() {
+                dst.revision = captured_revision;
+            } else if sequence.wrapping_sub(captured_revision.sequence())
+                > sequence.wrapping_sub(dst.revision.sequence())
+            {
+                dst.revision = captured_revision;
+            }
+            for &bits in captured.keys() {
+                dst.reads.insert(bits);
+            }
+        }
+        if dst.category_watched_tick.is_none() {
+            dst.category_watched_tick = captured_category_watched_tick;
+        }
+        if dst.text_prop_watched_tick.is_none() {
+            dst.text_prop_watched_tick = captured_text_prop_watched_tick;
+        }
+        if dst.exposed_plist_epoch.is_none() {
+            dst.exposed_plist_epoch = captured_exposed_plist_epoch;
+        }
+        dst.validation
+            .set(ValidationState::VerifiedThrough { sequence });
+        true
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn full_validation_invocations_for_test(&self) -> usize {
         self.storage

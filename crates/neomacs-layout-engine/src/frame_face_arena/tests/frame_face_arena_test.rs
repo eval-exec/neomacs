@@ -1314,3 +1314,51 @@ fn prepare_face_into_output_marks_subsumed_published_and_merges_enrichment() {
     let mut foreign = FrameFaceArena::default().begin_attempt();
     assert!(foreign.publish_face(&out[0]).is_err());
 }
+
+#[test]
+fn is_resolved_face_already_published_subsumed_matches_enrichment_and_attributes() {
+    use crate::display_row::face_state::{DisplayRowFace, DisplayRowFaceMetrics};
+    use crate::neovm_bridge::ResolvedFace;
+
+    let mut attempt = FrameFaceArena::default().begin_attempt();
+    let mut resolved = ResolvedFace::default();
+    resolved.fg = 0x112233;
+    resolved.bg = 0x445566;
+    resolved.font_weight = 700;
+
+    let id = attempt.reserve_dynamic_face();
+    let enriched_metrics = DisplayRowFaceMetrics::new(8.0, 16.0, 0.0);
+
+    // Before publication: not subsumed.
+    assert!(!attempt.is_resolved_face_already_published_subsumed(id, &resolved, enriched_metrics));
+
+    // Publish metric-free face (ascent=0): enriched metrics (ascent=16) must NOT
+    // be treated as subsumed so first realization enriches the published face.
+    let unenriched_row_face = DisplayRowFace::from_resolved(id, &resolved);
+    attempt
+        .import_face(unenriched_row_face.render_face())
+        .unwrap();
+    assert!(attempt.is_display_row_face_already_published_subsumed(&unenriched_row_face));
+    assert!(
+        !attempt.is_resolved_face_already_published_subsumed(id, &resolved, enriched_metrics),
+        "metric-free published face must not subsume enriched metrics"
+    );
+
+    // Once enriched (ascent=16) is published, both helpers report subsumed.
+    let mut enriched_row_face = DisplayRowFace::from_resolved(id, &resolved);
+    enriched_row_face.metrics = enriched_metrics;
+    attempt
+        .import_face(enriched_row_face.render_face())
+        .unwrap();
+    assert!(attempt.is_display_row_face_already_published_subsumed(&enriched_row_face));
+    assert!(attempt.is_resolved_face_already_published_subsumed(id, &resolved, enriched_metrics));
+
+    // Changing any styling attribute must fail subsumption.
+    let mut different_fg = resolved.clone();
+    different_fg.fg = 0x998877;
+    assert!(!attempt.is_resolved_face_already_published_subsumed(
+        id,
+        &different_fg,
+        enriched_metrics
+    ));
+}

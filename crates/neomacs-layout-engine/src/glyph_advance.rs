@@ -19,6 +19,23 @@ pub(crate) fn resolve_integer_glyph_advance_px(
     quantize_integer_glyph_advance_px(advance, minimum)
 }
 
+/// Exact round-half-away-from-zero for finite non-negative `f32`, avoiding an
+/// out-of-line `libm::roundf` call on baseline x86_64 targets without SSE4.1.
+#[inline]
+pub(crate) fn round_non_negative_px(x: f32) -> f32 {
+    // Every `f32 >= 2^23` (`8_388_608.0`) is already an exact integer.
+    if x < 8_388_608.0 {
+        let truncated = x as u32 as f32;
+        let frac = x - truncated;
+        return if frac >= 0.5 {
+            truncated + 1.0
+        } else {
+            truncated
+        };
+    }
+    x
+}
+
 #[inline]
 fn quantize_integer_glyph_advance_px(advance: f32, minimum: f32) -> f32 {
     let minimum = if minimum.is_finite() && minimum > 0.0 {
@@ -31,5 +48,39 @@ fn quantize_integer_glyph_advance_px(advance: f32, minimum: f32) -> f32 {
     } else {
         minimum
     };
-    advance.round().max(minimum.round().max(1.0))
+    round_non_negative_px(advance).max(round_non_negative_px(minimum).max(1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_non_negative_px_matches_f32_round_across_boundaries() {
+        let samples: [f32; 15] = [
+            0.0,
+            0.1,
+            f32::from_bits(0x3eff_ffff), // 0.49999997 — largest f32 < 0.5
+            0.5,
+            0.50000006,
+            1.0,
+            1.4999999,
+            1.5,
+            2.5,
+            8.0,
+            8.5,
+            16.25,
+            4_194_304.5,
+            8_388_608.0,
+            1_000_000_000.0,
+        ];
+        for x in samples {
+            assert_eq!(
+                round_non_negative_px(x).to_bits(),
+                x.round().to_bits(),
+                "mismatch for x={x} ({:#x})",
+                x.to_bits()
+            );
+        }
+    }
 }

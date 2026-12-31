@@ -690,6 +690,35 @@ impl<'face> SingleDisplayItemAppendContext<'face> {
         prepare_single_display_item_source_append(item, self.face_id, position, kind)
     }
 
+    /// Borrowed fast path for a plain terminal printable-ASCII `TextRun` so
+    /// whole-run callers avoid cloning the run text or building a throwaway
+    /// `DisplayItemSegmentSource` / `DisplayRowSourceState`.
+    pub(crate) fn try_render_direct_terminal_ascii_ref<
+        P: DisplayRowRenderPolicy,
+        FS: crate::neovm_bridge::FaceServices,
+    >(
+        &self,
+        state: &mut TextRowSourceRenderState<'_, FS>,
+        face_ids: &mut FrameFaceAttempt,
+        item: &DisplayItem,
+        position: DisplayRowPosition,
+        kind: DisplayRowAppendKind,
+        render_policy: &P,
+    ) -> Option<Option<DisplayRowAppendProgress>> {
+        let face_id = render_face_ref_id(item.face, self.face_id);
+        state.try_render_direct_terminal_ascii_text_run(
+            face_ids,
+            &self.frame,
+            self.base_face,
+            face_id,
+            item,
+            position,
+            kind,
+            self.start_policy,
+            render_policy,
+        )
+    }
+
     pub(crate) fn render_with_policy<
         P: DisplayRowRenderPolicy,
         FS: crate::neovm_bridge::FaceServices,
@@ -702,6 +731,16 @@ impl<'face> SingleDisplayItemAppendContext<'face> {
         kind: DisplayRowAppendKind,
         render_policy: &mut P,
     ) -> Option<DisplayRowAppendProgress> {
+        if let Some(direct) = self.try_render_direct_terminal_ascii_ref(
+            state,
+            face_ids,
+            &item,
+            position,
+            kind,
+            render_policy,
+        ) {
+            return direct;
+        }
         let prepared = self.prepare_item(item, position, kind);
         let (item, face_id, kind, position) = prepared.into_parts();
         face_ids.reserve_after(face_id);
@@ -794,6 +833,14 @@ impl<'face> SingleDisplayItemAppendContext<'face> {
         {
             let prepared = self.prepare_item(item, position, kind);
             let (item, face_id, kind, position) = prepared.into_parts();
+            if face_id == self.face_id
+                && let Some(width) = state.measure_independent_terminal_ascii_width(
+                    self.base_face,
+                    kind.char_width(&self.frame),
+                )
+            {
+                return width;
+            }
             let mut face_ids = FrameFaceArena::default().begin_attempt();
             face_ids.reserve_after(face_id);
             let request = self

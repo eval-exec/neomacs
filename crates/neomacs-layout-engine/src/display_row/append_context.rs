@@ -1065,7 +1065,15 @@ impl DisplayRowAppendFrame {
             .with_char_width(kind.char_width(self))
     }
 
-    fn text_row_output(&self, kind: DisplayRowAppendKind) -> TextRowOutput {
+    pub(crate) fn source_text_max_x(&self) -> f32 {
+        DisplayRowAppendKind::SourceText.max_x(self).to_f32()
+    }
+
+    pub(crate) fn source_text_char_width(&self) -> f32 {
+        DisplayRowAppendKind::SourceText.char_width(self)
+    }
+
+    pub(crate) fn text_row_output(&self, kind: DisplayRowAppendKind) -> TextRowOutput {
         TextRowOutput::new(
             self.row(),
             self.geometry().y(),

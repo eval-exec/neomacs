@@ -1028,6 +1028,37 @@ fn overflow_then_retry_reset_and_mixed_nested_overflow_1167() {
     assert!(outer.is_none());
 }
 
+#[test]
+fn collection_read_scope_finish_into_merges_and_detects_mutation() {
+    let cell_a = Value::cons(Value::fixnum(10), Value::NIL);
+    let cell_b = Value::cons(Value::fixnum(20), Value::NIL);
+
+    let mut combined = capture(|| ()).1.expect("empty capture succeeds");
+    let scope_a = CollectionReadScope::begin();
+    let _ = cell_a.cons_car();
+    assert!(scope_a.finish_into(&mut combined));
+    assert!(combined.unchanged());
+
+    let scope_b = CollectionReadScope::begin();
+    let _ = cell_a.cons_car();
+    let _ = cell_b.cons_car();
+    assert!(scope_b.finish_into(&mut combined));
+    assert!(combined.unchanged());
+
+    let mut target = capture(|| ()).1.expect("empty capture succeeds");
+    assert!(target.try_merge_verified_ref(&combined));
+    assert!(target.unchanged());
+
+    cell_b.set_car(Value::fixnum(21));
+    assert!(!combined.unchanged());
+    assert!(!target.unchanged());
+    let mut fresh = capture(|| ()).1.expect("empty capture succeeds");
+    assert!(
+        !fresh.try_merge_verified_ref(&combined),
+        "merging a stale CollectionReads by ref must fail"
+    );
+}
+
 #[cfg(test)]
 #[path = "fast_paths_test.rs"]
 mod fast_paths;

@@ -12,7 +12,16 @@ use neovm_core::{
     },
     tagged::collection_reads::{self, CollectionReads},
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+/// Monotonic non-zero identifier for each [`Capture::begin`] invocation, used
+/// by cached face lookups to avoid redundantly re-merging the same verified
+/// [`CollectionReads`] certificate into the same active capture.
+static NEXT_CAPTURE_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Original allocation identity, not Lisp `equal`: equal objects may have
 /// different contents, intervals, or decoded payloads. Matching roots protect
@@ -31,6 +40,8 @@ const _: () = assert!(std::mem::size_of::<CaptureState>() == std::mem::size_of::
 
 #[derive(Debug)]
 struct Observation {
+    capture_id: u64,
+    active_projection_depth: u32,
     reads: Option<CollectionReads>,
     roots: Vec<OwnedRoots>,
     // Source strings AND directly interpreted display-payload operands.
@@ -375,8 +386,11 @@ impl Capture {
         let (_, owner) =
             collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::Layout, || ());
         let owner_present = owner.is_some();
+        let capture_id = NEXT_CAPTURE_ID.fetch_add(1, Ordering::Relaxed);
         let previous = ACTIVE.with(|active| {
             active.replace(Some(Observation {
+                capture_id,
+                active_projection_depth: 0,
                 reads: owner,
                 roots: Vec::new(),
                 strings: rustc_hash::FxHashSet::default(),
@@ -457,16 +471,59 @@ impl Drop for Capture {
     }
 }
 
-/// Root an original operand BEFORE its callback-free native projection and
-/// observe the actual decoder, including unsuccessful/absent lookups. Rooted
-/// ancestor graphs protect child identities while observed edges stay valid;
-/// changing an edge invalidates the original certificate before reuse.
-/// Operand identities also participate in partial-domain inclusion: observing
-/// a new face plist is not covered merely by having seen its string before.
-pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -> T {
-    let rooted = ACTIVE.with(|active| {
+/// RAII guard restoring `Observation::active_projection_depth` on normal return
+/// or unwind so nested projection helpers know an enclosing `CollectionReadScope`
+/// is already capturing into the active [`Observation`].
+struct ProjectionDepthGuard;
+
+impl Drop for ProjectionDepthGuard {
+    fn drop(&mut self) {
+        ACTIVE.with(|active| {
+            if let Some(observation) = active.borrow_mut().as_mut() {
+                observation.active_projection_depth =
+                    observation.active_projection_depth.saturating_sub(1);
+            }
+        });
+    }
+}
+
+/// Action chosen when entering an observed projection for the active [`Capture`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProjectionScopePlan {
+    /// No active capture (or capture already invalidated); run `project` directly.
+    Unobserved,
+    /// Already inside an enclosing projection's `CollectionReadScope`; roots
+    /// are retained, so run `project` directly without opening a nested scope.
+    ReuseEnclosingScope,
+    /// Open one `CollectionReadScope` and merge its reads directly into the
+    /// active capture on exit via [`collection_reads::CollectionReadScope::finish_into`].
+    OpenScope,
+}
+
+/// Whether a cursor-source [`Capture`] is currently active on this thread (and
+/// therefore rooting observed heap face collections for its lifetime).
+#[inline]
+pub(crate) fn has_active_capture() -> bool {
+    ACTIVE.with(|active| active.borrow().is_some())
+}
+
+/// Record a cached face lookup's already-verified [`CollectionReads`] into the
+/// active [`Capture`] at most once per `capture_id`, rooting any heap face
+/// collection values in `values` without opening a nested `CollectionReadScope`.
+///
+/// Returns `true` when the active capture (if any) has been updated cleanly or
+/// already contained these reads; returns `false` if no active observation
+/// could accept the cached reads (caller should fall back to full observation).
+pub(crate) fn try_record_cached_face_reads(
+    capture_stamp: &Cell<u64>,
+    values: &[Value],
+    reads: &CollectionReads,
+) -> bool {
+    ACTIVE.with(|active| {
         let mut active = active.borrow_mut();
-        let observation = active.as_mut()?;
+        let Some(observation) = active.as_mut() else {
+            return true;
+        };
         assert_not_in_host_service_turn();
         if !observation
             .reads
@@ -474,14 +531,66 @@ pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -
             .is_some_and(CollectionReads::unchanged_in_current_world)
         {
             observation.state = CaptureState::Incomplete;
-            return None;
+            return false;
+        }
+        if capture_stamp.get() == observation.capture_id {
+            return true;
+        }
+        for &value in values {
+            if value.is_cons() || value.is_vector() {
+                let identity = SourceObjectIdentity(value.bits());
+                if !observation.face_collections.contains(&identity) {
+                    if !observation.strings.contains(&identity) {
+                        let Some(roots) = observation.retainer.retain([value]) else {
+                            observation.state = CaptureState::Incomplete;
+                            return false;
+                        };
+                        observation.roots.push(roots);
+                    }
+                    observation.face_collections.insert(identity);
+                }
+            }
+        }
+        let merged = observation
+            .reads
+            .as_mut()
+            .is_some_and(|acc| acc.try_merge_verified_ref(reads));
+        if !merged {
+            observation.state = CaptureState::Incomplete;
+            return false;
+        }
+        capture_stamp.set(observation.capture_id);
+        true
+    })
+}
+
+/// Root an original operand BEFORE its callback-free native projection and
+/// observe the actual decoder, including unsuccessful/absent lookups. Rooted
+/// ancestor graphs protect child identities while observed edges stay valid;
+/// changing an edge invalidates the original certificate before reuse.
+/// Operand identities also participate in partial-domain inclusion: observing
+/// a new face plist is not covered merely by having seen its string before.
+pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -> T {
+    let plan = ACTIVE.with(|active| {
+        let mut active = active.borrow_mut();
+        let Some(observation) = active.as_mut() else {
+            return ProjectionScopePlan::Unobserved;
+        };
+        assert_not_in_host_service_turn();
+        if !observation
+            .reads
+            .as_ref()
+            .is_some_and(CollectionReads::unchanged_in_current_world)
+        {
+            observation.state = CaptureState::Incomplete;
+            return ProjectionScopePlan::Unobserved;
         }
         let identity = SourceObjectIdentity(value.bits());
         if !observation.strings.contains(&identity) {
             if !observation.face_collections.contains(&identity) {
                 let Some(roots) = observation.retainer.retain([value]) else {
                     observation.state = CaptureState::Incomplete;
-                    return None;
+                    return ProjectionScopePlan::Unobserved;
                 };
                 // Root each original object once, before its first projection.
                 // Repeated projections must still record mutation observations.
@@ -489,25 +598,33 @@ pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -
             }
             observation.strings.insert(identity);
         }
-        Some(())
-    });
-    if rooted.is_none() {
-        return project();
-    }
-    let (result, reads) =
-        collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::Layout, project);
-    ACTIVE.with(|active| {
-        if let Some(observation) = active.borrow_mut().as_mut() {
-            let merged = match (observation.reads.as_mut(), reads) {
-                (Some(acc), Some(part)) => acc.try_merge_verified(part),
-                _ => false,
-            };
-            if !merged {
-                observation.state = CaptureState::Incomplete;
-            }
+        if observation.active_projection_depth > 0 {
+            ProjectionScopePlan::ReuseEnclosingScope
+        } else {
+            observation.active_projection_depth = 1;
+            ProjectionScopePlan::OpenScope
         }
     });
-    result
+    match plan {
+        ProjectionScopePlan::Unobserved | ProjectionScopePlan::ReuseEnclosingScope => project(),
+        ProjectionScopePlan::OpenScope => {
+            let _depth_guard = ProjectionDepthGuard;
+            let scope = collection_reads::CollectionReadScope::begin();
+            let result = project();
+            ACTIVE.with(|active| {
+                if let Some(observation) = active.borrow_mut().as_mut() {
+                    let merged = observation
+                        .reads
+                        .as_mut()
+                        .is_some_and(|acc| scope.finish_into(acc));
+                    if !merged {
+                        observation.state = CaptureState::Incomplete;
+                    }
+                }
+            });
+            result
+        }
+    }
 }
 
 /// Observe `value` only when it is a mutable Lisp collection (`cons` or `vector`).
@@ -523,7 +640,7 @@ pub(crate) fn observe_heap_projection<T>(value: Value, project: impl FnOnce() ->
 }
 
 /// Observe all mutable Lisp face-spec collections (`cons` or `vector`) in
-/// `values` under one shared `collection_reads::capture_for_memo` scope.
+/// `values` under one shared `CollectionReadScope`.
 /// When `values` contains no cons/vector operands (e.g. symbol faces), runs
 /// `project` directly with zero capture overhead.
 pub(crate) fn observe_face_collections<T>(
@@ -546,9 +663,11 @@ pub(crate) fn observe_face_collections<T>(
     if heap_len == 0 {
         return project();
     }
-    let rooted = ACTIVE.with(|active| {
+    let plan = ACTIVE.with(|active| {
         let mut active = active.borrow_mut();
-        let observation = active.as_mut()?;
+        let Some(observation) = active.as_mut() else {
+            return ProjectionScopePlan::Unobserved;
+        };
         assert_not_in_host_service_turn();
         if !observation
             .reads
@@ -556,7 +675,7 @@ pub(crate) fn observe_face_collections<T>(
             .is_some_and(CollectionReads::unchanged_in_current_world)
         {
             observation.state = CaptureState::Incomplete;
-            return None;
+            return ProjectionScopePlan::Unobserved;
         }
         for value in heap_values[..heap_len]
             .iter()
@@ -568,32 +687,40 @@ pub(crate) fn observe_face_collections<T>(
                 if !observation.strings.contains(&identity) {
                     let Some(roots) = observation.retainer.retain([value]) else {
                         observation.state = CaptureState::Incomplete;
-                        return None;
+                        return ProjectionScopePlan::Unobserved;
                     };
                     observation.roots.push(roots);
                 }
                 observation.face_collections.insert(identity);
             }
         }
-        Some(())
-    });
-    if rooted.is_none() {
-        return project();
-    }
-    let (result, reads) =
-        collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::Layout, project);
-    ACTIVE.with(|active| {
-        if let Some(observation) = active.borrow_mut().as_mut() {
-            let merged = match (observation.reads.as_mut(), reads) {
-                (Some(acc), Some(part)) => acc.try_merge_verified(part),
-                _ => false,
-            };
-            if !merged {
-                observation.state = CaptureState::Incomplete;
-            }
+        if observation.active_projection_depth > 0 {
+            ProjectionScopePlan::ReuseEnclosingScope
+        } else {
+            observation.active_projection_depth = 1;
+            ProjectionScopePlan::OpenScope
         }
     });
-    result
+    match plan {
+        ProjectionScopePlan::Unobserved | ProjectionScopePlan::ReuseEnclosingScope => project(),
+        ProjectionScopePlan::OpenScope => {
+            let _depth_guard = ProjectionDepthGuard;
+            let scope = collection_reads::CollectionReadScope::begin();
+            let result = project();
+            ACTIVE.with(|active| {
+                if let Some(observation) = active.borrow_mut().as_mut() {
+                    let merged = observation
+                        .reads
+                        .as_mut()
+                        .is_some_and(|acc| scope.finish_into(acc));
+                    if !merged {
+                        observation.state = CaptureState::Incomplete;
+                    }
+                }
+            });
+            result
+        }
+    }
 }
 
 /// Observe presence AND absence of intervals before candidate selection.

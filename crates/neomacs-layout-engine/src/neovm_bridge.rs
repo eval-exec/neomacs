@@ -3850,6 +3850,11 @@ impl OverlayFacesAtPosition {
         sources
     }
 
+    #[inline]
+    pub(crate) fn is_absent(&self) -> bool {
+        self.presence == OverlayPresence::Absent
+    }
+
     #[cfg(test)]
     pub(crate) fn has_overlay(&self) -> bool {
         self.presence == OverlayPresence::Present
@@ -4251,6 +4256,11 @@ impl LayoutCharPropertyLookup {
     #[inline]
     pub(crate) fn text_props_may_carry(&self) -> bool {
         self.text_props_may_carry
+    }
+
+    #[inline]
+    pub(crate) fn has_default(&self) -> bool {
+        self.default.is_some()
     }
 
     pub(crate) fn text_value_at<B: LayoutBufferView + ?Sized>(

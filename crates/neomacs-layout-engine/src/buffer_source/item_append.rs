@@ -466,6 +466,38 @@ impl<'source, 'surface, B: LayoutBufferView + ?Sized>
         )
     }
 
+    /// Borrowed fast path for a plain terminal printable-ASCII `TextRun`:
+    /// avoids moving `item` or cloning its run text into a `String` on the
+    /// common TTY whole-run path.
+    pub(crate) fn try_append_direct_terminal_ascii_text_run<
+        FS: crate::neovm_bridge::FaceServices,
+    >(
+        &self,
+        geometry: &DisplayRowGeometryState,
+        state: &mut TextRowSourceRenderState<'_, FS>,
+        item: &DisplayItem,
+        position: DisplayRowPosition,
+        fallback_kind: DisplayRowAppendKind,
+        render_policy: &DisplaySourceAppendRenderPolicy,
+    ) -> Option<Option<DisplayRowAppendProgress>> {
+        let frame = self.active_face_context(geometry).active_face_frame();
+        let item_face = self.source_item_face(item);
+        let mut face_ids = self.face_attempt.clone();
+        SingleDisplayItemAppendContext::for_source_walk(
+            item_face.resolved_face(),
+            item_face.face_id(),
+            frame,
+        )
+        .try_render_direct_terminal_ascii_ref(
+            state,
+            &mut face_ids,
+            item,
+            position,
+            fallback_kind,
+            render_policy,
+        )
+    }
+
     pub(crate) fn append_source_display_item_to_text_row<FS: crate::neovm_bridge::FaceServices>(
         &self,
         geometry: &DisplayRowGeometryState,

@@ -391,6 +391,52 @@ fn guard_free_endpoint_records_streams_across_chunk_boundaries_same_position() {
     assert_eq!(reverse, forward.into_iter().rev().collect::<Vec<_>>());
 }
 
+#[test]
+fn live_overlay_index_lock_free_is_empty_and_property_cache_detect_staleness() {
+    crate::test_utils::init_test_tracing();
+    let mut index = OverlayIndex::new();
+    let empty_handle = index.live_handle();
+    let stale_empty = Cell::new(false);
+    assert!(empty_handle.is_empty(&stale_empty));
+    assert!(!stale_empty.get());
+
+    let face_sym = Value::symbol("face");
+    let display_sym = Value::symbol("display");
+    let ov = Value::make_overlay(OverlayDataInit {
+        serial: neovm_value::heap_types::OverlaySerialSource::Mint,
+        plist: Value::list(vec![face_sym, Value::symbol("bold")]),
+        buffer: Some(BufferId(1)),
+        start: 0,
+        end: 10,
+        front_advance: false,
+        rear_advance: false,
+    });
+    assert!(index.attach(ov, range(0, 10)));
+
+    // Previous empty handle must observe staleness lock-free via generation mirror.
+    assert!(empty_handle.is_empty(&stale_empty));
+    assert!(stale_empty.get());
+
+    let non_empty = index.live_handle();
+    let stale = Cell::new(false);
+    assert!(!non_empty.is_empty(&stale));
+    assert!(non_empty.may_contain_property(face_sym, &stale));
+    assert!(!non_empty.may_contain_property(display_sym, &stale));
+    assert!(!stale.get());
+
+    // Detaching invalidates `non_empty` and latches `stale`.
+    assert!(index.detach(ov).is_some());
+    assert!(non_empty.is_empty(&stale));
+    assert!(stale.get());
+    assert!(!non_empty.may_contain_property(face_sym, &stale));
+
+    let after_detach = index.live_handle();
+    let stale_after = Cell::new(false);
+    assert!(after_detach.is_empty(&stale_after));
+    assert!(!after_detach.may_contain_property(face_sym, &stale_after));
+    assert!(!stale_after.get());
+}
+
 #[cfg(test)]
 mod deletion_single_restore;
 

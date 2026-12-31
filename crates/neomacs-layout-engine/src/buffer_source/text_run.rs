@@ -123,20 +123,50 @@ impl BufferSourceTextRunRenderRequest {
         let row_glyph_checkpoint_start = source_render.capture_glyph_checkpoint();
         let source_end_charpos = source_item.source_end_charpos();
         let source_end_byte_idx = source_item.source_end_byte_idx();
-        let source_text = source_item.raw_text_run().unwrap_or_default().to_owned();
-        let (_source_step_char, _, _, source_item) = source_item.into_render_parts();
         let mut render_policy = DisplaySourceAppendRenderPolicy::natural();
-        let Some(append_progress) = append_context.append_source_display_item_to_text_row(
+        // Try the zero-copy borrowed terminal printable-ASCII fast path before
+        // moving `source_item` or cloning `source_text`.
+        let direct_progress = append_context.try_append_direct_terminal_ascii_text_run(
             &self.geometry,
             source_render,
-            source_item,
+            source_item.item(),
             self.position,
             DisplayRowAppendKind::SourceText,
-            &mut render_policy,
-        ) else {
-            return BufferSourceItemRenderOutcome::Stop;
+            &render_policy,
+        );
+        enum RunSourceText {
+            FromItem(DisplaySourceStepItem),
+            Owned(String),
+        }
+        impl RunSourceText {
+            fn as_str(&self) -> &str {
+                match self {
+                    Self::FromItem(item) => item.raw_text_run().unwrap_or_default(),
+                    Self::Owned(text) => text.as_str(),
+                }
+            }
+        }
+        let (run_source_text, append_progress) = match direct_progress {
+            Some(Some(progress)) => (RunSourceText::FromItem(source_item), progress),
+            Some(None) => return BufferSourceItemRenderOutcome::Stop,
+            None => {
+                let owned = source_item.raw_text_run().unwrap_or_default().to_owned();
+                let (_source_step_char, _, _, item) = source_item.into_render_parts();
+                let Some(progress) = append_context.append_source_display_item_to_text_row(
+                    &self.geometry,
+                    source_render,
+                    item,
+                    self.position,
+                    DisplayRowAppendKind::SourceText,
+                    &mut render_policy,
+                ) else {
+                    return BufferSourceItemRenderOutcome::Stop;
+                };
+                (RunSourceText::Owned(owned), progress)
+            }
         };
-        let clip = whole_run_clip(&append_progress, &source_text, self.text_origin);
+        let source_text = run_source_text.as_str();
+        let clip = whole_run_clip(&append_progress, source_text, self.text_origin);
         let row_glyph_checkpoint_after_append = source_render.capture_glyph_checkpoint();
         capture_whole_text_run_cursor_if_point(
             cursor_info,
@@ -150,13 +180,13 @@ impl BufferSourceTextRunRenderRequest {
         // clipped append tracks (and records word-wrap candidates for) its
         // fitting prefix only, like the split prefix this path replaced.
         apply_whole_text_run_trailing_whitespace_state(
-            &source_text,
+            source_text,
             trailing_whitespace,
             &self.geometry,
             &append_progress,
         );
         crate::display_row::word_wrap::record_text_progress(
-            &source_text,
+            source_text,
             self.text_origin,
             word_wrap,
             output_display_point_start,

@@ -36,8 +36,19 @@ pub(crate) trait DisplayRowRenderPolicy {
     fn clipped_behavior(&mut self, _item: &DisplayItem) -> DisplayRowRenderClipBehavior {
         DisplayRowRenderClipBehavior::PreserveRemainderAndStop
     }
+
+    /// True when this policy performs no pre-item stop, custom measurement, or
+    /// custom clipping override, allowing the direct plain-text fast path.
+    fn allows_direct_natural_append(&self) -> bool {
+        false
+    }
 }
 
 pub(crate) struct NaturalDisplayRowRenderPolicy;
 
-impl DisplayRowRenderPolicy for NaturalDisplayRowRenderPolicy {}
+impl DisplayRowRenderPolicy for NaturalDisplayRowRenderPolicy {
+    #[inline]
+    fn allows_direct_natural_append(&self) -> bool {
+        true
+    }
+}

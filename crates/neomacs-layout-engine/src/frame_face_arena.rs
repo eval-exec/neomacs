@@ -908,6 +908,42 @@ impl FrameFaceAttempt {
     /// The caller keeps encounter order without transporting a large success
     /// payload through a separate `Result<RealizedFrameFace, _>`.
     #[inline]
+    /// Fast check for `GlyphRowRole::Text`: returns `true` when `face.face_id`
+    /// is already published in this attempt with an identical or strictly
+    /// richer realization (zero `Face` construction, zero `Arc` clones).
+    ///
+    /// A `false` answer falls through to `face.render_face()` +
+    /// [`Self::prepare_face_into_output`], preserving all conflict diagnostics
+    /// and metric-enrichment merges.
+    pub(crate) fn is_display_row_face_already_published_subsumed(
+        &self,
+        row_face: &crate::display_row::face_state::DisplayRowFace,
+    ) -> bool {
+        let state = self.state.borrow();
+        let Some(existing) = state.faces.get(&row_face.face_id) else {
+            return false;
+        };
+        existing_subsumes_display_row_face(existing, row_face)
+    }
+
+    /// Zero-allocation check matching [`Self::is_display_row_face_already_published_subsumed`]
+    /// directly from a [`crate::neovm_bridge::ResolvedFace`] (used by the
+    /// logical-cell direct append fast path to avoid constructing a throwaway
+    /// `DisplayRowFace`).
+    #[inline]
+    pub(crate) fn is_resolved_face_already_published_subsumed(
+        &self,
+        face_id: FaceId,
+        resolved: &crate::neovm_bridge::ResolvedFace,
+        realized_metrics: crate::display_row::face_state::DisplayRowFaceMetrics,
+    ) -> bool {
+        let state = self.state.borrow();
+        let Some(existing) = state.faces.get(&face_id) else {
+            return false;
+        };
+        existing_subsumes_resolved_face(existing, face_id, resolved, realized_metrics)
+    }
+
     pub(crate) fn prepare_face_into_output(
         &self,
         face: Face,
@@ -1313,6 +1349,245 @@ fn face_carries_enrichment(face: &Face) -> bool {
 /// True when `existing` already carries every attribute and font-metric field
 /// present on `replacement`, so merging `replacement` into `existing` would be
 /// a no-op.
+fn existing_subsumes_display_row_face(
+    existing: &Face,
+    row_face: &crate::display_row::face_state::DisplayRowFace,
+) -> bool {
+    use neomacs_display_protocol::face::{
+        BoxType, FaceAttributes, UnderlinePosition, UnderlineStyle,
+    };
+
+    if existing.id != row_face.face_id {
+        return false;
+    }
+    let ascent = row_face.metrics.ascent_px() as i32;
+    let descent = row_face.metrics.descent_px();
+    if (ascent != 0 && existing.font_ascent != ascent)
+        || (descent != 0 && existing.font_descent != descent)
+        || (row_face.font_file_path.is_some() && existing.font_file_path != row_face.font_file_path)
+    {
+        return false;
+    }
+    let underline_style =
+        UnderlineStyle::from_gnu_code(row_face.underline_style).unwrap_or_default();
+    let mut attrs = FaceAttributes::empty();
+    if row_face.font_weight >= 700 {
+        attrs |= FaceAttributes::BOLD;
+    }
+    if row_face.font_slant.is_italic() {
+        attrs |= FaceAttributes::ITALIC;
+    }
+    if underline_style != UnderlineStyle::None {
+        attrs |= FaceAttributes::UNDERLINE;
+    }
+    if row_face.strike_through {
+        attrs |= FaceAttributes::STRIKE_THROUGH;
+    }
+    if row_face.overline {
+        attrs |= FaceAttributes::OVERLINE;
+    }
+    if !matches!(row_face.box_type, BoxType::None) {
+        attrs |= FaceAttributes::BOX;
+    }
+    if row_face.terminal_inverse_video {
+        attrs |= FaceAttributes::INVERSE;
+    }
+    let underline_position = match row_face.underline_position {
+        UnderlinePosition::FontMetric {
+            offset_from_baseline,
+        } => offset_from_baseline.max(1),
+        UnderlinePosition::DescentLine { .. } => 1,
+    };
+    let underline_thickness = row_face.underline_thickness.max(1);
+    let existing_slant = existing
+        .font_slant
+        .and_then(neovm_core::face::FontSlant::from_gnu_numeric)
+        .unwrap_or(if existing.attributes.contains(FaceAttributes::ITALIC) {
+            neovm_core::face::FontSlant::Italic
+        } else {
+            neovm_core::face::FontSlant::Normal
+        });
+    let existing_width = existing
+        .font_width
+        .and_then(neovm_core::face::FontWidth::from_gnu_numeric)
+        .unwrap_or(neovm_core::face::FontWidth::Normal);
+    let lisp_name_matches = match (&existing.lisp_name, &row_face.lisp_name) {
+        (Some(e), Some(r)) => e == r,
+        (Some(e), None) => BasicFaceId::from_gnu_code(row_face.face_id.get())
+            .is_some_and(|basic| e.as_ref() == basic.name()),
+        (None, None) => BasicFaceId::from_gnu_code(row_face.face_id.get()).is_none(),
+        (None, Some(_)) => false,
+    };
+
+    existing.tty_space_identity == row_face.tty_space_identity
+        && existing.foreground == row_face.foreground
+        && existing.background == row_face.background
+        && existing.terminal_foreground == row_face.terminal_foreground
+        && existing.terminal_background == row_face.terminal_background
+        && existing.use_default_foreground == row_face.use_default_foreground
+        && existing.use_default_background == row_face.use_default_background
+        && existing.underline_color == row_face.underline_color
+        && existing.terminal_underline_color == row_face.terminal_underline_color
+        && existing.overline_color == row_face.overline_color
+        && existing.strike_through_color == row_face.strike_through_color
+        && existing.box_color == row_face.box_color
+        && existing.font_family == row_face.font_family
+        && existing.font_foundry == row_face.font_foundry
+        && existing.font_fontset == row_face.font_fontset
+        && existing.preferred_charset.as_deref()
+            == row_face
+                .preferred_charset
+                .map(neovm_core::emacs_core::intern::resolve_sym)
+        && existing_slant == row_face.font_slant
+        && existing_width == row_face.font_width
+        && existing.font_size == row_face.font_size
+        && existing.font_weight == row_face.font_weight
+        && existing.attributes == attrs
+        && existing.underline_style == underline_style
+        && existing.box_type == row_face.box_type
+        && existing.box_line_width == row_face.box_line_width
+        && existing.box_corner_radius == row_face.box_corner_radius
+        && existing.box_border_style == row_face.box_border_style
+        && existing.box_border_speed == row_face.box_border_speed
+        && existing.box_color2 == row_face.box_color2
+        && existing.underline_position == underline_position
+        && existing.underline_thickness == underline_thickness
+        && existing.background_gradient.is_none()
+        && lisp_name_matches
+        && existing.stipple == row_face.stipple
+        && existing.underline_placement == row_face.underline_position
+        && existing.terminal_attrs == Some(row_face.terminal_attrs)
+}
+
+/// Zero-allocation mirror of [`existing_subsumes_display_row_face`] operating
+/// directly on a [`crate::neovm_bridge::ResolvedFace`] before `DisplayRowFace`
+/// construction (no font-metadata `Arc` clones).
+fn existing_subsumes_resolved_face(
+    existing: &Face,
+    face_id: FaceId,
+    face: &crate::neovm_bridge::ResolvedFace,
+    metrics: crate::display_row::face_state::DisplayRowFaceMetrics,
+) -> bool {
+    use neomacs_display_protocol::face::{
+        BoxBorderStyle, BoxType, FaceAttributes, UnderlinePosition, UnderlineStyle,
+    };
+    use neomacs_display_protocol::types::Color;
+
+    if existing.id != face_id {
+        return false;
+    }
+    let ascent = metrics.ascent_px() as i32;
+    let descent = metrics.descent_px();
+    if (ascent != 0 && existing.font_ascent != ascent)
+        || (descent != 0 && existing.font_descent != descent)
+    {
+        return false;
+    }
+    let underline_style = UnderlineStyle::from_gnu_code(face.underline_style).unwrap_or_default();
+    let box_type = BoxType::from_gnu_code(face.box_type).unwrap_or(BoxType::None);
+    let mut attrs = FaceAttributes::empty();
+    if face.font_weight >= 700 {
+        attrs |= FaceAttributes::BOLD;
+    }
+    if face.font_slant.is_italic() {
+        attrs |= FaceAttributes::ITALIC;
+    }
+    if underline_style != UnderlineStyle::None {
+        attrs |= FaceAttributes::UNDERLINE;
+    }
+    if face.strike_through {
+        attrs |= FaceAttributes::STRIKE_THROUGH;
+    }
+    if face.overline {
+        attrs |= FaceAttributes::OVERLINE;
+    }
+    if !matches!(box_type, BoxType::None) {
+        attrs |= FaceAttributes::BOX;
+    }
+    if face.terminal_inverse_video {
+        attrs |= FaceAttributes::INVERSE;
+    }
+    let underline_placement = match face.underline_position {
+        neovm_core::face::UnderlinePosition::FontMetric => UnderlinePosition::FontMetric {
+            offset_from_baseline: 1,
+        },
+        neovm_core::face::UnderlinePosition::DescentLine { pixels_above } => {
+            UnderlinePosition::DescentLine { pixels_above }
+        }
+    };
+    let existing_slant = existing
+        .font_slant
+        .and_then(neovm_core::face::FontSlant::from_gnu_numeric)
+        .unwrap_or(if existing.attributes.contains(FaceAttributes::ITALIC) {
+            neovm_core::face::FontSlant::Italic
+        } else {
+            neovm_core::face::FontSlant::Normal
+        });
+    let existing_width = existing
+        .font_width
+        .and_then(neovm_core::face::FontWidth::from_gnu_numeric)
+        .unwrap_or(neovm_core::face::FontWidth::Normal);
+    let lisp_name_matches = match (&existing.lisp_name, &face.lisp_name) {
+        (Some(e), Some(r)) => e == r,
+        (Some(e), None) => BasicFaceId::from_gnu_code(face_id.get())
+            .is_some_and(|basic| e.as_ref() == basic.name()),
+        (None, None) => BasicFaceId::from_gnu_code(face_id.get()).is_none(),
+        (None, Some(_)) => false,
+    };
+    let expected_family: &str = if face.font_family.is_empty() {
+        "monospace"
+    } else {
+        &face.font_family
+    };
+
+    existing.tty_space_identity == face.tty_space_identity
+        && existing.foreground == Color::from_pixel(face.fg)
+        && existing.background == Color::from_pixel(face.bg)
+        && existing.terminal_foreground == face.terminal_fg
+        && existing.terminal_background == face.terminal_bg
+        && existing.use_default_foreground == face.use_default_foreground
+        && existing.use_default_background == face.use_default_background
+        && existing.underline_color
+            == (face.underline_style > 0).then(|| Color::from_pixel(face.underline_color))
+        && existing.terminal_underline_color == face.terminal_underline_color
+        && existing.overline_color
+            == face
+                .overline
+                .then(|| Color::from_pixel(face.overline_color))
+        && existing.strike_through_color
+            == face
+                .strike_through
+                .then(|| Color::from_pixel(face.strike_through_color))
+        && existing.box_color
+            == (box_type != BoxType::None).then(|| Color::from_pixel(face.box_color))
+        && existing.font_family.as_ref() == expected_family
+        && existing.font_foundry == face.font_foundry
+        && existing.font_fontset == face.font_fontset
+        && existing.preferred_charset.as_deref()
+            == face
+                .preferred_charset
+                .map(neovm_core::emacs_core::intern::resolve_sym)
+        && existing_slant == face.font_slant
+        && existing_width == face.font_width
+        && existing.font_size == face.font_size
+        && existing.font_weight == face.font_weight
+        && existing.attributes == attrs
+        && existing.underline_style == underline_style
+        && existing.box_type == box_type
+        && existing.box_line_width == face.box_line_width
+        && existing.box_corner_radius == 0
+        && existing.box_border_style == BoxBorderStyle::Solid
+        && existing.box_border_speed == 1.0
+        && existing.box_color2.is_none()
+        && existing.underline_position == 1
+        && existing.underline_thickness == 1
+        && existing.background_gradient.is_none()
+        && lisp_name_matches
+        && existing.stipple == face.stipple
+        && existing.underline_placement == underline_placement
+        && existing.terminal_attrs == Some(face.terminal_attrs())
+}
+
 fn existing_subsumes_face(existing: &Face, replacement: &Face) -> bool {
     if existing == replacement {
         return true;
