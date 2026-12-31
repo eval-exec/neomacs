@@ -464,7 +464,7 @@ impl<'face> FrameTabBarDisplayRowRequest<'face> {
                 right_edge: ChromeRowRightEdge::base_face(
                     render_request.base_face_id(),
                     self.base_face,
-                    self.metrics.char_width(),
+                    self.metrics,
                 ),
             },
             display_row_index: self.row_index,
@@ -1073,7 +1073,7 @@ impl ChromeDisplayRowPlan {
                 .box_line_width
                 .zip(box_line_unit)
                 .map(|(line_width, unit)| line_width.logical_geometry(unit)),
-            right_edge.char_width,
+            right_edge.metrics,
         );
     }
 }
@@ -1083,15 +1083,16 @@ struct ChromeRowRightEdge {
     face_id: FaceId,
     /// The lines of the box of this face, if it has one.
     box_line_width: Option<BoxLineWidth>,
-    char_width: f32,
+    /// The size of a space in this face.
+    metrics: DisplayRowFallbackMetrics,
 }
 
 impl ChromeRowRightEdge {
-    fn base_face(face_id: FaceId, face: &ResolvedFace, char_width: f32) -> Self {
+    fn base_face(face_id: FaceId, face: &ResolvedFace, metrics: DisplayRowFallbackMetrics) -> Self {
         Self {
             face_id,
             box_line_width: (face.box_type > 0).then_some(face.box_line_width),
-            char_width,
+            metrics,
         }
     }
 }
@@ -1587,7 +1588,7 @@ impl<'face> WindowChromeDisplayRowRequest<'face> {
                 right_edge: ChromeRowRightEdge::base_face(
                     render_request.base_face_id(),
                     self.base_face,
-                    self.metrics.char_width(),
+                    self.metrics,
                 ),
             },
             display_row_index: self.display_row_index.min(u32::MAX as usize) as u32,

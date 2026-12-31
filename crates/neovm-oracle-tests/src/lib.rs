@@ -221,6 +221,7 @@ mod identity_operations;
 mod r#if;
 mod ignore_error_semantics;
 mod image_feature_availability_semantics;
+mod image_map_semantics;
 mod increment_compare_pred_strict_edge_semantics;
 mod indent_to;
 mod indirect_function;

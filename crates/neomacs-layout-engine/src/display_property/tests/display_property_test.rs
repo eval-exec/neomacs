@@ -560,6 +560,7 @@ fn display_replacement_property_accepts_only_matching_media_replacements() {
         vertical_margin: 0.0,
         opaque_background: None,
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+        shown: None,
     });
     let video = DisplayMediaReplacement::video(DisplayVideoItem {
         video_id: VideoId::new(2),
@@ -605,11 +606,12 @@ fn display_replacement_property_describes_media_replacement_behavior() {
         Some("     ")
     );
     assert_eq!(
-        DisplayMediaReplacementProperty::Xwidget(xwidget_replacement).media_fallback_placeholder(),
+        DisplayMediaReplacementProperty::Xwidget(xwidget_replacement.clone())
+            .media_fallback_placeholder(),
         None
     );
     assert_eq!(
-        DisplayMediaReplacementProperty::Xwidget(xwidget_replacement).direct_replacement(),
+        DisplayMediaReplacementProperty::Xwidget(xwidget_replacement.clone()).direct_replacement(),
         Some(xwidget_replacement)
     );
     assert_eq!(

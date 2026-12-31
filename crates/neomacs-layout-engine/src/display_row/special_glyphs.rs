@@ -574,13 +574,13 @@ mod graphical_marker_budget_tests {
         };
         let mut row = row_with_advances(&[10.0, 25.0]);
         let margins = row
-            .intern_image_margins(ImageMargins::new(0.0, 0.0))
+            .intern_image(ImageMargins::new(0.0, 0.0).into())
             .unwrap();
         row.glyphs[GlyphArea::Text.index()][1].glyph_type = GlyphType::Image {
             image_id: 9,
             width_cols: 3,
             source_rect: ImageSourceRect::FULL,
-            margins,
+            row_image: margins,
             opaque_background: ImageOpaqueBackground::new(None),
             presentation: ImageGlyphPresentation::Texture,
         };

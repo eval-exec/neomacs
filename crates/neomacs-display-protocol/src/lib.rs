@@ -16,6 +16,7 @@ pub mod cursor;
 pub mod display_debug;
 pub mod display_identity;
 pub mod display_scale;
+pub mod displayed_object;
 pub mod dma_buf;
 pub mod effect_command;
 pub mod effect_config;

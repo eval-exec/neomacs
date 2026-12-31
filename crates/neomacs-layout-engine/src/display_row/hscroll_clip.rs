@@ -225,7 +225,7 @@ mod tests {
     fn crop_preserves_metrics_margins_and_string_occurrence_tokens() {
         let mut row = row_with_advances(&[8.0, 25.0]);
         let margins = row
-            .intern_image_margins(ImageMargins::new(2.0, 3.0))
+            .intern_image(ImageMargins::new(2.0, 3.0).into())
             .unwrap();
         let string = row
             .push_string_source(GlyphStringSource::new(GlyphStringId::new(42)))
@@ -234,7 +234,7 @@ mod tests {
             image_id: 9,
             width_cols: 4,
             source_rect: ImageSourceRect::FULL,
-            margins,
+            row_image: margins,
             opaque_background: ImageOpaqueBackground::new(None),
             presentation: ImageGlyphPresentation::Texture,
         };
@@ -253,7 +253,7 @@ mod tests {
             GlyphType::Image { .. }
         ));
         assert_eq!(
-            row.image_margins(margins),
+            row.image(margins).map(|image| &image.margins),
             Some(&ImageMargins::new(2.0, 3.0))
         );
         assert_eq!(

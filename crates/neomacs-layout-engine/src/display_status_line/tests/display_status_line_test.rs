@@ -677,7 +677,7 @@ fn tab_bar_image_relief_styles_resolve_color_source_per_image_slot() {
     let face_box = FaceId::new(41);
     let mut row = GlyphRow::new(GlyphRowRole::TabBar);
     let image_margins = row
-        .intern_image_margins(neomacs_display_protocol::ImageMargins::default())
+        .intern_image(neomacs_display_protocol::ImageMargins::default().into())
         .expect("image-margin token");
     let image = |image_id, face_id, opaque_background| {
         let mut glyph = Glyph::stretch(1, face_id).with_pixel_geometry(8.0, 8.0, 8.0);
@@ -685,7 +685,7 @@ fn tab_bar_image_relief_styles_resolve_color_source_per_image_slot() {
             source_rect: neomacs_display_protocol::ImageSourceRect::FULL,
             image_id,
             width_cols: 1,
-            margins: image_margins,
+            row_image: image_margins,
             opaque_background: neomacs_display_protocol::ImageOpaqueBackground::new(
                 opaque_background,
             ),
@@ -742,14 +742,14 @@ fn tab_bar_image_relief_uses_glyph_at_visual_column_after_wide_stretch() {
     let image_face = FaceId::new(51);
     let mut row = GlyphRow::new(GlyphRowRole::TabBar);
     let image_margins = row
-        .intern_image_margins(neomacs_display_protocol::ImageMargins::default())
+        .intern_image(neomacs_display_protocol::ImageMargins::default().into())
         .expect("image-margin token");
     let mut image_glyph = Glyph::stretch(1, image_face).with_pixel_geometry(8.0, 8.0, 8.0);
     image_glyph.glyph_type = GlyphType::Image {
         source_rect: neomacs_display_protocol::ImageSourceRect::FULL,
         image_id: 1,
         width_cols: 1,
-        margins: image_margins,
+        row_image: image_margins,
         opaque_background: neomacs_display_protocol::ImageOpaqueBackground::default(),
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
     };

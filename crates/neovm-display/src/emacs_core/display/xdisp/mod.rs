@@ -62,6 +62,7 @@ mod measure_fontification;
 mod text_measurement;
 use measure_fontification::{AnchoredPositions, MeasureFontification, StopVisit};
 use neovm_eval::emacs_core::eval::VariableView;
+use neovm_eval::emacs_core::eval::data::image_map::{ImagePixel, PosnImage, find_hot_spot};
 use text_measurement::TextMeasurement;
 mod fontification_boundary;
 #[cfg(any(test, feature = "test-support"))]
@@ -9407,18 +9408,24 @@ pub fn builtin_move_point_visually(
     Ok(Value::fixnum(target_char))
 }
 
-/// (lookup-image-map MAP X Y) -> symbol or nil
-///
-/// Lookup an image map at coordinates. Stub implementation
-/// returns nil while preserving arity validation.
+/// `(lookup-image-map MAP X Y)`: the entry `(AREA ID PLIST)` of MAP that the
+/// pixel X, Y is in (GNU `Flookup_image_map`, `src/xdisp.c`).
 #[doc(hidden)]
 pub fn builtin_lookup_image_map(args: &[Value]) -> EvalResult {
     expect_args("lookup-image-map", &args, 3)?;
-    if !args[0].is_nil() {
-        expect_fixnum_arg("fixnump", &args[1])?;
-        expect_fixnum_arg("fixnump", &args[2])?;
+    if args[0].is_nil() {
+        return Ok(Value::NIL);
     }
-    Ok(Value::NIL)
+    let coordinate = |value: Value| {
+        value.as_fixnum().ok_or_else(|| {
+            signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("fixnump"), value],
+            )
+        })
+    };
+    let (x, y) = (coordinate(args[1])?, coordinate(args[2])?);
+    Ok(find_hot_spot(args[0], ImagePixel::new(x, y)).unwrap_or(Value::NIL))
 }
 
 /// `(current-bidi-paragraph-direction &optional BUFFER)`
@@ -11270,6 +11277,7 @@ struct ExactVisibleMetrics {
     row: i64,
     col: i64,
     posn_string: Value,
+    image: PosnImage,
 }
 
 impl ExactVisibleMetrics {
@@ -11291,6 +11299,7 @@ impl ExactVisibleMetrics {
             row: posn.row,
             col: posn.col,
             posn_string: eval.window_posn_string(posn).unwrap_or(Value::NIL),
+            image: eval.window_posn_image(posn),
         }
     }
 
@@ -11334,6 +11343,7 @@ fn exact_metrics_from_point(
         row: point.row(),
         col: point.column(),
         posn_string: Value::NIL,
+        image: PosnImage::default(),
     }
 }
 
@@ -11354,6 +11364,7 @@ fn exact_metrics_from_redisplay_point(
         row: body_row,
         col: point.col,
         posn_string: Value::NIL,
+        image: PosnImage::default(),
     }
 }
 
@@ -11432,6 +11443,7 @@ fn approximate_point_at_coords(
                             row: query_row,
                             col: query_col,
                             posn_string: Value::NIL,
+                            image: PosnImage::default(),
                         },
                         ApproxMatrixPosition {
                             row: query_row,
@@ -11469,6 +11481,7 @@ fn approximate_point_at_coords(
                     row: query_row,
                     col: query_col,
                     posn_string: Value::NIL,
+                    image: PosnImage::default(),
                 },
                 ApproxMatrixPosition {
                     row: query_row,
@@ -11509,6 +11522,7 @@ fn approximate_point_at_coords(
             row: matrix_position.row,
             col: query_col,
             posn_string: Value::NIL,
+            image: PosnImage::default(),
         },
         matrix_position,
     ))
@@ -11790,13 +11804,13 @@ fn make_text_area_position(window_id: WindowId, metrics: ExactVisibleMetrics) ->
     let (object_width, object_height) = metrics.object_dimensions();
     Value::list(vec![
         Value::make_window(window_id.0),
-        Value::fixnum(metrics.point.as_i64()),
+        metrics.image.area_or(Value::fixnum(metrics.point.as_i64())),
         Value::cons(Value::fixnum(metrics.x), Value::fixnum(metrics.y)),
         Value::fixnum(0),
         metrics.posn_string,
         Value::fixnum(metrics.point.as_i64()),
         Value::cons(Value::fixnum(metrics.col), Value::fixnum(metrics.row)),
-        Value::NIL,
+        metrics.image.object(),
         Value::cons(Value::fixnum(metrics.dx), Value::fixnum(metrics.dy)),
         Value::cons(Value::fixnum(object_width), Value::fixnum(object_height)),
     ])
@@ -13196,13 +13210,13 @@ fn make_window_part_position(
     let (object_width, object_height) = metrics.object_dimensions();
     Value::list(vec![
         Value::make_window(window_id.0),
-        Value::symbol(area),
+        metrics.image.area_or(Value::symbol(area)),
         Value::cons(Value::fixnum(metrics.x), Value::fixnum(metrics.y)),
         Value::fixnum(0),
         string,
         Value::fixnum(metrics.point.as_i64()),
         Value::cons(Value::fixnum(col), Value::fixnum(metrics.row)),
-        Value::NIL,
+        metrics.image.object(),
         Value::cons(Value::fixnum(metrics.dx), Value::fixnum(metrics.dy)),
         Value::cons(Value::fixnum(object_width), Value::fixnum(object_height)),
     ])
@@ -13223,13 +13237,14 @@ fn make_chrome_line_position(
     window_y: i64,
     hit: crate::window::ChromeLineHit<'_>,
 ) -> Value {
+    let image = eval.chrome_line_image(&hit);
     Value::list(vec![
         Value::make_window(window_id.0),
-        Value::symbol(
+        image.area_or(Value::symbol(
             line.part()
                 .area_symbol()
                 .expect("a chrome line always names an area"),
-        ),
+        )),
         Value::cons(Value::fixnum(window_x), Value::fixnum(window_y)),
         Value::fixnum(0),
         hit.string
@@ -13237,7 +13252,7 @@ fn make_chrome_line_position(
             .unwrap_or(Value::NIL),
         Value::NIL,
         Value::cons(Value::fixnum(hit.col), Value::fixnum(hit.row)),
-        Value::NIL,
+        image.object(),
         Value::cons(Value::fixnum(hit.dx), Value::fixnum(hit.dy)),
         Value::cons(Value::fixnum(hit.width), Value::fixnum(hit.height)),
     ])

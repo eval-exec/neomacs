@@ -145,6 +145,81 @@
     (dolist (face '(mode-line mode-line-active))
       (set-face-attribute face nil :box box))))
 
+(defun posn-grid-image (&rest properties)
+  "An image of 24 by 40 pixels with PROPERTIES."
+  (append (list 'image :type 'pbm
+                :data (concat "P1 24 40 "
+                              (mapconcat #'identity (make-list 960 "1") " "))
+                :scale 1)
+          properties))
+
+(defun posn-grid-images ()
+  "Ask in text, margins and a mode line that show images."
+  (dolist (case `((plain)
+                  (margin :margin 3)
+                  (margins :margin (5 . 2))
+                  (centered :ascent center)
+                  (map :map (((rect . ((0 . 0) . (6 . 9))) corner (help-echo "a"))
+                             ((circle . ((16 . 10) . 4)) disk nil)
+                             ((circle . ((16 . 10) . 5.5)) ring nil)
+                             ((poly . [0 20 23 20 12 39]) triangle nil)
+                             (nonsense other nil)
+                             ((rect . ((8 . 14) . (12 . 18))))))))
+    (let ((image (apply #'posn-grid-image (cdr case))))
+      (posn-grid-text
+       (format "image %s" (car case))
+       (lambda ()
+         (insert "ab" (propertize "X" 'display image) "cd\nef"
+                 (propertize "YZ" 'display (list '(slice 5 8 12 20) image))
+                 "g\n" (propertize "X" 'display image) "\nlast\n")
+         (overlay-put (make-overlay 9 9) 'before-string
+                      (concat "s" (propertize "tt" 'display image) "u"))))))
+  (let ((image (posn-grid-image :map '(((rect . ((0 . 0) . (11 . 9))) corner nil))))
+        (wide (list 'image :type 'pbm :scale 1
+                    :data (concat "P1 300 20 "
+                                  (mapconcat #'identity (make-list 6000 "1") " ")))))
+    (posn-grid-text "image box"
+                    (lambda ()
+                      (insert "a" (posn-grid-boxed
+                                   (propertize "X" 'display image) 3)
+                              "b\n")))
+    (posn-grid-text "image cut"
+                    (lambda ()
+                      (setq truncate-lines t)
+                      ;; The image fits.  GNU also shows a part of a letter or
+                      ;; of a small image that the edge cuts, and Neomacs does
+                      ;; not yet, so nothing small stands at the edge.
+                      (insert (make-string 78 ?a)
+                              (propertize "X" 'display image) "\nab"
+                              (propertize "X" 'display image) "c\n"
+                              ;; The edge cuts this one, which is wider than a
+                              ;; quarter of the line.
+                              (make-string 60 ?a)
+                              (propertize "X" 'display wide) "\nlast\n")
+                      (set-window-hscroll nil 3)))
+    (posn-grid-text
+     "image margin"
+     (lambda ()
+       (set-window-margins nil 8 6)
+       (insert (propertize " " 'display (list '(margin left-margin) image))
+               (propertize " " 'display (list '(margin right-margin) image))
+               "text\nmore\n")))
+    (posn-grid-margins "image margin")
+    (set-window-margins nil 0 0)
+    (posn-grid-text "image mode line" (lambda () (insert "abc\n")))
+    (setq mode-line-format (list "ab" (propertize "X" 'display image) "cd"))
+    (force-mode-line-update)
+    (posn-grid-settle)
+    (let ((top (nth 3 (window-inside-pixel-edges)))
+          (left (nth 0 (window-pixel-edges))))
+      (dolist (y '(2 8 30))
+        (dotimes (step 20)
+          (let ((posn (posn-grid-plain
+                       (posn-at-x-y (+ left (* 3 step)) (+ top y)
+                                    (selected-frame)))))
+            (posn-grid-emit "image mode line" (* 3 step) y
+                            (append (take 6 posn) (nthcdr 7 posn)))))))))
+
 (defun posn-grid-parts (name)
   "Ask along both sides of the first window, above its mode line."
   (posn-grid-settle)
@@ -291,6 +366,7 @@
   (posn-grid-text "right-to-left"
                   (lambda () (insert (string #x5e9 #x5dc #x5d5 #x5dd) " abc")))
   (posn-grid-boxes)
+  (posn-grid-images)
   (posn-grid-text "empty" #'ignore)
   (let ((mouse-prefer-closest-glyph t))
     (posn-grid-text "closest"

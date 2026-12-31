@@ -1,4 +1,5 @@
 use crate::display_row::finalizer::RowTrailingFaceFill;
+use crate::display_row::metrics::DisplayRowFallbackMetrics;
 use crate::display_row::render_state::{DisplayRowOutputProgress, RenderedDisplayRow};
 use neomacs_display_protocol::face::{BoxLineGeometry, BoxRunMembership};
 use neomacs_display_protocol::glyph_matrix::GlyphRow;
@@ -216,12 +217,13 @@ impl MeasuredDisplayRow {
     /// GNU fills with spaces up to where the right line of the box begins, and
     /// then widens the last glyph of the row for that line, but not beyond the
     /// edge (`init_iterator` and `display_mode_line`, src/xdisp.c:3540-3557,
-    /// 28289-28318).
+    /// 28289-28318). A space is as high as its face, also in a row that an
+    /// image makes higher; the background covers the row in any case.
     pub(crate) fn fill_trailing_background(
         &mut self,
         face_id: FaceId,
         box_line: Option<BoxLineGeometry>,
-        char_width: f32,
+        space: DisplayRowFallbackMetrics,
     ) {
         let remaining_width = (self.bounds.width - self.rendered.progress().end_x()).max(0.0);
         let line_px = box_line.map_or(0.0, |line| line.advance_expansion_per_edge().get());
@@ -233,9 +235,9 @@ impl MeasuredDisplayRow {
             RowTrailingFaceFill::new(
                 face_id,
                 remaining_width,
-                self.row_height(),
-                self.row_ascent(),
-                char_width,
+                space.row_height().min(self.row_height()),
+                space.ascent().min(self.row_ascent()),
+                space.char_width(),
             )
             .with_box_vertical_edges(
                 self.rendered

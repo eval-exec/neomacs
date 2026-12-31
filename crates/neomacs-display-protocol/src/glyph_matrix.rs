@@ -20,7 +20,7 @@ use super::frame_glyphs::{
     FrameGlyphBuffer, FringeBitmapData, FringeBitmapKind, FringeSide, GlyphRole, GlyphRowRole,
     MaterializedFaceData, PhysCursor, PresentedWindowGeometry, WindowCursor, WindowInfo,
 };
-use super::image::{ImageMargins, ImageOpaqueBackground, ImageSourceRect, RetainedImageSet};
+use super::image::{ImageOpaqueBackground, ImageSourceRect, RetainedImageSet, RowImage};
 use super::presented_pointer::PresentedPrimitiveKind;
 use super::types::{
     Color, DisplayWindowId, FaceId, ImageId, Px, Rect, ResolvedBidiDirection, SurfaceId, VideoId,
@@ -111,7 +111,7 @@ pub enum GlyphType {
         image_id: i32,
         width_cols: u16,
         source_rect: ImageSourceRect,
-        margins: GlyphImageMarginsId,
+        row_image: RowImageId,
         opaque_background: ImageOpaqueBackground,
         presentation: crate::image::ImageGlyphPresentation,
     },
@@ -767,16 +767,16 @@ impl GlyphPointerAppearanceId {
     }
 }
 
-/// Compact row-local reference to one image's four-sided margin geometry.
+/// Compact row-local reference to one [`RowImage`].
 ///
 /// Images are rare, while every text glyph pays for the largest [`GlyphType`]
-/// payload. Keeping the full asymmetric margins in [`GlyphRow`] preserves GNU
-/// image geometry without enlarging every ordinary character glyph.
+/// payload. Keeping the margins and the Lisp image in [`GlyphRow`] preserves
+/// GNU image geometry without enlarging every ordinary character glyph.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct GlyphImageMarginsId(std::num::NonZeroU16);
+pub struct RowImageId(std::num::NonZeroU16);
 
-impl GlyphImageMarginsId {
+impl RowImageId {
     fn from_index(index: usize) -> Option<Self> {
         let value = u16::try_from(index.checked_add(1)?).ok()?;
         std::num::NonZeroU16::new(value).map(Self)
@@ -1224,9 +1224,9 @@ pub struct GlyphRow {
     /// Pointer appearances referenced by compact glyph-local tokens.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pointer_appearances: Vec<GlyphPointerAppearance>,
-    /// Four-sided image margins referenced by compact glyph-local tokens.
+    /// Images referenced by compact glyph-local tokens.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    image_margins: Vec<ImageMargins>,
+    images: Vec<RowImage>,
     /// String occurrences referenced by compact glyph-local source tokens.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     string_sources: Vec<GlyphStringSource>,
@@ -1491,7 +1491,7 @@ impl GlyphRow {
         Self {
             glyphs: std::array::from_fn(|_| Vec::new()),
             pointer_appearances: Vec::new(),
-            image_margins: Vec::new(),
+            images: Vec::new(),
             string_sources: Vec::new(),
             pointer_runs: Vec::new(),
             hash: 0,
@@ -1590,7 +1590,7 @@ impl GlyphRow {
                         image_id,
                         width_cols,
                         source_rect,
-                        margins: margins_id,
+                        row_image,
                         opaque_background,
                         presentation,
                     } => {
@@ -1602,8 +1602,8 @@ impl GlyphRow {
                             ^ u64::from(source_rect.width().to_bits()).rotate_left(15)
                             ^ u64::from(source_rect.height().to_bits()).rotate_left(21)
                             ^ self
-                                .image_margins(*margins_id)
-                                .copied()
+                                .image(*row_image)
+                                .map(|image| image.margins)
                                 .unwrap_or_default()
                                 .packed()
                                 .rotate_left(7)
@@ -1680,7 +1680,7 @@ impl GlyphRow {
         if self.pointer_appearances != other.pointer_appearances {
             return false;
         }
-        if self.image_margins != other.image_margins {
+        if self.images != other.images {
             return false;
         }
         if self.string_sources != other.string_sources {
@@ -1740,30 +1740,26 @@ impl GlyphRow {
         &self.pointer_appearances
     }
 
-    /// Intern one image's asymmetric margins in this row.
+    /// Intern one image in this row.
     ///
     /// The returned token cannot outlive or be interpreted without this row.
-    /// A row can contain at most `u16::MAX` distinct margin tuples; exceeding
+    /// A row can contain at most `u16::MAX` distinct images; exceeding
     /// that bound makes the caller reject the image rather than truncate it.
-    pub fn intern_image_margins(&mut self, margins: ImageMargins) -> Option<GlyphImageMarginsId> {
-        if let Some(index) = self
-            .image_margins
-            .iter()
-            .position(|candidate| *candidate == margins)
-        {
-            return GlyphImageMarginsId::from_index(index);
+    pub fn intern_image(&mut self, image: RowImage) -> Option<RowImageId> {
+        if let Some(index) = self.images.iter().position(|candidate| *candidate == image) {
+            return RowImageId::from_index(index);
         }
-        let id = GlyphImageMarginsId::from_index(self.image_margins.len())?;
-        self.image_margins.push(margins);
+        let id = RowImageId::from_index(self.images.len())?;
+        self.images.push(image);
         Some(id)
     }
 
-    pub fn image_margins(&self, id: GlyphImageMarginsId) -> Option<&ImageMargins> {
-        self.image_margins.get(id.index())
+    pub fn image(&self, id: RowImageId) -> Option<&RowImage> {
+        self.images.get(id.index())
     }
 
-    pub fn image_margins_table(&self) -> &[ImageMargins] {
-        &self.image_margins
+    pub fn images(&self) -> &[RowImage] {
+        &self.images
     }
 
     /// Register one displayed string occurrence in this row.
@@ -1930,8 +1926,8 @@ impl GlyphRow {
         self.pointer_appearances.truncate(len);
     }
 
-    pub fn truncate_image_margins(&mut self, len: usize) {
-        self.image_margins.truncate(len);
+    pub fn truncate_images(&mut self, len: usize) {
+        self.images.truncate(len);
     }
 
     pub fn truncate_string_sources(&mut self, len: usize) {
@@ -1945,7 +1941,7 @@ impl GlyphRow {
         }
         self.hash = 0;
         self.pointer_appearances.clear();
-        self.image_margins.clear();
+        self.images.clear();
         self.string_sources.clear();
         self.pointer_runs.clear();
         self.cursor_col = None;
@@ -4073,13 +4069,13 @@ impl FrameDisplayState {
                     GlyphType::Image {
                         image_id,
                         source_rect,
-                        margins: margins_id,
+                        row_image,
                         presentation,
                         ..
                     } => {
                         let margins = glyph_row
-                            .image_margins(*margins_id)
-                            .copied()
+                            .image(*row_image)
+                            .map(|image| image.margins)
                             .unwrap_or_default();
                         let left_margin = margins.left();
                         let right_margin = margins.right();

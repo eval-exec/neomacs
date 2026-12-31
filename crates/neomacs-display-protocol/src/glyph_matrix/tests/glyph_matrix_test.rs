@@ -107,7 +107,7 @@ fn install_complete_window_geometry(
 fn glyph_pointer_token_has_small_niche_sized_overhead() {
     assert_eq!(std::mem::size_of::<Option<GlyphPointerAppearanceId>>(), 4);
     assert_eq!(std::mem::size_of::<Option<GlyphStringSourceId>>(), 4);
-    assert_eq!(std::mem::size_of::<super::GlyphImageMarginsId>(), 2);
+    assert_eq!(std::mem::size_of::<super::RowImageId>(), 2);
     assert!(
         std::mem::size_of::<Glyph>() <= 80,
         "row-side provenance must keep Glyph compact; actual size is {} (content {}, provenance {}, redisplay {})",
@@ -169,23 +169,23 @@ fn ordinary_glyph_and_row_omit_empty_pointer_metadata_from_json() {
     assert!(!row_json.contains("string_sources"));
     let round_trip: GlyphRow = serde_json::from_str(&row_json).unwrap();
     assert!(round_trip.pointer_appearances().is_empty());
-    assert!(round_trip.image_margins_table().is_empty());
+    assert!(round_trip.images().is_empty());
     assert!(round_trip.string_sources().is_empty());
 }
 
 #[test]
 fn image_margin_tokens_hash_and_compare_by_row_local_geometry() {
-    let image_row = |margins| {
+    let image_row = |margins: crate::ImageMargins| {
         let mut row = GlyphRow::new(GlyphRowRole::Text);
         let margins = row
-            .intern_image_margins(margins)
+            .intern_image(margins.into())
             .expect("image-margin token");
         let mut glyph = Glyph::stretch(1, FaceId::new(0));
         glyph.glyph_type = GlyphType::Image {
             image_id: 7,
             width_cols: 1,
             source_rect: crate::ImageSourceRect::FULL,
-            margins,
+            row_image: margins,
             opaque_background: crate::ImageOpaqueBackground::default(),
             presentation: crate::ImageGlyphPresentation::Texture,
         };
@@ -212,7 +212,7 @@ fn display_state_reports_image_dependencies_without_materializing() {
     let row = MatrixRow::make_mut(&mut matrix.rows[0]);
     row.enabled = true;
     let margins = row
-        .intern_image_margins(crate::ImageMargins::default())
+        .intern_image(crate::ImageMargins::default().into())
         .expect("image-margin token");
     for image_id in [17, 23, 17] {
         let mut glyph = Glyph::stretch(1, FaceId::new(0));
@@ -220,7 +220,7 @@ fn display_state_reports_image_dependencies_without_materializing() {
             image_id,
             width_cols: 1,
             source_rect: crate::ImageSourceRect::FULL,
-            margins,
+            row_image: margins,
             opaque_background: crate::ImageOpaqueBackground::default(),
             presentation: crate::ImageGlyphPresentation::Texture,
         };
@@ -754,7 +754,7 @@ fn face_fill_does_not_claim_the_pointer_slot_of_a_grid_glyph() {
 fn glyph_type_kind_codes_match_gnu_glyph_type() {
     let mut row = GlyphRow::new(GlyphRowRole::Text);
     let image_margins = row
-        .intern_image_margins(crate::ImageMargins::default())
+        .intern_image(crate::ImageMargins::default().into())
         .expect("first image-margin token");
     let cases = [
         (GlyphTypeKind::Char, 0),
@@ -792,7 +792,7 @@ fn glyph_type_kind_codes_match_gnu_glyph_type() {
             source_rect: crate::ImageSourceRect::FULL,
             image_id: 7,
             width_cols: 1,
-            margins: image_margins,
+            row_image: image_margins,
             opaque_background: crate::ImageOpaqueBackground::default(),
             presentation: crate::ImageGlyphPresentation::Texture,
         }
@@ -2679,14 +2679,14 @@ fn frame_chrome_materializes_nonzero_tab_origin_once() {
     tab_row.glyphs[GlyphArea::Text.index()]
         .push(Glyph::stretch(2, FaceId::new(0)).with_pixel_geometry(16.0, 18.0, 14.0));
     let image_margins = tab_row
-        .intern_image_margins(crate::ImageMargins::new(2.0, 1.0))
+        .intern_image(crate::ImageMargins::new(2.0, 1.0).into())
         .expect("image-margin token");
     let mut image = Glyph::char(' ', FaceId::new(0), 1);
     image.glyph_type = GlyphType::Image {
         source_rect: crate::ImageSourceRect::FULL,
         image_id: 77,
         width_cols: 2,
-        margins: image_margins,
+        row_image: image_margins,
         opaque_background: crate::ImageOpaqueBackground::default(),
         presentation: crate::ImageGlyphPresentation::Texture,
     };
@@ -3534,7 +3534,7 @@ fn materialize_with_media_collects_deduplicated_images_and_videos_and_streams_te
             image_id,
             width_cols: 1,
             source_rect: crate::ImageSourceRect::FULL,
-            margins,
+            row_image: margins,
             opaque_background: crate::ImageOpaqueBackground::default(),
             presentation: crate::ImageGlyphPresentation::Texture,
         };
@@ -3547,7 +3547,7 @@ fn materialize_with_media_collects_deduplicated_images_and_videos_and_streams_te
         row0.height_px = 16.0;
         row0.pixel_y = 0.0;
         let margins = row0
-            .intern_image_margins(crate::ImageMargins::default())
+            .intern_image(crate::ImageMargins::default().into())
             .expect("image-margin token");
         for ch in "hello".chars() {
             row0.glyphs[GlyphArea::Text as usize].push(Glyph::char(ch, FaceId::new(0), 0));

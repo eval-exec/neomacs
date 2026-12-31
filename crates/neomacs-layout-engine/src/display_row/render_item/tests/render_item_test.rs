@@ -13,10 +13,11 @@ fn image_margin_expands_the_slot_but_keeps_media_bounds_on_image_content() {
         vertical_margin: 2.0,
         opaque_background: Some(0x12_34_56),
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+        shown: None,
     });
     assert_eq!(replacement.width, 26.0);
     assert_eq!(replacement.height, 14.0);
-    assert_eq!(replacement.ascent, 10.0);
+    assert_eq!(replacement.ascent, 8.0);
 
     assert!(matches!(
         replacement.kind,
@@ -28,6 +29,34 @@ fn image_margin_expands_the_slot_but_keeps_media_bounds_on_image_content() {
             ..
         }
     ));
+}
+
+/// GNU's `produce_image_glyph` adds a margin only where the slice reaches the
+/// edge of the image.
+#[test]
+fn a_slice_of_an_image_has_only_the_margins_at_the_edges_it_reaches() {
+    let sliced = |x: f32, y: f32, width: f32, height: f32| {
+        let media = DisplayMediaReplacement::image(DisplayImageItem {
+            image_id: 7,
+            source_rect: neomacs_display_protocol::ImageSourceRect::new(x, y, width, height)
+                .expect("a part of the image"),
+            width: 20.0,
+            height: 10.0,
+            ascent: 5.0,
+            horizontal_margin: 3.0,
+            vertical_margin: 2.0,
+            opaque_background: None,
+            presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+            shown: None,
+        });
+        (media.width, media.height)
+    };
+    assert_eq!(sliced(0.25, 0.25, 0.5, 0.5), (20.0, 10.0), "inside");
+    assert_eq!(sliced(0.0, 0.25, 0.5, 0.5), (23.0, 10.0), "left edge");
+    assert_eq!(sliced(0.5, 0.25, 0.5, 0.5), (23.0, 10.0), "right edge");
+    assert_eq!(sliced(0.25, 0.0, 0.5, 0.5), (20.0, 12.0), "top edge");
+    assert_eq!(sliced(0.25, 0.5, 0.5, 0.5), (20.0, 12.0), "bottom edge");
+    assert_eq!(sliced(0.0, 0.0, 1.0, 1.0), (26.0, 14.0), "all of it");
 }
 
 #[test]
@@ -42,11 +71,12 @@ fn media_replacement_remains_one_authoritative_row_item() {
         vertical_margin: 2.0,
         opaque_background: Some(0x12_34_56),
         presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+        shown: None,
     });
     let source = DisplayItem {
         span: SourceSpan::synthetic(1, 0, 1),
         face: RenderFaceRef::FaceId(neomacs_display_protocol::types::FaceId::new(1)),
-        kind: DisplayItemKind::MediaReplacement(replacement),
+        kind: DisplayItemKind::MediaReplacement(replacement.clone()),
         layout: Default::default(),
         min_width: None,
         pointer_appearance: None,
@@ -57,8 +87,8 @@ fn media_replacement_remains_one_authoritative_row_item() {
     let rendered = DisplayRowRenderItem::from_source_item(source);
 
     assert!(matches!(
-        rendered.row_item().kind,
-        DisplayItemKind::MediaReplacement(actual) if actual == replacement
+        &rendered.row_item().kind,
+        DisplayItemKind::MediaReplacement(actual) if *actual == replacement
     ));
 }
 
@@ -161,6 +191,7 @@ fn media_source_item(image_id: i32, width: f32, height: f32) -> DisplayItem {
             vertical_margin: 0.0,
             opaque_background: None,
             presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+            shown: None,
         })),
         layout: Default::default(),
         min_width: None,

@@ -10,6 +10,7 @@
 //! - Pre/post-command hooks
 //! - Prefix argument handling
 
+use crate::emacs_core::eval::data::image_map::{ImagePixel, ImageSpecRoot, PosnImage};
 use crate::emacs_core::eval::input_hooks::CommandInputWaitOutcome;
 use crate::emacs_core::eval::keymap_lookup::KeymapMarker;
 use neovm_value::error::LispCondition;
@@ -3745,6 +3746,22 @@ struct MousePosnMetrics {
 }
 
 impl MousePosnMetrics {
+    /// A chrome line has no buffer position (`textpos = -1`,
+    /// src/keyboard.c:5900).
+    fn of_chrome_line_hit(
+        hit: &crate::emacs_core::eval::data::window_state::ChromeLineHit<'_>,
+    ) -> Self {
+        Self {
+            point: None,
+            col: Some(hit.col),
+            row: Some(hit.row),
+            width: Some(hit.width),
+            height: Some(hit.height),
+            anchor_x: Some(hit.dx),
+            anchor_y: Some(hit.dy),
+        }
+    }
+
     fn of_window_posn(posn: &crate::emacs_core::eval::data::shown_rows::WindowPosn<'_>) -> Self {
         Self {
             point: Some(posn.point.as_i64()),
@@ -3809,6 +3826,7 @@ struct MousePosnDescriptor {
     y: i64,
     /// `(STRING . CHARPOS)` for a position on a displayed string.
     string: Option<Value>,
+    image: PosnImage,
     metrics: MousePosnMetrics,
 }
 
@@ -8569,6 +8587,7 @@ impl crate::emacs_core::eval::Context {
                     x: x.round() as i64,
                     y: y.round() as i64,
                     string: None,
+                    image: PosnImage::default(),
                     metrics: MousePosnMetrics {
                         point: None,
                         col: None,
@@ -10057,6 +10076,29 @@ impl crate::emacs_core::eval::Context {
         Some(Value::cons(object, Value::fixnum(i64::from(index))))
     }
 
+    /// The image of a posn on a graphical window.
+    pub fn window_posn_image(
+        &self,
+        posn: &crate::emacs_core::eval::data::shown_rows::WindowPosn<'_>,
+    ) -> PosnImage {
+        self.posn_image(posn.image, posn.dx, posn.dy)
+    }
+
+    /// The image of a posn on a tab, header or mode line.
+    pub fn chrome_line_image(
+        &self,
+        hit: &crate::emacs_core::eval::data::window_state::ChromeLineHit<'_>,
+    ) -> PosnImage {
+        self.posn_image(hit.image, hit.dx, hit.dy)
+    }
+
+    fn posn_image(&self, spec: Option<&ImageSpecRoot>, dx: i64, dy: i64) -> PosnImage {
+        spec.and_then(|spec| self.materialize(spec.root()).ok())
+            .map_or_else(PosnImage::default, |spec| {
+                PosnImage::at(spec.value(), ImagePixel::new(dx, dy))
+            })
+    }
+
     fn mouse_fine_grained_tracking_enabled(&self) -> bool {
         let fine_grained = self
             .variables()
@@ -11012,13 +11054,13 @@ impl crate::emacs_core::eval::Context {
 
         Value::list(vec![
             desc.window_or_frame,
-            area_or_pos,
+            desc.image.area_or(area_or_pos),
             Value::cons(Value::fixnum(desc.x), Value::fixnum(desc.y)),
             event_timestamp(desc.time),
             desc.string.unwrap_or(Value::NIL),
             pos,
             col_row,
-            Value::NIL,
+            desc.image.object(),
             Value::cons(
                 Value::fixnum(desc.metrics.anchor_x.unwrap_or(0)),
                 Value::fixnum(desc.metrics.anchor_y.unwrap_or(0)),
@@ -11080,6 +11122,7 @@ impl crate::emacs_core::eval::Context {
             x: x.round() as i64,
             y: y.round() as i64,
             string: None,
+            image: PosnImage::default(),
             metrics: MousePosnMetrics {
                 point: None,
                 col: None,
@@ -11226,6 +11269,7 @@ impl crate::emacs_core::eval::Context {
                 x: x.round() as i64,
                 y: y.round() as i64,
                 string: None,
+                image: PosnImage::default(),
                 metrics: MousePosnMetrics {
                     point: None,
                     col: None,
@@ -11280,6 +11324,7 @@ impl crate::emacs_core::eval::Context {
                 x: menu_bar_x,
                 y: frame_y,
                 string: None,
+                image: PosnImage::default(),
                 metrics: MousePosnMetrics {
                     point: None,
                     col: None,
@@ -11299,6 +11344,7 @@ impl crate::emacs_core::eval::Context {
                 x: frame_x,
                 y: frame_y - menu_bar_height,
                 string: None,
+                image: PosnImage::default(),
                 metrics: MousePosnMetrics {
                     point: None,
                     col: None,
@@ -11318,6 +11364,7 @@ impl crate::emacs_core::eval::Context {
                 x: frame_x,
                 y: frame_y - menu_bar_height - tool_bar_height,
                 string: None,
+                image: PosnImage::default(),
                 metrics: MousePosnMetrics {
                     point: None,
                     col: None,
@@ -11394,15 +11441,8 @@ impl crate::emacs_core::eval::Context {
                     x: window_x,
                     y: window_y,
                     string: chrome.string.and_then(|string| string.posn_object(eval)),
-                    metrics: MousePosnMetrics {
-                        point: None,
-                        col: Some(chrome.col),
-                        row: Some(chrome.row),
-                        width: Some(chrome.width),
-                        height: Some(chrome.height),
-                        anchor_x: Some(chrome.dx),
-                        anchor_y: Some(chrome.dy),
-                    },
+                    image: eval.chrome_line_image(&chrome),
+                    metrics: MousePosnMetrics::of_chrome_line_hit(&chrome),
                 })
             }
             crate::emacs_core::eval::data::window_state::WindowCoordinate::Buffer {
@@ -11429,6 +11469,7 @@ impl crate::emacs_core::eval::Context {
                         x: report_x,
                         y: report_y,
                         string: eval.window_posn_string(&posn),
+                        image: eval.window_posn_image(&posn),
                         metrics: MousePosnMetrics::of_window_posn(&posn),
                     });
                 }
@@ -11456,6 +11497,7 @@ impl crate::emacs_core::eval::Context {
                         x: report_x,
                         y: report_y,
                         string: None,
+                        image: PosnImage::default(),
                         metrics: MousePosnMetrics {
                             point: Some(point.buffer_pos.as_i64()),
                             // GNU has ONE function here: `make_lispy_position`
@@ -11481,6 +11523,7 @@ impl crate::emacs_core::eval::Context {
                     x: report_x,
                     y: report_y,
                     string: None,
+                    image: PosnImage::default(),
                     metrics: fallback_metrics,
                 })
             }
@@ -11661,6 +11704,7 @@ impl crate::emacs_core::eval::Context {
                     x: x.round() as i64,
                     y: y.round() as i64,
                     string: None,
+                    image: PosnImage::default(),
                     metrics: MousePosnMetrics {
                         point: None,
                         col: None,
@@ -11731,7 +11775,41 @@ impl crate::emacs_core::eval::Context {
                         x: posn_x,
                         y: posn_y,
                         string,
+                        image: eval.window_posn_image(&posn),
                         metrics: MousePosnMetrics::of_window_posn(&posn),
+                    },
+                ));
+            }
+        }
+        // `mode_line_string` reads the rows on the screen, as `posn-at-x-y`
+        // does.
+        if let Some(line) =
+            part.and_then(crate::emacs_core::eval::data::window_state::WindowChromeLine::of_part)
+        {
+            let snapshot = active_window_presentation.display_snapshot();
+            if snapshot.shown_rows.is_some() {
+                let chrome = snapshot.chrome_line_hit(
+                    line,
+                    posn_x,
+                    posn_y,
+                    outer.height.get().round() as i64,
+                    crate::emacs_core::eval::data::window_state::ChromeLineUnits::of_frame(frame),
+                );
+                return PresentedMousePosition::Resolved(Self::mouse_posn_descriptor_value(
+                    MousePosnDescriptor {
+                        time,
+                        window_or_frame: Value::make_window(window_id.0),
+                        area,
+                        x: posn_x,
+                        y: posn_y,
+                        string: chrome
+                            .string
+                            .and_then(|string| string.posn_object(eval))
+                            .or_else(|| {
+                                Self::presented_string_position_value(eval, frame, window_id, hit)
+                            }),
+                        image: eval.chrome_line_image(&chrome),
+                        metrics: MousePosnMetrics::of_chrome_line_hit(&chrome),
                     },
                 ));
             }
@@ -11885,6 +11963,7 @@ impl crate::emacs_core::eval::Context {
             x: posn_x,
             y: posn_y,
             string,
+            image: PosnImage::default(),
             metrics,
         }))
     }

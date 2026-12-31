@@ -1322,7 +1322,7 @@ pub(crate) struct DisplayRowGlyphCheckpoint {
     ends_in_newline_from_string: bool,
     ends_in_ellipsis: bool,
     pointer_appearances_len: usize,
-    image_margins_len: usize,
+    images_len: usize,
     string_sources_len: usize,
     omitted_visible_extents: neomacs_display_protocol::glyph_matrix::OmittedRowVisibleExtents,
     /// Frame seed versus produced glyphs. A rollback that restores the
@@ -1343,7 +1343,7 @@ impl DisplayRowGlyphCheckpoint {
             ends_in_newline_from_string: row.ends_in_newline_from_string,
             ends_in_ellipsis: row.ends_in_ellipsis,
             pointer_appearances_len: row.pointer_appearances().len(),
-            image_margins_len: row.image_margins_table().len(),
+            images_len: row.images().len(),
             string_sources_len: row.string_sources().len(),
             omitted_visible_extents: row.omitted_visible_extents,
             text_row_extent: row.text_row_extent.0,
@@ -1362,7 +1362,7 @@ impl DisplayRowGlyphCheckpoint {
         row.ends_in_newline_from_string = self.ends_in_newline_from_string;
         row.ends_in_ellipsis = self.ends_in_ellipsis;
         row.truncate_pointer_appearances(self.pointer_appearances_len);
-        row.truncate_image_margins(self.image_margins_len);
+        row.truncate_images(self.images_len);
         row.truncate_string_sources(self.string_sources_len);
         row.omitted_visible_extents = self.omitted_visible_extents;
         row.text_row_extent = TextRowExtentState(self.text_row_extent);
@@ -1416,10 +1416,10 @@ impl DisplayRowGlyphCheckpoint {
             } else {
                 self.pointer_appearances_len
             },
-            image_margins_len: if added > 0 {
-                after_append.image_margins_len
+            images_len: if added > 0 {
+                after_append.images_len
             } else {
-                self.image_margins_len
+                self.images_len
             },
             string_sources_len: if added > 0 {
                 after_append.string_sources_len
@@ -5076,6 +5076,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 margin_bottom,
                 opaque_background,
                 presentation,
+                shown,
             } => {
                 let margins = neomacs_display_protocol::ImageMargins::asymmetric(
                     margin_left,
@@ -5083,14 +5084,15 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                     margin_top,
                     margin_bottom,
                 );
-                let Some(margins) = self.row.intern_image_margins(margins) else {
+                let image = neomacs_display_protocol::RowImage { margins, shown };
+                let Some(row_image) = self.row.intern_image(image) else {
                     return;
                 };
                 GlyphType::Image {
                     image_id: image_id as i32,
                     width_cols,
                     source_rect,
-                    margins,
+                    row_image,
                     opaque_background: neomacs_display_protocol::ImageOpaqueBackground::new(
                         opaque_background,
                     ),

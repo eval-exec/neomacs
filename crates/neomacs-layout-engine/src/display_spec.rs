@@ -322,12 +322,15 @@ impl Default for DisplayImageAscentPolicy {
 }
 
 impl DisplayImageAscentPolicy {
+    /// GNU's `image_ascent` (src/image.c), which answers in whole pixels.
     pub(crate) fn resolve(self, image_height: f32, text_height: f32, text_ascent: f32) -> f32 {
         match self {
-            Self::Percent(percent) => image_height * (percent / 100.0),
+            Self::Percent(percent) => {
+                (f64::from(image_height) * (f64::from(percent) / 100.0)).trunc() as f32
+            }
             Self::Center => {
                 let text_descent = (text_height - text_ascent).max(0.0);
-                ((image_height + text_ascent - text_descent + 1.0) / 2.0).floor()
+                ((image_height + text_ascent - text_descent + 1.0) / 2.0).trunc()
             }
         }
     }
