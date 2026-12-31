@@ -637,7 +637,9 @@ fn an_activating_click_reaches_the_frame_only_with_ns_click_through() {
             other => other,
         };
         if let InputEvent::PositionedPointer(pointer) = inner
-            && let PointerAction::Button { button, pressed } = pointer.action
+            && let PointerAction::Button {
+                button, pressed, ..
+            } = pointer.action
         {
             observed.push((button, pressed));
         }
