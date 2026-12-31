@@ -14,6 +14,7 @@ static NSDictionary *row(NSMenuItem *item) {
         @"separator": @(item.isSeparatorItem),
         @"enabled": @(item.isEnabled),
         @"key_equivalent": item.keyEquivalent ?: @"",
+        @"modifier_mask": @((unsigned long long)item.keyEquivalentModifierMask),
         @"command_only": @(item.keyEquivalentModifierMask == NSEventModifierFlagCommand),
         @"has_submenu": @(item.hasSubmenu),
     };

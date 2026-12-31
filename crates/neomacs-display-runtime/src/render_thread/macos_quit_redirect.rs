@@ -1,14 +1,16 @@
-//! AppKit document opens and GNU's two native quit paths (nsterm.m:6588-6641).
+//! AppKit document opens, GNU's macOS application menu (nsterm.m:6070-6099),
+//! and GNU's native Quit/Preferences routing (nsterm.m:6375-6385, 6588-6641).
 //!
-//! App-menu Quit posts the non-key `ns-power-off` event. System termination
+//! App-menu Quit posts the non-key `ns-power-off` event and Preferences posts
+//! `ns-show-prefs`, both with durable queue-full retry. System termination
 //! asks `applicationShouldTerminate:`, whose optional native confirmation
 //! reads only a scalar mirrored from completed Lisp variable writes.
 
 use super::application_quit::{
-    ALERT_FIRST_BUTTON_RETURN, AppMenuInsertion, KeyboardView, MenuRoute, MenuTrigger,
-    PendingApplicationQuit, QuitDelivery, TERMINATE_CANCEL_RAW, TERMINATE_NOW_RAW, alert_accepted,
-    native_reply, preferences_insertions, reply as termination_reply, route as menu_action_route,
-    select_keyboard_view,
+    ALERT_FIRST_BUTTON_RETURN, AppMenuAction, AppMenuEntry, AppMenuKeyModifiers, ApplicationAction,
+    ApplicationRequestDelivery, GNU_APP_MENU_LAYOUT, KeyboardView, MenuRoute, MenuTrigger,
+    PendingApplicationRequests, TERMINATE_CANCEL_RAW, TERMINATE_NOW_RAW, alert_accepted,
+    native_reply, reply as termination_reply, route as menu_action_route, select_keyboard_view,
 };
 use crate::thread_comm::InputEvent;
 use crossbeam_channel::{Sender, TrySendError};
@@ -19,7 +21,9 @@ use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSApplicationDelegate,
     NSApplicationTerminateReply, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSView,
 };
-use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString, NSURL, ns_string};
+use objc2_foundation::{
+    NSArray, NSBundle, NSObject, NSObjectProtocol, NSProcessInfo, NSString, NSURL, ns_string,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
@@ -37,7 +41,7 @@ struct QuitRedirectIvars {
     pending_files: RefCell<VecDeque<InputEvent>>,
 }
 
-static PENDING_QUIT: PendingApplicationQuit = PendingApplicationQuit::new();
+static PENDING_REQUESTS: PendingApplicationRequests = PendingApplicationRequests::new();
 // Native callbacks cannot borrow an evaluator or a Lisp Value. Publication
 // occurs after a successful canonical write, including let/unlet restoration.
 // Buffer-local/per-thread context switches without a write still need an
@@ -89,44 +93,56 @@ pub(super) fn set_confirm_quit(enabled: bool) {
     CONFIRM_QUIT.store(enabled, Ordering::Release);
 }
 
-fn queue_quit(input_tx: &Sender<InputEvent>) {
-    match PENDING_QUIT.native_terminate(input_tx) {
-        QuitDelivery::Delivered => {}
-        QuitDelivery::Deferred => tracing::warn!("application Quit deferred: input queue is full"),
-        QuitDelivery::Disconnected => {
-            tracing::warn!("application Quit dropped: input queue is disconnected")
+fn queue_application_action(action: ApplicationAction, input_tx: &Sender<InputEvent>) {
+    match PENDING_REQUESTS.send(action, input_tx) {
+        ApplicationRequestDelivery::Delivered => {}
+        ApplicationRequestDelivery::Deferred => {
+            tracing::warn!(
+                "application {} deferred: input queue is full",
+                action.label()
+            );
+            let wake = QUIT_REDIRECT.with(|slot| {
+                slot.borrow()
+                    .target
+                    .as_ref()
+                    .map(|target| target.ivars().wake.clone())
+            });
+            if let Some(wake) = wake {
+                wake.wake_up();
+            }
+        }
+        ApplicationRequestDelivery::Disconnected => {
+            tracing::warn!(
+                "application {} dropped: input queue is disconnected",
+                action.label()
+            );
         }
     }
 }
 
-/// Unlike Quit, a Preferences click the bounded queue cannot take is dropped:
-/// the item stays in the menu, and nothing is lost by choosing it again.
-fn queue_show_preferences(input_tx: &Sender<InputEvent>) {
-    match input_tx.try_send(InputEvent::ApplicationShowPreferences { emacs_frame_id: 0 }) {
-        Ok(()) => {}
-        Err(TrySendError::Full(_)) => {
-            tracing::warn!("application Preferences dropped: input queue is full")
-        }
-        Err(TrySendError::Disconnected(_)) => {
-            tracing::warn!("application Preferences dropped: input queue is disconnected")
-        }
-    }
+pub(super) fn has_pending_requests() -> bool {
+    PENDING_REQUESTS.is_pending()
 }
 
-pub(super) fn quit_is_pending() -> bool {
-    PENDING_QUIT.is_pending()
-}
-
-/// Retry without blocking AppKit, preserving the queue-full deferral contract.
-pub(super) fn deliver_pending_quit(input_tx: &Sender<InputEvent>) {
-    match PENDING_QUIT.retry(input_tx) {
-        Some(QuitDelivery::Delivered) => {
-            tracing::info!("application Quit delivered after input drained")
+/// Retry deferred Quit / Preferences requests without blocking AppKit,
+/// preserving the bounded queue-full deferral contract.
+pub(super) fn deliver_pending_requests(input_tx: &Sender<InputEvent>) {
+    for (action, delivery) in PENDING_REQUESTS.retry_all(input_tx) {
+        match delivery {
+            Some(ApplicationRequestDelivery::Delivered) => {
+                tracing::info!(
+                    "application {} delivered after input drained",
+                    action.label()
+                );
+            }
+            Some(ApplicationRequestDelivery::Disconnected) => {
+                tracing::warn!(
+                    "application {} dropped: input queue is disconnected",
+                    action.label()
+                );
+            }
+            Some(ApplicationRequestDelivery::Deferred) | None => {}
         }
-        Some(QuitDelivery::Disconnected) => {
-            tracing::warn!("application Quit dropped: input queue is disconnected")
-        }
-        Some(QuitDelivery::Deferred) | None => {}
     }
 }
 
@@ -159,7 +175,7 @@ extern "C-unwind" fn terminate(
     // may exit after save prompts and hooks. The sender is installed before
     // replacing the method and lives for this one global application's life.
     if let Some(input_tx) = TERMINATE_INPUT.get() {
-        queue_quit(input_tx);
+        queue_application_action(ApplicationAction::Quit, input_tx);
     }
 }
 
@@ -236,12 +252,16 @@ define_class!(
     impl QuitRedirect {
         #[unsafe(method(neomacsQuit:))]
         fn quit(&self, _sender: Option<&NSMenuItem>) {
-            self.menu_action(|input_tx| queue_quit(input_tx));
+            self.menu_action(|input_tx| {
+                queue_application_action(ApplicationAction::Quit, input_tx);
+            });
         }
 
         #[unsafe(method(neomacsShowPreferences:))]
         fn show_preferences(&self, _sender: Option<&NSMenuItem>) {
-            self.menu_action(|input_tx| queue_show_preferences(input_tx));
+            self.menu_action(|input_tx| {
+                queue_application_action(ApplicationAction::ShowPreferences, input_tx);
+            });
         }
     }
 );
@@ -431,105 +451,124 @@ mod tests {
     }
 }
 
-/// Add GNU's Preferences item (nsterm.m:6075-6078) to winit's application
-/// menu, and say whether it was added. Idempotent: the Quit installation
-/// below can run more than once.
-fn install_preferences_item(app_menu: &NSMenu, target: &Retained<QuitRedirect>) -> bool {
-    let mut about_index = None;
-    for index in 0..app_menu.numberOfItems() {
-        let Some(action) = app_menu.itemAtIndex(index).and_then(|item| item.action()) else {
-            continue;
-        };
-        if action == sel!(neomacsShowPreferences:) {
-            return false;
-        }
-        if action == sel!(orderFrontStandardAboutPanel:) && about_index.is_none() {
-            about_index = Some(index);
-        }
-    }
-    let separator_follows_about = about_index
-        .and_then(|about| app_menu.itemAtIndex(about + 1))
-        .is_some_and(|item| item.isSeparatorItem());
-    let (first, insertions) = preferences_insertions(
-        about_index.and_then(|about| usize::try_from(about).ok()),
-        separator_follows_about,
-    );
-    let mtm = target.mtm();
-    for (offset, insertion) in insertions.iter().enumerate() {
-        let item = match insertion {
-            AppMenuInsertion::Separator => NSMenuItem::separatorItem(mtm),
-            AppMenuInsertion::Preferences => {
-                // SAFETY: the selector is defined on QuitRedirect above with
-                // this one-argument signature; main-thread TLS retains the
-                // target, which the item references weakly.
-                unsafe {
-                    let item = NSMenuItem::initWithTitle_action_keyEquivalent(
-                        mtm.alloc(),
-                        ns_string!("Preferences..."),
-                        Some(sel!(neomacsShowPreferences:)),
-                        ns_string!(","),
-                    );
-                    let target_object: Retained<AnyObject> = target.clone().into();
-                    item.setTarget(Some(&target_object));
-                    item
-                }
-            }
-        };
-        let Ok(index) = isize::try_from(first + offset) else {
-            return false;
-        };
-        app_menu.insertItem_atIndex(&item, index);
-    }
-    true
+fn application_name() -> String {
+    NSBundle::mainBundle()
+        .name()
+        .unwrap_or_else(|| NSProcessInfo::processInfo().processName())
+        .to_string()
 }
 
-/// Install the existing Quit menu and termination routing when winit resumes.
-pub(super) fn install_quit_menu(input_tx: &Sender<InputEvent>) {
+/// Build GNU's 10-entry macOS application menu (`src/nsterm.m:6070-6099`) from
+/// [`GNU_APP_MENU_LAYOUT`], returning `(app_menu, services_menu)`.
+fn build_gnu_application_menu(
+    mtm: objc2::MainThreadMarker,
+    app_name: &str,
+    target: &Retained<QuitRedirect>,
+) -> (Retained<NSMenu>, Retained<NSMenu>) {
+    let app_menu = NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str(app_name));
+    let services_menu = NSMenu::initWithTitle(mtm.alloc(), ns_string!("Services"));
+
+    for entry in GNU_APP_MENU_LAYOUT {
+        match *entry {
+            AppMenuEntry::Separator => {
+                app_menu.addItem(&NSMenuItem::separatorItem(mtm));
+            }
+            AppMenuEntry::Item { action, shortcut } => {
+                let title = NSString::from_str(&action.title(app_name));
+                let key_equivalent = shortcut
+                    .map(|s| NSString::from_str(s.key))
+                    .unwrap_or_else(NSString::new);
+                let (selector, use_redirect_target, attach_services) = match action {
+                    AppMenuAction::About => {
+                        (Some(sel!(orderFrontStandardAboutPanel:)), false, false)
+                    }
+                    AppMenuAction::Preferences => {
+                        (Some(sel!(neomacsShowPreferences:)), true, false)
+                    }
+                    AppMenuAction::ServicesSubmenu => (None, false, true),
+                    AppMenuAction::Hide => (Some(sel!(hide:)), false, false),
+                    AppMenuAction::HideOthers => (Some(sel!(hideOtherApplications:)), false, false),
+                    AppMenuAction::Quit => (Some(sel!(neomacsQuit:)), true, false),
+                };
+                // SAFETY: all selectors are standard AppKit actions or defined
+                // on `QuitRedirect` above with the one-argument menu signature;
+                // main-thread TLS retains `target`, which menu items reference
+                // weakly.
+                let item = unsafe {
+                    let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                        mtm.alloc(),
+                        &title,
+                        selector,
+                        &key_equivalent,
+                    );
+                    if use_redirect_target {
+                        let target_object: Retained<AnyObject> = target.clone().into();
+                        item.setTarget(Some(&target_object));
+                    }
+                    item
+                };
+                if let Some(shortcut) = shortcut {
+                    let mask = match shortcut.modifiers {
+                        AppMenuKeyModifiers::Command => NSEventModifierFlags::Command,
+                        AppMenuKeyModifiers::CommandOption => {
+                            NSEventModifierFlags::Command | NSEventModifierFlags::Option
+                        }
+                    };
+                    item.setKeyEquivalentModifierMask(mask);
+                }
+                if attach_services {
+                    item.setSubmenu(Some(&services_menu));
+                }
+                app_menu.addItem(&item);
+            }
+        }
+    }
+
+    (app_menu, services_menu)
+}
+
+/// Build and install GNU's macOS application menu (`src/nsterm.m:6070-6099`),
+/// replacing winit's default application menu while preserving any existing
+/// top-level menu-bar panes at indices `1..N`.
+pub(super) fn install_application_menu(input_tx: &Sender<InputEvent>) {
     if INSTALLED.with(Cell::get) {
         return;
     }
     let Some(target) = QUIT_REDIRECT.with(|slot| slot.borrow().target.clone()) else {
         return;
     };
-    let app = NSApplication::sharedApplication(target.mtm());
+    let mtm = target.mtm();
+    let app = NSApplication::sharedApplication(mtm);
     install_terminate_override(&app, input_tx);
 
-    let Some(main_menu) = app.mainMenu() else {
-        return;
+    let app_name = application_name();
+    let (app_menu, services_menu) = build_gnu_application_menu(mtm, &app_name, &target);
+
+    let main_menu = app.mainMenu().unwrap_or_else(|| NSMenu::new(mtm));
+    let app_menu_item = if main_menu.numberOfItems() > 0 {
+        main_menu.itemAtIndex(0).unwrap_or_else(|| {
+            let item = NSMenuItem::new(mtm);
+            main_menu.insertItem_atIndex(&item, 0);
+            item
+        })
+    } else {
+        let item = NSMenuItem::new(mtm);
+        main_menu.addItem(&item);
+        item
     };
-    let Some(app_menu) = main_menu.itemAtIndex(0).and_then(|item| item.submenu()) else {
-        return;
-    };
-    if install_preferences_item(&app_menu, &target) {
-        // AppKit retitles the application menu's Preferences item to the
-        // system's current name for it when a main menu is installed, which
-        // is how GNU's "Preferences..." reads "Settings…" on current
-        // systems. Winit installed this menu before the item existed, and
-        // AppKit ignores a menu that is already the main menu, so take it
-        // out and install it again.
-        app.setMainMenu(None);
-        app.setMainMenu(Some(&main_menu));
-    }
-    for index in 0..app_menu.numberOfItems() {
-        let Some(item) = app_menu.itemAtIndex(index) else {
-            continue;
-        };
-        let action = item.action();
-        if action == Some(sel!(neomacsQuit:)) {
-            INSTALLED.with(|installed| installed.set(true));
-            return;
-        }
-        if action != Some(sel!(terminate:)) {
-            continue;
-        }
-        let target_object: Retained<AnyObject> = target.clone().into();
-        // SAFETY: selector is defined above; main-thread TLS retains target.
-        unsafe {
-            item.setAction(Some(sel!(neomacsQuit:)));
-            item.setTarget(Some(&target_object));
-        }
-        INSTALLED.with(|installed| installed.set(true));
-        tracing::info!("AppKit Quit now posts ns-power-off");
-        return;
-    }
+    app_menu_item.setTitle(&NSString::from_str(&app_name));
+    app_menu_item.setSubmenu(Some(&app_menu));
+    app.setServicesMenu(Some(&services_menu));
+
+    // AppKit retitles the application menu's Preferences item to the system's
+    // current name for it (e.g. `Settings…` on modern macOS) when a main menu
+    // is installed, and ignores a menu that is already the main menu, so clear
+    // and reinstall `main_menu` once after replacing slot 0.
+    app.setMainMenu(None);
+    app.setMainMenu(Some(&main_menu));
+
+    INSTALLED.with(|installed| installed.set(true));
+    tracing::info!(
+        "Installed GNU macOS application menu (Quit -> ns-power-off, Preferences -> ns-show-prefs)"
+    );
 }

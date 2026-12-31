@@ -63,9 +63,9 @@ pub(in super::super) fn monitor_topology_changed(
 }
 
 pub(in super::super) fn on_resumed(app: &mut RenderApp, event_loop: &dyn ActiveEventLoop) {
-    // winit has installed the AppKit application menu by the time surfaces are
-    // requested; route its Quit command through Emacs.
-    crate::render_thread::macos_quit_redirect::install_quit_menu(&app.comms.input_tx);
+    // Build GNU's macOS application menu (nsterm.m:6070-6099) and install
+    // termination/Preferences routing before attaching Emacs menu-bar panes.
+    crate::render_thread::macos_quit_redirect::install_application_menu(&app.comms.input_tx);
     app.macos_menu_bar.install(
         &app.comms.input_tx,
         &app.comms.cmd_rx,
@@ -85,9 +85,9 @@ pub(in super::super) fn on_clipboard_initialized(app: &mut RenderApp) {
 }
 
 pub(in super::super) fn on_about_to_wait_start(app: &mut RenderApp) {
-    // An application Quit that found a full input queue is retried here rather
-    // than dropped or blocked on the AppKit main thread.
-    crate::render_thread::macos_quit_redirect::deliver_pending_quit(&app.comms.input_tx);
+    // Native application requests (Quit / Preferences) that found a full input
+    // queue are retried here rather than dropped or blocked on the AppKit main thread.
+    crate::render_thread::macos_quit_redirect::deliver_pending_requests(&app.comms.input_tx);
 }
 
 pub(in super::super) fn service_test_controls(app: &mut RenderApp) {
@@ -101,7 +101,7 @@ pub(in super::super) fn next_platform_deadline(
 ) -> Option<std::time::Instant> {
     // Retry native application requests even when no new event arrives.
     let files_pending = crate::render_thread::macos_quit_redirect::deliver_pending_files();
-    if files_pending || crate::render_thread::macos_quit_redirect::quit_is_pending() {
+    if files_pending || crate::render_thread::macos_quit_redirect::has_pending_requests() {
         const INPUT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
         Some(now.plus(INPUT_RETRY_INTERVAL).into_instant())
     } else {

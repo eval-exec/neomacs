@@ -1,7 +1,8 @@
-//! Native Quit routing and native termination confirmation are separate policies.
+//! Native application-menu layout, routing, durable queueing, and termination confirmation.
 
 use crate::thread_comm::InputEvent;
 use crossbeam_channel::{Sender, TrySendError};
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The delegate's answer is independent of the semantic Quit input route.
@@ -66,31 +67,116 @@ pub(super) fn route(trigger: MenuTrigger) -> MenuRoute {
     }
 }
 
-/// One item this backend adds to the application menu winit built.
+/// Modifier mask for a macOS application-menu key equivalent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AppMenuInsertion {
-    Preferences,
-    Separator,
+pub(super) enum AppMenuKeyModifiers {
+    Command,
+    CommandOption,
 }
 
-/// Where Preferences goes, as the first index and the items inserted from it.
-///
-/// GNU's application menu begins About, separator, Preferences, separator,
-/// Services (nsterm.m:6070-6084). Winit's begins About, separator, Services,
-/// so Preferences and one separator follow the separator it already has. A
-/// menu without that separator, or without About, still gets a Preferences
-/// item that is set apart from its neighbors.
-pub(super) fn preferences_insertions(
-    about_index: Option<usize>,
-    separator_follows_about: bool,
-) -> (usize, &'static [AppMenuInsertion]) {
-    use AppMenuInsertion::{Preferences, Separator};
-    match (about_index, separator_follows_about) {
-        (Some(about), true) => (about + 2, &[Preferences, Separator]),
-        (Some(about), false) => (about + 1, &[Separator, Preferences, Separator]),
-        (None, _) => (0, &[Preferences, Separator]),
+/// Key equivalent attached to a macOS application-menu item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AppMenuShortcut {
+    pub(super) key: &'static str,
+    pub(super) modifiers: AppMenuKeyModifiers,
+}
+
+/// Semantic action of a non-separator macOS application-menu item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AppMenuAction {
+    About,
+    Preferences,
+    ServicesSubmenu,
+    Hide,
+    HideOthers,
+    Quit,
+}
+
+impl AppMenuAction {
+    /// Title passed to AppKit when constructing the application menu.
+    ///
+    /// Matches GNU `src/nsterm.m:6070-6099` with the running application's
+    /// process/bundle name substituted in `About`, `Hide`, and `Quit`.
+    /// AppKit retitles `Preferences...` to the current OS label (`Settings…` on
+    /// modern macOS) when `[NSApp setMainMenu:]` installs the menu.
+    pub(super) fn title(self, app_name: &str) -> Cow<'static, str> {
+        match self {
+            Self::About => Cow::Owned(format!("About {app_name}")),
+            Self::Preferences => Cow::Borrowed("Preferences..."),
+            Self::ServicesSubmenu => Cow::Borrowed("Services"),
+            Self::Hide => Cow::Owned(format!("Hide {app_name}")),
+            Self::HideOthers => Cow::Borrowed("Hide Others"),
+            Self::Quit => Cow::Owned(format!("Quit {app_name}")),
+        }
     }
 }
+
+/// One entry in GNU's macOS application menu (`src/nsterm.m:6070-6099`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AppMenuEntry {
+    Separator,
+    Item {
+        action: AppMenuAction,
+        shortcut: Option<AppMenuShortcut>,
+    },
+}
+
+/// Canonical 10-entry GNU Emacs macOS application menu (`src/nsterm.m:6070-6099`):
+/// 0: About <App>
+/// 1: separator
+/// 2: Preferences... (⌘,)
+/// 3: separator
+/// 4: Services (submenu)
+/// 5: separator
+/// 6: Hide <App> (⌘H)
+/// 7: Hide Others (⌥⌘H)
+/// 8: separator
+/// 9: Quit <App> (⌘Q)
+///
+/// Owning this layout directly replaces patching winit's default menu, which
+/// omits the separator after Services and adds an extra Show All item.
+pub(super) const GNU_APP_MENU_LAYOUT: &[AppMenuEntry] = &[
+    AppMenuEntry::Item {
+        action: AppMenuAction::About,
+        shortcut: None,
+    },
+    AppMenuEntry::Separator,
+    AppMenuEntry::Item {
+        action: AppMenuAction::Preferences,
+        shortcut: Some(AppMenuShortcut {
+            key: ",",
+            modifiers: AppMenuKeyModifiers::Command,
+        }),
+    },
+    AppMenuEntry::Separator,
+    AppMenuEntry::Item {
+        action: AppMenuAction::ServicesSubmenu,
+        shortcut: None,
+    },
+    AppMenuEntry::Separator,
+    AppMenuEntry::Item {
+        action: AppMenuAction::Hide,
+        shortcut: Some(AppMenuShortcut {
+            key: "h",
+            modifiers: AppMenuKeyModifiers::Command,
+        }),
+    },
+    AppMenuEntry::Item {
+        action: AppMenuAction::HideOthers,
+        shortcut: Some(AppMenuShortcut {
+            key: "h",
+            modifiers: AppMenuKeyModifiers::CommandOption,
+        }),
+    },
+    AppMenuEntry::Separator,
+    AppMenuEntry::Item {
+        action: AppMenuAction::Quit,
+        shortcut: Some(AppMenuShortcut {
+            key: "q",
+            modifiers: AppMenuKeyModifiers::Command,
+        }),
+    },
+];
 
 /// Which live keyboard view receives the original command-key event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,47 +204,120 @@ pub(super) fn select_keyboard_view(
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum QuitDelivery {
+/// Semantic native application action queued to the Lisp input loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ApplicationAction {
+    Quit,
+    ShowPreferences,
+}
+
+impl ApplicationAction {
+    pub(super) const fn into_input_event(self) -> InputEvent {
+        match self {
+            Self::Quit => InputEvent::ApplicationQuit { emacs_frame_id: 0 },
+            Self::ShowPreferences => InputEvent::ApplicationShowPreferences { emacs_frame_id: 0 },
+        }
+    }
+
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Quit => "Quit",
+            Self::ShowPreferences => "Preferences",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ApplicationRequestDelivery {
     Delivered,
     Deferred,
     Disconnected,
 }
 
-/// Coalesce a request while the bounded frontend queue has no capacity.
-/// AppKit must never block; the event loop retries after draining input.
-pub(super) struct PendingApplicationQuit {
+/// Coalesce one native application request while the bounded frontend queue has
+/// no capacity. AppKit must never block; the event loop retries after draining
+/// input (`thread_comm.rs`: both `ApplicationQuit` and
+/// `ApplicationShowPreferences` are durable non-droppable events).
+struct PendingApplicationRequest {
+    action: ApplicationAction,
     pending: AtomicBool,
 }
 
-impl PendingApplicationQuit {
-    pub(super) const fn new() -> Self {
+impl PendingApplicationRequest {
+    const fn new(action: ApplicationAction) -> Self {
         Self {
+            action,
             pending: AtomicBool::new(false),
         }
     }
 
-    pub(super) fn is_pending(&self) -> bool {
+    fn is_pending(&self) -> bool {
         self.pending.load(Ordering::Acquire)
     }
 
-    /// GNU's native terminate: always posts a semantic application request;
-    /// it neither consults key bindings nor runs the delegate's confirmation.
-    pub(super) fn native_terminate(&self, input: &Sender<InputEvent>) -> QuitDelivery {
-        match input.try_send(InputEvent::ApplicationQuit { emacs_frame_id: 0 }) {
-            Ok(()) => QuitDelivery::Delivered,
+    fn send(&self, input: &Sender<InputEvent>) -> ApplicationRequestDelivery {
+        match input.try_send(self.action.into_input_event()) {
+            Ok(()) => ApplicationRequestDelivery::Delivered,
             Err(TrySendError::Full(_)) => {
                 self.pending.store(true, Ordering::Release);
-                QuitDelivery::Deferred
+                ApplicationRequestDelivery::Deferred
             }
-            Err(TrySendError::Disconnected(_)) => QuitDelivery::Disconnected,
+            Err(TrySendError::Disconnected(_)) => ApplicationRequestDelivery::Disconnected,
         }
     }
 
-    pub(super) fn retry(&self, input: &Sender<InputEvent>) -> Option<QuitDelivery> {
+    fn retry(&self, input: &Sender<InputEvent>) -> Option<ApplicationRequestDelivery> {
         self.pending
             .swap(false, Ordering::AcqRel)
-            .then(|| self.native_terminate(input))
+            .then(|| self.send(input))
+    }
+}
+
+/// Durable retry slots for native application-menu actions that cannot block
+/// the AppKit main thread.
+pub(super) struct PendingApplicationRequests {
+    quit: PendingApplicationRequest,
+    show_preferences: PendingApplicationRequest,
+}
+
+impl PendingApplicationRequests {
+    pub(super) const fn new() -> Self {
+        Self {
+            quit: PendingApplicationRequest::new(ApplicationAction::Quit),
+            show_preferences: PendingApplicationRequest::new(ApplicationAction::ShowPreferences),
+        }
+    }
+
+    fn slot(&self, action: ApplicationAction) -> &PendingApplicationRequest {
+        match action {
+            ApplicationAction::Quit => &self.quit,
+            ApplicationAction::ShowPreferences => &self.show_preferences,
+        }
+    }
+
+    pub(super) fn is_pending(&self) -> bool {
+        self.quit.is_pending() || self.show_preferences.is_pending()
+    }
+
+    pub(super) fn send(
+        &self,
+        action: ApplicationAction,
+        input: &Sender<InputEvent>,
+    ) -> ApplicationRequestDelivery {
+        self.slot(action).send(input)
+    }
+
+    pub(super) fn retry_all(
+        &self,
+        input: &Sender<InputEvent>,
+    ) -> [(ApplicationAction, Option<ApplicationRequestDelivery>); 2] {
+        [
+            (ApplicationAction::Quit, self.quit.retry(input)),
+            (
+                ApplicationAction::ShowPreferences,
+                self.show_preferences.retry(input),
+            ),
+        ]
     }
 }
 
@@ -168,15 +327,76 @@ mod tests {
 
     #[test]
     fn application_quit_queues_a_semantic_request_instead_of_super_q() {
+        assert_eq!(ApplicationAction::Quit.label(), "Quit");
+        assert_eq!(ApplicationAction::ShowPreferences.label(), "Preferences");
         let (tx, rx) = crossbeam_channel::bounded(1);
-        let quit = PendingApplicationQuit::new();
-        assert_eq!(quit.native_terminate(&tx), QuitDelivery::Delivered);
+        let pending = PendingApplicationRequests::new();
+        assert_eq!(
+            pending.send(ApplicationAction::Quit, &tx),
+            ApplicationRequestDelivery::Delivered
+        );
         assert!(matches!(
             rx.recv().unwrap(),
             InputEvent::ApplicationQuit { emacs_frame_id: 0 }
         ));
-        assert!(!quit.is_pending());
-        assert_eq!(quit.retry(&tx), None);
+        assert!(!pending.is_pending());
+        assert_eq!(
+            pending.retry_all(&tx),
+            [
+                (ApplicationAction::Quit, None),
+                (ApplicationAction::ShowPreferences, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn application_show_preferences_queues_and_retries_after_queue_capacity_returns() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        tx.send(InputEvent::WindowClose { emacs_frame_id: 42 })
+            .unwrap();
+        let pending = PendingApplicationRequests::new();
+        assert_eq!(
+            pending.send(ApplicationAction::ShowPreferences, &tx),
+            ApplicationRequestDelivery::Deferred
+        );
+        assert!(pending.is_pending());
+        assert_eq!(
+            pending.retry_all(&tx),
+            [
+                (ApplicationAction::Quit, None),
+                (
+                    ApplicationAction::ShowPreferences,
+                    Some(ApplicationRequestDelivery::Deferred)
+                ),
+            ]
+        );
+        assert!(pending.is_pending());
+        assert!(matches!(
+            rx.recv().unwrap(),
+            InputEvent::WindowClose { emacs_frame_id: 42 }
+        ));
+        assert_eq!(
+            pending.retry_all(&tx),
+            [
+                (ApplicationAction::Quit, None),
+                (
+                    ApplicationAction::ShowPreferences,
+                    Some(ApplicationRequestDelivery::Delivered)
+                ),
+            ]
+        );
+        assert!(matches!(
+            rx.recv().unwrap(),
+            InputEvent::ApplicationShowPreferences { emacs_frame_id: 0 }
+        ));
+        assert!(!pending.is_pending());
+        assert_eq!(
+            pending.retry_all(&tx),
+            [
+                (ApplicationAction::Quit, None),
+                (ApplicationAction::ShowPreferences, None),
+            ]
+        );
     }
 
     #[test]
@@ -184,35 +404,136 @@ mod tests {
         let (tx, rx) = crossbeam_channel::bounded(1);
         tx.send(InputEvent::WindowClose { emacs_frame_id: 42 })
             .unwrap();
-        let quit = PendingApplicationQuit::new();
-        assert_eq!(quit.native_terminate(&tx), QuitDelivery::Deferred);
-        assert!(quit.is_pending());
-        assert_eq!(quit.retry(&tx), Some(QuitDelivery::Deferred));
-        assert!(quit.is_pending());
+        let pending = PendingApplicationRequests::new();
+        assert_eq!(
+            pending.send(ApplicationAction::Quit, &tx),
+            ApplicationRequestDelivery::Deferred
+        );
+        assert!(pending.is_pending());
+        assert_eq!(
+            pending.retry_all(&tx),
+            [
+                (
+                    ApplicationAction::Quit,
+                    Some(ApplicationRequestDelivery::Deferred)
+                ),
+                (ApplicationAction::ShowPreferences, None),
+            ]
+        );
+        assert!(pending.is_pending());
         assert!(matches!(
             rx.recv().unwrap(),
             InputEvent::WindowClose { emacs_frame_id: 42 }
         ));
-        assert_eq!(quit.retry(&tx), Some(QuitDelivery::Delivered));
+        assert_eq!(
+            pending.retry_all(&tx),
+            [
+                (
+                    ApplicationAction::Quit,
+                    Some(ApplicationRequestDelivery::Delivered)
+                ),
+                (ApplicationAction::ShowPreferences, None),
+            ]
+        );
         assert!(matches!(
             rx.recv().unwrap(),
             InputEvent::ApplicationQuit { emacs_frame_id: 0 }
         ));
-        assert!(!quit.is_pending());
-        assert_eq!(quit.retry(&tx), None);
+        assert!(!pending.is_pending());
     }
 
     #[test]
-    fn disconnected_application_quit_does_not_keep_retrying() {
+    fn deferred_quit_and_preferences_both_drain_independently() {
         let (tx, rx) = crossbeam_channel::bounded(1);
         tx.send(InputEvent::WindowClose { emacs_frame_id: 42 })
             .unwrap();
-        let quit = PendingApplicationQuit::new();
-        assert_eq!(quit.native_terminate(&tx), QuitDelivery::Deferred);
+        let pending = PendingApplicationRequests::new();
+        assert_eq!(
+            pending.send(ApplicationAction::ShowPreferences, &tx),
+            ApplicationRequestDelivery::Deferred
+        );
+        assert_eq!(
+            pending.send(ApplicationAction::Quit, &tx),
+            ApplicationRequestDelivery::Deferred
+        );
+        assert!(pending.is_pending());
+
+        // Free one slot: Quit delivers first, Preferences stays deferred.
+        let _ = rx.recv().unwrap();
+        assert_eq!(
+            pending.retry_all(&tx),
+            [
+                (
+                    ApplicationAction::Quit,
+                    Some(ApplicationRequestDelivery::Delivered)
+                ),
+                (
+                    ApplicationAction::ShowPreferences,
+                    Some(ApplicationRequestDelivery::Deferred)
+                ),
+            ]
+        );
+        assert!(pending.is_pending());
+        assert!(matches!(
+            rx.recv().unwrap(),
+            InputEvent::ApplicationQuit { emacs_frame_id: 0 }
+        ));
+
+        // Free the slot again: Preferences delivers next.
+        assert_eq!(
+            pending.retry_all(&tx),
+            [
+                (ApplicationAction::Quit, None),
+                (
+                    ApplicationAction::ShowPreferences,
+                    Some(ApplicationRequestDelivery::Delivered)
+                ),
+            ]
+        );
+        assert!(matches!(
+            rx.recv().unwrap(),
+            InputEvent::ApplicationShowPreferences { emacs_frame_id: 0 }
+        ));
+        assert!(!pending.is_pending());
+    }
+
+    #[test]
+    fn disconnected_application_requests_do_not_keep_retrying() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        tx.send(InputEvent::WindowClose { emacs_frame_id: 42 })
+            .unwrap();
+        let pending = PendingApplicationRequests::new();
+        assert_eq!(
+            pending.send(ApplicationAction::Quit, &tx),
+            ApplicationRequestDelivery::Deferred
+        );
+        assert_eq!(
+            pending.send(ApplicationAction::ShowPreferences, &tx),
+            ApplicationRequestDelivery::Deferred
+        );
         drop(rx);
-        assert_eq!(quit.retry(&tx), Some(QuitDelivery::Disconnected));
-        assert!(!quit.is_pending());
-        assert_eq!(quit.native_terminate(&tx), QuitDelivery::Disconnected);
+        assert_eq!(
+            pending.retry_all(&tx),
+            [
+                (
+                    ApplicationAction::Quit,
+                    Some(ApplicationRequestDelivery::Disconnected)
+                ),
+                (
+                    ApplicationAction::ShowPreferences,
+                    Some(ApplicationRequestDelivery::Disconnected)
+                ),
+            ]
+        );
+        assert!(!pending.is_pending());
+        assert_eq!(
+            pending.send(ApplicationAction::Quit, &tx),
+            ApplicationRequestDelivery::Disconnected
+        );
+        assert_eq!(
+            pending.send(ApplicationAction::ShowPreferences, &tx),
+            ApplicationRequestDelivery::Disconnected
+        );
     }
 
     #[test]
@@ -258,33 +579,67 @@ mod tests {
     }
 
     #[test]
-    fn preferences_follows_about_and_its_separator_as_in_gnu() {
-        use AppMenuInsertion::{Preferences, Separator};
-        // Winit: About, separator, Services. GNU (nsterm.m:6070-6084):
-        // About, separator, Preferences, separator, Services.
+    fn gnu_app_menu_layout_matches_nsterm_exact_ten_entries() {
+        // GNU src/nsterm.m:6070-6099:
+        // 0: About <App>
+        // 1: separator
+        // 2: Preferences... (⌘,)
+        // 3: separator
+        // 4: Services (submenu)
+        // 5: separator
+        // 6: Hide <App> (⌘H)
+        // 7: Hide Others (⌥⌘H)
+        // 8: separator
+        // 9: Quit <App> (⌘Q)
+        assert_eq!(GNU_APP_MENU_LAYOUT.len(), 10);
+        let rendered: Vec<(Option<String>, Option<AppMenuShortcut>)> = GNU_APP_MENU_LAYOUT
+            .iter()
+            .map(|entry| match entry {
+                AppMenuEntry::Separator => (None, None),
+                AppMenuEntry::Item { action, shortcut } => {
+                    (Some(action.title("Neomacs").into_owned()), *shortcut)
+                }
+            })
+            .collect();
         assert_eq!(
-            preferences_insertions(Some(0), true),
-            (2, &[Preferences, Separator][..])
+            rendered,
+            vec![
+                (Some("About Neomacs".to_owned()), None),
+                (None, None),
+                (
+                    Some("Preferences...".to_owned()),
+                    Some(AppMenuShortcut {
+                        key: ",",
+                        modifiers: AppMenuKeyModifiers::Command,
+                    }),
+                ),
+                (None, None),
+                (Some("Services".to_owned()), None),
+                (None, None),
+                (
+                    Some("Hide Neomacs".to_owned()),
+                    Some(AppMenuShortcut {
+                        key: "h",
+                        modifiers: AppMenuKeyModifiers::Command,
+                    }),
+                ),
+                (
+                    Some("Hide Others".to_owned()),
+                    Some(AppMenuShortcut {
+                        key: "h",
+                        modifiers: AppMenuKeyModifiers::CommandOption,
+                    }),
+                ),
+                (None, None),
+                (
+                    Some("Quit Neomacs".to_owned()),
+                    Some(AppMenuShortcut {
+                        key: "q",
+                        modifiers: AppMenuKeyModifiers::Command,
+                    }),
+                ),
+            ]
         );
-    }
-
-    #[test]
-    fn preferences_is_set_apart_when_the_menu_is_not_winits() {
-        use AppMenuInsertion::{Preferences, Separator};
-        assert_eq!(
-            preferences_insertions(Some(0), false),
-            (1, &[Separator, Preferences, Separator][..])
-        );
-        assert_eq!(
-            preferences_insertions(Some(3), true),
-            (5, &[Preferences, Separator][..])
-        );
-        for separator_follows_about in [false, true] {
-            assert_eq!(
-                preferences_insertions(None, separator_follows_about),
-                (0, &[Preferences, Separator][..])
-            );
-        }
     }
 
     #[test]

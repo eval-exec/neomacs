@@ -1266,6 +1266,9 @@ fn application_menu_items(mtm: MainThreadMarker) -> Vec<serde_json::Value> {
                 "key_equivalent": item.keyEquivalent().to_string(),
                 "command_only": item.keyEquivalentModifierMask()
                     == NSEventModifierFlags::Command,
+                "command_option": item.keyEquivalentModifierMask()
+                    == (NSEventModifierFlags::Command | NSEventModifierFlags::Option),
+                "has_submenu": item.submenu().is_some(),
             })
         })
         .collect()
