@@ -81,6 +81,18 @@ pub(in crate::buffer) mod file_replace {
             let permit = permit(id);
             self.insert_lisp_string_into_buffer(&permit, text)
         }
+
+        /// Zero-copy companion to [`Self::insert_file_replace_unhooked`] for
+        /// pre-measured source bytes already in the buffer's multibyte mode.
+        pub fn insert_file_replace_unhooked_measured_bytes(
+            &mut self,
+            id: BufferId,
+            bytes: &[u8],
+            char_len: crate::buffer::CharLen,
+        ) -> Option<()> {
+            let permit = permit(id);
+            self.insert_measured_emacs_bytes_into_buffer(&permit, bytes, char_len)
+        }
     }
 }
 
@@ -103,6 +115,18 @@ pub(in crate::buffer) mod prepared_file {
             let permit = permit(id);
             self.insert_lisp_string_into_buffer(&permit, text)
         }
+
+        /// Zero-copy companion to [`Self::insert_prepared_file_storage`] for
+        /// pre-measured source bytes already in the buffer's multibyte mode.
+        pub fn insert_prepared_file_measured_bytes(
+            &mut self,
+            id: BufferId,
+            bytes: &[u8],
+            char_len: crate::buffer::CharLen,
+        ) -> Option<()> {
+            let permit = permit(id);
+            self.insert_measured_emacs_bytes_into_buffer(&permit, bytes, char_len)
+        }
     }
 
     impl BufferManagerMut<'_> {
@@ -113,6 +137,18 @@ pub(in crate::buffer) mod prepared_file {
         ) -> Option<()> {
             let permit = permit(id);
             self.insert_lisp_string_into_buffer(&permit, text)
+        }
+
+        /// Zero-copy companion to [`Self::insert_prepared_file_storage`] for
+        /// pre-measured source bytes already in the buffer's multibyte mode.
+        pub fn insert_prepared_file_measured_bytes(
+            &mut self,
+            id: BufferId,
+            bytes: &[u8],
+            char_len: crate::buffer::CharLen,
+        ) -> Option<()> {
+            let permit = permit(id);
+            self.insert_measured_emacs_bytes_into_buffer(&permit, bytes, char_len)
         }
     }
 }
