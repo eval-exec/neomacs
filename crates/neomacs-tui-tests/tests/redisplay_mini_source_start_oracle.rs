@@ -54,9 +54,10 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
       (run-with-timer 0 nil #'exit-minibuffer))
      (read-from-minibuffer "probe: ")))
    (kill-emacs 0))
-  (error (with-temp-file (getenv "D5_MINI_START_OUT")
-           (insert "ERROR: " (prin1-to-string data))) (kill-emacs 1))))
-(run-with-timer 0.1 nil #'d5-mini-start-main)
+  (t (with-temp-file (getenv "D5_MINI_START_OUT")
+       (insert "ERROR: " (prin1-to-string data))) (kill-emacs 1))))
+(add-hook 'window-setup-hook
+          (lambda () (run-with-timer 0 nil #'d5-mini-start-main)))
 "##;
 
 struct ProbeCapture {
@@ -99,12 +100,18 @@ fn probe(program: PathBuf, case: &str, gnu: bool) -> ProbeCapture {
         "{case} process did not finish, grid:\n{}",
         session.text_grid().join("\n")
     );
+    let grid_on_missing = || session.text_grid().join("\n");
     let capture = ProbeCapture {
         _artifacts: neomacs_test_env::TestScratchDir::new("mini-source-start-captures")
             .expect("create mini source-start capture artifacts"),
-        full: std::fs::read_to_string(output).expect("full oracle trace"),
-        contract: std::fs::read_to_string(contract).expect("owned mini source-start contract"),
-        residual: std::fs::read_to_string(residual).expect("main window-end residual"),
+        full: std::fs::read_to_string(&output).unwrap_or_else(|err| {
+            panic!(
+                "{case} (gnu={gnu}) missing full oracle trace ({err}); grid:\n{}",
+                grid_on_missing()
+            )
+        }),
+        contract: std::fs::read_to_string(&contract).expect("owned mini source-start contract"),
+        residual: std::fs::read_to_string(&residual).expect("main window-end residual"),
     };
     assert!(
         !capture.full.starts_with("ERROR:"),
