@@ -19,6 +19,7 @@ use crate::buffer_source::walk::{BufferSourceRewind, BufferSourceWalk};
 use crate::coords::layout_i64_char_pos_to_lisp_char_pos;
 use crate::display_face_ref::render_face_ref_id;
 use crate::display_item::BufferDisplayPropertyReplacementItem;
+use crate::display_property::DisplayReplacementProperty;
 use crate::display_row::face_state::DisplayRowActiveFaceState;
 use crate::display_row::geometry::DisplayRowFlagKind;
 use crate::display_row::overlay_string::OverlayStringRenderPositions;
@@ -578,6 +579,7 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
     where
         'surface: 'request,
     {
+        let covered_char = self.record_word_wrap_before_replacement(&replacement, buffer);
         let mut moved_to_next_row = false;
         loop {
             // GNU removes the element and re-produces it on the next row only
@@ -608,7 +610,14 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
                 0.0,
                 self.loop_context.char_height(),
                 self.active_face_state,
-                self.state.progress.row_progress().x() + hscroll_offset_px,
+                self.state.progress.row_progress().x()
+                    + hscroll_offset_px
+                    + self
+                        .state
+                        .progress
+                        .row_position()
+                        .tab_coordinates()
+                        .continued_px(),
                 self.state.progress.row_position(),
             );
             let rendered_state = BufferDisplayPropertyTextReplacementRenderState::new(
@@ -637,7 +646,15 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
                 )
             };
             match outcome {
-                BufferDisplayPropertyTextReplacementApplyOutcome::Applied => return true,
+                BufferDisplayPropertyTextReplacementApplyOutcome::Applied => {
+                    if let Some(ch) = covered_char {
+                        self.state
+                            .row_carryover
+                            .word_wrap
+                            .allow_after_current_char(ch);
+                    }
+                    return true;
+                }
                 BufferDisplayPropertyTextReplacementApplyOutcome::RefusedWhole => {
                     // `wrap_row_used > 0`: a break candidate stands earlier on
                     // this row, so the word in front of the element moves down
@@ -686,6 +703,47 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
                 BufferDisplayPropertyTextReplacementApplyOutcome::Stop => return false,
             }
         }
+    }
+
+    /// Save a break point before a space or an image, if the row may break
+    /// there, and return the character that decides whether it may break after
+    /// it. GNU `IT_DISPLAYING_WHITESPACE` looks at the first character such an
+    /// element covers (src/xdisp.c:538).
+    fn record_word_wrap_before_replacement<B: LayoutBufferView>(
+        &mut self,
+        replacement: &BufferDisplayPropertyReplacementItem,
+        buffer: &B,
+    ) -> Option<char> {
+        if !self.state.row_carryover.word_wrap.is_enabled() {
+            return None;
+        }
+        match replacement.descriptor().classification().replacement()? {
+            DisplayReplacementProperty::Stretch(_) | DisplayReplacementProperty::Media(_) => {}
+            // The characters of a string count themselves, and the others show
+            // nothing in the line.
+            DisplayReplacementProperty::String
+            | DisplayReplacementProperty::Fringe(_)
+            | DisplayReplacementProperty::Margin(_) => return None,
+        }
+        let source_position = self.state.progress.source_position();
+        let covered = source_position
+            .peek_step_char(crate::unicode::EmacsTextSlice::new(
+                self.text,
+                buffer.layout_text_storage(),
+            ))?
+            .ch();
+        self.state.row_carryover.word_wrap.record_source_candidate(
+            covered,
+            DisplaySourceResumeCursor::AfterOverlayStrings(source_position),
+            &self.state.source_render,
+            self.state.progress.row_position(),
+            self.state
+                .row_build
+                .row_extend
+                .value_on(self.state.row_build.row_geometry)
+                .copied(),
+        );
+        Some(covered)
     }
 
     /// The row's word-wrap break candidate, when rewinding to it would put the

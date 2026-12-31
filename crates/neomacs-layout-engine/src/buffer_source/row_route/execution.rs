@@ -737,7 +737,12 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                             0.0,
                             loop_context.char_height(),
                             active_face_state,
-                            self.progress.row_progress().x(),
+                            self.progress.row_progress().x()
+                                + self
+                                    .progress
+                                    .row_position()
+                                    .tab_coordinates()
+                                    .continued_px(),
                             self.progress.row_position(),
                         );
                     // `render_and_report_refusal`: a replacement the row
