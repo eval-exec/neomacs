@@ -27,35 +27,58 @@ pub(super) struct Bridge {
 
 #[derive(Default)]
 struct SurfacePool {
+    surfaces: Vec<PoolSlot>,
+}
+
+struct PoolSlot {
     size: (u32, u32),
-    surfaces: Vec<Arc<DmaBufSurface>>,
+    surface: Arc<DmaBufSurface>,
 }
 
 impl SurfacePool {
+    // Only the decoder worker can acquire a slot. Once a slot is free it
+    // stays available until this worker pulls and copies the next sample.
+    fn full(&self) -> bool {
+        self.surfaces.len() == CAPACITY
+            && self
+                .surfaces
+                .iter()
+                .all(|slot| Arc::strong_count(&slot.surface) > 1)
+    }
+
     fn acquire(
         &mut self,
         size: (u32, u32),
         allocate: impl FnOnce() -> Result<DmaBufSurface, String>,
     ) -> Result<Option<Arc<DmaBufSurface>>, String> {
-        if size != self.size {
-            self.surfaces.clear();
-            self.size = size;
-        }
-        // The importer holds the lease through Vulkan retirement, not merely
-        // until submission. Never overwrite an in-flight allocation.
-        if let Some(slot) = self.surfaces.iter().find(|s| Arc::strong_count(s) == 1) {
-            return Ok(Some(Arc::clone(slot)));
+        // A resize invalidates unused slots, not the leases still being
+        // sampled by Vulkan. Count those against the same global limit.
+        self.surfaces
+            .retain(|slot| slot.size == size || Arc::strong_count(&slot.surface) > 1);
+        if let Some(slot) = self
+            .surfaces
+            .iter()
+            .find(|slot| slot.size == size && Arc::strong_count(&slot.surface) == 1)
+        {
+            return Ok(Some(Arc::clone(&slot.surface)));
         }
         if self.surfaces.len() == CAPACITY {
             return Ok(None);
         }
         let slot = Arc::new(allocate()?);
-        self.surfaces.push(Arc::clone(&slot));
+        self.surfaces.push(PoolSlot {
+            size,
+            surface: Arc::clone(&slot),
+        });
         Ok(Some(slot))
     }
 }
 
 impl Bridge {
+    pub(super) fn full(&self) -> bool {
+        self.pool.full()
+    }
+
     pub(super) fn open(node: LinuxDrmDevice, modifiers: Arc<[u64]>) -> Option<Self> {
         let path = node.render_node();
         if LinuxDrmDevice::from_path(&path) != Some(node) {
@@ -145,6 +168,16 @@ impl Bridge {
     }
 }
 
+// The packed Vulkan view and frame metadata both assume sRGB.
+fn gl_caps() -> gst::Caps {
+    gst::Caps::builder("video/x-raw")
+        .features(["memory:GLMemory"])
+        .field("format", "RGBA")
+        .field("colorimetry", "sRGB")
+        .field("texture-target", "2D")
+        .build()
+}
+
 /// Probe only a local file, before processing playback commands. The filter
 /// requires GL input (no CPU upload). gldownload passes GL through until the
 /// existing bounded renegotiation path requests system memory.
@@ -168,13 +201,9 @@ pub(super) fn preroll(
     bin.add_pad(&pad).map_err(|e| e.to_string())?;
     bin.add(appsink).map_err(|e| e.to_string())?;
     let attempt = || -> Result<(), String> {
-        download.link(appsink).map_err(|e| e.to_string())?;
-        let caps = gst::Caps::builder("video/x-raw")
-            .features(["memory:GLMemory"])
-            .field("format", "RGBA")
-            .field("texture-target", "2D")
-            .build();
+        let caps = gl_caps();
         appsink.set_caps(Some(&caps));
+        download.link(appsink).map_err(|e| e.to_string())?;
         pipeline.set_property("video-sink", &bin);
         pipeline
             .set_state(gst::State::Paused)
@@ -270,6 +299,19 @@ fn blit(
     result
 }
 
+// This context is shared with GStreamer. Clear prior errors, but never
+// spin on a lost context or a driver that keeps returning errors.
+fn clear_prior_errors(mut get_error: impl FnMut() -> u32) -> Result<(), String> {
+    for _ in 0..16 {
+        match get_error() {
+            glow::NO_ERROR => return Ok(()),
+            glow::CONTEXT_LOST => return Err("GL context lost".into()),
+            error => tracing::debug!(error, "GL error predating video transfer"),
+        }
+    }
+    Err("could not clear prior GL errors".into())
+}
+
 fn draw(
     gl: &glow::Context,
     src: glow::NativeTexture,
@@ -284,6 +326,7 @@ fn draw(
     unsafe {
         let target: unsafe extern "system" fn(u32, *mut std::ffi::c_void) =
             std::mem::transmute(target);
+        clear_prior_errors(|| gl.get_error())?;
         let texture = gl.create_texture()?;
         let mut fbos = Vec::new();
         let old_read = gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING);
@@ -374,7 +417,9 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        assert!(pool.full());
         drop(retained);
+        assert!(!pool.full());
         let reused = pool
             .acquire((32, 32), || panic!("allocated instead of reusing"))
             .unwrap()
@@ -392,5 +437,46 @@ mod tests {
         );
         assert!(pool.surfaces.is_empty());
         assert!(pool.acquire((64, 32), surface).unwrap().is_some());
+    }
+
+    #[test]
+    fn resizing_counts_leases_from_every_generation() {
+        let mut pool = SurfacePool::default();
+        let mut leases: Vec<_> = (0..CAPACITY)
+            .map(|i| pool.acquire((32 + i as u32, 32), surface).unwrap().unwrap())
+            .collect();
+        assert!(pool.acquire((128, 32), surface).unwrap().is_none());
+        drop(leases.remove(0));
+        let replacement = pool.acquire((128, 32), surface).unwrap().unwrap();
+        assert!(pool.acquire((256, 32), surface).unwrap().is_none());
+        drop(replacement);
+    }
+
+    #[test]
+    fn packed_gl_output_requires_srgb() {
+        gst::init().unwrap();
+        assert_eq!(
+            gl_caps()
+                .structure(0)
+                .unwrap()
+                .get::<String>("colorimetry")
+                .unwrap(),
+            "sRGB"
+        );
+    }
+
+    #[test]
+    fn shared_context_drains_only_prior_errors_and_stops_on_loss() {
+        let mut errors = [
+            glow::INVALID_OPERATION,
+            glow::INVALID_VALUE,
+            glow::NO_ERROR,
+            glow::OUT_OF_MEMORY,
+        ]
+        .into_iter();
+        clear_prior_errors(|| errors.next().unwrap()).unwrap();
+        assert_eq!(errors.next(), Some(glow::OUT_OF_MEMORY));
+        assert!(clear_prior_errors(|| glow::CONTEXT_LOST).is_err());
+        assert!(clear_prior_errors(|| glow::INVALID_OPERATION).is_err());
     }
 }

@@ -536,6 +536,18 @@ fn run_worker_inner(
             }
         }
 
+        // Preroll is a one-shot pull. Leave it and any queued EOS on the
+        // pipeline until we can deliver the paused preview. Recheck commands
+        // between waits so a seek, resume or close can supersede this request.
+        #[cfg(feature = "gl-dmabuf")]
+        if need_preroll
+            && output_generation == DecoderOutputGeneration::INITIAL
+            && bridge.as_ref().is_some_and(super::gl_bridge::Bridge::full)
+        {
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+
         // Tags are posted before decoded samples. Consume them before pulling
         // a frame so orientation participates in the very first published
         // geometry and Ready dimensions. Defer EOS until after the appsink is
@@ -658,7 +670,9 @@ fn run_worker_inner(
                     decoder
                 }
             };
-            let Some(frame) = decode_sample(
+            // Playing frames may be dropped under backpressure. Still handle
+            // EOS below if we already consumed the terminal bus message.
+            if let Some(frame) = decode_sample(
                 #[cfg(feature = "gl-dmabuf")]
                 &mut bridge,
                 sample,
@@ -670,28 +684,26 @@ fn run_worker_inner(
                 renderer_drm_device,
                 pipeline_drm_identity(&pipeline),
                 decoder.kind,
-            )?
-            else {
-                continue;
-            };
-            if !announced {
-                output.event(BackendEvent::DecoderSelected {
-                    id,
-                    decoder: decoder.clone(),
-                });
-                output.event(BackendEvent::Opened {
-                    id,
-                    width: frame.geometry.display_width,
-                    height: frame.geometry.display_height,
-                    initial_state: if playing {
-                        VideoSessionState::Playing
-                    } else {
-                        VideoSessionState::Paused
-                    },
-                });
-                announced = true;
+            )? {
+                if !announced {
+                    output.event(BackendEvent::DecoderSelected {
+                        id,
+                        decoder: decoder.clone(),
+                    });
+                    output.event(BackendEvent::Opened {
+                        id,
+                        width: frame.geometry.display_width,
+                        height: frame.geometry.display_height,
+                        initial_state: if playing {
+                            VideoSessionState::Playing
+                        } else {
+                            VideoSessionState::Paused
+                        },
+                    });
+                    announced = true;
+                }
+                output.frame(measurement_epoch, id, frame);
             }
-            output.frame(measurement_epoch, id, frame);
         }
         reject_incomplete_fallback_at_eos(reached_eos, fallback_deadline)?;
         if reached_eos {
@@ -1158,8 +1170,13 @@ fn decode_sample(
     if let Some(active) = bridge.as_mut()
         && output_generation == DecoderOutputGeneration::INITIAL
     {
-        dma_buf_compositor_import(renderer_drm_device, pipeline_drm_topology)?;
-        match active.copy(buffer, &info) {
+        let transfer = dma_buf_compositor_import(renderer_drm_device, pipeline_drm_topology)
+            .and_then(|_| {
+                active
+                    .copy(buffer, &info)
+                    .map_err(crate::VideoCommandError::from)
+            });
+        match transfer {
             Ok(Some(surface)) => {
                 return Ok(Some(DecodedFrame {
                     lease: LinuxFrameLease {
@@ -1186,7 +1203,7 @@ fn decode_sample(
                 tracing::warn!(%reason, "GL video transfer unavailable; using CPU upload");
                 *bridge = None;
             }
-            Err(reason) => return Err(reason.into()),
+            Err(reason) => return Err(reason),
         }
     }
     if !import_policy.permits(VideoCompositorImport::CpuUpload) {
