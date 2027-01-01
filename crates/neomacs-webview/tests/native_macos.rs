@@ -390,11 +390,15 @@ mod page {
     struct Case {
         script: &'static str,
         expected: fn(&WebViewEvent) -> bool,
+        expected_script_result: Option<fn(&Result<WebValue, ScriptError>) -> bool>,
     }
 
     enum Stage {
         Loading,
-        Waiting,
+        Waiting {
+            event_matched: bool,
+            script_matched: bool,
+        },
         Done,
     }
 
@@ -424,13 +428,38 @@ mod page {
                                 world: ScriptWorld::Page,
                             }))
                             .unwrap();
-                        self.stage = Stage::Waiting;
+                        self.stage = Stage::Waiting {
+                            event_matched: false,
+                            script_matched: self.case.expected_script_result.is_none(),
+                        };
                     }
-                    Stage::Waiting if (self.case.expected)(&event) => {
-                        self.stage = Stage::Done;
-                        event_loop.exit();
+                    Stage::Waiting {
+                        ref mut event_matched,
+                        ref mut script_matched,
+                    } => {
+                        if let (
+                            Some(check_result),
+                            WebViewEvent::ScriptFinished {
+                                request, result, ..
+                            },
+                        ) = (self.case.expected_script_result, &event)
+                            && *request == ScriptRequestId::new(1)
+                        {
+                            if !check_result(result) {
+                                eprintln!("unexpected script result: {result:?}");
+                                std::process::exit(1);
+                            }
+                            *script_matched = true;
+                        }
+                        if (self.case.expected)(&event) {
+                            *event_matched = true;
+                        }
+                        if *event_matched && *script_matched {
+                            self.stage = Stage::Done;
+                            event_loop.exit();
+                        }
                     }
-                    Stage::Loading | Stage::Waiting | Stage::Done => {}
+                    Stage::Loading | Stage::Done => {}
                 }
             }
             if !matches!(self.stage, Stage::Done) && self.started.elapsed() > TIMEOUT {
@@ -553,6 +582,7 @@ mod page {
             Case {
                 script: "one.click()",
                 expected: |event| matches!(event, WebViewEvent::TitleChanged { title, .. } if title == "one.txt"),
+                expected_script_result: None,
             },
         );
     }
@@ -567,6 +597,7 @@ mod page {
                     matches!(event, WebViewEvent::TitleChanged { title, .. }
                         if title == "one.txt two.txt")
                 },
+                expected_script_result: None,
             },
         );
     }
@@ -581,6 +612,7 @@ mod page {
                     matches!(event, WebViewEvent::TitleChanged { title, .. } if title == "cancelled")
                         && CANCELLED.load(std::sync::atomic::Ordering::Relaxed)
                 },
+                expected_script_result: None,
             },
         );
     }
@@ -605,6 +637,7 @@ mod page {
                                 && file_name == "data.neoprobe"
                     )
                 },
+                expected_script_result: None,
             },
         );
     }
@@ -627,6 +660,7 @@ mod page {
             Case {
                 script: "document.querySelector('a').click()",
                 expected: titled_next,
+                expected_script_result: None,
             },
         );
     }
@@ -635,9 +669,11 @@ mod page {
         run(
             &[("start.html", "<!doctype html><title>start</title>"), NEXT],
             Case {
-                // A window made for the page would leave this view alone.
-                script: "if (window.open('next.html') !== null) document.title = 'made a window'",
+                // Assert both that `window.open` returns `null` directly via
+                // `ScriptFinished` and that the requested page loads in this view.
+                script: "window.open('next.html') === null",
                 expected: titled_next,
+                expected_script_result: Some(|result| matches!(result, Ok(WebValue::Bool(true)))),
             },
         );
     }

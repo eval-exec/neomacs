@@ -286,6 +286,7 @@ fn ns_touchpad_coalescer_matches_gnu_nsterm_threshold_payload_and_acceleration()
     let policy = PixelScrollCoalescePolicy::NsTouchpad {
         line_height: 30.0,
         accelerate: true,
+        delta_factor: 1.0,
         emission: NsTouchpadEmission::WholeLines,
     };
     // Exact threshold (30px) stays absorbed (`abs(totalDeltaY) > lineHeight`).
@@ -347,6 +348,7 @@ fn ns_touchpad_coalescer_matches_gnu_nsterm_threshold_payload_and_acceleration()
     let unaccelerated = PixelScrollCoalescePolicy::NsTouchpad {
         line_height: 30.0,
         accelerate: false,
+        delta_factor: 1.0,
         emission: NsTouchpadEmission::WholeLines,
     };
     assert_eq!(
@@ -379,6 +381,7 @@ fn ns_touchpad_counts_lines_for_every_delta_without_coalescing() {
     let coalesced = PixelScrollCoalescePolicy::NsTouchpad {
         line_height: 16.0,
         accelerate: true,
+        delta_factor: 1.0,
         emission: NsTouchpadEmission::WholeLines,
     };
     assert_eq!(
@@ -389,6 +392,7 @@ fn ns_touchpad_counts_lines_for_every_delta_without_coalescing() {
         let policy = PixelScrollCoalescePolicy::NsTouchpad {
             line_height: 16.0,
             accelerate,
+            delta_factor: 1.0,
             emission: NsTouchpadEmission::EveryDelta,
         };
         match mouse.coalesce_pixel_scroll(x, y, policy) {
@@ -414,4 +418,99 @@ fn ns_touchpad_counts_lines_for_every_delta_without_coalescing() {
     assert_eq!(push(40.0, 2.0, true), (Left, Some(2), 40.0, 0.0));
     assert_eq!(push(-20.0, 20.0, true), (Up, Some(1), 0.0, 20.0));
     assert_eq!(push(-21.0, 20.0, true), (Right, Some(1), -21.0, 0.0));
+}
+
+#[test]
+fn ns_touchpad_applies_delta_factor_only_after_line_counting() {
+    let mut mouse = MouseButtons::default();
+    // Uncoalesced with factor 2.0: -15px stays 0 lines (not 1), payload scales to -30.0.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(
+            0.0,
+            -15.0,
+            PixelScrollCoalescePolicy::NsTouchpad {
+                line_height: 16.0,
+                accelerate: true,
+                delta_factor: 2.0,
+                emission: NsTouchpadEmission::EveryDelta,
+            },
+        ),
+        CoalescedScroll::Emit {
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: Some(0),
+                pixel_x: 0.0,
+                pixel_y: -30.0,
+            },
+            secondary: None,
+        }
+    );
+    // Coalesced with factor 0.5: -32px still crosses 30px (1 line) and reports -16.0.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(
+            0.0,
+            -32.0,
+            PixelScrollCoalescePolicy::NsTouchpad {
+                line_height: 30.0,
+                accelerate: true,
+                delta_factor: 0.5,
+                emission: NsTouchpadEmission::WholeLines,
+            },
+        ),
+        CoalescedScroll::Emit {
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: -16.0,
+            },
+            secondary: None,
+        }
+    );
+    // Negative and zero factors scale only the pixel payload; direction and
+    // line count still follow the unscaled delta (GNU `nsterm.m:7854-7924`).
+    mouse.reset_pixel_scroll();
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(
+            0.0,
+            -32.0,
+            PixelScrollCoalescePolicy::NsTouchpad {
+                line_height: 30.0,
+                accelerate: true,
+                delta_factor: -0.5,
+                emission: NsTouchpadEmission::WholeLines,
+            },
+        ),
+        CoalescedScroll::Emit {
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: 16.0,
+            },
+            secondary: None,
+        }
+    );
+    mouse.reset_pixel_scroll();
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(
+            0.0,
+            -32.0,
+            PixelScrollCoalescePolicy::NsTouchpad {
+                line_height: 30.0,
+                accelerate: true,
+                delta_factor: 0.0,
+                emission: NsTouchpadEmission::WholeLines,
+            },
+        ),
+        CoalescedScroll::Emit {
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: 0.0,
+            },
+            secondary: None,
+        }
+    );
 }
