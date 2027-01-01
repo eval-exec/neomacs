@@ -551,9 +551,12 @@ impl EditSyncStop {
         let dy = y - self.first_unchanged_y;
         match self.shift_policy {
             VerticalShiftPolicy::AllowDownward if dy < -0.5 => return None,
-            VerticalShiftPolicy::RequireUnshifted if dy.abs() > 0.5 => {
-                // Shifting a row containing a window-fitted video would keep
-                // its stale fitted height and overflow or underfill the window.
+            VerticalShiftPolicy::RequireUnshifted
+                if dy.abs() >= 0.5 || y.floor() != self.first_unchanged_y.floor() =>
+            {
+                // Shifting a row containing a window-fitted video (including
+                // exact `|dy| == 0.5` where installers shift, or subpixel moves
+                // crossing a pixel floor boundary) would keep stale fitted height.
                 return None;
             }
             VerticalShiftPolicy::AllowDownward | VerticalShiftPolicy::RequireUnshifted => {}
