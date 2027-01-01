@@ -245,41 +245,45 @@ fn invalid_or_empty_wheel_motion_does_not_dispatch_a_command() {
 
 #[test]
 fn precise_scroll_is_a_lisp_wheel_command_with_pixel_payload() {
-    let mut eval = crate::test_utils::new_context();
-    let buffer = eval.buffer_manager_mut().create_buffer("precise-wheel");
-    let frame = eval
-        .frame_manager_mut()
-        .create_frame("precise-wheel", 800, 600, buffer);
-    // With `mwheel-coalesce-scroll-events' nil (as under
-    // `pixel-scroll-precision-mode'), sub-line deltas emit immediately with
-    // `line-count' nil and the raw pixel delta payload.
-    eval.eval_str("(setq mwheel-coalesce-scroll-events nil)")
-        .unwrap();
-    let event = eval
-        .handle_read_char_input_event(
-            InputEvent::PixelScroll {
-                delta_x: 1.5,
-                delta_y: -4.25,
-                x: 30.0,
-                y: 40.0,
-                modifiers: Modifiers::default(),
-                target_frame_id: frame.0,
-                time: observe_platform_now(),
-            },
-            TtyInputDecoding::KeyboardCodingSystem,
-        )
-        .unwrap()
-        .expect("precise scrolling must reach key binding dispatch");
-    let parts = neovm_value::value::list_to_vec(&event).unwrap();
-    assert_eq!(parts.len(), 5, "GNU wheel event with pixel delta payload");
-    assert_eq!(parts[0].as_bare_symbol_name(), Some("wheel-down"));
-    assert_eq!(parts[2].as_fixnum(), Some(1));
-    assert!(
-        parts[3].is_nil(),
-        "uncoalesced pixel scroll sets line-count nil"
-    );
-    assert_eq!(parts[4].cons_car().as_float(), Some(1.5));
-    assert_eq!(parts[4].cons_cdr().as_float(), Some(-4.25));
+    // GNU's macOS port counts the lines here; see
+    // `ns_touchpad_events_count_their_lines_without_coalescing`.
+    neovm_eval::test_support::authority::with_platform_surface_for_test("x11", &mut || {
+        let mut eval = crate::test_utils::new_context();
+        let buffer = eval.buffer_manager_mut().create_buffer("precise-wheel");
+        let frame = eval
+            .frame_manager_mut()
+            .create_frame("precise-wheel", 800, 600, buffer);
+        // With `mwheel-coalesce-scroll-events' nil (as under
+        // `pixel-scroll-precision-mode'), sub-line deltas emit immediately with
+        // `line-count' nil and the raw pixel delta payload.
+        eval.eval_str("(setq mwheel-coalesce-scroll-events nil)")
+            .unwrap();
+        let event = eval
+            .handle_read_char_input_event(
+                InputEvent::PixelScroll {
+                    delta_x: 1.5,
+                    delta_y: -4.25,
+                    x: 30.0,
+                    y: 40.0,
+                    modifiers: Modifiers::default(),
+                    target_frame_id: frame.0,
+                    time: observe_platform_now(),
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("precise scrolling must reach key binding dispatch");
+        let parts = neovm_value::value::list_to_vec(&event).unwrap();
+        assert_eq!(parts.len(), 5, "GNU wheel event with pixel delta payload");
+        assert_eq!(parts[0].as_bare_symbol_name(), Some("wheel-down"));
+        assert_eq!(parts[2].as_fixnum(), Some(1));
+        assert!(
+            parts[3].is_nil(),
+            "uncoalesced pixel scroll sets line-count nil"
+        );
+        assert_eq!(parts[4].cons_car().as_float(), Some(1.5));
+        assert_eq!(parts[4].cons_cdr().as_float(), Some(-4.25));
+    });
 }
 
 #[test]
@@ -4225,6 +4229,45 @@ fn mwheel_coalesce_scroll_events_accumulates_sub_line_touchpad_steps() {
         );
         assert_eq!(second_parts[2].as_fixnum(), Some(2));
         assert_eq!(second_parts[3].as_fixnum(), Some(1));
+    });
+}
+
+/// `pixel-scroll-precision-mode` turns coalescing off, and hands a swipe taller
+/// than the window to `mwheel-scroll`, which scrolls by this line count.
+#[test]
+fn ns_touchpad_events_count_their_lines_without_coalescing() {
+    neovm_eval::test_support::authority::with_platform_surface_for_test("ns", &mut || {
+        let (mut eval, frame_id, _window) = frame_with_a_divider();
+        eval.eval_str("(setq mwheel-coalesce-scroll-events nil)")
+            .unwrap();
+        let start = observe_platform_now();
+        // The frame's line height is 16 pixels.
+        for (at, (dx, dy), name, lines, pixels) in [
+            (0, (0.0, 5.0), "wheel-up", 0, (0.0, 5.0)),
+            (1000, (3.0, -800.0), "wheel-down", 50, (0.0, -800.0)),
+            (2000, (40.0, 2.0), "wheel-left", 2, (40.0, 0.0)),
+        ] {
+            let event = eval
+                .handle_read_char_input_event(
+                    InputEvent::PixelScroll {
+                        delta_x: dx,
+                        delta_y: dy,
+                        x: 22.0,
+                        y: 22.0,
+                        modifiers: Modifiers::none(),
+                        target_frame_id: frame_id.0,
+                        time: start.plus(std::time::Duration::from_millis(at)),
+                    },
+                    TtyInputDecoding::KeyboardCodingSystem,
+                )
+                .unwrap()
+                .expect("without coalescing every delta is an event");
+            let parts = neovm_value::value::list_to_vec(&event).unwrap();
+            assert_eq!(parts[0].as_bare_symbol_name(), Some(name));
+            assert_eq!(parts[3].as_fixnum(), Some(lines), "{name}");
+            assert_eq!(parts[4].cons_car().as_float(), Some(pixels.0), "{name}");
+            assert_eq!(parts[4].cons_cdr().as_float(), Some(pixels.1), "{name}");
+        }
     });
 }
 

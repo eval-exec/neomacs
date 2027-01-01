@@ -286,6 +286,7 @@ fn ns_touchpad_coalescer_matches_gnu_nsterm_threshold_payload_and_acceleration()
     let policy = PixelScrollCoalescePolicy::NsTouchpad {
         line_height: 30.0,
         accelerate: true,
+        emission: NsTouchpadEmission::WholeLines,
     };
     // Exact threshold (30px) stays absorbed (`abs(totalDeltaY) > lineHeight`).
     assert_eq!(
@@ -346,6 +347,7 @@ fn ns_touchpad_coalescer_matches_gnu_nsterm_threshold_payload_and_acceleration()
     let unaccelerated = PixelScrollCoalescePolicy::NsTouchpad {
         line_height: 30.0,
         accelerate: false,
+        emission: NsTouchpadEmission::WholeLines,
     };
     assert_eq!(
         mouse.coalesce_pixel_scroll(0.0, -65.0, unaccelerated),
@@ -368,4 +370,48 @@ fn release_chrome_consumes_drag_suppression() {
     assert!(mouse.is_drag_suppressed());
     let _ = mouse.release_chrome(MouseButton::Left, ClickPoint::new(12.0, 4.0));
     assert!(!mouse.is_drag_suppressed());
+}
+
+#[test]
+fn ns_touchpad_counts_lines_for_every_delta_without_coalescing() {
+    let mut mouse = MouseButtons::default();
+    // What coalescing kept is not added to the first event without it.
+    let coalesced = PixelScrollCoalescePolicy::NsTouchpad {
+        line_height: 16.0,
+        accelerate: true,
+        emission: NsTouchpadEmission::WholeLines,
+    };
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, 11.0, coalesced),
+        CoalescedScroll::Absorbed
+    );
+    let mut push = |x, y, accelerate| {
+        let policy = PixelScrollCoalescePolicy::NsTouchpad {
+            line_height: 16.0,
+            accelerate,
+            emission: NsTouchpadEmission::EveryDelta,
+        };
+        match mouse.coalesce_pixel_scroll(x, y, policy) {
+            CoalescedScroll::Emit {
+                primary,
+                secondary: None,
+            } => (
+                primary.direction,
+                primary.line_count,
+                primary.pixel_x,
+                primary.pixel_y,
+            ),
+            other => panic!("every delta makes one event: {other:?}"),
+        }
+    };
+    use WheelDirection::{Down, Left, Right, Up};
+    // Nothing is carried over: two deltas of 15 are two events of 0 lines.
+    assert_eq!(push(0.0, 15.0, true), (Up, Some(0), 0.0, 15.0));
+    assert_eq!(push(0.0, 15.0, true), (Up, Some(0), 0.0, 15.0));
+    assert_eq!(push(0.0, -800.0, true), (Down, Some(50), 0.0, -800.0));
+    assert_eq!(push(0.0, -800.0, false), (Down, Some(1), 0.0, -800.0));
+    // The line height counts columns too, and the minor axis is dropped.
+    assert_eq!(push(40.0, 2.0, true), (Left, Some(2), 40.0, 0.0));
+    assert_eq!(push(-20.0, 20.0, true), (Up, Some(1), 0.0, 20.0));
+    assert_eq!(push(-21.0, 20.0, true), (Right, Some(1), -21.0, 0.0));
 }
