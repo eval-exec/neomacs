@@ -448,6 +448,16 @@ pub struct EditSyncPlan {
     pub(crate) display_strings: neovm_core::window::PresentedWindowDisplayStrings,
 }
 
+/// Whether retained suffix rows may be shifted vertically during edit sync.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VerticalShiftPolicy {
+    /// Normal retained rows may shift downward (`dy >= -0.5`).
+    AllowDownward,
+    /// A retained row contains a window-fitted video whose height depends on
+    /// remaining viewport height; only an unshifted match (`|dy| <= 0.5`) is valid.
+    RequireUnshifted,
+}
+
 /// What the row walker checks at every row boundary. Installed on the output
 /// builder for the duration of one replay walk. Placements are
 /// window-relative (the retained rows' `pixel_y`); the walker's absolute y is
@@ -456,6 +466,7 @@ pub struct EditSyncPlan {
 pub(crate) struct EditSyncStop {
     stop_charpos: usize,
     first_unchanged_y: f32,
+    shift_policy: VerticalShiftPolicy,
 }
 
 /// Where the walk synchronized: the matrix index and window-relative y at
@@ -487,11 +498,24 @@ impl EditSyncPlan {
         self.rows.face_rows()
     }
 
+    pub(super) fn vertical_shift_policy(&self) -> VerticalShiftPolicy {
+        if self
+            .rows
+            .face_rows()
+            .any(GlyphRow::contains_window_fitted_video)
+        {
+            VerticalShiftPolicy::RequireUnshifted
+        } else {
+            VerticalShiftPolicy::AllowDownward
+        }
+    }
+
     /// The walker's stop for this plan.
     pub(crate) fn stop(&self) -> EditSyncStop {
         EditSyncStop {
             stop_charpos: self.stop_charpos,
             first_unchanged_y: self.first_unchanged_y,
+            shift_policy: self.vertical_shift_policy(),
         }
     }
 }
@@ -524,8 +548,15 @@ impl EditSyncStop {
         if usize::try_from(start.get()).ok() != Some(self.stop_charpos) {
             return None;
         }
-        if y - self.first_unchanged_y < -0.5 {
-            return None;
+        let dy = y - self.first_unchanged_y;
+        match self.shift_policy {
+            VerticalShiftPolicy::AllowDownward if dy < -0.5 => return None,
+            VerticalShiftPolicy::RequireUnshifted if dy.abs() > 0.5 => {
+                // Shifting a row containing a window-fitted video would keep
+                // its stale fitted height and overflow or underfill the window.
+                return None;
+            }
+            VerticalShiftPolicy::AllowDownward | VerticalShiftPolicy::RequireUnshifted => {}
         }
         Some(EditSyncReached {
             display_row_index,

@@ -2883,6 +2883,16 @@ impl RetainedWindowMatrix {
         visible_bottom: f32,
         edit: bool,
     ) -> Option<ScrollReplay> {
+        if dvpos.abs() > 0.001
+            && body[s..=last]
+                .iter()
+                .any(|(_, row)| row.contains_window_fitted_video())
+        {
+            // A window-fitted video's height is derived from
+            // `body_bottom - row.pixel_y`; moving the row vertically without
+            // re-laying it out leaves stale fitted height.
+            return None;
+        }
         let reused_count = last - s + 1;
         let dvpos_i64 = dvpos.round() as i64;
         // old matrix row index -> new matrix row index for each reused row.

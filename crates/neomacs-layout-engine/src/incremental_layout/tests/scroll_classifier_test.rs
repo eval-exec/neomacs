@@ -426,6 +426,28 @@ fn replay_face_references_come_from_the_rows_being_reused() {
 }
 
 #[test]
+fn scroll_replay_refuses_vertical_shift_for_window_fitted_video_rows() {
+    use neomacs_display_protocol::glyph_matrix::{Glyph, GlyphType};
+    use neomacs_display_protocol::types::VideoId;
+
+    let mut m = synthetic_matrix(0, 5); // rows start at 0,10,20,30,40
+    let mut glyph = Glyph::char(' ', FaceId::default(), 20);
+    glyph.glyph_type = GlyphType::Video {
+        fit_window: true,
+        video_id: VideoId::new(9),
+        width_cols: 40,
+        opacity: 1.0,
+    };
+    glyph.pixel_width = 320.0;
+    glyph.pixel_height = 80.0;
+    MatrixRow::make_mut(&mut m.matrix.edit().rows[2]).glyphs[GlyphArea::Text.index()].push(glyph);
+    // Scrolling row 2 upward to y=0 would leave stale fitted height (height
+    // computed for its old y=32 instead of y=0); shifted reuse must bail.
+    let curr = synthetic_key(20, 25);
+    assert!(m.scroll_replay(&curr).is_none());
+}
+
+#[test]
 fn scroll_replay_bails_on_partial_row_scroll() {
     let m = synthetic_matrix(0, 5);
     let curr = synthetic_key(15, 15); // not a row boundary

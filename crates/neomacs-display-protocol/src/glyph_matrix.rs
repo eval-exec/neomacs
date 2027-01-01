@@ -1489,6 +1489,20 @@ impl GlyphRow {
         (self.height_px - self.line_spacing_px).max(0.0)
     }
 
+    /// Whether any glyph on this row is a window-fitted video whose height
+    /// depends on the row's vertical position relative to the viewport bottom.
+    pub fn contains_window_fitted_video(&self) -> bool {
+        self.glyphs.iter().flatten().any(|glyph| {
+            matches!(
+                glyph.glyph_type,
+                GlyphType::Video {
+                    fit_window: true,
+                    ..
+                }
+            )
+        })
+    }
+
     pub fn new(role: GlyphRowRole) -> Self {
         Self {
             glyphs: std::array::from_fn(|_| Vec::new()),
