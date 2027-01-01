@@ -7,6 +7,7 @@
 
 use super::{
     EditReplayPositions, EditSyncInstall, EditSyncPlan, EditSyncReached, EditSyncStop, GlyphRow,
+    VerticalShiftPolicy,
 };
 use crate::buffer_source::row_lifecycle::SourceLineRestart;
 use crate::types::LayoutCharPos0;
@@ -129,10 +130,11 @@ impl SuffixOrigin {
             y: EditSyncWindowY::new(row.pixel_y)?,
         })
     }
-    fn stop(self) -> EditSyncStop {
+    fn stop(self, shift_policy: VerticalShiftPolicy) -> EditSyncStop {
         EditSyncStop {
             stop_charpos: self.source.get(),
             first_unchanged_y: self.y.get(),
+            shift_policy,
         }
     }
 }
@@ -242,13 +244,16 @@ impl PreparedEditSuffix {
         self.union.face_rows()
     }
     pub(crate) fn conservative_stop(&self) -> EditSyncStop {
+        let shift_policy = self.union.vertical_shift_policy();
         match &self.frontiers {
             PreparedFrontiers::Conservative => self.union.stop(),
-            PreparedFrontiers::IndependentNewline { conservative } => conservative.stop(),
+            PreparedFrontiers::IndependentNewline { conservative } => {
+                conservative.stop(shift_policy)
+            }
             PreparedFrontiers::BackwardScroll { origins, active } => origins
                 .get(*active)
                 .copied()
-                .map_or_else(|| self.union.stop(), SuffixOrigin::stop),
+                .map_or_else(|| self.union.stop(), |origin| origin.stop(shift_policy)),
         }
     }
     pub(crate) fn conservative_source_position(&self) -> LayoutCharPos0 {
@@ -282,7 +287,7 @@ impl PreparedEditSuffix {
                 let Some(&origin) = origins.get(*active) else {
                     return BackwardScrollSyncCheck::Exhausted;
                 };
-                let stop = origin.stop();
+                let stop = origin.stop(self.union.vertical_shift_policy());
                 if origin.source.get() == start_pos {
                     match stop.reached_at(start, window_y, display_row_index) {
                         Some(reached) => BackwardScrollSyncCheck::Reached(reached),
@@ -411,9 +416,8 @@ static_assertions::const_assert_eq!(
     std::mem::size_of::<EditSyncWindowY>(),
     std::mem::size_of::<f32>()
 );
-static_assertions::const_assert_eq!(
-    std::mem::size_of::<Option<EditSyncStop>>(),
-    std::mem::size_of::<Option<(usize, f32)>>()
+static_assertions::const_assert!(
+    std::mem::size_of::<Option<EditSyncStop>>() <= std::mem::size_of::<Option<(usize, f32)>>()
 );
 static_assertions::const_assert_eq!(
     std::mem::size_of::<Option<EditSyncReached>>(),
