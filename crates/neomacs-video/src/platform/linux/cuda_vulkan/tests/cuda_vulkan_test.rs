@@ -20,13 +20,58 @@ use crate::{
 fn cuda_and_gst_cuda_abi_constants_match_linux_headers() {
     assert_eq!(GST_MAP_READ_CUDA, 131_073);
     assert_eq!(cu::CUDA_EXTERNAL_MEMORY_DEDICATED, 1);
+
     assert_eq!(size_of::<cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC>(), 104);
+    assert_eq!(offset_of!(cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC, type_), 0);
+    assert_eq!(offset_of!(cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC, handle), 8);
+    assert_eq!(offset_of!(cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC, size), 24);
+    assert_eq!(offset_of!(cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC, flags), 32);
+    assert_eq!(
+        offset_of!(cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC, reserved),
+        36
+    );
+
     assert_eq!(size_of::<cu::CUDA_ARRAY3D_DESCRIPTOR>(), 40);
+    assert_eq!(offset_of!(cu::CUDA_ARRAY3D_DESCRIPTOR, Width), 0);
+    assert_eq!(offset_of!(cu::CUDA_ARRAY3D_DESCRIPTOR, Height), 8);
+    assert_eq!(offset_of!(cu::CUDA_ARRAY3D_DESCRIPTOR, Depth), 16);
+    assert_eq!(offset_of!(cu::CUDA_ARRAY3D_DESCRIPTOR, Format), 24);
+    assert_eq!(offset_of!(cu::CUDA_ARRAY3D_DESCRIPTOR, NumChannels), 28);
+    assert_eq!(offset_of!(cu::CUDA_ARRAY3D_DESCRIPTOR, Flags), 32);
+
     assert_eq!(
         size_of::<cu::CUDA_EXTERNAL_MEMORY_MIPMAPPED_ARRAY_DESC>(),
         120
     );
+    assert_eq!(
+        offset_of!(cu::CUDA_EXTERNAL_MEMORY_MIPMAPPED_ARRAY_DESC, offset),
+        0
+    );
+    assert_eq!(
+        offset_of!(cu::CUDA_EXTERNAL_MEMORY_MIPMAPPED_ARRAY_DESC, arrayDesc),
+        8
+    );
+    assert_eq!(
+        offset_of!(cu::CUDA_EXTERNAL_MEMORY_MIPMAPPED_ARRAY_DESC, numLevels),
+        48
+    );
+    assert_eq!(
+        offset_of!(cu::CUDA_EXTERNAL_MEMORY_MIPMAPPED_ARRAY_DESC, reserved),
+        52
+    );
+
     assert_eq!(size_of::<cu::CUDA_MEMCPY2D>(), 128);
+    assert_eq!(offset_of!(cu::CUDA_MEMCPY2D, srcXInBytes), 0);
+    assert_eq!(offset_of!(cu::CUDA_MEMCPY2D, srcY), 8);
+    assert_eq!(offset_of!(cu::CUDA_MEMCPY2D, srcMemoryType), 16);
+    assert_eq!(offset_of!(cu::CUDA_MEMCPY2D, srcDevice), 32);
+    assert_eq!(offset_of!(cu::CUDA_MEMCPY2D, srcPitch), 48);
+    assert_eq!(offset_of!(cu::CUDA_MEMCPY2D, dstXInBytes), 56);
+    assert_eq!(offset_of!(cu::CUDA_MEMCPY2D, dstMemoryType), 72);
+    assert_eq!(offset_of!(cu::CUDA_MEMCPY2D, dstArray), 96);
+    assert_eq!(offset_of!(cu::CUDA_MEMCPY2D, WidthInBytes), 112);
+    assert_eq!(offset_of!(cu::CUDA_MEMCPY2D, Height), 120);
+
     assert_eq!(
         offset_of!(GstCudaMemoryHeader, context),
         size_of::<gstreamer::ffi::GstMemory>()
