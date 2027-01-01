@@ -13,7 +13,8 @@
 //! masks, so WGPU composition and layout advances remain shared.
 
 use super::variations::{
-    ResolvedAxisCoord, WeightFallback, extract_swash_variation_axes, resolve_variation_coords,
+    ResolvedAxisCoord, VariationAxis, WeightFallback, extract_swash_variation_axes,
+    resolve_variation_coords,
 };
 use super::{RasterContent, RasterGlyphImage, SYNTHETIC_BOLD_FACTOR};
 use cosmic_text::{CacheKey, CacheKeyFlags, Font};
@@ -23,7 +24,7 @@ use objc2_core_foundation::{
     CFString, CGAffineTransform, CGPoint,
 };
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
+    CGBitmapContextCreate, CGColorSpace, CGContext, CGFont, CGImageAlphaInfo, CGImageByteOrderInfo,
     CGLineJoin, CGTextDrawingMode,
 };
 use objc2_core_text::{
@@ -124,12 +125,28 @@ impl BackingKey {
     }
 }
 
+struct CachedFaceProbe {
+    has_color_or_bitmap_table: bool,
+    variation_axes: Vec<VariationAxis>,
+}
+
+struct CachedCoreTextFont {
+    ct_font: CFRetained<CTFont>,
+    cg_font: CFRetained<CGFont>,
+}
+
 #[derive(Default)]
 pub(super) struct NativeRasterizer {
     /// Kept by `clear()`: it is a preference, not a cache.
     options: AppKitTextRasterOptions,
     #[cfg(test)]
     last_observed_smoothing_style: std::cell::Cell<Option<libc::c_int>>,
+    /// Kept by `clear()`: reusable device RGB colorspace for CGBitmapContext.
+    colorspace: Option<CFRetained<CGColorSpace>>,
+    /// Kept by `clear()`: reusable RGBA scratch buffer for CGBitmapContext.
+    scratch_pixels: Vec<u8>,
+    /// Kept by `clear()`: reusable grayscale coverage scratch buffer.
+    scratch_mask: Vec<u8>,
     // Independently pinned collection faces can map the same file at different
     // addresses. File-backed faces share one zero-copy `CFData` per `(path, len)`
     // and in-memory faces intern by content hash + byte comparison. `clear()`
@@ -141,8 +158,9 @@ pub(super) struct NativeRasterizer {
     // the font system is replaced. Sizes are physical font sizes (the backing
     // scale is already multiplied in), so a DPI change adds entries instead
     // of invalidating existing ones. Failures are cached alongside fonts.
+    face_probes: FxHashMap<fontdb::ID, CachedFaceProbe>,
     sources: FxHashMap<fontdb::ID, Option<CFRetained<CTFont>>>,
-    fonts: FxHashMap<CoreTextFontKey, CFRetained<CTFont>>,
+    fonts: FxHashMap<CoreTextFontKey, CachedCoreTextFont>,
 }
 
 /// Whether glyph edges are smoothed (`ns-antialias-text`).
@@ -268,6 +286,7 @@ impl NativeRasterizer {
     pub(super) fn clear(&mut self) {
         self.fonts.clear();
         self.sources.clear();
+        self.face_probes.clear();
         self.backing.clear();
     }
 
@@ -301,26 +320,41 @@ impl NativeRasterizer {
         synthesis: FontSynthesis,
         polarity: MaskPolarity,
     ) -> Option<RasterGlyphImage> {
-        let face = source.as_swash();
-        // Pixel fonts and embedded bitmap/color artwork tables keep their
-        // existing replay contracts. Variable fonts (`fvar`) and synthetic
-        // oblique/bold are rasterized natively through CoreText/CoreGraphics so
-        // macOS font smoothing and GNU `macfont.m` styling stay active.
-        if key.flags.contains(CacheKeyFlags::PIXEL_FONT)
-            || [*b"sbix", *b"CBDT", *b"EBDT", *b"COLR", *b"SVG "]
-                .iter()
-                .any(|tag| face.table_by_tag(u32::from_be_bytes(*tag)).is_some())
-        {
+        if key.flags.contains(CacheKeyFlags::PIXEL_FONT) {
             return None;
         }
         let size = f32::from_bits(key.font_size_bits);
         if !size.is_finite() || size <= 0.0 || size > 8192.0 {
             return None;
         }
+        // Pixel fonts and embedded bitmap/color artwork tables keep their
+        // existing replay contracts. Variable fonts (`fvar`) and synthetic
+        // oblique/bold are rasterized natively through CoreText/CoreGraphics so
+        // macOS font smoothing and GNU `macfont.m` styling stay active.
+        // Cache both the color/bitmap table probe and `fvar` axes per `font_id`
+        // so scrolling through unseen CJK glyphs in large TTCs (e.g. PingFang)
+        // does not re-parse SFNT tables on every glyph.
+        let probe = self.face_probes.entry(key.font_id).or_insert_with(|| {
+            let face = source.as_swash();
+            let has_color_or_bitmap_table = [*b"sbix", *b"CBDT", *b"EBDT", *b"COLR", *b"SVG "]
+                .iter()
+                .any(|tag| face.table_by_tag(u32::from_be_bytes(*tag)).is_some());
+            let variation_axes = if has_color_or_bitmap_table {
+                Vec::new()
+            } else {
+                extract_swash_variation_axes(face)
+            };
+            CachedFaceProbe {
+                has_color_or_bitmap_table,
+                variation_axes,
+            }
+        });
+        if probe.has_color_or_bitmap_table {
+            return None;
+        }
         let mut plan = GlyphSynthesisPlan::from_request(key.flags, synthesis);
-        let font_axes = extract_swash_variation_axes(face);
         let variations = resolve_variation_coords(
-            &font_axes,
+            &probe.variation_axes,
             explicit_variations,
             plan.weight_fallback(key.font_weight.0),
         );
@@ -344,12 +378,21 @@ impl NativeRasterizer {
             font_size_bits: key.font_size_bits,
             variations,
         };
-        let font = self
-            .fonts
-            .entry(font_key)
-            .or_insert_with_key(|entry_key| instantiate_ct_font(base, size, &entry_key.variations));
+        let cached_font = self.fonts.entry(font_key).or_insert_with_key(|entry_key| {
+            let ct_font = instantiate_ct_font(base, size, &entry_key.variations);
+            // SAFETY: `ct_font` is a live `CTFont`; null requests no transform.
+            let cg_font = unsafe { ct_font.graphics_font(ptr::null_mut()) };
+            CachedCoreTextFont { ct_font, cg_font }
+        });
+        let colorspace = match self.colorspace.as_ref() {
+            Some(cs) => cs,
+            None => self.colorspace.insert(CGColorSpace::new_device_rgb()?),
+        };
         rasterize(
-            font,
+            cached_font,
+            colorspace,
+            &mut self.scratch_pixels,
+            &mut self.scratch_mask,
             key,
             plan,
             polarity,
@@ -584,8 +627,12 @@ fn query_cg_context_font_smoothing_style(context: &CGContext) -> Option<libc::c_
     Some(unsafe { get_style(NonNull::from(context).as_ptr().cast::<c_void>()) })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rasterize(
-    font: &CTFont,
+    cached_font: &CachedCoreTextFont,
+    colorspace: &CGColorSpace,
+    scratch_pixels: &mut Vec<u8>,
+    scratch_mask: &mut Vec<u8>,
     key: CacheKey,
     plan: GlyphSynthesisPlan,
     polarity: MaskPolarity,
@@ -595,7 +642,7 @@ fn rasterize(
     let mut glyph = key.glyph_id;
     // SAFETY: one live glyph, no per-glyph output array, count is one.
     let bounds = unsafe {
-        font.bounding_rects_for_glyphs(
+        cached_font.ct_font.bounding_rects_for_glyphs(
             CTFontOrientation::Horizontal,
             NonNull::from(&mut glyph),
             ptr::null_mut(),
@@ -673,11 +720,14 @@ fn rasterize(
     // A filled background is required for Core Graphics font smoothing. The
     // background matches the polarity being measured; see `MaskPolarity`.
     let light_background = polarity == MaskPolarity::DarkOnLight;
-    let mut pixels = vec![if light_background { 255u8 } else { 0u8 }; pixel_count.checked_mul(4)?];
-    let colorspace = CGColorSpace::new_device_rgb()?;
+    let byte_len = pixel_count.checked_mul(4)?;
+    let fill = if light_background { 255u8 } else { 0u8 };
+    scratch_pixels.resize(byte_len, fill);
+    scratch_pixels[..byte_len].fill(fill);
+    let pixels = &mut scratch_pixels[..byte_len];
     // An opaque RGB bitmap is required for Core Graphics to apply any
     // smoothing at all; alpha-only contexts silently disable it.
-    // SAFETY: pixels owns width*height*4 writable bytes and outlives the context.
+    // SAFETY: `pixels` owns `width * height * 4` writable bytes and outlives `context`.
     let context = unsafe {
         CGBitmapContextCreate(
             pixels.as_mut_ptr().cast(),
@@ -685,7 +735,7 @@ fn rasterize(
             height,
             8,
             width * 4,
-            Some(&colorspace),
+            Some(colorspace),
             CGImageByteOrderInfo::Order32Big.0 | CGImageAlphaInfo::NoneSkipLast.0,
         )
     }?;
@@ -733,8 +783,7 @@ fn rasterize(
             ty: y_offset - bottom,
         },
     );
-    let graphics_font = unsafe { font.graphics_font(ptr::null_mut()) };
-    CGContext::set_font(Some(&context), Some(&graphics_font));
+    CGContext::set_font(Some(&context), Some(&cached_font.cg_font));
     CGContext::set_font_size(Some(&context), size);
     let origin = CGPoint { x: 0.0, y: 0.0 };
     // SAFETY: both pointers address one live element for this synchronous call.
@@ -742,25 +791,20 @@ fn rasterize(
     drop(context);
     // Bitmap rows are top-down. Collapse any OS-dependent channel differences
     // to grayscale instead of assuming a physical LCD component order.
-    let data: Vec<u8> = pixels
-        .chunks_exact(4)
-        .map(|p| {
-            let luminance = ((u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2]) + 1) / 3) as u8;
-            if light_background {
-                255 - luminance
-            } else {
-                luminance
-            }
-        })
-        .collect();
-    // Published bitmap bounds are also used as ink bounds by clipping and
-    // overlap diagnostics. Remove the transparent smoothing guard band while
-    // retaining every nonzero antialiased pixel.
+    scratch_mask.clear();
+    scratch_mask.reserve(pixel_count);
     let mut min_x = width;
     let mut min_y = height;
     let mut max_x = 0;
     let mut max_y = 0;
-    for (index, &coverage) in data.iter().enumerate() {
+    for (index, p) in pixels.chunks_exact(4).enumerate() {
+        let luminance = ((u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2]) + 1) / 3) as u8;
+        let coverage = if light_background {
+            255 - luminance
+        } else {
+            luminance
+        };
+        scratch_mask.push(coverage);
         if coverage != 0 {
             let x = index % width;
             let y = index / width;
@@ -785,7 +829,7 @@ fn rasterize(
     let ink_height = max_y - min_y + 1;
     let mut ink = Vec::with_capacity(ink_width * ink_height);
     for y in min_y..=max_y {
-        ink.extend_from_slice(&data[y * width + min_x..y * width + max_x + 1]);
+        ink.extend_from_slice(&scratch_mask[y * width + min_x..y * width + max_x + 1]);
     }
     Some(RasterGlyphImage {
         left: left as i32 + min_x as i32,
