@@ -706,6 +706,12 @@ impl TaggedHeap {
         std::mem::take(&mut self.pending_video_destroys)
     }
 
+    /// Take tree-sitter parser, node, and compiled-query registry IDs whose
+    /// Lisp objects were reclaimed by the sweep.
+    pub fn take_pending_treesit_destroys(&mut self) -> super::PendingTreesitDestroys {
+        std::mem::take(&mut self.pending_treesit_destroys)
+    }
+
     /// Allocate an xwidget view object.
     pub fn alloc_xwidget_view(&mut self, model: TaggedValue, window: TaggedValue) -> TaggedValue {
         let obj = Box::new(XwidgetViewObj {

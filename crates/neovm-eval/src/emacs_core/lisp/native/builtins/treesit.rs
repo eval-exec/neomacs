@@ -3205,18 +3205,7 @@ pub fn builtin_treesit_parser_delete(
 ) -> EvalResult {
     expect_args("treesit-parser-delete", &args, 1)?;
     let parser_id = expect_live_parser_id(eval, "treesit-parser-delete", args[0])?;
-    let (need_to_gc_buffer, buffer_id) = {
-        let parser = eval
-            .treesit
-            .parser(parser_id)
-            .ok_or_else(|| parser_deleted_error(args[0]))?;
-        (parser.need_to_gc_buffer(), parser.orig_buffer_id())
-    };
     let _ = eval.treesit.mark_parser_deleted(parser_id);
-    if need_to_gc_buffer {
-        let _ = eval.edit.buffers.kill_buffer(buffer_id);
-        eval.forget_buffer_redisplay_revisions(&[buffer_id]);
-    }
     Ok(Value::NIL)
 }
 
@@ -4359,7 +4348,10 @@ pub fn builtin_treesit_parse_string(eval: &mut super::eval::Context, args: &[Val
     // DIVERGENCES.md 175 §5's one measured false positive of
     // `Context::lisp_string`, landed rather than reverted.
     let text = args[0].expect_lisp_string_in(eval.tagged_heap.heap_ref())?;
-    let name = format!(" *treesit-parse-string-{}*", eval.treesit.roots().len() + 1);
+    let name = format!(
+        " *treesit-parse-string-{}*",
+        eval.treesit.next_parse_string_buffer_id()
+    );
     let buffer_id = eval
         .edit
         .buffers
@@ -4383,12 +4375,23 @@ pub fn builtin_treesit_parse_string(eval: &mut super::eval::Context, args: &[Val
             Value::NIL,
         ],
     )?;
-    if let Some(parser_id) = runtime::parser_id(parser)
-        && let Some(entry) = eval.treesit.parser_mut(parser_id)
-    {
-        entry.set_need_to_gc_buffer(true);
+    if let Some(parser_id) = runtime::parser_id(parser) {
+        if let Some(entry) = eval.treesit.parser_mut(parser_id) {
+            entry.set_need_to_gc_buffer(true);
+        }
+        // GNU `Ftreesit_parse_string` (`src/treesit.c:2882-2885`): detach the
+        // parser from the temp buffer's parser list so the buffer does not
+        // root the parser and `treesit-parser-list` of that buffer is nil.
+        eval.treesit.detach_parser(parser_id);
     }
-    builtin_treesit_parser_root_node(eval, &[parser])
+    // Keep the detached parser rooted across the initial parse.
+    let root_scope = eval.save_specpdl_roots();
+    if parser.is_heap_object() {
+        eval.push_specpdl_root(parser);
+    }
+    let result = builtin_treesit_parser_root_node(eval, &[parser]);
+    eval.restore_specpdl_roots(root_scope);
+    result
 }
 
 #[doc(hidden)]

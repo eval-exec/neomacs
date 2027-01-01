@@ -1840,12 +1840,22 @@ impl TaggedHeap {
             scope,
             |_| {},
         );
-        let (rel, ref_) = self.record_arena.sweep_range::<GENERATIONAL>(
+        let TaggedHeap {
+            record_arena,
+            pending_treesit_destroys,
+            ..
+        } = self;
+        let (rel, ref_) = record_arena.sweep_range::<GENERATIONAL>(
             record.start,
             record.end,
             parity,
             scope,
-            |_| {},
+            |addr| {
+                // SAFETY: `on_free` runs before `drop_in_place` on an allocated
+                // `RecordObj` slot in `record_arena`.
+                let obj = unsafe { &*(addr as *const RecordObj) };
+                pending_treesit_destroys.record_record_obj(obj);
+            },
         );
         let (swl, swf) = self.symbol_with_pos_arena.sweep_range::<GENERATIONAL>(
             symbol_with_pos.start,
@@ -2022,12 +2032,19 @@ impl TaggedHeap {
                     },
                     VecLikeType::Record
                     | VecLikeType::WindowConfiguration
-                    | VecLikeType::TsParser
-                    | VecLikeType::TsNode
-                    | VecLikeType::TsCompiledQuery
                     | VecLikeType::FontSpec => unsafe {
                         drop(Box::from_raw(ptr as *mut RecordObj))
                     },
+                    VecLikeType::TsParser | VecLikeType::TsNode | VecLikeType::TsCompiledQuery => {
+                        let obj = ptr as *mut RecordObj;
+                        if mode == ReclamationMode::Explicit {
+                            // SAFETY: `ptr` is a detached live `RecordObj` carrying one of
+                            // the three tree-sitter pseudovector tags.
+                            self.pending_treesit_destroys
+                                .record_record_obj(unsafe { &*obj });
+                        }
+                        unsafe { drop(Box::from_raw(obj)) };
+                    }
                     VecLikeType::Font => unsafe { drop(Box::from_raw(ptr as *mut FontObj)) },
                     VecLikeType::FontEntity => unsafe {
                         drop(Box::from_raw(ptr as *mut FontEntityObj))

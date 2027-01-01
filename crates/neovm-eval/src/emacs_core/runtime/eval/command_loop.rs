@@ -1355,6 +1355,15 @@ impl Context {
         }
     }
 
+    /// Detach live tree-sitter parsers and drop per-buffer tree-sitter state
+    /// (line/column tracking, caches, pending edits) for every buffer retired
+    /// by `kill-buffer` (GNU `Fkill_buffer` -> `reset_buffer_local_variables`,
+    /// `src/buffer.c:2147`).
+    #[doc(hidden)]
+    pub fn notify_treesit_buffers_killed(&mut self, buffers: &[BufferId]) {
+        self.treesit.on_buffers_killed(buffers);
+    }
+
     /// Whether redisplay-scope revisions are still recorded for BUFFER.
     ///
     /// The `kill-buffer` unit row uses this to tell a pruned entry from one
@@ -2385,6 +2394,7 @@ impl Context {
         // single drain point for `TaggedHeap::pending_surface_destroys`.
         self.drain_pending_surface_destroys();
         self.drain_pending_video_destroys();
+        self.drain_pending_treesit_destroys();
         // GNU `garbage_collect` runs the doomed finalizers before
         // `post-gc-hook`.  A collection that completes while the cconv memo
         // observes a Lisp run leaves both to the end of that run.
@@ -2426,6 +2436,7 @@ impl Context {
         self.tagged_heap.drain_pending_native_destroys();
         self.drain_pending_surface_destroys();
         self.drain_pending_video_destroys();
+        self.drain_pending_treesit_destroys();
         if !self.cconv_memo_defers_gc_hooks() {
             self.run_doomed_finalizers()?;
             self.run_post_gc_hook();
@@ -3358,6 +3369,47 @@ impl Context {
         for id in ids {
             if let Err(err) = host.destroy_video(id) {
                 tracing::debug!(video_id = id.get(), "gc video destroy failed: {err}");
+            }
+        }
+    }
+
+    /// Reclaim tree-sitter parsers, nodes, and compiled queries whose Lisp
+    /// handles were swept by the just-finished collection (GNU `cleanup_vector`
+    /// -> `treesit_delete_parser` / `treesit_delete_query`, `src/alloc.c:3145-3154`).
+    #[doc(hidden)]
+    pub fn drain_pending_treesit_destroys(&mut self) {
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain | super::HostRouteTier::NoHost => {}
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {
+                return;
+            }
+        }
+        let destroys = self.tagged_heap.take_pending_treesit_destroys();
+        if destroys.is_empty() {
+            return;
+        }
+        let mut buffers_to_kill = Vec::new();
+        for parser_id in destroys.parsers {
+            if let Some(buffer_id) = self.treesit.reclaim_parser(parser_id) {
+                buffers_to_kill.push(buffer_id);
+            }
+        }
+        for node_id in destroys.nodes {
+            self.treesit.reclaim_node(node_id);
+        }
+        for query_id in destroys.queries {
+            self.treesit.reclaim_query(query_id);
+        }
+        if !buffers_to_kill.is_empty() {
+            let mut killed = Vec::new();
+            for buffer_id in buffers_to_kill {
+                if self.edit.buffers.kill_buffer(buffer_id) {
+                    killed.push(buffer_id);
+                }
+            }
+            if !killed.is_empty() {
+                self.forget_buffer_redisplay_revisions(&killed);
+                self.treesit.on_buffers_killed(&killed);
             }
         }
     }

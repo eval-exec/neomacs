@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{HashMap, HashSet};
 use std::mem::MaybeUninit;
 use std::ops::Range;
 use std::ptr::NonNull;
@@ -47,6 +47,12 @@ pub(crate) const QUERY_SLOT_ID: usize = 1;
 pub const QUERY_SLOT_LANGUAGE: usize = 2;
 #[doc(hidden)]
 pub const QUERY_SLOT_SOURCE: usize = 3;
+
+const _: () = {
+    assert!(PARSER_SLOT_ID == neovm_value::tagged::gc::TREESIT_RECORD_ID_SLOT);
+    assert!(NODE_SLOT_ID == neovm_value::tagged::gc::TREESIT_RECORD_ID_SLOT);
+    assert!(QUERY_SLOT_ID == neovm_value::tagged::gc::TREESIT_RECORD_ID_SLOT);
+};
 
 /// Marker for an upper-layer owner of a dynamically loaded native library.
 ///
@@ -355,31 +361,27 @@ impl SourceByteRange {
     }
 }
 
-#[cfg(not(any(test, feature = "test-support")))]
-#[doc(hidden)]
-pub struct ParserEntry {
-    pub(crate) value: Value,
-    pub(crate) orig_buffer_id: BufferId,
-    pub(crate) root_buffer_id: BufferId,
-    pub(crate) language: SymId,
-    pub(crate) tag: Value,
-    pub(crate) parser: Parser,
-    pub(crate) tree: Option<ParsedTree>,
-    pub(crate) freshness: ParserFreshness,
-    pub(crate) generation: u64,
-    /// Advances only when a reparse replaces the tree. Lisp node handles
-    /// compare this, matching GNU's parser timestamp (`src/treesit.c:1941`).
-    /// `generation` also advances on a buffer edit and stays the query `:pred`
-    /// check.
-    pub(crate) reparse_epoch: u64,
-    /// Live walk clones. An edit snapshots only while this is non-zero.
-    pub(crate) walk_clones: Arc<AtomicU32>,
-    pub(crate) need_to_gc_buffer: bool,
-    pub(crate) deleted: bool,
-    pub(crate) tracking_linecol: bool,
-    pub(crate) last_changed_ranges: Vec<SourceByteRange>,
+/// Explicit lifecycle state of a [`ParserEntry`].
+///
+/// Mirrors GNU Emacs's split between membership in `BVAR(buf, ts_parser_list)`
+/// (which roots the parser and exposes it to buffer-scoped operations) and the
+/// `Lisp_TS_Parser::deleted` flag (`src/treesit.c:2446-2463`, `2882-2885`,
+/// `src/buffer.c:2147`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ParserState {
+    /// Attached to `live_parsers_by_buffer[orig_buffer_id]`. Rooted by
+    /// `TreeSitterManager::roots()`, visible to `treesit-parser-list`,
+    /// reusable by `treesit-parser-create`, and updated on buffer edits.
+    Attached,
+    /// Detached from its buffer's parser list (`treesit-parse-string` or
+    /// `kill-buffer`). Not rooted by the buffer, not explicitly deleted.
+    Detached,
+    /// Explicitly deleted via `treesit-parser-delete`. Detached from its
+    /// buffer's parser list and not rooted; retained only while Lisp still
+    /// holds the parser or one of its nodes until GC reclaims it.
+    Deleted,
 }
-#[cfg(any(test, feature = "test-support"))]
+
 #[doc(hidden)]
 pub struct ParserEntry {
     pub(crate) value: Value,
@@ -399,9 +401,13 @@ pub struct ParserEntry {
     /// Live walk clones. An edit snapshots only while this is non-zero.
     pub(crate) walk_clones: Arc<AtomicU32>,
     pub(crate) need_to_gc_buffer: bool,
-    pub(crate) deleted: bool,
+    pub(crate) state: ParserState,
     pub(crate) tracking_linecol: bool,
     pub(crate) last_changed_ranges: Vec<SourceByteRange>,
+    /// Node registry IDs currently owned by this parser so reparsing, walk
+    /// remapping, and GC reclamation are O(nodes of this parser), never O(all
+    /// nodes in the session).
+    pub(crate) node_ids: HashSet<u64>,
 }
 
 #[doc(hidden)]
@@ -833,11 +839,17 @@ pub struct TreeSitterManager {
     next_parser_id: u64,
     next_node_id: u64,
     next_query_id: u64,
+    next_parse_string_buffer_id: u64,
     loaded_languages: HashMap<SymId, LoadedLanguage>,
-    parsers: BTreeMap<u64, ParserEntry>,
-    nodes: BTreeMap<u64, NodeEntry>,
-    queries: BTreeMap<u64, QueryEntry>,
-    linecol_tracking_buffers: std::collections::HashSet<BufferId>,
+    parsers: HashMap<u64, ParserEntry>,
+    /// Per-buffer index of currently attached live parsers in creation order
+    /// (oldest first; `.iter().rev()` yields GNU `BVAR(buf, ts_parser_list)`
+    /// newest-first order). Keys are pruned when their list becomes empty so
+    /// dead/idle buffers never accumulate in the index.
+    live_parsers_by_buffer: HashMap<BufferId, Vec<u64>>,
+    nodes: HashMap<u64, NodeEntry>,
+    queries: HashMap<u64, QueryEntry>,
+    linecol_tracking_buffers: HashSet<BufferId>,
     linecol_caches: HashMap<BufferId, LineColCache>,
     pending_edits: HashMap<BufferId, PendingBufferEdit>,
 }
@@ -849,11 +861,13 @@ impl TreeSitterManager {
             next_parser_id: 1,
             next_node_id: 1,
             next_query_id: 1,
+            next_parse_string_buffer_id: 1,
             loaded_languages: HashMap::new(),
-            parsers: BTreeMap::new(),
-            nodes: BTreeMap::new(),
-            queries: BTreeMap::new(),
-            linecol_tracking_buffers: std::collections::HashSet::new(),
+            parsers: HashMap::new(),
+            live_parsers_by_buffer: HashMap::new(),
+            nodes: HashMap::new(),
+            queries: HashMap::new(),
+            linecol_tracking_buffers: HashSet::new(),
             linecol_caches: HashMap::new(),
             pending_edits: HashMap::new(),
         }
@@ -922,13 +936,21 @@ impl TreeSitterManager {
         Ok(changed_ranges)
     }
 
-    /// Trace every native Value owner independently of the parser record's
-    /// aliases. Both the serial census and stopped World walk use this list.
+    /// Trace every native Value owner attached to a live buffer's parser list,
+    /// mirroring GNU's `BVAR(buf, ts_parser_list)` ownership. Detached and
+    /// deleted parsers are intentionally NOT rooted here so GC can sweep and
+    /// reclaim them once Lisp drops its last reference to the parser and its
+    /// nodes. Both the serial census and stopped World walk use this list.
     #[doc(hidden)]
     pub fn roots(&self) -> Vec<Value> {
-        self.parsers
+        self.live_parsers_by_buffer
             .values()
-            .flat_map(|entry| [entry.value, entry.tag])
+            .flatten()
+            .filter_map(|id| self.parsers.get(id))
+            .flat_map(|entry| {
+                debug_assert_eq!(entry.state, ParserState::Attached);
+                [entry.value, entry.tag]
+            })
             .chain(
                 self.loaded_languages
                     .keys()
@@ -936,6 +958,33 @@ impl TreeSitterManager {
                     .map(Value::from_sym_id),
             )
             .collect()
+    }
+
+    #[doc(hidden)]
+    pub fn next_parse_string_buffer_id(&mut self) -> u64 {
+        let id = self.next_parse_string_buffer_id.max(1);
+        self.next_parse_string_buffer_id = id.saturating_add(1);
+        id
+    }
+
+    #[doc(hidden)]
+    pub fn parser_count(&self) -> usize {
+        self.parsers.len()
+    }
+
+    #[doc(hidden)]
+    pub fn live_parser_count(&self) -> usize {
+        self.live_parsers_by_buffer.values().map(Vec::len).sum()
+    }
+
+    #[doc(hidden)]
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    #[doc(hidden)]
+    pub fn query_count(&self) -> usize {
+        self.queries.len()
     }
 
     #[doc(hidden)]
@@ -957,11 +1006,12 @@ impl TreeSitterManager {
         language: SymId,
         tag: Value,
     ) -> Option<Value> {
-        self.parsers
-            .values()
+        let ids = self.live_parsers_by_buffer.get(&orig_buffer_id)?;
+        ids.iter()
+            .rev()
+            .filter_map(|id| self.parsers.get(id))
             .find(|entry| {
-                !entry.deleted
-                    && entry.orig_buffer_id == orig_buffer_id
+                entry.state == ParserState::Attached
                     && entry.language == language
                     && entry.tag == tag
             })
@@ -980,8 +1030,8 @@ impl TreeSitterManager {
         parser: Parser,
         tracking_linecol: bool,
     ) -> u64 {
-        let id = self.next_parser_id;
-        self.next_parser_id += 1;
+        let id = self.next_parser_id.max(1);
+        self.next_parser_id = id.saturating_add(1);
         self.parsers.insert(
             id,
             ParserEntry {
@@ -997,12 +1047,26 @@ impl TreeSitterManager {
                 reparse_epoch: 0,
                 walk_clones: Arc::new(AtomicU32::new(0)),
                 need_to_gc_buffer: false,
-                deleted: false,
+                state: ParserState::Attached,
                 tracking_linecol,
                 last_changed_ranges: Vec::new(),
+                node_ids: HashSet::new(),
             },
         );
+        self.live_parsers_by_buffer
+            .entry(orig_buffer_id)
+            .or_default()
+            .push(id);
         id
+    }
+
+    fn unindex_live_parser(&mut self, buffer_id: BufferId, parser_id: u64) {
+        if let Some(ids) = self.live_parsers_by_buffer.get_mut(&buffer_id) {
+            ids.retain(|&id| id != parser_id);
+            if ids.is_empty() {
+                self.live_parsers_by_buffer.remove(&buffer_id);
+            }
+        }
     }
 
     #[doc(hidden)]
@@ -1023,16 +1087,15 @@ impl TreeSitterManager {
         language: Option<SymId>,
         tag_filter: ParserTagFilter,
     ) -> Vec<Value> {
-        let mut items = self
-            .parsers
+        let Some(ids) = self.live_parsers_by_buffer.get(&orig_buffer_id) else {
+            return Vec::new();
+        };
+        let mut items = ids
             .iter()
             .rev()
-            .filter_map(|(_, entry)| {
-                if entry.root_buffer_id != root_buffer_id || entry.orig_buffer_id != orig_buffer_id
-                {
-                    return None;
-                }
-                if entry.deleted {
+            .filter_map(|id| {
+                let entry = self.parsers.get(id)?;
+                if entry.root_buffer_id != root_buffer_id || entry.state != ParserState::Attached {
                     return None;
                 }
                 if let Some(language) = language
@@ -1050,13 +1113,97 @@ impl TreeSitterManager {
         items
     }
 
+    /// Detach a parser from its buffer's live parser list without marking it
+    /// deleted (GNU `Ftreesit_parse_string`, `src/treesit.c:2882-2885`).
+    #[doc(hidden)]
+    pub fn detach_parser(&mut self, id: u64) -> bool {
+        let Some(entry) = self.parsers.get_mut(&id) else {
+            return false;
+        };
+        let orig_buffer_id = entry.orig_buffer_id;
+        if entry.state == ParserState::Attached {
+            entry.state = ParserState::Detached;
+            self.unindex_live_parser(orig_buffer_id, id);
+        }
+        true
+    }
+
     #[doc(hidden)]
     pub fn mark_parser_deleted(&mut self, id: u64) -> bool {
         let Some(entry) = self.parsers.get_mut(&id) else {
             return false;
         };
-        entry.deleted = true;
+        let orig_buffer_id = entry.orig_buffer_id;
+        let was_attached = entry.state == ParserState::Attached;
+        entry.state = ParserState::Deleted;
+        if was_attached {
+            self.unindex_live_parser(orig_buffer_id, id);
+        }
         true
+    }
+
+    /// Mirror GNU `Fkill_buffer` -> `reset_buffer_local_variables`
+    /// (`src/buffer.c:2147`): detach every killed buffer's parsers from the
+    /// live buffer index so the dead buffer stops rooting them and drop any
+    /// per-buffer linecol / pending-edit state.
+    #[doc(hidden)]
+    pub fn on_buffers_killed(&mut self, killed_ids: &[BufferId]) {
+        for &buffer_id in killed_ids {
+            if let Some(ids) = self.live_parsers_by_buffer.remove(&buffer_id) {
+                for id in ids {
+                    if let Some(entry) = self.parsers.get_mut(&id)
+                        && entry.state == ParserState::Attached
+                    {
+                        entry.state = ParserState::Detached;
+                    }
+                }
+            }
+            self.linecol_tracking_buffers.remove(&buffer_id);
+            self.linecol_caches.remove(&buffer_id);
+            self.pending_edits.remove(&buffer_id);
+        }
+    }
+
+    /// Reclaim a GC-swept parser and every remaining `NodeEntry` it owns
+    /// (GNU `treesit_delete_parser`, `src/treesit.c:2097-2103`).
+    ///
+    /// Returns `Some(buffer_id)` when `need_to_gc_buffer` is set so the
+    /// evaluator can kill the private `treesit-parse-string` scratch buffer.
+    #[doc(hidden)]
+    pub fn reclaim_parser(&mut self, id: u64) -> Option<BufferId> {
+        let entry = self.parsers.remove(&id)?;
+        debug_assert_ne!(
+            entry.state,
+            ParserState::Attached,
+            "attached parser {id} must be rooted while in live_parsers_by_buffer"
+        );
+        if entry.state == ParserState::Attached {
+            self.unindex_live_parser(entry.orig_buffer_id, id);
+        }
+        for node_id in entry.node_ids {
+            self.nodes.remove(&node_id);
+        }
+        entry.need_to_gc_buffer.then_some(entry.orig_buffer_id)
+    }
+
+    /// Reclaim a GC-swept node handle from both `self.nodes` and its owning
+    /// parser's node-id set in O(1).
+    #[doc(hidden)]
+    pub fn reclaim_node(&mut self, id: u64) -> bool {
+        let Some(entry) = self.nodes.remove(&id) else {
+            return false;
+        };
+        if let Some(parser) = self.parsers.get_mut(&entry.parser_id) {
+            parser.node_ids.remove(&id);
+        }
+        true
+    }
+
+    /// Reclaim a GC-swept compiled query (GNU `treesit_delete_query`,
+    /// `src/treesit.c:2106-2112`).
+    #[doc(hidden)]
+    pub fn reclaim_query(&mut self, id: u64) -> bool {
+        self.queries.remove(&id).is_some()
     }
 
     /// Store a node belonging to `parser_id`'s current live tree.
@@ -1092,8 +1239,8 @@ impl TreeSitterManager {
             parser.reparse_epoch(),
             "insert_node requires parser {parser_id}'s current reparse_epoch"
         );
-        let id = self.next_node_id;
-        self.next_node_id += 1;
+        let id = self.next_node_id.max(1);
+        self.next_node_id = id.saturating_add(1);
         self.nodes.insert(
             id,
             NodeEntry {
@@ -1102,6 +1249,9 @@ impl TreeSitterManager {
                 reparse_epoch,
             },
         );
+        if let Some(parser) = self.parsers.get_mut(&parser_id) {
+            parser.node_ids.insert(id);
+        }
         id
     }
 
@@ -1111,13 +1261,18 @@ impl TreeSitterManager {
     }
 
     fn clear_nodes_for_parser(&mut self, parser_id: u64) {
-        self.nodes.retain(|_, entry| entry.parser_id != parser_id);
+        let Some(parser) = self.parsers.get_mut(&parser_id) else {
+            return;
+        };
+        for node_id in std::mem::take(&mut parser.node_ids) {
+            self.nodes.remove(&node_id);
+        }
     }
 
     #[doc(hidden)]
     pub fn insert_query(&mut self, language: SymId) -> u64 {
-        let id = self.next_query_id;
-        self.next_query_id += 1;
+        let id = self.next_query_id.max(1);
+        self.next_query_id = id.saturating_add(1);
         self.queries.insert(
             id,
             QueryEntry {
@@ -1167,9 +1322,13 @@ impl TreeSitterManager {
         if self.linecol_tracking_buffers.insert(buffer_id) {
             self.linecol_caches.insert(buffer_id, LineColCache::BOB);
         }
-        for parser in self.parsers.values_mut() {
-            if parser.orig_buffer_id == buffer_id && !parser.deleted {
-                parser.tracking_linecol = true;
+        if let Some(ids) = self.live_parsers_by_buffer.get(&buffer_id) {
+            for &id in ids {
+                if let Some(parser) = self.parsers.get_mut(&id)
+                    && parser.state == ParserState::Attached
+                {
+                    parser.tracking_linecol = true;
+                }
             }
         }
     }
@@ -1225,8 +1384,13 @@ impl TreeSitterManager {
 
     #[doc(hidden)]
     pub fn has_editable_tree(&self, buffer_id: BufferId) -> bool {
-        self.parsers.values().any(|parser| {
-            !parser.deleted && parser.orig_buffer_id == buffer_id && parser.tree.is_some()
+        let Some(ids) = self.live_parsers_by_buffer.get(&buffer_id) else {
+            return false;
+        };
+        ids.iter().any(|id| {
+            self.parsers.get(id).is_some_and(|parser| {
+                parser.state == ParserState::Attached && parser.tree.is_some()
+            })
         })
     }
 
@@ -1261,10 +1425,17 @@ impl TreeSitterManager {
     }
 
     fn parser_windows(&self, buffer_id: BufferId) -> Vec<(u64, EmacsByteRange)> {
-        self.parsers
-            .iter()
-            .filter(|(_, parser)| !parser.deleted && parser.orig_buffer_id == buffer_id)
-            .filter_map(|(id, parser)| parser.tree.as_ref().map(|tree| (*id, tree.visible())))
+        let Some(ids) = self.live_parsers_by_buffer.get(&buffer_id) else {
+            return Vec::new();
+        };
+        ids.iter()
+            .filter_map(|&id| {
+                let parser = self.parsers.get(&id)?;
+                if parser.state != ParserState::Attached {
+                    return None;
+                }
+                parser.tree.as_ref().map(|tree| (id, tree.visible()))
+            })
             .collect()
     }
 
@@ -1289,13 +1460,15 @@ impl TreeSitterManager {
         if new_revision == edit.content_revision {
             return;
         }
-        let parser_ids: Vec<u64> = self.parsers.keys().copied().collect();
+        let Some(parser_ids) = self.live_parsers_by_buffer.get(&buffer_id).cloned() else {
+            return;
+        };
         for parser_id in parser_ids {
             let action = {
                 let Some(parser) = self.parsers.get(&parser_id) else {
                     continue;
                 };
-                if parser.deleted || parser.orig_buffer_id != buffer_id {
+                if parser.state != ParserState::Attached || parser.orig_buffer_id != buffer_id {
                     continue;
                 }
                 let Some(tree) = parser.tree.as_ref() else {
@@ -1373,7 +1546,7 @@ impl TreeSitterManager {
                     }
                 }
                 None => {
-                    self.nodes.remove(&id);
+                    self.reclaim_node(id);
                 }
             }
         }
@@ -1408,10 +1581,13 @@ impl TreeSitterManager {
     ) -> (Vec<(u64, ffi::TSNode)>, Vec<(u64, Option<ffi::TSNode>)>) {
         let mut live_nodes = Vec::new();
         let mut stale_removals = Vec::new();
-        for (&id, entry) in &self.nodes {
-            if entry.parser_id != parser_id {
+        let Some(parser) = self.parsers.get(&parser_id) else {
+            return (live_nodes, stale_removals);
+        };
+        for &id in &parser.node_ids {
+            let Some(entry) = self.nodes.get(&id) else {
                 continue;
-            }
+            };
             if entry.reparse_epoch != parser_reparse_epoch
                 || (entry.raw.tree as usize) != live_tree_addr
             {
@@ -1853,7 +2029,7 @@ impl ParserEntry {
 
     #[doc(hidden)]
     pub fn deleted(&self) -> bool {
-        self.deleted
+        self.state == ParserState::Deleted
     }
 
     #[doc(hidden)]
