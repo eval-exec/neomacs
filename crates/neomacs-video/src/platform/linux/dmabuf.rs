@@ -616,6 +616,17 @@ unsafe fn modifier_properties(
     format: vk::Format,
     modifier: u64,
 ) -> Option<vk::DrmFormatModifierPropertiesEXT> {
+    unsafe { format_modifiers(instance, physical_device, format) }
+        .into_iter()
+        .find(|entry| entry.drm_format_modifier == modifier)
+}
+
+// SAFETY: same requirements as modifier_properties.
+unsafe fn format_modifiers(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    format: vk::Format,
+) -> Vec<vk::DrmFormatModifierPropertiesEXT> {
     let mut list = vk::DrmFormatModifierPropertiesListEXT::default();
     let mut properties = vk::FormatProperties2 {
         p_next: (&mut list as *mut _) as *mut std::ffi::c_void,
@@ -636,10 +647,43 @@ unsafe fn modifier_properties(
     unsafe {
         instance.get_physical_device_format_properties2(physical_device, format, &mut properties)
     };
+    entries.truncate(list.drm_format_modifier_count as usize);
     entries
-        .iter()
-        .find(|entry| entry.drm_format_modifier == modifier)
-        .copied()
+}
+
+/// NVIDIA's native GL texture modifier need not be Vulkan importable. Let
+/// GBM choose among single-plane layouts accepted by the actual importer.
+#[cfg(feature = "gl-dmabuf")]
+pub(super) fn gl_modifiers(device: &wgpu::Device) -> Vec<u64> {
+    // SAFETY: the live HAL guard supplies the matching device and instance.
+    let Some(hal) = (unsafe { device.as_hal::<wgpu::hal::api::Vulkan>() }) else {
+        return vec![];
+    };
+    let instance = hal.shared_instance().raw_instance();
+    let physical = hal.raw_physical_device();
+    // SAFETY: as above. Caller checked supports_dmabuf_import.
+    if unsafe { instance.get_physical_device_properties(physical) }.vendor_id != 0x10de {
+        return vec![];
+    }
+    let Ok(plan) = ImportPlan::new(
+        u32::from_le_bytes(*b"AB24"),
+        VideoGeometry::packed(1, 1),
+        VideoFrameFormat::Packed(PackedVideoFormat::Rgba8),
+        false,
+    ) else {
+        return vec![];
+    };
+    // SAFETY: supports_dmabuf_import checked the required device extensions.
+    unsafe { format_modifiers(instance, physical, plan.vk_format) }
+        .into_iter()
+        .map(|entry| entry.drm_format_modifier)
+        .filter(|&modifier| {
+            matches!(
+                plan.check_support(&hal, modifier, device.limits().max_texture_dimension_2d),
+                Ok(1)
+            )
+        })
+        .collect()
 }
 
 fn plane_layouts(

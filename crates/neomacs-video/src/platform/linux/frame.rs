@@ -27,7 +27,7 @@ pub(super) struct CpuPackedSurface {
 }
 
 pub(super) enum LinuxFrameStorage {
-    DmaBuf(DmaBufSurface),
+    DmaBuf(std::sync::Arc<DmaBufSurface>),
     CpuPacked(CpuPackedSurface),
 }
 

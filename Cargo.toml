@@ -356,6 +356,10 @@ arboard = "3.4"
 
 # GStreamer (video)
 gstreamer = "0.25"
+gstreamer-gl = "0.25"
+gbm = { version = "0.18", default-features = false }
+khronos-egl = { version = "6", features = ["static"] }
+glow = "0.18"
 gstreamer-video = "0.25"
 gstreamer-app = "0.25"
 gstreamer-allocators = "0.25"
