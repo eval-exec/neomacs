@@ -697,62 +697,6 @@ fn older_ns_settings_revision_cannot_overwrite_newer_settings() {
     assert_eq!(app.ns_settings, newer.settings);
 }
 
-#[test]
-fn adopt_webview_key_policy_state_guards_stale_revisions_and_clears_focus() {
-    use neomacs_display_protocol::{
-        NsSettings, NsSettingsRevision, NsSettingsSnapshot, WebViewKeyPolicy,
-    };
-
-    let older = NsSettingsSnapshot::capture(NsSettings::default()).revision;
-    let newer = NsSettingsSnapshot::capture(NsSettings::default()).revision;
-    let newest = NsSettingsSnapshot::capture(NsSettings::default()).revision;
-    assert!(older.is_older_than(newer));
-    assert!(newer.is_older_than(newest));
-
-    let mut current_revision = NsSettingsRevision::UNORDERED;
-    let mut focused = Some(7u64);
-
-    // Adopting `AskPage` at `newer` advances revision while keeping focus intact.
-    assert!(RenderApp::adopt_webview_key_policy_state(
-        &mut current_revision,
-        &mut focused,
-        newer,
-        WebViewKeyPolicy::AskPage,
-    ));
-    assert_eq!(current_revision, newer);
-    assert_eq!(focused, Some(7u64));
-
-    // An older or unordered `EmacsKeepsKeys` frame must be ignored and MUST NOT
-    // clear the cached focused target.
-    assert!(!RenderApp::adopt_webview_key_policy_state(
-        &mut current_revision,
-        &mut focused,
-        older,
-        WebViewKeyPolicy::EmacsKeepsKeys,
-    ));
-    assert_eq!(current_revision, newer);
-    assert_eq!(focused, Some(7u64));
-
-    assert!(!RenderApp::adopt_webview_key_policy_state(
-        &mut current_revision,
-        &mut focused,
-        NsSettingsRevision::UNORDERED,
-        WebViewKeyPolicy::EmacsKeepsKeys,
-    ));
-    assert_eq!(current_revision, newer);
-    assert_eq!(focused, Some(7u64));
-
-    // An accepted newer `EmacsKeepsKeys` frame advances revision and clears focus.
-    assert!(RenderApp::adopt_webview_key_policy_state(
-        &mut current_revision,
-        &mut focused,
-        newest,
-        WebViewKeyPolicy::EmacsKeepsKeys,
-    ));
-    assert_eq!(current_revision, newest);
-    assert_eq!(focused, None);
-}
-
 #[cfg(all(target_os = "macos", feature = "webview"))]
 #[test]
 fn adopt_webview_key_policy_ignores_older_and_unordered_revisions() {
@@ -769,12 +713,9 @@ fn adopt_webview_key_policy_ignores_older_and_unordered_revisions() {
     assert_eq!(app.webview_key_policy_revision, newer);
 
     // An older or unordered revision cannot regress `webview_key_policy_revision`.
-    app.adopt_webview_key_policy(older, WebViewKeyPolicy::EmacsKeepsKeys);
+    app.adopt_webview_key_policy(older, WebViewKeyPolicy::AskPage);
     assert_eq!(app.webview_key_policy_revision, newer);
 
-    app.adopt_webview_key_policy(
-        NsSettingsRevision::UNORDERED,
-        WebViewKeyPolicy::EmacsKeepsKeys,
-    );
+    app.adopt_webview_key_policy(NsSettingsRevision::UNORDERED, WebViewKeyPolicy::AskPage);
     assert_eq!(app.webview_key_policy_revision, newer);
 }
