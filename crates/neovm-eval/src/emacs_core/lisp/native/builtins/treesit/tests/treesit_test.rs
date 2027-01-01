@@ -2461,12 +2461,13 @@ fn treesit_outdated_predicate_uses_epoch_after_raw_invalidation_without_reparse(
 fn treesit_node_identity_metadata_keeps_full_u64_epoch() {
     let (_eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
     for epoch in [0, u64::MAX] {
-        let node = runtime::make_node_value(123, parser, epoch);
+        let node_id = runtime::TreesitNodeId::new(123).expect("non-zero");
+        let node = runtime::make_node_value(node_id, parser, epoch);
         let metadata =
             runtime::node_metadata(node).expect("intrinsic metadata without raw registry");
         assert_eq!(metadata.parser(), parser);
         assert_eq!(metadata.reparse_epoch(), epoch);
-        assert_eq!(runtime::node_id(node), Some(123));
+        assert_eq!(runtime::node_id(node), Some(node_id));
     }
 }
 
@@ -2811,7 +2812,8 @@ fn killed_buffer_detaches_parsers_and_reclaims_unreachable_ones_while_preserving
 
     // Kill the buffer and notify treesit (as `builtin_kill_buffer` does).
     assert!(eval.edit.buffers.kill_buffer(doomed));
-    eval.treesit.on_buffers_killed(&[doomed]);
+    eval.treesit
+        .on_buffers_killed(&[runtime::KilledBuffer::new(doomed, doomed)]);
     eval.gc_collect_exact();
 
     assert!(
@@ -2968,4 +2970,125 @@ fn gc_reclaiming_parse_string_scratch_buffer_when_current_or_indirect_keeps_live
         eval.treesit.parser(ind_parser_id).is_none(),
         "parser detached when indirect scratch child died must be reclaimed on subsequent GC"
     );
+}
+
+#[test]
+fn indirect_buffer_edits_propagate_incrementally_and_child_kill_preserves_base_parser() {
+    let (mut eval, base_parser) = eval_with_json_parser("[1, 2]");
+    let base_parser = root_val(&mut eval, base_parser);
+    let base_parser_id = runtime::parser_id(base_parser).expect("base parser id");
+    let base_id = eval.edit.buffers.current_buffer_id().expect("base buffer");
+    let _ =
+        builtin_treesit_parser_root_node(&mut eval, &[base_parser]).expect("base initial parse");
+
+    let ind_id = eval
+        .edit
+        .buffers
+        .create_indirect_buffer(base_id, " *ts-ind-edit*", false)
+        .expect("indirect buffer");
+    let ind_parser = builtin_treesit_parser_create(
+        &mut eval,
+        &[Value::symbol("json"), Value::make_buffer(ind_id), Value::T],
+    )
+    .expect("indirect parser");
+    let ind_parser = root_val(&mut eval, ind_parser);
+    let ind_parser_id = runtime::parser_id(ind_parser).expect("indirect parser id");
+    let _ = builtin_treesit_parser_root_node(&mut eval, &[ind_parser]).expect("ind initial parse");
+
+    // Edit base buffer via EditHost hooks: indirect parser must transition to
+    // ReparsePending (incremental edit applied), NOT stay Clean or fall back to
+    // FullReparseRequired.
+    let end = eval
+        .edit
+        .buffers
+        .get(base_id)
+        .expect("base")
+        .accessible_emacs_byte_range()
+        .end();
+    neovm_edit::emacs_core::edit_host::EditHost::treesit_begin_buffer_edit(
+        &mut eval,
+        base_id,
+        EmacsByteRange::new(end, end),
+    );
+    eval.edit
+        .buffers
+        .get_mut(base_id)
+        .expect("base")
+        .insert(" ");
+    let new_end = eval
+        .edit
+        .buffers
+        .get(base_id)
+        .expect("base")
+        .accessible_emacs_byte_range()
+        .end();
+    neovm_edit::emacs_core::edit_host::EditHost::treesit_finish_buffer_edit(
+        &mut eval, base_id, new_end,
+    );
+    assert!(
+        matches!(
+            eval.treesit
+                .parser(ind_parser_id)
+                .expect("ind parser")
+                .freshness(),
+            ParserFreshness::ReparsePending(_)
+        ),
+        "editing base buffer must incrementally update indirect buffer's parser"
+    );
+
+    // Reparse both, then edit via the indirect buffer: base parser must also
+    // receive ReparsePending incrementally.
+    let _ = builtin_treesit_parser_root_node(&mut eval, &[base_parser]).expect("base reparse");
+    let _ = builtin_treesit_parser_root_node(&mut eval, &[ind_parser]).expect("ind reparse");
+    let ind_end = eval
+        .edit
+        .buffers
+        .get(ind_id)
+        .expect("ind")
+        .accessible_emacs_byte_range()
+        .end();
+    neovm_edit::emacs_core::edit_host::EditHost::treesit_begin_buffer_edit(
+        &mut eval,
+        ind_id,
+        EmacsByteRange::new(ind_end, ind_end),
+    );
+    eval.edit.buffers.get_mut(ind_id).expect("ind").insert(" ");
+    let ind_new_end = eval
+        .edit
+        .buffers
+        .get(ind_id)
+        .expect("ind")
+        .accessible_emacs_byte_range()
+        .end();
+    neovm_edit::emacs_core::edit_host::EditHost::treesit_finish_buffer_edit(
+        &mut eval,
+        ind_id,
+        ind_new_end,
+    );
+    assert!(
+        matches!(
+            eval.treesit
+                .parser(base_parser_id)
+                .expect("base parser")
+                .freshness(),
+            ParserFreshness::ReparsePending(_)
+        ),
+        "editing indirect buffer must incrementally update base buffer's parser"
+    );
+
+    // Killing only the indirect buffer detaches ONLY the indirect parser while
+    // keeping base_parser attached and live in treesit-parser-list.
+    assert!(eval.edit.buffers.kill_buffer(ind_id));
+    eval.treesit
+        .on_buffers_killed(&[runtime::KilledBuffer::new(ind_id, base_id)]);
+    assert_eq!(eval.treesit.live_parser_count(), 1);
+    let base_list = builtin_treesit_parser_list(&mut eval, &[Value::make_buffer(base_id)])
+        .expect("base parser list");
+    assert_eq!(
+        neovm_value::value::list_to_vec(&base_list),
+        Some(vec![base_parser])
+    );
+    let killed_list = builtin_treesit_parser_list(&mut eval, &[Value::make_buffer(ind_id)])
+        .expect("killed indirect buffer parser list");
+    assert_eq!(killed_list, Value::NIL);
 }

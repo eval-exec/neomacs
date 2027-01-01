@@ -49,18 +49,70 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 /// record-like object (`TsParser`, `TsNode`, `TsCompiledQuery`).
 pub const TREESIT_RECORD_ID_SLOT: usize = 1;
 
+macro_rules! define_treesit_id {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[repr(transparent)]
+        pub struct $name(std::num::NonZeroU64);
+
+        impl $name {
+            #[inline]
+            pub const fn new(raw: u64) -> Option<Self> {
+                match std::num::NonZeroU64::new(raw) {
+                    Some(id) => Some(Self(id)),
+                    None => None,
+                }
+            }
+
+            #[inline]
+            pub const fn get(self) -> u64 {
+                self.0.get()
+            }
+
+            #[inline]
+            pub fn from_fixnum(value: TaggedValue) -> Option<Self> {
+                let raw = value.as_fixnum()?;
+                let raw = u64::try_from(raw).ok()?;
+                Self::new(raw)
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    };
+}
+
+define_treesit_id!(
+    /// Non-zero registry identifier for a native tree-sitter parser (`TsParser`).
+    TreesitParserId
+);
+define_treesit_id!(
+    /// Non-zero registry identifier for a native tree-sitter node (`TsNode`).
+    TreesitNodeId
+);
+define_treesit_id!(
+    /// Non-zero registry identifier for a native compiled tree-sitter query
+    /// (`TsCompiledQuery`). A pdump placeholder stores `0` and therefore cannot
+    /// be constructed as a live `TreesitQueryId`.
+    TreesitQueryId
+);
+
 /// Registry IDs of tree-sitter GC objects swept since the last evaluator drain.
 ///
-/// Plain `u64` data (never traced as GC values), mirroring
+/// Plain non-zero `u64` newtypes (never traced as GC values), mirroring
 /// `pending_surface_destroys` and `pending_video_destroys`. Monotonic IDs in
 /// `TreeSitterManager` are never reused, so recording an ID during an
 /// incremental sweep slice and reclaiming its entry at cycle completion cannot
 /// alias a newly created parser, node, or query.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct PendingTreesitDestroys {
-    pub parsers: Vec<u64>,
-    pub nodes: Vec<u64>,
-    pub queries: Vec<u64>,
+    pub parsers: Vec<TreesitParserId>,
+    pub nodes: Vec<TreesitNodeId>,
+    pub queries: Vec<TreesitQueryId>,
 }
 
 impl PendingTreesitDestroys {
@@ -71,19 +123,26 @@ impl PendingTreesitDestroys {
 
     #[inline]
     pub(super) fn record_record_obj(&mut self, obj: &RecordObj) {
-        let target = match obj.header.type_tag {
-            VecLikeType::TsParser => &mut self.parsers,
-            VecLikeType::TsNode => &mut self.nodes,
-            VecLikeType::TsCompiledQuery => &mut self.queries,
-            _ => return,
+        let Some(&slot) = obj.data.get(TREESIT_RECORD_ID_SLOT) else {
+            return;
         };
-        if let Some(id) = obj
-            .data
-            .get(TREESIT_RECORD_ID_SLOT)
-            .and_then(|v| v.as_fixnum())
-            .and_then(|n| u64::try_from(n).ok())
-        {
-            target.push(id);
+        match obj.header.type_tag {
+            VecLikeType::TsParser => {
+                if let Some(id) = TreesitParserId::from_fixnum(slot) {
+                    self.parsers.push(id);
+                }
+            }
+            VecLikeType::TsNode => {
+                if let Some(id) = TreesitNodeId::from_fixnum(slot) {
+                    self.nodes.push(id);
+                }
+            }
+            VecLikeType::TsCompiledQuery => {
+                if let Some(id) = TreesitQueryId::from_fixnum(slot) {
+                    self.queries.push(id);
+                }
+            }
+            _ => {}
         }
     }
 }

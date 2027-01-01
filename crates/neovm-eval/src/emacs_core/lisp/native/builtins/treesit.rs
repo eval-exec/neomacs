@@ -15,7 +15,7 @@ use neovm_edit::emacs_core::buffer::expect_buffer_id;
 use neovm_text::emacs_core::treesit::{
     self as runtime, NODE_SLOT_PARSER, PARSER_SLOT_EMBED_LEVEL, PARSER_SLOT_LANGUAGE,
     PARSER_SLOT_NOTIFIERS, PARSER_SLOT_TAG, ParserFreshness, ParserInputRevision,
-    ParserReparseKind, ParserTagFilter, QUERY_SLOT_LANGUAGE, QUERY_SLOT_SOURCE,
+    ParserReparseKind, ParserTagFilter, QUERY_SLOT_LANGUAGE, QUERY_SLOT_SOURCE, TreesitParserId,
 };
 use neovm_value::foreign_bytes::ForeignBytes;
 use neovm_value::heap_types::LispString;
@@ -338,7 +338,10 @@ fn treesit_read_buffer(
 /// The bytes a parser's tree was built from, re-read from the buffer over
 /// the tree's visible window.
 #[cfg(test)]
-fn parser_input_for_test(eval: &super::eval::Context, parser_id: u64) -> Option<LispString> {
+fn parser_input_for_test(
+    eval: &super::eval::Context,
+    parser_id: TreesitParserId,
+) -> Option<LispString> {
     let parser = eval.treesit.parser(parser_id)?;
     let tree = parser.tree()?;
     let buffer = eval.edit.buffers.get(parser.orig_buffer_id())?;
@@ -719,7 +722,7 @@ fn query_like_p(value: Value) -> bool {
     runtime::is_compiled_query(value) || value.is_cons() || value.is_string()
 }
 
-fn expect_parser_id(name: &str, value: Value) -> Result<u64, Flow> {
+fn expect_parser_id(name: &str, value: Value) -> Result<TreesitParserId, Flow> {
     runtime::parser_id(value).ok_or_else(|| parser_type_error(name, value))
 }
 
@@ -727,7 +730,7 @@ fn expect_live_parser_id(
     eval: &super::eval::Context,
     name: &str,
     value: Value,
-) -> Result<u64, Flow> {
+) -> Result<TreesitParserId, Flow> {
     let id = expect_parser_id(name, value)?;
     let Some(entry) = eval.treesit.parser(id) else {
         return Err(parser_deleted_error(value));
@@ -740,7 +743,7 @@ fn expect_live_parser_id(
 
 #[derive(Clone, Copy)]
 struct NodeHandle {
-    parser_id: u64,
+    parser_id: TreesitParserId,
     raw: tree_sitter::ffi::TSNode,
     reparse_epoch: u64,
 }
@@ -781,7 +784,7 @@ fn ensure_current_node(
     Ok(handle)
 }
 
-fn parser_live_p(eval: &super::eval::Context, parser_id: u64) -> bool {
+fn parser_live_p(eval: &super::eval::Context, parser_id: TreesitParserId) -> bool {
     let Some(parser) = eval.treesit.parser(parser_id) else {
         return false;
     };
@@ -790,7 +793,7 @@ fn parser_live_p(eval: &super::eval::Context, parser_id: u64) -> bool {
 
 fn make_node_value_for_parser(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     node: tree_sitter::Node<'_>,
 ) -> Value {
     let (parser_value, reparse_epoch) = {
@@ -906,9 +909,9 @@ enum ChangedRangeCollection {
 
 fn parser_reparse_request(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
 ) -> Result<Option<ParserReparseRequest>, Flow> {
-    let (parser_value, orig_buffer_id) = {
+    let (parser_value, orig_buffer_id, has_clean_tree) = {
         let parser = eval
             .treesit
             .parser(parser_id)
@@ -916,17 +919,33 @@ fn parser_reparse_request(
         if parser.deleted() {
             return Err(parser_deleted_error(parser.value()));
         }
-        (parser.value(), parser.orig_buffer_id())
+        (
+            parser.value(),
+            parser.orig_buffer_id(),
+            parser.tree().is_some() && matches!(parser.freshness(), ParserFreshness::Clean(_)),
+        )
     };
 
-    let current_revision = {
-        let buffer = eval.edit.buffers.get(orig_buffer_id).ok_or_else(|| {
-            signal(
-                "error",
-                vec![Value::string("Parser buffer has been killed")],
-            )
-        })?;
-        ParserInputRevision::for_buffer(buffer)
+    // GNU `treesit_ensure_parsed` (`src/treesit.c:1901-1949`): when the
+    // parser's buffer was killed, a clean parsed parser (`!need_reparse`)
+    // returns without reparsing, whereas an unparsed or dirty (`need_reparse`)
+    // parser reparses the empty killed buffer and advances its timestamp.
+    let Some(current_revision) = eval
+        .edit
+        .buffers
+        .get(orig_buffer_id)
+        .map(ParserInputRevision::for_buffer)
+    else {
+        if has_clean_tree {
+            return Ok(None);
+        }
+        return Ok(Some(ParserReparseRequest {
+            parser_value,
+            orig_buffer_id,
+            current_revision: ParserInputRevision::for_killed_buffer(),
+            kind: ParserReparseKind::Full,
+            visible: EmacsByteRange::from_usize(0, 0),
+        }));
     };
 
     // GNU catches up with the narrowing situation before it consults
@@ -974,7 +993,7 @@ fn parser_reparse_request(
 
 fn ensure_parser_reparsed(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     changed_range_collection: ChangedRangeCollection,
 ) -> Result<Option<Vec<runtime::SourceByteRange>>, Flow> {
     let Some(request) = parser_reparse_request(eval, parser_id)? else {
@@ -982,16 +1001,7 @@ fn ensure_parser_reparsed(
     };
 
     let changed_ranges = {
-        let buffer = eval
-            .edit
-            .buffers
-            .get(request.orig_buffer_id)
-            .ok_or_else(|| {
-                signal(
-                    "error",
-                    vec![Value::string("Parser buffer has been killed")],
-                )
-            })?;
+        let buffer = eval.edit.buffers.get(request.orig_buffer_id);
         #[cfg(test)]
         TREESIT_REPARSES.with(|count| count.set(count.get() + 1));
         // Issue #131: feed the parser the exact Emacs bytes so byte offsets
@@ -999,8 +1009,8 @@ fn ensure_parser_reparsed(
         // read in place, gap-aware, as GNU's `treesit_read_buffer` does.
         // The old-tree clone stays inside `reparse_parser`.
         let visible = request.visible;
-        let mut read_buffer = |byte_offset: usize, _position: Point| {
-            treesit_read_buffer(buffer, visible, byte_offset)
+        let mut read_buffer = |byte_offset: usize, _position: Point| -> &[u8] {
+            buffer.map_or(&[], |buf| treesit_read_buffer(buf, visible, byte_offset))
         };
         eval.treesit
             .reparse_parser(
@@ -1019,15 +1029,20 @@ fn ensure_parser_reparsed(
     Ok(Some(changed_ranges))
 }
 
-fn ensure_parser_parsed(eval: &mut super::eval::Context, parser_id: u64) -> Result<(), Flow> {
+fn ensure_parser_parsed(
+    eval: &mut super::eval::Context,
+    parser_id: TreesitParserId,
+) -> Result<(), Flow> {
     let _ = ensure_parser_reparsed(eval, parser_id, ChangedRangeCollection::Ignore)?;
     Ok(())
 }
 
 fn ensure_query_compiled(eval: &mut super::eval::Context, query: Value) -> Result<(), Flow> {
-    let id = runtime::query_id(query)
-        .ok_or_else(|| compiled_query_type_error("treesit-query-compile", query))?;
-    if id != 0
+    if !runtime::is_compiled_query(query) {
+        return Err(compiled_query_type_error("treesit-query-compile", query));
+    }
+    let existing_id = runtime::query_id(query);
+    if let Some(id) = existing_id
         && eval
             .treesit
             .query(id)
@@ -1047,10 +1062,13 @@ fn ensure_query_compiled(eval: &mut super::eval::Context, query: Value) -> Resul
         .map_err(|detail| signal_with_data("treesit-load-language-error", detail))?;
     let compiled =
         runtime::EmacsQuery::new(&lang, &source_string).map_err(treesit_query_error_from_query)?;
-    // A query restored from a portable dump or evaluator clone starts with
-    // `id == 0` (matching GNU `dump_treesit_compiled_query` clearing its C
-    // pointers) and acquires a fresh `QueryEntry` here on first compilation.
-    let target_id = if id != 0 && eval.treesit.query(id).is_some() {
+    // A query restored from a portable dump starts with slot 1 = `0`
+    // (`query_id(query) == None`, matching GNU `dump_treesit_compiled_query`
+    // clearing its C pointers) and acquires a fresh `QueryEntry` on first
+    // compilation.
+    let target_id = if let Some(id) = existing_id
+        && eval.treesit.query(id).is_some()
+    {
         id
     } else {
         let new_id = eval.treesit.insert_query(language_sym);
@@ -1069,7 +1087,7 @@ fn ensure_query_compiled(eval: &mut super::eval::Context, query: Value) -> Resul
 
 fn ensure_parser_parsed_with_changes(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
 ) -> Result<Option<Vec<runtime::SourceByteRange>>, Flow> {
     ensure_parser_reparsed(eval, parser_id, ChangedRangeCollection::Collect)
 }
@@ -1261,7 +1279,7 @@ fn query_range_bytes(
 
 fn changed_ranges_to_lisp(
     eval: &super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     changed_ranges: &[runtime::SourceByteRange],
 ) -> Result<Value, Flow> {
     let parser = eval
@@ -1295,7 +1313,7 @@ fn changed_ranges_to_lisp(
 
 #[derive(Clone, Copy)]
 struct ResolvedNodeInput {
-    parser_id: u64,
+    parser_id: TreesitParserId,
     parser_value: Value,
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     node_value: Value,
@@ -1407,7 +1425,7 @@ fn treesit_buffer_changed(predicate: Value) -> Flow {
 
 fn parser_tree_clone(
     eval: &super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     node_value: Value,
 ) -> Result<runtime::WalkClone, Flow> {
     eval.treesit
@@ -1433,7 +1451,7 @@ struct WalkShare {
     clone_root: usize,
 }
 
-fn walk_share(eval: &super::eval::Context, parser_id: u64) -> WalkShare {
+fn walk_share(eval: &super::eval::Context, parser_id: TreesitParserId) -> WalkShare {
     match eval.treesit.parser(parser_id) {
         Some(parser) => WalkShare {
             reparse_epoch: parser.reparse_epoch(),
@@ -1455,7 +1473,7 @@ fn walk_share(eval: &super::eval::Context, parser_id: u64) -> WalkShare {
 /// which `tree` was cloned (`ts_tree_copy`) before any callback mutated it.
 unsafe fn node_on_clone<'tree>(
     eval: &super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     tree: &'tree runtime::WalkClone,
     raw: tree_sitter::ffi::TSNode,
     share: &mut WalkShare,
@@ -1486,7 +1504,7 @@ unsafe fn node_on_clone<'tree>(
 
 fn project_node_to_parser(
     eval: &super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     node: tree_sitter::Node<'_>,
     share: WalkShare,
 ) -> Option<tree_sitter::ffi::TSNode> {
@@ -1519,7 +1537,7 @@ fn project_node_to_parser(
 /// `raw` must be a valid `TSNode` belonging to `parser_id`'s live tree.
 unsafe fn make_node_value_from_raw(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     raw: tree_sitter::ffi::TSNode,
 ) -> Value {
     // SAFETY: caller guarantees `raw` belongs to `parser_id`'s live tree.
@@ -1700,7 +1718,7 @@ impl SparseWalkDriver<'_> {
     fn matches_node(
         &self,
         eval: &mut super::eval::Context,
-        parser_id: u64,
+        parser_id: TreesitParserId,
         parser_value: Value,
         node: tree_sitter::Node<'_>,
         share: WalkShare,
@@ -1740,7 +1758,7 @@ impl SparseWalkDriver<'_> {
     fn apply_process_fn(
         &self,
         eval: &mut super::eval::Context,
-        parser_id: u64,
+        parser_id: TreesitParserId,
         node_value: Value,
         epoch: Option<u64>,
     ) -> Result<Value, Flow> {
@@ -1769,7 +1787,7 @@ impl SparseWalkDriver<'_> {
     fn walk_matching_children(
         &self,
         eval: &mut super::eval::Context,
-        parser_id: u64,
+        parser_id: TreesitParserId,
         parser_value: Value,
         node: tree_sitter::Node<'_>,
         depth: i64,
@@ -1887,7 +1905,7 @@ fn reverse_cons_list(mut rev: Value) -> Value {
 fn call_node_predicate(
     eval: &mut super::eval::Context,
     predicate: Value,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     node: tree_sitter::Node<'_>,
     guard: bool,
     share: WalkShare,
@@ -2065,7 +2083,7 @@ fn validate_predicate_or_ignore_missing(
 
 fn predicate_matches_node(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     parser_value: Value,
     node: tree_sitter::Node<'_>,
     predicate: Value,
@@ -2320,7 +2338,7 @@ fn descend_to_leaf(mut node: tree_sitter::Node<'_>, forward: bool) -> tree_sitte
 #[allow(clippy::too_many_arguments)] // tree-sitter traversal state is explicit and allocation-free
 fn search_subtree_impl<'tree>(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     parser_value: Value,
     node: tree_sitter::Node<'tree>,
     predicate: Value,
@@ -2375,7 +2393,7 @@ fn search_subtree_impl<'tree>(
 
 fn search_forward_impl<'tree>(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     parser_value: Value,
     start: tree_sitter::Node<'tree>,
     predicate: Value,
@@ -2441,7 +2459,7 @@ fn subtree_stats(node: tree_sitter::Node<'_>) -> (i64, i64, i64) {
 
 fn build_sparse_tree(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     parser_value: Value,
     node: tree_sitter::Node<'_>,
     depth: i64,
@@ -3158,9 +3176,9 @@ pub fn builtin_treesit_parser_create(
     // validates `treesit-language-remap-alist` before checking parser reuse.
     let remapped_language = resolve_parser_language_symbol(eval, args[0])?;
     if args.get(2).is_none_or(|value| value.is_nil())
-        && let Some(existing) = eval
-            .treesit
-            .find_reusable_parser(orig_buffer_id, language, tag)
+        && let Some(existing) =
+            eval.treesit
+                .find_reusable_parser(root_buffer_id, orig_buffer_id, language, tag)
     {
         return Ok(existing);
     }
@@ -3172,10 +3190,13 @@ pub fn builtin_treesit_parser_create(
         .set_language(&loaded_language)
         .map_err(|err| signal("error", vec![Value::string(format!("ABI mismatch: {err}"))]))?;
 
-    let tracking_linecol = eval.treesit.is_tracking_linecol(orig_buffer_id)
+    // GNU `Ftreesit_parser_create` (`src/treesit.c:2379-2380`, `2431-2438`)
+    // resolves `buf = buf->base_buffer` before checking/enabling linecol
+    // tracking, so tracking attaches to `root_buffer_id`, not indirect buffers.
+    let tracking_linecol = eval.treesit.is_tracking_linecol(root_buffer_id)
         || language_requires_linecol_tracking(eval, remapped_language);
     if tracking_linecol {
-        eval.treesit.enable_linecol_tracking(orig_buffer_id);
+        eval.treesit.enable_linecol_tracking(root_buffer_id);
     }
     let placeholder = Value::NIL;
     let id = eval.treesit.insert_parser(
@@ -3203,7 +3224,7 @@ pub fn builtin_treesit_parser_delete(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    expect_args("treesit-parser-delete", &args, 1)?;
+    expect_args("treesit-parser-delete", args, 1)?;
     let parser_id = expect_live_parser_id(eval, "treesit-parser-delete", args[0])?;
     let _ = eval.treesit.mark_parser_deleted(parser_id);
     Ok(Value::NIL)
@@ -3231,8 +3252,23 @@ pub fn builtin_treesit_parser_language(
 
 #[doc(hidden)]
 pub fn builtin_treesit_parser_list(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    expect_args_range("treesit-parser-list", &args, 0, 3)?;
-    let (orig_buffer_id, root_buffer_id, _) = resolve_buffer_ids(eval, args.first())?;
+    expect_args_range("treesit-parser-list", args, 0, 3)?;
+    // GNU `Ftreesit_parser_list` (`src/treesit.c:2484-2518`) accepts killed
+    // buffers via `CHECK_BUFFER` and returns `nil` because `Fkill_buffer`
+    // reset `BVAR (buf, ts_parser_list)` to `Qnil`.
+    let orig_buffer_id = match args.first().copied() {
+        None => eval
+            .edit
+            .buffers
+            .current_buffer_id()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?,
+        Some(value) if value.is_nil() => eval
+            .edit
+            .buffers
+            .current_buffer_id()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?,
+        Some(value) => expect_buffer_id(&value)?,
+    };
     let language = match args.get(1).copied().unwrap_or(Value::NIL) {
         value if value.is_nil() => None,
         value => Some(parse_symbol_arg(
@@ -3248,6 +3284,10 @@ pub fn builtin_treesit_parser_list(eval: &mut super::eval::Context, args: &[Valu
         expect_symbol_or_nil("treesit-parser-list", tag, eval.symbol_mode())?;
         ParserTagFilter::Exact(tag)
     };
+    let Some(orig_buffer) = eval.edit.buffers.get(orig_buffer_id) else {
+        return Ok(Value::NIL);
+    };
+    let root_buffer_id = orig_buffer.base_buffer().unwrap_or(orig_buffer_id);
     let items =
         eval.treesit
             .parser_values_for(root_buffer_id, orig_buffer_id, language, tag_filter);
@@ -3560,7 +3600,7 @@ impl QueryPredicateSource<'_> {
 
 fn query_predicate_parser_source(
     eval: &super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
 ) -> Result<QueryPredicateSource<'_>, Flow> {
     let parser = eval
         .treesit
@@ -3595,7 +3635,7 @@ fn query_predicate_arg_text(
 
 fn query_predicate_equal(
     eval: &super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     query_match: &QueryMatchNodes,
     capture_names: &[String],
     args: &[runtime::QueryPredicateArg],
@@ -3690,7 +3730,7 @@ fn query_predicate_match(
 
 fn query_predicate_pred(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     parser_buffer_id: BufferId,
     query_match: &QueryMatchNodes,
     capture_names: &[String],
@@ -3748,7 +3788,7 @@ fn query_predicate_pred(
 
 fn query_match_passes_predicates(
     eval: &mut super::eval::Context,
-    parser_id: u64,
+    parser_id: TreesitParserId,
     parser_buffer_id: BufferId,
     parser_source_start: EmacsBytePos,
     query_match: &QueryMatchNodes,
@@ -3812,7 +3852,7 @@ pub fn builtin_treesit_query_capture(
     let input = resolve_node_input(eval, args[0], "treesit-query-capture")?;
 
     enum CaptureQuery {
-        Compiled(u64),
+        Compiled(runtime::TreesitQueryId),
         Ephemeral(runtime::EmacsQuery),
     }
 
@@ -4292,13 +4332,15 @@ pub fn builtin_treesit_parser_tracking_line_column_p(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    expect_args("treesit-parser-tracking-line-column-p", &args, 1)?;
-    let parser_id = expect_live_parser_id(eval, "treesit-parser-tracking-line-column-p", args[0])?;
+    expect_args("treesit-parser-tracking-line-column-p", args, 1)?;
+    // GNU `Ftreesit_parser_tracking_line_column_p` (`src/treesit.c:1224-1228`)
+    // uses `CHECK_TS_PARSER`, not `treesit_check_parser`, so deleted parsers
+    // still report their linecol-tracking flag instead of signaling.
+    let parser_id = expect_parser_id("treesit-parser-tracking-line-column-p", args[0])?;
     let tracking = eval
         .treesit
         .parser(parser_id)
-        .ok_or_else(|| parser_deleted_error(args[0]))?
-        .tracking_linecol();
+        .is_some_and(|parser| parser.tracking_linecol());
     Ok(if tracking { Value::T } else { Value::NIL })
 }
 

@@ -1360,7 +1360,10 @@ impl Context {
     /// by `kill-buffer` (GNU `Fkill_buffer` -> `reset_buffer_local_variables`,
     /// `src/buffer.c:2147`).
     #[doc(hidden)]
-    pub fn notify_treesit_buffers_killed(&mut self, buffers: &[BufferId]) {
+    pub fn notify_treesit_buffers_killed(
+        &mut self,
+        buffers: &[neovm_text::emacs_core::treesit::KilledBuffer],
+    ) {
         self.treesit.on_buffers_killed(buffers);
     }
 
@@ -3501,11 +3504,23 @@ impl Context {
                 });
             }
         }
+        let killed_pairs: Vec<_> = dying
+            .iter()
+            .map(|&orig| {
+                let root = self
+                    .edit
+                    .buffers
+                    .get(orig)
+                    .and_then(|b| b.base_buffer())
+                    .unwrap_or(orig);
+                neovm_text::emacs_core::treesit::KilledBuffer::new(orig, root)
+            })
+            .collect();
         let Some(killed) = self.edit.buffers.kill_buffer_collect(buffer_id) else {
             return;
         };
         self.forget_buffer_redisplay_revisions(&killed);
-        self.treesit.on_buffers_killed(&killed);
+        self.treesit.on_buffers_killed(&killed_pairs);
         if !self.owner().is_dormant() {
             self.owner_buffers_killed(&killed);
         }

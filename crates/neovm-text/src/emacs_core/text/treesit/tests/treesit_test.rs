@@ -34,13 +34,14 @@ fn parser_edit_positions_are_relative_to_the_parser_window() {
     // The buffer is wide open; only this parser's tree is restricted.
     let window = EmacsByteRange::from_usize(7, 17);
 
+    let p1 = TreesitParserId::new(1).expect("non-zero");
     let edit = PendingBufferEdit::for_buffer(
         &buffer,
         EmacsByteRange::from_usize(13, 17),
         ParserPointTracking::LineAndColumn,
-        [(1u64, window)].into_iter(),
+        [(p1, window)].into_iter(),
     );
-    let relative = edit.for_window(&buffer, 1, window, EmacsBytePos::new(17));
+    let relative = edit.for_window(&buffer, p1, window, EmacsBytePos::new(17));
 
     assert_eq!(relative.edit.start_byte, 6);
     assert_eq!(relative.edit.old_end_byte, 10);
@@ -61,18 +62,19 @@ fn byte_only_parser_edit_preparation_does_not_scan_for_line_columns() {
     buffer.insert("alpha\nbeta\ngamma\n");
     let window = EmacsByteRange::from_usize(0, 17);
 
+    let p1 = TreesitParserId::new(1).expect("non-zero");
     let edit = PendingBufferEdit::for_buffer(
         &buffer,
         EmacsByteRange::from_usize(11, 11),
         ParserPointTracking::BytesOnly,
-        [(1u64, window)].into_iter(),
+        [(p1, window)].into_iter(),
     );
 
     assert!(
         edit.points.is_empty(),
         "a byte-only edit must not scan the buffer for line and column"
     );
-    let relative = edit.for_window(&buffer, 1, window, EmacsBytePos::new(11));
+    let relative = edit.for_window(&buffer, p1, window, EmacsBytePos::new(11));
     assert_eq!(relative.edit.start_byte, 11);
     assert_eq!(relative.edit.start_position, Point::new(1, 0));
     assert_eq!(relative.edit.old_end_position, Point::new(1, 0));
@@ -98,9 +100,11 @@ fn parser_input_edit_points_count_bytes_across_multiline_insert_and_replace() {
                 neovm_edit::buffer::shared::SavedPointBeforeCommand::new_editor_global(),
             );
             buffer.insert("def f():\n\tβ = 2\n");
+            let p1 = TreesitParserId::new(1).expect("non-zero");
+            let p2 = TreesitParserId::new(2).expect("non-zero");
             let windows = [
-                (1u64, EmacsByteRange::from_usize(0, 17)),
-                (2u64, EmacsByteRange::from_usize(9, 17)),
+                (p1, EmacsByteRange::from_usize(0, 17)),
+                (p2, EmacsByteRange::from_usize(9, 17)),
             ];
             let edit = PendingBufferEdit::for_buffer(
                 &buffer,
@@ -128,7 +132,7 @@ fn parser_input_edit_points_count_bytes_across_multiline_insert_and_replace() {
                 );
                 let expected_points = match tracking {
                     ParserPointTracking::LineAndColumn => {
-                        let first_row = usize::from(parser_id == 1);
+                        let first_row = usize::from(parser_id == p1);
                         (
                             Point::new(first_row, start_column),
                             Point::new(first_row, 3),
@@ -188,8 +192,13 @@ fn walk_edit_node_collection_filters_stale_reparse_epoch_and_tree_ptr() {
         false,
     );
 
+    let n10 = TreesitNodeId::new(10).expect("non-zero");
+    let n11 = TreesitNodeId::new(11).expect("non-zero");
+    let n12 = TreesitNodeId::new(12).expect("non-zero");
+    let n13 = TreesitNodeId::new(13).expect("non-zero");
+
     manager.nodes.insert(
-        10,
+        n10,
         NodeEntry {
             parser_id,
             raw: raw_for(live_tree_ptr, 0x100),
@@ -197,7 +206,7 @@ fn walk_edit_node_collection_filters_stale_reparse_epoch_and_tree_ptr() {
         },
     );
     manager.nodes.insert(
-        11,
+        n11,
         NodeEntry {
             parser_id,
             raw: raw_for(live_tree_ptr, 0x200),
@@ -205,7 +214,7 @@ fn walk_edit_node_collection_filters_stale_reparse_epoch_and_tree_ptr() {
         },
     );
     manager.nodes.insert(
-        12,
+        n12,
         NodeEntry {
             parser_id,
             raw: raw_for(stale_tree_ptr, 0x300),
@@ -213,7 +222,7 @@ fn walk_edit_node_collection_filters_stale_reparse_epoch_and_tree_ptr() {
         },
     );
     manager.nodes.insert(
-        13,
+        n13,
         NodeEntry {
             parser_id: other_parser_id, // unrelated parser
             raw: raw_for(stale_tree_ptr, 0x400),
@@ -225,24 +234,24 @@ fn walk_edit_node_collection_filters_stale_reparse_epoch_and_tree_ptr() {
         .get_mut(&parser_id)
         .expect("parser 1")
         .node_ids
-        .extend([10, 11, 12]);
+        .extend([n10, n11, n12]);
     manager
         .parsers
         .get_mut(&other_parser_id)
         .expect("parser 2")
         .node_ids
-        .insert(13);
+        .insert(n13);
 
     let (live_nodes, mut stale_removals) =
         manager.collect_nodes_for_walk_edit(parser_id, 2, live_tree_ptr as usize);
     stale_removals.sort_by_key(|(id, _)| *id);
 
     assert_eq!(live_nodes.len(), 1);
-    assert_eq!(live_nodes[0].0, 10);
+    assert_eq!(live_nodes[0].0, n10);
     assert_eq!(live_nodes[0].1.id, 0x100 as *const std::ffi::c_void);
     assert_eq!(stale_removals.len(), 2);
-    assert_eq!(stale_removals[0].0, 11);
+    assert_eq!(stale_removals[0].0, n11);
     assert!(stale_removals[0].1.is_none());
-    assert_eq!(stale_removals[1].0, 12);
+    assert_eq!(stale_removals[1].0, n12);
     assert!(stale_removals[1].1.is_none());
 }

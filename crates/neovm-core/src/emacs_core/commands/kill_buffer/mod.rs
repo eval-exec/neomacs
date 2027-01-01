@@ -460,13 +460,26 @@ pub(crate) fn builtin_kill_buffer(
         eval.set_current_buffer_unrecorded(replacement.id())?;
     }
 
+    let killed_treesit_buffers: Vec<_> = dying
+        .ids
+        .iter()
+        .map(|&orig| {
+            let root = eval
+                .edit
+                .buffers
+                .get(orig)
+                .and_then(|b| b.base_buffer())
+                .unwrap_or(orig);
+            neovm_text::emacs_core::treesit::KilledBuffer::new(orig, root)
+        })
+        .collect();
     let killed_ids = dying.retire(eval)?;
     // GNU carries `clip_changed` and `prevent_redisplay_optimizations_p` on
     // the buffer itself; the evaluator's per-buffer revision side table must
     // drop every id this retirement freed, or a reused BufferId would inherit
     // the dead buffer's body/prevent revisions.
     eval.forget_buffer_redisplay_revisions(&killed_ids);
-    eval.notify_treesit_buffers_killed(&killed_ids);
+    eval.notify_treesit_buffers_killed(&killed_treesit_buffers);
     if !eval.owner().is_dormant() {
         eval.owner_buffers_killed(&killed_ids);
     }

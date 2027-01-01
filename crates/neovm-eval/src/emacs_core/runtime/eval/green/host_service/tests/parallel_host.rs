@@ -202,13 +202,21 @@ fn p1_enqueue_and_try_off_main_drain(ctx: &mut Context) -> EvalResult {
         ctx.host_route_tier(),
         crate::emacs_core::eval::HostRouteTier::LocalMain
     ));
-    // Allocate dead handles and sweep them so `pending_{surface,video}_destroys` get populated.
+    // Allocate dead handles and sweep them so `pending_{surface,video,treesit}_destroys`
+    // get populated.
     let _dead_surface = Value::make_surface_handle(77);
     let _dead_video = Value::make_video_handle(neomacs_display_protocol::VideoId::new(88));
+    let _dead_ts_parser = neovm_text::emacs_core::treesit::make_parser_value(
+        neovm_text::emacs_core::treesit::TreesitParserId::new(99).expect("non-zero"),
+        Value::symbol("json"),
+        Value::NIL,
+        Value::NIL,
+    );
     ctx.gc_collect_exact();
     // Calling drain off-Main must NOT drop the IDs!
     ctx.drain_pending_surface_destroys();
     ctx.drain_pending_video_destroys();
+    ctx.drain_pending_treesit_destroys();
     Ok(Value::T)
 }
 
@@ -702,6 +710,14 @@ fn p1_drain_pending_surface_and_video_destroys_off_main_preserves_ids_for_main()
         .expect("off-Main drain probe succeeds");
     assert_eq!(print_value(&res), "t");
     // Host has not yet seen destroys from the parallel owner; Main drains them now.
+    let pending_ts = ctx.tagged_heap.take_pending_treesit_destroys();
+    assert!(
+        pending_ts.parsers.contains(
+            &neovm_text::emacs_core::treesit::TreesitParserId::new(99).expect("non-zero")
+        ),
+        "Main must still observe swept treesit parser id 99 after off-Main drain call; got {:?}",
+        pending_ts.parsers
+    );
     ctx.drain_pending_surface_destroys();
     ctx.drain_pending_video_destroys();
     let rec = recorded.borrow();

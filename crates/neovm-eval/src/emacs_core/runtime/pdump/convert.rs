@@ -2398,7 +2398,7 @@ impl<'a> LoadDecoder<'a> {
                 // GNU `dump_treesit_compiled_query` (`src/pdumper.c:2244-2254`):
                 // restored with cleared compiled handle (`id = 0`) and populated
                 // with `(language, source)` in pass 2.
-                neovm_text::emacs_core::treesit::make_query_value(0, Value::NIL, Value::NIL)
+                neovm_text::emacs_core::treesit::make_pdump_query_placeholder()
             }
             DumpHeapObject::FontSpec(_) => Value::make_empty_font_spec(),
             DumpHeapObject::FontEntity {
