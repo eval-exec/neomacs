@@ -425,7 +425,11 @@ fn edit_sync_refuses_vertical_shift_for_window_fitted_video_rows() {
     assert!(stop.reached_at(LayoutCharPos0::new(100), 49.5, 5).is_none());
     // Shifted downward (dy > 0.5) must bail so the walker recomputes fitted height.
     assert!(stop.reached_at(LayoutCharPos0::new(100), 66.0, 6).is_none());
-    // Even a subpixel shift crossing a pixel floor boundary must bail.
+    // Even a tiny subpixel shift (which can cross `(body_bottom - y).floor()`) must bail.
+    assert!(
+        stop.reached_at(LayoutCharPos0::new(100), 50.0005, 5)
+            .is_none()
+    );
     plan.first_unchanged_y = 49.8;
     let subpixel_stop = plan.stop();
     assert!(
