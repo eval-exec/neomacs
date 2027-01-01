@@ -70,10 +70,12 @@ fn glyph_has_only_copy_payloads(glyph: &Glyph) -> bool {
             true
         }
         GlyphType::Video {
+            fit_window,
             video_id,
             width_cols,
             opacity,
         } => {
+            assert_copy(fit_window);
             assert_copy(video_id);
             assert_copy(width_cols);
             assert_copy(opacity);
@@ -142,6 +144,7 @@ const _: fn(Glyph) = |glyph| {
             presentation: _,
         } => {}
         GlyphType::Video {
+            fit_window: _,
             video_id: _,
             width_cols: _,
             opacity: _,

@@ -118,6 +118,7 @@ pub enum GlyphType {
     /// Inline video, represented by the same row primitive that reserves its
     /// layout slot.
     Video {
+        fit_window: bool,
         video_id: VideoId,
         width_cols: u16,
         opacity: f32,
@@ -1611,11 +1612,13 @@ impl GlyphRow {
                             ^ u64::from(presentation.packed()).rotate_left(27)
                     }
                     GlyphType::Video {
+                        fit_window,
                         video_id,
                         width_cols,
                         opacity,
                     } => {
                         0x6000_0000
+                            ^ u64::from(*fit_window).rotate_left(61)
                             ^ u64::from(video_id.get())
                             ^ u64::from(*width_cols).rotate_left(5)
                             ^ u64::from(opacity.to_bits()).rotate_left(29)
@@ -4315,7 +4318,10 @@ impl FrameDisplayState {
                         );
                     }
                     GlyphType::Video {
-                        video_id, opacity, ..
+                        video_id,
+                        opacity,
+                        fit_window,
+                        ..
                     } => {
                         let layout_height = if glyph.pixel_height > 0.0 {
                             glyph.pixel_height
@@ -4334,6 +4340,7 @@ impl FrameDisplayState {
                         };
                         sink(
                             FrameGlyph::Video {
+                                fit_window: *fit_window,
                                 window_id,
                                 row_role,
                                 clip_rect,

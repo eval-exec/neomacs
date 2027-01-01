@@ -1966,6 +1966,7 @@ fn resolve_parsed_video_display_property(
         }
     };
     Some(DisplayMediaReplacement::video(DisplayVideoItem {
+        fit_window: spec.fit_window,
         video_id,
         width: spec.width.max(1.0),
         height: spec.height.max(1.0),

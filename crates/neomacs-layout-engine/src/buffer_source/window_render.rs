@@ -786,6 +786,7 @@ where
             reserve_right_special_col,
         )
         .into_setup();
+        walk_setup.text_append_surface.body_height = Some(geometry.text_height);
         let text_append_surface = walk_setup.text_append_surface.clone();
         // `display_text_rows` is 1 for a growing AccessibleEnd grid while
         // `max_rows` stays the real walk budget. Use the widened slot count

@@ -81,6 +81,7 @@ fn display_item_inline_media_slots_are_source_neutral() {
         span.clone(),
         RenderFaceRef::Inherit,
         DisplayItemKind::media_replacement(DisplayMediaReplacement::video(DisplayVideoItem {
+            fit_window: false,
             video_id: VideoId::new(43),
             width: 80.0,
             height: 45.0,
@@ -116,6 +117,7 @@ fn display_item_inline_media_slots_are_source_neutral() {
     assert_eq!(
         video.kind,
         DisplayItemKind::media_replacement(DisplayMediaReplacement::video(DisplayVideoItem {
+            fit_window: false,
             video_id: VideoId::new(43),
             width: 80.0,
             height: 45.0,
@@ -488,6 +490,7 @@ fn cropping_an_image_crops_its_advance_and_its_source_slice_together() {
     );
     assert!(
         DisplayMediaReplacement::video(DisplayVideoItem {
+            fit_window: false,
             video_id: VideoId::new(7),
             width: 300.0,
             height: 100.0,

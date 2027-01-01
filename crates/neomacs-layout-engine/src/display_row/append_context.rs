@@ -258,6 +258,8 @@ impl DisplayRowLineWrap {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DisplayRowAppendSurface {
+    /// Usable viewport height for window-fitted media, excluding window chrome.
+    pub(crate) body_height: Option<f32>,
     area: DisplayRowAppendArea,
     margin_areas: DisplayRowMarginAreas,
     tab_policy: DisplayTabPolicy,
@@ -302,6 +304,7 @@ impl DisplayRowAppendSurface {
     ) -> Self {
         Self {
             area,
+            body_height: None,
             margin_areas: DisplayRowMarginAreas::default(),
             tab_policy,
             image_scale_environment: ImageScaleEnvironment::default(),
@@ -382,6 +385,7 @@ impl DisplayRowAppendSurface {
     pub(crate) fn full_text_width_surface(&self) -> Self {
         Self {
             area: self.area.full_text_width(),
+            body_height: self.body_height,
             margin_areas: self.margin_areas,
             tab_policy: self.tab_policy.clone(),
             image_scale_environment: self.image_scale_environment,

@@ -3590,6 +3590,7 @@ fn materialize_with_media_collects_deduplicated_images_and_videos_and_streams_te
         row1.pixel_y = 16.0;
         let mut video_glyph = Glyph::char(' ', FaceId::new(0), 0);
         video_glyph.glyph_type = GlyphType::Video {
+            fit_window: false,
             video_id: VideoId::new(42),
             width_cols: 1,
             opacity: 1.0,

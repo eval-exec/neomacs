@@ -117,6 +117,22 @@
       (video-auto-mode-test--check "a buffer with no file is not claimed"
                                    selected nil))))
 
+;; Visiting a file opts into window fitting; a fixed custom size still wins.
+(let ((neomacs-video--players (make-hash-table :test #'eq)))
+  (cl-letf (((symbol-function #'neomacs-video-load) (lambda (&rest _) 'test-video)))
+    (with-temp-buffer
+      (setq buffer-file-name load-file-name)
+      (insert "V")
+      (neomacs-video--display-visited-file)
+      (video-auto-mode-test--check "default video follows the window"
+                                   (get-text-property (point-min) 'display)
+                                   '(video :id test-video :fit-window t))
+      (let ((neomacs-video-mode-size '(480 . 270)))
+        (neomacs-video--display-visited-file)
+        (video-auto-mode-test--check "fixed video size remains explicit"
+                                     (get-text-property (point-min) 'display)
+                                     '(video :id test-video :width 480 :height 270))))))
+
 ;;; Report.
 
 (if video-auto-mode-test--failures

@@ -18779,6 +18779,74 @@ fn layout_frame_rust_emits_inline_video_glyphs_for_display_video_specs() {
 }
 
 #[test]
+fn window_fitted_video_uses_the_narrow_window_body() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let video_requests = Arc::new(Mutex::new(Vec::new()));
+    eval.set_display_host(Box::new(RecordingImageDisplayHost {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        video_requests: Arc::clone(&video_requests),
+        webkit_requests: Arc::new(Mutex::new(Vec::new())),
+        surface_requests: Arc::new(Mutex::new(Vec::new())),
+    }));
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+        buf.insert("V");
+        buf.goto_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(0));
+        buf.put_text_property(
+            0,
+            1,
+            Value::symbol("display"),
+            Value::list(vec![
+                Value::symbol("video"),
+                Value::keyword("file"),
+                Value::string("/tmp/neomacs-inline-video.mp4"),
+                Value::keyword("fit-window"),
+                Value::T,
+            ]),
+        );
+    }
+
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("layout-inline-video", 320, 120, buf_id);
+    bind_minibuffer_buffer(&mut eval, frame_id);
+    // Media replacement is meaningful only on a graphical frame.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let state = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("frame display state");
+    let presentation = state.materialize();
+    let (width, height) = presentation
+        .glyphs
+        .iter()
+        .find_map(|glyph| match glyph {
+            FrameGlyph::Video {
+                fit_window: true,
+                width,
+                height,
+                ..
+            } => Some((*width, *height)),
+            _ => None,
+        })
+        .expect("video must remain visible below the former 960px default");
+    assert!((250.0..=320.0).contains(&width), "width: {width}");
+    assert!((40.0..120.0).contains(&height), "height: {height}");
+}
+
+#[test]
 fn layout_frame_rust_emits_inline_webkit_glyphs_for_display_webkit_specs() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let webkit_requests = Arc::new(Mutex::new(Vec::new()));

@@ -2795,6 +2795,25 @@ pub(crate) struct DisplayReplacementMediaSourceItem {
 }
 
 impl DisplayReplacementMediaSourceItem {
+    /// Reserve a slot before decoding starts. The renderer knows the frame's
+    /// display aspect ratio and fits the picture inside this slot.
+    pub(crate) fn fit_video_to_window(&mut self, width: f32, height: f32) {
+        if !matches!(
+            self.media.kind,
+            crate::display_item::DisplayMediaReplacementKind::Video {
+                fit_window: true,
+                ..
+            }
+        ) {
+            return;
+        }
+        self.media.width = width.floor().max(1.0);
+        self.media.height = height.floor().max(1.0);
+        self.media.ascent = self.media.height;
+        self.cursor_face_height = self.media.height;
+        self.cursor_face_ascent = self.media.ascent;
+    }
+
     pub(crate) fn new(
         media: DisplayMediaReplacement,
         face_height: f32,
