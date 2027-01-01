@@ -25,9 +25,10 @@ use objc2_foundation::{
     NSString, NSURL, NSURLRequest, NSUTF8StringEncoding, ns_string,
 };
 use objc2_web_kit::{
-    WKBackForwardListItem, WKContentWorld, WKNavigation, WKNavigationDelegate, WKScriptMessage,
-    WKScriptMessageHandler, WKUserContentController, WKUserScript, WKUserScriptInjectionTime,
-    WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKBackForwardListItem, WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationDelegate,
+    WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKUserContentController, WKUserScript,
+    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKWindowFeatures,
 };
 
 use super::focus::{
@@ -222,6 +223,52 @@ impl WebViewNavigationDelegate {
             events,
             wake,
         });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+define_class!(
+    /// Answers the requests WebKit leaves to the application. WebKit drops
+    /// such a request without an error when no delegate answers it.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "NeomacsWebViewUiDelegate"]
+    struct WebViewUiDelegate;
+
+    unsafe impl NSObjectProtocol for WebViewUiDelegate {}
+
+    unsafe impl WKUIDelegate for WebViewUiDelegate {
+        /// The page asked for a new window: `<a target="_blank">` or
+        /// `window.open`. GNU loads the page in the view that asked and makes
+        /// no window (nsxwidget.m:194-204).
+        #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+        #[allow(non_snake_case)]
+        unsafe fn webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures(
+            &self,
+            web_view: &WKWebView,
+            _configuration: &WKWebViewConfiguration,
+            action: &WKNavigationAction,
+            _features: &WKWindowFeatures,
+        ) -> Option<Retained<WKWebView>> {
+            run_objc_callback(|| {
+                // SAFETY: WebKit passes live objects on the main thread.
+                unsafe {
+                    let in_main_frame = action
+                        .targetFrame()
+                        .is_some_and(|frame| frame.isMainFrame());
+                    if !in_main_frame {
+                        let _ = web_view.loadRequest(&action.request());
+                    }
+                }
+            });
+            None
+        }
+    }
+);
+
+impl WebViewUiDelegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -654,6 +701,7 @@ pub(crate) struct MacWebView {
     clip: Retained<WebViewClipView>,
     web: Retained<EmacsWebView>,
     _navigation_delegate: Retained<WebViewNavigationDelegate>,
+    _ui_delegate: Retained<WebViewUiDelegate>,
     observer: Retained<WebViewObserver>,
     _key_down_handler: Retained<KeyDownMessageHandler>,
     /// The host window the clip view is a subview of.  The native view that
@@ -733,8 +781,10 @@ impl MacWebView {
             events.clone(),
             wake.clone(),
         );
+        let ui_delegate = WebViewUiDelegate::new(mtm);
         unsafe {
             web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*navigation_delegate)));
+            web.setUIDelegate(Some(ProtocolObject::from_ref(&*ui_delegate)));
         }
         let observer = WebViewObserver::new(
             mtm,
@@ -753,6 +803,7 @@ impl MacWebView {
             clip,
             web,
             _navigation_delegate: navigation_delegate,
+            _ui_delegate: ui_delegate,
             observer,
             _key_down_handler: key_down_handler,
             attached: None,

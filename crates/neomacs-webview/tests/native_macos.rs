@@ -1,4 +1,5 @@
-//! Native regression for #950, run through the public presentation API.
+//! Native WKWebView regressions: the presentation geometry of #950, and what
+//! the view does when a page asks the application for something.
 //!
 //! AppKit requires its event loop and WKWebView on the process main thread.
 //! This executable implements the small libtest list/run protocol nextest uses
@@ -359,8 +360,162 @@ mod probe {
         }
     }
 }
+/// Load a page, run a script in it and wait for the event it should cause.
+///
+/// A WKWebView loads and runs scripts without a window, so none is opened.
+#[cfg(target_os = "macos")]
+mod page {
+    use neomacs_atomic_publish::non_publishing::StageDir;
+    use neomacs_test_env::{RelativeTestPath, TestScratchDir};
+    use neomacs_webview::*;
+    use std::time::{Duration, Instant};
+    use winit::{
+        application::ApplicationHandler,
+        event::WindowEvent,
+        event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+        window::WindowId,
+    };
+
+    const TIMEOUT: Duration = Duration::from_secs(20);
+    const VIEW: WebViewId = WebViewId::new(1);
+
+    struct Case {
+        script: &'static str,
+        expected: fn(&WebViewEvent) -> bool,
+    }
+
+    enum Stage {
+        Loading,
+        Waiting,
+        Done,
+    }
+
+    struct App {
+        case: Case,
+        system: WebViewSystem,
+        stage: Stage,
+        started: Instant,
+    }
+
+    impl ApplicationHandler for App {
+        fn can_create_surfaces(&mut self, _: &dyn ActiveEventLoop) {}
+
+        fn window_event(&mut self, _: &dyn ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+
+        fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+            self.system.service();
+            for event in self.system.drain_events() {
+                println!("{event:?}");
+                match self.stage {
+                    Stage::Loading if matches!(event, WebViewEvent::LoadFinished { .. }) => {
+                        self.system
+                            .command(WebViewCommand::EvaluateScript(ScriptRequest {
+                                request: ScriptRequestId::new(1),
+                                view: VIEW,
+                                source: self.case.script.into(),
+                                world: ScriptWorld::Page,
+                            }))
+                            .unwrap();
+                        self.stage = Stage::Waiting;
+                    }
+                    Stage::Waiting if (self.case.expected)(&event) => {
+                        self.stage = Stage::Done;
+                        event_loop.exit();
+                    }
+                    Stage::Loading | Stage::Waiting | Stage::Done => {}
+                }
+            }
+            if !matches!(self.stage, Stage::Done) && self.started.elapsed() > TIMEOUT {
+                // A panic cannot unwind through AppKit's callback.
+                eprintln!("the expected event did not arrive in {TIMEOUT:?}");
+                std::process::exit(1);
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(16),
+            ));
+        }
+    }
+
+    fn run(files: &[(&str, &str)], case: Case) {
+        let site = TestScratchDir::new("neomacs-webview-page").unwrap();
+        let stage = StageDir::at(site.path()).unwrap();
+        for (name, contents) in files {
+            let name = RelativeTestPath::new(name).unwrap();
+            stage.write(&name, contents.as_bytes()).unwrap();
+        }
+        let event_loop = EventLoop::new().unwrap();
+        let mut system =
+            WebViewSystem::new(WebViewSystemConfig::default(), WebViewWake::noop()).unwrap();
+        system
+            .command(WebViewCommand::Create(WebViewCreate {
+                id: VIEW,
+                storage: StoragePartition::Ephemeral(WebProfileId::new(1)),
+                relationship: BrowsingRelationship::Independent,
+                initial_size: WebContentSize::new(200, 100).unwrap(),
+                policy: WebViewPolicy::default(),
+                initial_navigation: Some(NavigationTarget::File(site.path().join(files[0].0))),
+            }))
+            .unwrap();
+        event_loop
+            .run_app(Box::new(App {
+                case,
+                system,
+                stage: Stage::Loading,
+                started: Instant::now(),
+            }))
+            .unwrap();
+    }
+
+    fn titled_next(event: &WebViewEvent) -> bool {
+        matches!(event, WebViewEvent::TitleChanged { title, .. } if title == "next")
+    }
+
+    const NEXT: (&str, &str) = ("next.html", "<!doctype html><title>next</title>");
+
+    pub fn new_window_link_loads_in_the_same_view() {
+        run(
+            &[
+                (
+                    "start.html",
+                    "<!doctype html><title>start</title><a target=_blank href=next.html>next</a>",
+                ),
+                NEXT,
+            ],
+            Case {
+                script: "document.querySelector('a').click()",
+                expected: titled_next,
+            },
+        );
+    }
+
+    pub fn window_open_loads_in_the_same_view_and_returns_null() {
+        run(
+            &[("start.html", "<!doctype html><title>start</title>"), NEXT],
+            Case {
+                // A window made for the page would leave this view alone.
+                script: "if (window.open('next.html') !== null) document.title = 'made a window'",
+                expected: titled_next,
+            },
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+const TESTS: &[(&str, fn())] = &[
+    ("retina_presented_geometry", probe::run),
+    (
+        "new_window_link_loads_in_the_same_view",
+        page::new_window_link_loads_in_the_same_view,
+    ),
+    (
+        "window_open_loads_in_the_same_view_and_returns_null",
+        page::window_open_loads_in_the_same_view_and_returns_null,
+    ),
+];
+#[cfg(not(target_os = "macos"))]
+const TESTS: &[(&str, fn())] = &[];
+
 fn main() {
-    const TEST: &str = "retina_presented_geometry";
     #[expect(
         clippy::disallowed_methods,
         reason = "test tool: its own arguments are text"
@@ -368,29 +523,32 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut list = false;
     let mut ignored = false;
+    let mut chosen = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--list" => list = true,
             "--ignored" => ignored = true,
-            "--exact" | "--nocapture" | "--include-ignored" | TEST => {}
+            "--exact" | "--nocapture" | "--include-ignored" => {}
             "--format" => assert_eq!(
                 args.next().as_deref(),
                 Some("terse"),
                 "unsupported test output format"
             ),
-            other => panic!("unsupported native test argument: {other}"),
+            other => match TESTS.iter().find(|(name, _)| *name == other) {
+                Some((_, test)) => chosen = Some(test),
+                None => panic!("unsupported native test argument: {other}"),
+            },
         }
     }
     if list {
-        #[cfg(target_os = "macos")]
         if !ignored {
-            println!("{TEST}: test");
+            for (name, _) in TESTS {
+                println!("{name}: test");
+            }
         }
         return;
     }
-    assert!(!ignored, "the native geometry test is not ignored");
-    #[cfg(target_os = "macos")]
-    probe::run();
-    #[cfg(not(target_os = "macos"))]
-    panic!("the native AppKit geometry runner requires macOS");
+    assert!(!ignored, "no native test is ignored");
+    // The process main thread can run one AppKit event loop.
+    chosen.expect("name one native macOS test")();
 }
