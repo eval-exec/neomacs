@@ -22,7 +22,9 @@ wgpu-hal.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ash.workspace = true
+cudarc.workspace = true
 libc.workspace = true
+libloading.workspace = true
 crossbeam-channel.workspace = true
 gstreamer = { workspace = true, features = ["v1_20"] }
 gstreamer-allocators = { workspace = true, features = ["v1_20"] }

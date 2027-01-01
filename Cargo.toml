@@ -198,6 +198,11 @@ dns-lookup = "4"
 hostname = "0.4"
 network-interface = "2"
 libloading = "0.9"
+# Runtime-loaded CUDA Driver API bindings for Linux NVIDIA video interop
+# (`crates/neomacs-video/src/platform/linux/cuda_vulkan.rs`). Uses
+# `dynamic-loading` + pinned `cuda-12000` headers so builds never require a
+# CUDA Toolkit or NVIDIA driver at compile time.
+cudarc = { version = "0.19.10", default-features = false, features = ["std", "driver", "dynamic-loading", "cuda-12000"] }
 tree-sitter = "0.27.0"
 tree-sitter-language = "0.1.7"
 fontconfig = "0.11.0"

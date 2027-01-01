@@ -26,7 +26,8 @@
 
 #![allow(clippy::field_reassign_with_default)]
 
-use std::ffi::{CStr, c_int, c_uint, c_void};
+use std::ffi::{c_uint, c_void};
+use std::mem::MaybeUninit;
 use std::num::NonZeroU64;
 use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
 use std::ptr::NonNull;
@@ -35,6 +36,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use ash::vk;
+use cudarc::driver::{result as cu_result, sys as cu};
 use gstreamer as gst;
 use gstreamer::glib::translate::ToGlibPtr;
 use gstreamer_video as gst_video;
@@ -51,12 +53,16 @@ const INITIAL_TRANSITION_TIMEOUT: Duration = Duration::from_secs(2);
 const GST_MAP_CUDA: u32 = gst::ffi::GST_MAP_FLAG_LAST << 1;
 const GST_MAP_READ_CUDA: u32 = gst::ffi::GST_MAP_READ | GST_MAP_CUDA;
 
-const CUDA_EXTERNAL_MEMORY_DEDICATED: c_uint = 0x1;
-
 /// 16-byte GPU UUID shared by `VkPhysicalDeviceIDProperties::device_uuid` and
 /// `cuDeviceGetUuid` (RFC 4122).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct GpuDeviceUuid([u8; 16]);
+
+impl From<cu::CUuuid> for GpuDeviceUuid {
+    fn from(uuid: cu::CUuuid) -> Self {
+        Self(uuid.bytes.map(|b| b as u8))
+    }
+}
 
 /// Stable monotonic identity for one pooled `CudaVulkanSlot`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,112 +89,8 @@ struct CudaVulkanSlotKey {
     cuda_context: CudaContextKey,
 }
 
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CudaResult(c_int);
-
-impl CudaResult {
-    const SUCCESS: Self = Self(0);
-
-    fn is_ok(self) -> bool {
-        self == Self::SUCCESS
-    }
-
-    fn check(self, op: &str) -> Result<(), String> {
-        if self.is_ok() {
-            Ok(())
-        } else {
-            Err(format!("{op} failed with CUDA error {}", self.0))
-        }
-    }
-}
-
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CudaExternalHandleType {
-    OpaqueFd = 1,
-}
-
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CudaArrayFormat {
-    UnsignedInt8 = 0x01,
-    UnsignedInt16 = 0x02,
-}
-
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CudaMemoryType {
-    Device = 0x02,
-    Array = 0x03,
-}
-
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CuDevice(c_int);
-
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy)]
-struct CuDevicePtr(u64);
-
-type CuContext = *mut c_void;
-type CuStream = *mut c_void;
-type CuExternalMemory = *mut c_void;
-type CuMipmappedArray = *mut c_void;
-type CuArray = *mut c_void;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-union CudaExternalMemoryHandleUnion {
-    fd: c_int,
-    win32: [*const c_void; 2],
-}
-
-#[repr(C)]
-struct CudaExternalMemoryHandleDesc {
-    handle_type: CudaExternalHandleType,
-    handle: CudaExternalMemoryHandleUnion,
-    size: u64,
-    flags: c_uint,
-    reserved: [c_uint; 16],
-}
-
-#[repr(C)]
-struct CudaArray3dDescriptor {
-    width: usize,
-    height: usize,
-    depth: usize,
-    format: CudaArrayFormat,
-    num_channels: c_uint,
-    flags: c_uint,
-}
-
-#[repr(C)]
-struct CudaExternalMemoryMipmappedArrayDesc {
-    offset: u64,
-    array_desc: CudaArray3dDescriptor,
-    num_levels: c_uint,
-    reserved: [c_uint; 16],
-}
-
-#[repr(C)]
-struct CudaMemcpy2d {
-    src_x_in_bytes: usize,
-    src_y: usize,
-    src_memory_type: CudaMemoryType,
-    src_host: *const c_void,
-    src_device: CuDevicePtr,
-    src_array: CuArray,
-    src_pitch: usize,
-    dst_x_in_bytes: usize,
-    dst_y: usize,
-    dst_memory_type: CudaMemoryType,
-    dst_host: *mut c_void,
-    dst_device: CuDevicePtr,
-    dst_array: CuArray,
-    dst_pitch: usize,
-    width_in_bytes: usize,
-    height: usize,
+fn check_cuda(res: cu::CUresult, op: &str) -> Result<(), String> {
+    res.result().map_err(|err| format!("{op} failed: {err}"))
 }
 
 /// Prefix of `struct _GstCudaMemory` (`gst/cuda/gstcudamemory.h:228-239`).
@@ -198,138 +100,84 @@ struct GstCudaMemoryHeader {
     context: *mut c_void,
 }
 
-/// RAII handle to a `dlopen`'d shared library.
-struct DynamicLibrary {
-    handle: NonNull<c_void>,
+/// Which `cuDeviceGetUuid*` symbol the loaded NVIDIA driver exports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeviceUuidSymbol {
+    V2,
+    V1,
 }
 
-// SAFETY: POSIX `dlopen` handles are process-global immutable library handles.
-unsafe impl Send for DynamicLibrary {}
-unsafe impl Sync for DynamicLibrary {}
-
-impl DynamicLibrary {
-    fn open(name: &CStr) -> Result<Self, String> {
-        // SAFETY: `name` is a valid NUL-terminated C string.
-        let ptr = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
-        NonNull::new(ptr)
-            .map(|handle| Self { handle })
-            .ok_or_else(|| {
-                let reason = unsafe {
-                    let err = libc::dlerror();
-                    if err.is_null() {
-                        "unknown dlopen failure".to_owned()
-                    } else {
-                        CStr::from_ptr(err).to_string_lossy().into_owned()
-                    }
-                };
-                format!("failed to load {}: {reason}", name.to_string_lossy())
-            })
-    }
-
-    /// Resolve a symbol and transmute it to a function pointer type `T`.
-    ///
-    /// # Safety
-    /// Caller must ensure `T` matches the exact C ABI signature of `name`.
-    unsafe fn symbol<T: Copy>(&self, name: &CStr) -> Result<T, String> {
-        debug_assert_eq!(size_of::<T>(), size_of::<*mut c_void>());
-        // SAFETY: `self.handle` is a live `dlopen` handle and `name` is NUL-terminated.
-        let ptr = unsafe { libc::dlsym(self.handle.as_ptr(), name.as_ptr()) };
-        if ptr.is_null() {
-            return Err(format!("missing symbol {}", name.to_string_lossy()));
-        }
-        // SAFETY: caller guarantees `T` is a matching C function pointer.
-        Ok(unsafe { std::mem::transmute_copy(&ptr) })
-    }
-
-    /// Resolve the first available symbol name among `candidates`.
-    ///
-    /// # Safety
-    /// Caller must ensure `T` matches the exact C ABI signature of every candidate.
-    unsafe fn symbol_any<T: Copy>(&self, candidates: &[&CStr]) -> Result<T, String> {
-        for &name in candidates {
-            if let Ok(sym) = unsafe { self.symbol(name) } {
-                return Ok(sym);
-            }
-        }
-        let joined = candidates
-            .iter()
-            .map(|name| name.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join(", ");
-        Err(format!("missing any of symbols [{joined}]"))
-    }
-}
-
-impl Drop for DynamicLibrary {
-    fn drop(&mut self) {
-        // SAFETY: `self.handle` was returned by `dlopen`.
-        unsafe {
-            libc::dlclose(self.handle.as_ptr());
-        }
-    }
-}
-
+/// Verified handle confirming `cudarc`'s dynamically loaded `libcuda.so.1`
+/// exports every CUDA Driver API entry point used by this module.
+///
+/// Probing symbols up front guarantees `cudarc::driver::sys` never panics on
+/// drivers that lack an external-memory entry point.
+#[derive(Debug, Clone, Copy)]
 struct CudaDriverApi {
-    _lib: DynamicLibrary,
-    cu_init: unsafe extern "C" fn(c_uint) -> CudaResult,
-    cu_device_get_count: unsafe extern "C" fn(*mut c_int) -> CudaResult,
-    cu_device_get: unsafe extern "C" fn(*mut CuDevice, c_int) -> CudaResult,
-    cu_device_get_uuid: unsafe extern "C" fn(*mut [u8; 16], CuDevice) -> CudaResult,
-    cu_ctx_get_device: unsafe extern "C" fn(*mut CuDevice) -> CudaResult,
-    cu_stream_synchronize: unsafe extern "C" fn(CuStream) -> CudaResult,
-    cu_import_external_memory: unsafe extern "C" fn(
-        *mut CuExternalMemory,
-        *const CudaExternalMemoryHandleDesc,
-    ) -> CudaResult,
-    cu_destroy_external_memory: unsafe extern "C" fn(CuExternalMemory) -> CudaResult,
-    cu_external_memory_get_mapped_mipmapped_array: unsafe extern "C" fn(
-        *mut CuMipmappedArray,
-        CuExternalMemory,
-        *const CudaExternalMemoryMipmappedArrayDesc,
-    ) -> CudaResult,
-    cu_mipmapped_array_get_level:
-        unsafe extern "C" fn(*mut CuArray, CuMipmappedArray, c_uint) -> CudaResult,
-    cu_mipmapped_array_destroy: unsafe extern "C" fn(CuMipmappedArray) -> CudaResult,
-    cu_memcpy_2d_async: unsafe extern "C" fn(*const CudaMemcpy2d, CuStream) -> CudaResult,
+    uuid_symbol: DeviceUuidSymbol,
 }
 
 impl CudaDriverApi {
     fn load() -> Result<Self, String> {
-        let lib = DynamicLibrary::open(c"libcuda.so.1")?;
-        // SAFETY: each signature matches NVIDIA's CUDA Driver API (`cuda.h`).
-        unsafe {
-            Ok(Self {
-                cu_init: lib.symbol(c"cuInit")?,
-                cu_device_get_count: lib.symbol(c"cuDeviceGetCount")?,
-                cu_device_get: lib.symbol(c"cuDeviceGet")?,
-                cu_device_get_uuid: lib.symbol_any(&[c"cuDeviceGetUuid_v2", c"cuDeviceGetUuid"])?,
-                cu_ctx_get_device: lib.symbol(c"cuCtxGetDevice")?,
-                cu_stream_synchronize: lib.symbol(c"cuStreamSynchronize")?,
-                cu_import_external_memory: lib.symbol(c"cuImportExternalMemory")?,
-                cu_destroy_external_memory: lib.symbol(c"cuDestroyExternalMemory")?,
-                cu_external_memory_get_mapped_mipmapped_array: lib
-                    .symbol(c"cuExternalMemoryGetMappedMipmappedArray")?,
-                cu_mipmapped_array_get_level: lib.symbol(c"cuMipmappedArrayGetLevel")?,
-                cu_mipmapped_array_destroy: lib.symbol(c"cuMipmappedArrayDestroy")?,
-                cu_memcpy_2d_async: lib.symbol_any(&[c"cuMemcpy2DAsync_v2", c"cuMemcpy2DAsync"])?,
-                _lib: lib,
-            })
+        // SAFETY: read-only check whether `libcuda.so.1` can be loaded.
+        if !unsafe { cu::is_culib_present() } {
+            return Err("libcuda.so.1 not available".into());
         }
+        // SAFETY: `is_culib_present()` succeeded, so `culib()` returns the
+        // process-global `libloading::Library` without panicking.
+        let lib = unsafe { cu::culib() };
+        const REQUIRED_SYMBOLS: &[&[u8]] = &[
+            b"cuInit\0",
+            b"cuDeviceGetCount\0",
+            b"cuDeviceGet\0",
+            b"cuCtxGetDevice\0",
+            b"cuStreamSynchronize\0",
+            b"cuImportExternalMemory\0",
+            b"cuDestroyExternalMemory\0",
+            b"cuExternalMemoryGetMappedMipmappedArray\0",
+            b"cuMipmappedArrayGetLevel\0",
+            b"cuMipmappedArrayDestroy\0",
+            b"cuMemcpy2DAsync_v2\0",
+        ];
+        for &symbol in REQUIRED_SYMBOLS {
+            let found = unsafe { lib.get::<*const c_void>(symbol) }.is_ok();
+            if !found {
+                let name = std::ffi::CStr::from_bytes_with_nul(symbol)
+                    .map(|c| c.to_string_lossy())
+                    .unwrap_or_default();
+                return Err(format!("libcuda.so.1 missing required symbol {name}"));
+            }
+        }
+        let uuid_symbol = if unsafe { lib.get::<*const c_void>(b"cuDeviceGetUuid_v2\0") }.is_ok() {
+            DeviceUuidSymbol::V2
+        } else if unsafe { lib.get::<*const c_void>(b"cuDeviceGetUuid\0") }.is_ok() {
+            DeviceUuidSymbol::V1
+        } else {
+            return Err("libcuda.so.1 missing both cuDeviceGetUuid_v2 and cuDeviceGetUuid".into());
+        };
+        Ok(Self { uuid_symbol })
+    }
+
+    fn device_uuid(&self, dev: cu::CUdevice) -> Result<GpuDeviceUuid, String> {
+        let mut uuid = MaybeUninit::<cu::CUuuid>::uninit();
+        let rc = match self.uuid_symbol {
+            DeviceUuidSymbol::V2 => unsafe { cu::cuDeviceGetUuid_v2(uuid.as_mut_ptr(), dev) },
+            DeviceUuidSymbol::V1 => unsafe { cu::cuDeviceGetUuid(uuid.as_mut_ptr(), dev) },
+        };
+        check_cuda(rc, "cuDeviceGetUuid")?;
+        // SAFETY: `cuDeviceGetUuid*` succeeded and initialized `uuid`.
+        Ok(GpuDeviceUuid::from(unsafe { uuid.assume_init() }))
     }
 
     fn has_device_uuid(&self, expected_uuid: GpuDeviceUuid) -> Result<bool, String> {
-        unsafe { (self.cu_init)(0) }.check("cuInit")?;
-        let mut count = 0;
-        unsafe { (self.cu_device_get_count)(&mut count) }.check("cuDeviceGetCount")?;
+        cu_result::init().map_err(|err| format!("cuInit failed: {err}"))?;
+        let count = cu_result::device::get_count()
+            .map_err(|err| format!("cuDeviceGetCount failed: {err}"))?;
         for ordinal in 0..count {
-            let mut dev = CuDevice(0);
-            if !unsafe { (self.cu_device_get)(&mut dev, ordinal) }.is_ok() {
+            let Ok(dev) = cu_result::device::get(ordinal) else {
                 continue;
-            }
-            let mut uuid = [0u8; 16];
-            if unsafe { (self.cu_device_get_uuid)(&mut uuid, dev) }.is_ok()
-                && GpuDeviceUuid(uuid) == expected_uuid
-            {
+            };
+            if self.device_uuid(dev).ok() == Some(expected_uuid) {
                 return Ok(true);
             }
         }
@@ -337,35 +185,54 @@ impl CudaDriverApi {
     }
 
     fn current_context_device_uuid(&self) -> Result<GpuDeviceUuid, String> {
-        let mut dev = CuDevice(0);
-        unsafe { (self.cu_ctx_get_device)(&mut dev) }.check("cuCtxGetDevice")?;
-        let mut uuid = [0u8; 16];
-        unsafe { (self.cu_device_get_uuid)(&mut uuid, dev) }.check("cuDeviceGetUuid")?;
-        Ok(GpuDeviceUuid(uuid))
+        let mut dev: cu::CUdevice = 0;
+        check_cuda(unsafe { cu::cuCtxGetDevice(&mut dev) }, "cuCtxGetDevice")?;
+        self.device_uuid(dev)
     }
 }
 
 struct GstCudaApi {
-    _lib: DynamicLibrary,
+    _lib: libloading::Library,
     gst_is_cuda_memory: unsafe extern "C" fn(*mut gst::ffi::GstMemory) -> gst::glib::ffi::gboolean,
     gst_cuda_context_push: unsafe extern "C" fn(*mut c_void) -> gst::glib::ffi::gboolean,
-    gst_cuda_context_pop: unsafe extern "C" fn(*mut CuContext) -> gst::glib::ffi::gboolean,
+    gst_cuda_context_pop: unsafe extern "C" fn(*mut cu::CUcontext) -> gst::glib::ffi::gboolean,
     gst_cuda_memory_get_stream: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
-    gst_cuda_stream_get_handle: Option<unsafe extern "C" fn(*mut c_void) -> CuStream>,
+    gst_cuda_stream_get_handle: Option<unsafe extern "C" fn(*mut c_void) -> cu::CUstream>,
 }
 
 impl GstCudaApi {
     fn load() -> Result<Self, String> {
-        let lib = DynamicLibrary::open(c"libgstcuda-1.0.so.0")?;
-        // SAFETY: each signature matches GStreamer's `gst/cuda/*.h` headers.
+        // SAFETY: loading GStreamer's standard shared library lazily at runtime.
+        let lib = unsafe { libloading::Library::new("libgstcuda-1.0.so.0") }
+            .map_err(|err| format!("failed to load libgstcuda-1.0.so.0: {err}"))?;
+        // SAFETY: each signature matches GStreamer's `gst/cuda/*.h` headers,
+        // and `_lib` is stored in `Self` so resolved function pointers outlive
+        // every call made through `GstCudaApi`.
         unsafe {
+            let gst_is_cuda_memory = *lib
+                .get(b"gst_is_cuda_memory\0")
+                .map_err(|err| format!("missing gst_is_cuda_memory: {err}"))?;
+            let gst_cuda_context_push = *lib
+                .get(b"gst_cuda_context_push\0")
+                .map_err(|err| format!("missing gst_cuda_context_push: {err}"))?;
+            let gst_cuda_context_pop = *lib
+                .get(b"gst_cuda_context_pop\0")
+                .map_err(|err| format!("missing gst_cuda_context_pop: {err}"))?;
+            let gst_cuda_memory_get_stream = lib
+                .get(b"gst_cuda_memory_get_stream\0")
+                .ok()
+                .map(|sym| *sym);
+            let gst_cuda_stream_get_handle = lib
+                .get(b"gst_cuda_stream_get_handle\0")
+                .ok()
+                .map(|sym| *sym);
             Ok(Self {
-                gst_is_cuda_memory: lib.symbol(c"gst_is_cuda_memory")?,
-                gst_cuda_context_push: lib.symbol(c"gst_cuda_context_push")?,
-                gst_cuda_context_pop: lib.symbol(c"gst_cuda_context_pop")?,
-                gst_cuda_memory_get_stream: lib.symbol(c"gst_cuda_memory_get_stream").ok(),
-                gst_cuda_stream_get_handle: lib.symbol(c"gst_cuda_stream_get_handle").ok(),
                 _lib: lib,
+                gst_is_cuda_memory,
+                gst_cuda_context_push,
+                gst_cuda_context_pop,
+                gst_cuda_memory_get_stream,
+                gst_cuda_stream_get_handle,
             })
         }
     }
@@ -489,7 +356,7 @@ impl MappedCudaVideoFrame {
         })
     }
 
-    fn plane_ptr_and_stride(&self, plane: usize) -> Result<(CuDevicePtr, usize), String> {
+    fn plane_ptr_and_stride(&self, plane: usize) -> Result<(cu::CUdeviceptr, usize), String> {
         if plane >= 4 {
             return Err(format!("invalid CUDA video plane index {plane}"));
         }
@@ -499,7 +366,7 @@ impl MappedCudaVideoFrame {
         }
         let stride = usize::try_from(self.frame.info.stride[plane])
             .map_err(|_| format!("negative CUDA video plane {plane} stride"))?;
-        Ok((CuDevicePtr(ptr), stride))
+        Ok((ptr, stride))
     }
 }
 
@@ -635,7 +502,7 @@ struct PlaneSpec {
     width_in_bytes: usize,
     vk_format: vk::Format,
     wgpu_format: wgpu::TextureFormat,
-    cuda_format: CudaArrayFormat,
+    cuda_format: cu::CUarray_format,
     cuda_channels: c_uint,
 }
 
@@ -671,7 +538,7 @@ fn plane_layout_for_format(
                     width_in_bytes: coded_width as usize,
                     vk_format: vk::Format::R8_UNORM,
                     wgpu_format: wgpu::TextureFormat::R8Unorm,
-                    cuda_format: CudaArrayFormat::UnsignedInt8,
+                    cuda_format: cu::CUarray_format::CU_AD_FORMAT_UNSIGNED_INT8,
                     cuda_channels: 1,
                 },
                 chroma: PlaneSpec {
@@ -680,7 +547,7 @@ fn plane_layout_for_format(
                     width_in_bytes: coded_width as usize,
                     vk_format: vk::Format::R8G8_UNORM,
                     wgpu_format: wgpu::TextureFormat::Rg8Unorm,
-                    cuda_format: CudaArrayFormat::UnsignedInt8,
+                    cuda_format: cu::CUarray_format::CU_AD_FORMAT_UNSIGNED_INT8,
                     cuda_channels: 2,
                 },
                 format: BiPlanarVideoFormat::Nv12,
@@ -702,7 +569,7 @@ fn plane_layout_for_format(
                     width_in_bytes,
                     vk_format: vk::Format::R16_UNORM,
                     wgpu_format: wgpu::TextureFormat::R16Unorm,
-                    cuda_format: CudaArrayFormat::UnsignedInt16,
+                    cuda_format: cu::CUarray_format::CU_AD_FORMAT_UNSIGNED_INT16,
                     cuda_channels: 1,
                 },
                 chroma: PlaneSpec {
@@ -711,7 +578,7 @@ fn plane_layout_for_format(
                     width_in_bytes,
                     vk_format: vk::Format::R16G16_UNORM,
                     wgpu_format: wgpu::TextureFormat::Rg16Unorm,
-                    cuda_format: CudaArrayFormat::UnsignedInt16,
+                    cuda_format: cu::CUarray_format::CU_AD_FORMAT_UNSIGNED_INT16,
                     cuda_channels: 2,
                 },
                 format: BiPlanarVideoFormat::P010,
@@ -737,7 +604,7 @@ fn plane_layout_for_format(
                 width_in_bytes,
                 vk_format,
                 wgpu_format,
-                cuda_format: CudaArrayFormat::UnsignedInt8,
+                cuda_format: cu::CUarray_format::CU_AD_FORMAT_UNSIGNED_INT8,
                 cuda_channels: 4,
             }))
         }
@@ -1103,60 +970,58 @@ fn submit_initial_external_transition(
 
 /// Scoped RAII guard for `CUexternalMemory` while constructing `CudaPlaneMapping`
 /// inside an already-pushed CUDA context.
-struct ScopedCuExternalMemory<'a> {
-    driver: &'a CudaDriverApi,
-    handle: Option<CuExternalMemory>,
+struct ScopedCuExternalMemory {
+    handle: Option<cu::CUexternalMemory>,
 }
 
-impl<'a> ScopedCuExternalMemory<'a> {
+impl ScopedCuExternalMemory {
     fn import_opaque_fd(
-        driver: &'a CudaDriverApi,
+        _driver: CudaDriverApi,
         fd: OwnedFd,
         allocation_size: u64,
     ) -> Result<Self, String> {
         let raw_fd = fd.into_raw_fd();
-        let mem_desc = CudaExternalMemoryHandleDesc {
-            handle_type: CudaExternalHandleType::OpaqueFd,
-            handle: CudaExternalMemoryHandleUnion { fd: raw_fd },
+        // Vulkan dedicated optimal-tiled VkImage exports require
+        // `CUDA_EXTERNAL_MEMORY_DEDICATED`, which `cudarc`'s higher-level
+        // `import_external_memory_opaque_fd` helper leaves unset (`flags: 0`).
+        let mem_desc = cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC {
+            type_: cu::CUexternalMemoryHandleType::CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD,
+            handle: cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC_st__bindgen_ty_1 { fd: raw_fd },
             size: allocation_size,
-            flags: CUDA_EXTERNAL_MEMORY_DEDICATED,
+            flags: cu::CUDA_EXTERNAL_MEMORY_DEDICATED,
             reserved: [0; 16],
         };
-        let mut ext_mem: CuExternalMemory = std::ptr::null_mut();
-        let rc = unsafe { (driver.cu_import_external_memory)(&mut ext_mem, &mem_desc) };
-        if !rc.is_ok() {
+        let mut ext_mem: cu::CUexternalMemory = std::ptr::null_mut();
+        let rc = unsafe { cu::cuImportExternalMemory(&mut ext_mem, &mem_desc) };
+        if let Err(err) = check_cuda(rc, "cuImportExternalMemory(OPAQUE_FD)") {
             // Per CUDA Driver API spec, CUDA assumes FD ownership only on success.
             unsafe {
                 libc::close(raw_fd);
             }
-            return Err(format!(
-                "cuImportExternalMemory(OPAQUE_FD) failed with CUDA error {}",
-                rc.0
-            ));
+            return Err(err);
         }
         Ok(Self {
-            driver,
             handle: Some(ext_mem),
         })
     }
 
-    fn handle(&self) -> CuExternalMemory {
+    fn handle(&self) -> cu::CUexternalMemory {
         self.handle
             .expect("ScopedCuExternalMemory still owns handle")
     }
 
-    fn into_raw(mut self) -> CuExternalMemory {
+    fn into_raw(mut self) -> cu::CUexternalMemory {
         self.handle
             .take()
             .expect("ScopedCuExternalMemory still owns handle")
     }
 }
 
-impl Drop for ScopedCuExternalMemory<'_> {
+impl Drop for ScopedCuExternalMemory {
     fn drop(&mut self) {
         if let Some(ext_mem) = self.handle.take() {
             unsafe {
-                let _ = (self.driver.cu_destroy_external_memory)(ext_mem);
+                let _ = cu::cuDestroyExternalMemory(ext_mem);
             }
         }
     }
@@ -1164,69 +1029,67 @@ impl Drop for ScopedCuExternalMemory<'_> {
 
 /// Scoped RAII guard for `CUmipmappedArray` while constructing `CudaPlaneMapping`
 /// inside an already-pushed CUDA context.
-struct ScopedCuMipmappedArray<'a> {
-    driver: &'a CudaDriverApi,
-    handle: Option<CuMipmappedArray>,
+struct ScopedCuMipmappedArray {
+    handle: Option<cu::CUmipmappedArray>,
 }
 
-impl<'a> ScopedCuMipmappedArray<'a> {
+impl ScopedCuMipmappedArray {
     fn map(
-        driver: &'a CudaDriverApi,
-        ext_mem: CuExternalMemory,
+        _driver: CudaDriverApi,
+        ext_mem: cu::CUexternalMemory,
         spec: PlaneSpec,
     ) -> Result<Self, String> {
-        let mipmap_desc = CudaExternalMemoryMipmappedArrayDesc {
+        let mipmap_desc = cu::CUDA_EXTERNAL_MEMORY_MIPMAPPED_ARRAY_DESC {
             offset: 0,
-            array_desc: CudaArray3dDescriptor {
-                width: spec.width as usize,
-                height: spec.height as usize,
-                depth: 0,
-                format: spec.cuda_format,
-                num_channels: spec.cuda_channels,
-                flags: 0,
+            arrayDesc: cu::CUDA_ARRAY3D_DESCRIPTOR {
+                Width: spec.width as usize,
+                Height: spec.height as usize,
+                Depth: 0,
+                Format: spec.cuda_format,
+                NumChannels: spec.cuda_channels,
+                Flags: 0,
             },
-            num_levels: 1,
+            numLevels: 1,
             reserved: [0; 16],
         };
-        let mut mipmap: CuMipmappedArray = std::ptr::null_mut();
-        unsafe {
-            (driver.cu_external_memory_get_mapped_mipmapped_array)(
-                &mut mipmap,
-                ext_mem,
-                &mipmap_desc,
-            )
-        }
-        .check("cuExternalMemoryGetMappedMipmappedArray")?;
+        let mut mipmap: cu::CUmipmappedArray = std::ptr::null_mut();
+        check_cuda(
+            unsafe {
+                cu::cuExternalMemoryGetMappedMipmappedArray(&mut mipmap, ext_mem, &mipmap_desc)
+            },
+            "cuExternalMemoryGetMappedMipmappedArray",
+        )?;
         Ok(Self {
-            driver,
             handle: Some(mipmap),
         })
     }
 
-    fn level_zero(&self) -> Result<CuArray, String> {
-        let mut array: CuArray = std::ptr::null_mut();
-        unsafe { (self.driver.cu_mipmapped_array_get_level)(&mut array, self.handle(), 0) }
-            .check("cuMipmappedArrayGetLevel")?;
+    fn level_zero(&self) -> Result<cu::CUarray, String> {
+        let mut array: cu::CUarray = std::ptr::null_mut();
+        check_cuda(
+            unsafe { cu::cuMipmappedArrayGetLevel(&mut array, self.handle(), 0) },
+            "cuMipmappedArrayGetLevel",
+        )?;
         Ok(array)
     }
 
-    fn handle(&self) -> CuMipmappedArray {
+    fn handle(&self) -> cu::CUmipmappedArray {
         self.handle
             .expect("ScopedCuMipmappedArray still owns handle")
     }
 
-    fn into_raw(mut self) -> CuMipmappedArray {
+    fn into_raw(mut self) -> cu::CUmipmappedArray {
         self.handle
             .take()
             .expect("ScopedCuMipmappedArray still owns handle")
     }
 }
 
-impl Drop for ScopedCuMipmappedArray<'_> {
+impl Drop for ScopedCuMipmappedArray {
     fn drop(&mut self) {
         if let Some(mipmap) = self.handle.take() {
             unsafe {
-                let _ = (self.driver.cu_mipmapped_array_destroy)(mipmap);
+                let _ = cu::cuMipmappedArrayDestroy(mipmap);
             }
         }
     }
@@ -1236,9 +1099,9 @@ impl Drop for ScopedCuMipmappedArray<'_> {
 struct CudaPlaneMapping {
     runtime: Arc<CudaRuntime>,
     context: GstCudaContextRef,
-    ext_mem: CuExternalMemory,
-    mipmap: CuMipmappedArray,
-    array: CuArray,
+    ext_mem: cu::CUexternalMemory,
+    mipmap: cu::CUmipmappedArray,
+    array: cu::CUarray,
 }
 
 // SAFETY: `CUexternalMemory`, `CUmipmappedArray`, and `CUarray` belong to the
@@ -1257,8 +1120,8 @@ impl CudaPlaneMapping {
         spec: PlaneSpec,
     ) -> Result<Self, String> {
         let ext_mem =
-            ScopedCuExternalMemory::import_opaque_fd(&runtime.driver, fd, allocation_size)?;
-        let mipmap = ScopedCuMipmappedArray::map(&runtime.driver, ext_mem.handle(), spec)?;
+            ScopedCuExternalMemory::import_opaque_fd(runtime.driver, fd, allocation_size)?;
+        let mipmap = ScopedCuMipmappedArray::map(runtime.driver, ext_mem.handle(), spec)?;
         let array = mipmap.level_zero()?;
         let mipmap = mipmap.into_raw();
         let ext_mem = ext_mem.into_raw();
@@ -1276,8 +1139,8 @@ impl Drop for CudaPlaneMapping {
     fn drop(&mut self) {
         if let Ok(_guard) = GstCudaContextGuard::push(&self.runtime.gst_cuda, &self.context) {
             unsafe {
-                let _ = (self.runtime.driver.cu_mipmapped_array_destroy)(self.mipmap);
-                let _ = (self.runtime.driver.cu_destroy_external_memory)(self.ext_mem);
+                let _ = cu::cuMipmappedArrayDestroy(self.mipmap);
+                let _ = cu::cuDestroyExternalMemory(self.ext_mem);
             }
         }
     }
@@ -1540,16 +1403,17 @@ impl CudaVulkanBridge {
         match &slot.planes {
             CudaVulkanPlanes::Packed(plane) => {
                 let (src_ptr, src_pitch) = mapped.plane_ptr_and_stride(0)?;
-                copy_plane_2d_async(&runtime.driver, src_ptr, src_pitch, plane, stream)?;
+                copy_plane_2d_async(runtime.driver, src_ptr, src_pitch, plane, stream)?;
             }
             CudaVulkanPlanes::BiPlanar { luma, chroma, .. } => {
                 let (y_ptr, y_pitch) = mapped.plane_ptr_and_stride(0)?;
                 let (uv_ptr, uv_pitch) = mapped.plane_ptr_and_stride(1)?;
-                copy_plane_2d_async(&runtime.driver, y_ptr, y_pitch, luma, stream)?;
-                copy_plane_2d_async(&runtime.driver, uv_ptr, uv_pitch, chroma, stream)?;
+                copy_plane_2d_async(runtime.driver, y_ptr, y_pitch, luma, stream)?;
+                copy_plane_2d_async(runtime.driver, uv_ptr, uv_pitch, chroma, stream)?;
             }
         }
-        unsafe { (runtime.driver.cu_stream_synchronize)(stream) }.check("cuStreamSynchronize")?;
+        unsafe { cu_result::stream::synchronize(stream) }
+            .map_err(|err| format!("cuStreamSynchronize failed: {err}"))?;
         Ok(Some(slot))
     }
 
@@ -1626,7 +1490,7 @@ impl CudaVulkanBridge {
     }
 }
 
-fn resolve_cuda_stream(gst_cuda: &GstCudaApi, cuda_mem: *mut c_void) -> CuStream {
+fn resolve_cuda_stream(gst_cuda: &GstCudaApi, cuda_mem: *mut c_void) -> cu::CUstream {
     let (Some(get_stream), Some(get_handle)) = (
         gst_cuda.gst_cuda_memory_get_stream,
         gst_cuda.gst_cuda_stream_get_handle,
@@ -1643,11 +1507,11 @@ fn resolve_cuda_stream(gst_cuda: &GstCudaApi, cuda_mem: *mut c_void) -> CuStream
 }
 
 fn copy_plane_2d_async(
-    driver: &CudaDriverApi,
-    src_ptr: CuDevicePtr,
+    _driver: CudaDriverApi,
+    src_ptr: cu::CUdeviceptr,
     src_pitch: usize,
     dst: &CudaVulkanPlane,
-    stream: CuStream,
+    stream: cu::CUstream,
 ) -> Result<(), String> {
     if src_pitch < dst.spec.width_in_bytes {
         return Err(format!(
@@ -1655,25 +1519,28 @@ fn copy_plane_2d_async(
             dst.spec.width_in_bytes
         ));
     }
-    let copy = CudaMemcpy2d {
-        src_x_in_bytes: 0,
-        src_y: 0,
-        src_memory_type: CudaMemoryType::Device,
-        src_host: std::ptr::null(),
-        src_device: src_ptr,
-        src_array: std::ptr::null_mut(),
-        src_pitch,
-        dst_x_in_bytes: 0,
-        dst_y: 0,
-        dst_memory_type: CudaMemoryType::Array,
-        dst_host: std::ptr::null_mut(),
-        dst_device: CuDevicePtr(0),
-        dst_array: dst.cuda.array,
-        dst_pitch: 0,
-        width_in_bytes: dst.spec.width_in_bytes,
-        height: dst.spec.height as usize,
+    let copy = cu::CUDA_MEMCPY2D {
+        srcXInBytes: 0,
+        srcY: 0,
+        srcMemoryType: cu::CUmemorytype::CU_MEMORYTYPE_DEVICE,
+        srcHost: std::ptr::null(),
+        srcDevice: src_ptr,
+        srcArray: std::ptr::null_mut(),
+        srcPitch: src_pitch,
+        dstXInBytes: 0,
+        dstY: 0,
+        dstMemoryType: cu::CUmemorytype::CU_MEMORYTYPE_ARRAY,
+        dstHost: std::ptr::null_mut(),
+        dstDevice: 0,
+        dstArray: dst.cuda.array,
+        dstPitch: 0,
+        WidthInBytes: dst.spec.width_in_bytes,
+        Height: dst.spec.height as usize,
     };
-    unsafe { (driver.cu_memcpy_2d_async)(&copy, stream) }.check("cuMemcpy2DAsync")
+    check_cuda(
+        unsafe { cu::cuMemcpy2DAsync_v2(&copy, stream) },
+        "cuMemcpy2DAsync_v2",
+    )
 }
 
 #[cfg(test)]
