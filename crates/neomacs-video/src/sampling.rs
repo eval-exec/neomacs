@@ -29,11 +29,6 @@ impl LinuxDrmDevice {
         Self { major, minor }
     }
 
-    #[cfg(feature = "gl-dmabuf")]
-    pub(crate) fn render_node(self) -> std::path::PathBuf {
-        std::path::PathBuf::from(format!("/dev/dri/renderD{}", self.minor))
-    }
-
     pub(crate) fn from_path(path: &std::path::Path) -> Option<Self> {
         use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
@@ -822,7 +817,7 @@ impl GpuVideoContext {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn prepare_bi_planar_textures(
         &self,
         luma_texture: wgpu::Texture,

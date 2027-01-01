@@ -1,8 +1,7 @@
+mod cuda_vulkan;
 mod decoder;
 mod dmabuf;
 mod frame;
-#[cfg(feature = "gl-dmabuf")]
-mod gl_bridge;
 mod importer;
 
 #[cfg(feature = "native-validation-fixtures")]
@@ -16,6 +15,7 @@ use crate::backend::{Platform, ProductionPlatform};
 use crate::sampling::GpuVideoContext;
 use crate::{FrameImportPolicy, GpuVideoFrame, VideoDecodeBackend, VideoInitError, VideoWake};
 
+use cuda_vulkan::probe_cuda_vulkan_support;
 use decoder::{GstreamerDecoder, LinuxDmaBufSupport, NativeVideoFormatSupport};
 use frame::LinuxFrameLease;
 use importer::LinuxFrameImporter;
@@ -47,13 +47,18 @@ impl ProductionPlatform for LinuxPlatform {
             } else {
                 LinuxDmaBufSupport::Unavailable
             };
-        let decoder = GstreamerDecoder::new(wake, policy, renderer_drm_device, dmabuf_support)
-            .map_err(|message| VideoInitError::Backend {
-                backend: VideoDecodeBackend::GStreamer,
-                message,
-            })?;
-        #[cfg(feature = "gl-dmabuf")]
-        let decoder = decoder.with_gl_bridge(gpu.device());
+        let cuda_vulkan_support = probe_cuda_vulkan_support(gpu.device(), gpu.queue());
+        let decoder = GstreamerDecoder::new(
+            wake,
+            policy,
+            renderer_drm_device,
+            dmabuf_support,
+            cuda_vulkan_support,
+        )
+        .map_err(|message| VideoInitError::Backend {
+            backend: VideoDecodeBackend::GStreamer,
+            message,
+        })?;
         Ok((decoder, LinuxFrameImporter::new(gpu)))
     }
 }

@@ -8,6 +8,15 @@ pub(crate) const LINUX_DMA_BUF_EXTENSIONS: [&std::ffi::CStr; 4] = [
     ash::ext::queue_family_foreign::NAME,
 ];
 
+/// Opportunistic Vulkan external-handle extensions enabled whenever the
+/// selected Linux Vulkan physical device supports them (for example NVIDIA
+/// CUDA-to-Vulkan `OPAQUE_FD` video interop and external semaphore handoff).
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_OPTIONAL_EXTERNAL_EXTENSIONS: [&std::ffi::CStr; 2] = [
+    ash::khr::external_memory_fd::NAME,
+    ash::khr::external_semaphore_fd::NAME,
+];
+
 fn requested_features(adapter: &wgpu::Adapter) -> wgpu::Features {
     let requested = wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
         | wgpu::Features::TEXTURE_FORMAT_NV12
@@ -99,7 +108,10 @@ pub async fn request_renderer_device(
 
     std::cfg_select! {
         target_os = "linux" => {
-            if linux::supports_dma_buf_extensions(adapter) || crate::native_presentation::requested() {
+            if linux::supports_dma_buf_extensions(adapter)
+                || linux::supports_any_optional_external_extension(adapter)
+                || crate::native_presentation::requested()
+            {
                 match linux::request_interop_device(adapter, &descriptor) {
                     Ok(device) => return Ok(with_error_handler(device)),
                     Err(error) => tracing::warn!(
@@ -135,7 +147,7 @@ mod tests;
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::LINUX_DMA_BUF_EXTENSIONS;
+    use super::{LINUX_DMA_BUF_EXTENSIONS, LINUX_OPTIONAL_EXTERNAL_EXTENSIONS};
     use wgpu::hal::api::Vulkan;
 
     pub(super) fn supports_dma_buf_extensions(adapter: &wgpu::Adapter) -> bool {
@@ -146,6 +158,20 @@ mod linux {
         // and is dropped before this function returns.
         unsafe { adapter.as_hal::<Vulkan>() }.is_some_and(|hal| {
             LINUX_DMA_BUF_EXTENSIONS.iter().all(|extension| {
+                hal.physical_device_capabilities()
+                    .supports_extension(extension)
+            })
+        })
+    }
+
+    pub(super) fn supports_any_optional_external_extension(adapter: &wgpu::Adapter) -> bool {
+        if !cfg!(any(feature = "video", feature = "webview")) {
+            return false;
+        }
+        // SAFETY: the guard is used only for immutable capability inspection
+        // and is dropped before this function returns.
+        unsafe { adapter.as_hal::<Vulkan>() }.is_some_and(|hal| {
+            LINUX_OPTIONAL_EXTERNAL_EXTENSIONS.iter().any(|extension| {
                 hal.physical_device_capabilities()
                     .supports_extension(extension)
             })
@@ -165,6 +191,19 @@ mod linux {
                 .as_hal::<Vulkan>()
                 .ok_or_else(|| "selected renderer adapter is not Vulkan".to_owned())?;
             let dma_buf = supports_dma_buf_extensions(adapter);
+            let optional_external: Vec<&'static std::ffi::CStr> =
+                if cfg!(any(feature = "video", feature = "webview")) {
+                    LINUX_OPTIONAL_EXTERNAL_EXTENSIONS
+                        .into_iter()
+                        .filter(|extension| {
+                            hal_adapter
+                                .physical_device_capabilities()
+                                .supports_extension(extension)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
             let mut timing = crate::native_presentation::DeviceFeatures::query(&hal_adapter);
             let hal_device = hal_adapter
                 .open_with_callback(
@@ -176,6 +215,11 @@ mod linux {
                             timing.enable(&mut args);
                         }
                         for extension in LINUX_DMA_BUF_EXTENSIONS.into_iter().filter(|_| dma_buf) {
+                            if !args.extensions.contains(&extension) {
+                                args.extensions.push(extension);
+                            }
+                        }
+                        for &extension in &optional_external {
                             if !args.extensions.contains(&extension) {
                                 args.extensions.push(extension);
                             }
