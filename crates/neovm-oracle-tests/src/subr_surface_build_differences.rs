@@ -72,14 +72,14 @@ const DECLARED_HERE_ONLY: &str = "
   neovm--internal-panic x-load-color-file
 ";
 
-/// Every xwidget subr this repository declares, and neither editor declares
-/// on the reference profile.
+/// Every xwidget subr this repository declares under the `xwidgets` cargo
+/// feature.
 ///
-/// GNU's `src/xwidget.c` is one `#ifdef HAVE_XWIDGETS` (`:4-10`, closed after
-/// `syms_of_xwidget` at `:3598`); the reference `linux-gtk3` build does not
-/// configure `--with-xwidgets`, so none of these names is a primitive subr
-/// there. The port declares them only with its `xwidgets` cargo feature,
-/// which the reference build leaves off.
+/// GNU's `src/xwidget.c` is guarded by `#ifdef HAVE_XWIDGETS` (`:4-10`, closed
+/// after `syms_of_xwidget` at `:4018`). The default `linux-gtk3` and
+/// `macos-ns` GNU 31.1 reference oracles configure `--with-xwidgets`, while
+/// `windows-w32` (and opt-in `macos-batch` / `macos-x11` profiles) omit it.
+/// Neomacs keys the same Lisp surface on its `xwidgets` cargo feature.
 const XWIDGET_SUBRS: &str = "
   delete-xwidget-view get-buffer-xwidgets kill-xwidget
   make-xwidget set-xwidget-buffer set-xwidget-plist
@@ -212,8 +212,11 @@ fn oracle_neither_editor_declares_the_names_ledger_190_deleted() {
 /// (`macos-ns`) builds in GNU Emacs 31.1 (`src/xwidget.c:3947-4015`).
 ///
 /// `xwidget-webkit-load-html` and `xwidget-webkit-back-forward-list` are
-/// `#ifdef USE_GTK`-only in GNU 31.1 (`src/xwidget.c:3999-4003`), so they are
-/// included on Linux/GTK and excluded from the cross-platform macOS list.
+/// `#ifdef USE_GTK`-only in GNU 31.1 (`src/xwidget.c:3969-3972`), so GNU's
+/// `macos-ns` build omits them while Neomacs's unified `neomacs-webview`
+/// backend intentionally registers and implements them cross-platform
+/// (including macOS `WKWebView`). They are therefore checked in the
+/// Linux/GTK shared parity list and omitted from the macOS GNU-parity subset.
 #[cfg(not(target_os = "macos"))]
 const XWIDGET_SHARED_SUBRS: &str = XWIDGET_SUBRS;
 #[cfg(target_os = "macos")]
@@ -234,47 +237,45 @@ const XWIDGET_SHARED_SUBRS: &str = "
   xwidget-webkit-zoom
 ";
 
-/// The xwidget subr surface follows the RUNNING build's feature.
+/// The xwidget subr surface follows the RUNNING builds' features.
 ///
-/// GNU compiles `src/xwidget.c` under `HAVE_XWIDGETS` (enabled on the
+/// GNU compiles `src/xwidget.c` under `HAVE_XWIDGETS` (enabled on the default
 /// `linux-gtk3` and `macos-ns` reference oracles; unsupported by GNU on
-/// `windows-w32`). This port keys the same names on its `xwidgets` cargo
-/// feature.
+/// `windows-w32` and absent on opt-in `macos-batch` / `macos-x11` profiles).
+/// This port keys the same names on its `xwidgets` cargo feature.
 #[test]
 fn oracle_xwidget_subr_surface_follows_the_running_feature() {
-    if crate::obarray_runtime_surface::neovm_advertises_xwidget_internal() {
-        #[cfg(not(windows))]
-        {
+    use crate::obarray_runtime_surface::{
+        XwidgetFeatureState, gnu_oracle_xwidget_feature_state, neovm_xwidget_feature_state,
+    };
+
+    match (
+        neovm_xwidget_feature_state(),
+        gnu_oracle_xwidget_feature_state(),
+    ) {
+        (XwidgetFeatureState::Present, XwidgetFeatureState::Present) => {
             let form = probe(XWIDGET_SHARED_SUBRS, "");
             let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
             crate::common::assert_oracle_parity_expect(&form, expect);
         }
-        #[cfg(windows)]
-        {
-            let neovm = crate::common::run_neovm_eval(
-                "(list (and (fboundp 'make-xwidget) t)
-                       (and (fboundp 'xwidgetp) t)
-                       (and (fboundp 'xwidget-webkit-goto-uri) t))",
-            )
-            .expect("neomacs eval should run");
+        (XwidgetFeatureState::Present, XwidgetFeatureState::Absent) => {
+            let form = probe(XWIDGET_SUBRS, "");
+            let neovm = crate::common::run_neovm_eval(&form).expect("neomacs eval should run");
             assert_eq!(
-                neovm, "OK (t t t)",
-                "a build that advertises xwidget-internal must declare the xwidget subrs"
+                neovm, "OK (nil nil t)",
+                "a build that advertises xwidget-internal must declare all xwidget subrs"
             );
         }
-        return;
-    }
-
-    let form = probe("start-kbd-macro", XWIDGET_SUBRS);
-    #[cfg(not(windows))]
-    {
-        let neovm = crate::common::run_neovm_eval(&form).expect("neomacs eval should run");
-        assert_eq!(neovm, "OK (nil nil t)");
-    }
-    #[cfg(windows)]
-    {
-        let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
-        crate::common::assert_oracle_parity_expect(&form, expect);
+        (XwidgetFeatureState::Absent, XwidgetFeatureState::Present) => {
+            let form = probe("start-kbd-macro", XWIDGET_SUBRS);
+            let neovm = crate::common::run_neovm_eval(&form).expect("neomacs eval should run");
+            assert_eq!(neovm, "OK (nil nil t)");
+        }
+        (XwidgetFeatureState::Absent, XwidgetFeatureState::Absent) => {
+            let form = probe("start-kbd-macro", XWIDGET_SUBRS);
+            let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
+            crate::common::assert_oracle_parity_expect(&form, expect);
+        }
     }
 }
 
