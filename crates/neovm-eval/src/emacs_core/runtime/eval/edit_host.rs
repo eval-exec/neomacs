@@ -232,34 +232,63 @@ impl EditHost for Context {
     }
 
     fn treesit_has_editable_tree(&self, buffer: BufferId) -> bool {
-        self.treesit.has_editable_tree(buffer)
+        let root = self
+            .edit
+            .buffers
+            .get(buffer)
+            .and_then(|b| b.base_buffer())
+            .unwrap_or(buffer);
+        self.treesit.has_editable_tree(root)
     }
 
     fn treesit_has_pending_edit(&self, buffer: BufferId) -> bool {
-        self.treesit.has_pending_edit(buffer)
+        let root = self
+            .edit
+            .buffers
+            .get(buffer)
+            .and_then(|b| b.base_buffer())
+            .unwrap_or(buffer);
+        self.treesit.has_pending_edit(root)
     }
 
     fn treesit_begin_buffer_edit(&mut self, buffer: BufferId, byte_range: EmacsByteRange) {
         // The buffer reference and the parser set are disjoint field borrows
         // of the same Context, exactly as the old direct call site read them.
+        // GNU `treesit_record_change_1` (`src/treesit.c:1382-1385`) keys the
+        // shared parser list on the base buffer so edits in either a base
+        // buffer or an indirect buffer update all parsers sharing its text.
         if let Some(buffer_data) = self.edit.buffers.get(buffer) {
+            let root = buffer_data.base_buffer().unwrap_or(buffer);
             self.treesit
-                .begin_buffer_edit(buffer, buffer_data, byte_range)
+                .begin_buffer_edit(root, buffer_data, byte_range)
         }
     }
 
     fn treesit_note_buffer_change(&mut self, buffer: BufferId, start_byte: EmacsBytePos) {
-        self.treesit.note_buffer_change(buffer, start_byte)
+        let root = self
+            .edit
+            .buffers
+            .get(buffer)
+            .and_then(|b| b.base_buffer())
+            .unwrap_or(buffer);
+        self.treesit.note_buffer_change(root, start_byte)
     }
 
     fn treesit_cancel_buffer_edit(&mut self, buffer: BufferId) {
-        self.treesit.cancel_buffer_edit(buffer)
+        let root = self
+            .edit
+            .buffers
+            .get(buffer)
+            .and_then(|b| b.base_buffer())
+            .unwrap_or(buffer);
+        self.treesit.cancel_buffer_edit(root)
     }
 
     fn treesit_finish_buffer_edit(&mut self, buffer: BufferId, new_end_byte: EmacsBytePos) {
         if let Some(buffer_data) = self.edit.buffers.get(buffer) {
+            let root = buffer_data.base_buffer().unwrap_or(buffer);
             self.treesit
-                .finish_buffer_edit(buffer, buffer_data, new_end_byte)
+                .finish_buffer_edit(root, buffer_data, new_end_byte)
         }
     }
 

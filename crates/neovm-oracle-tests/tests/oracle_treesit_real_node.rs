@@ -140,3 +140,80 @@ fn real_json_deleted_parser_killed_buffer_and_parse_string_lifecycle() {
         ]],
     );
 }
+
+#[test]
+fn real_json_indirect_buffer_and_killed_buffer_parser_parity() {
+    let case = GNU31_TREE_SITTER_GRAMMARS
+        .iter()
+        .copied()
+        .find(|case| case.language == "json")
+        .expect("the pinned grammar catalog includes JSON");
+    let grammar = case
+        .prepare()
+        .expect("read the real pinned JSON grammar from the prefetched cache");
+    let grammar_path = elisp_string(&grammar.to_string_lossy());
+    let form = format!(
+        r#"(progn
+  (require 'treesit)
+  (setq treesit-extra-load-path (list {grammar_path}))
+  ;; 1. Indirect buffer linecol tracking attaches to base buffer.
+  (let* ((base (generate-new-buffer " *ts-ind-base*"))
+         (ind (make-indirect-buffer base " *ts-ind-child*"))
+         (linecol-res
+          (progn
+            (let ((treesit-languages-require-line-column-tracking '(json)))
+              (treesit-parser-create 'json ind))
+            (list (treesit-tracking-line-column-p base)
+                  (treesit-tracking-line-column-p ind)))))
+    ;; 2. Editing base buffer updates indirect parser and vice versa.
+    (with-current-buffer base (insert "[1, 2]"))
+    (let* ((p-base (treesit-parser-create 'json base))
+           (p-ind (car (treesit-parser-list ind)))
+           (_ (treesit-parser-root-node p-base))
+           (_ (treesit-parser-root-node p-ind)))
+      (with-current-buffer base
+        (goto-char (point-max))
+        (delete-char -1)
+        (insert ", 3]"))
+      (let ((ind-count (treesit-node-child-count
+                        (treesit-node-child (treesit-parser-root-node p-ind) 0) t)))
+        (with-current-buffer ind
+          (goto-char (point-max))
+          (delete-char -1)
+          (insert ", 4]"))
+        (let ((base-count (treesit-node-child-count
+                           (treesit-node-child (treesit-parser-root-node p-base) 0) t)))
+          (kill-buffer ind)
+          (let ((after-ind-kill (length (treesit-parser-list base))))
+            (kill-buffer base)
+            ;; 3. Killed buffer: parser-list -> nil, parser-root-node -> node,
+            ;;    deleted parser tracking-line-column-p -> flag without error.
+            (let* ((kb (generate-new-buffer " *ts-kb-p*"))
+                   (kp (with-current-buffer kb
+                         (insert "[1, 2]")
+                         (let ((p (treesit-parser-create 'json)))
+                           (treesit-parser-root-node p)
+                           p)))
+                   (kb2 (generate-new-buffer " *ts-kb-unparsed*"))
+                   (kp2 (with-current-buffer kb2
+                          (insert "[1, 2]")
+                          (treesit-parser-create 'json))))
+              (kill-buffer kb)
+              (kill-buffer kb2)
+              (let* ((kr (treesit-parser-root-node kp))
+                     (kr2 (treesit-parser-root-node kp2))
+                     (kb-res (list (treesit-parser-list kb)
+                                   (treesit-node-p kr)
+                                   (treesit-node-check kr 'outdated)
+                                   (treesit-node-p kr2)
+                                   (treesit-node-check kr2 'outdated)
+                                   (treesit-parser-tracking-line-column-p kp))))
+                (treesit-parser-delete kp)
+                (list linecol-res ind-count base-count after-ind-kill kb-res
+                      (treesit-parser-tracking-line-column-p kp))))))))))"#
+    );
+    common::assert_oracle_parity_expect(
+        &form,
+        expect_test::expect![[r#""OK ((t nil) 3 4 1 (nil t nil t nil nil) nil)""#]],
+    );
+}
