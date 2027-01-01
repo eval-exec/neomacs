@@ -911,7 +911,7 @@ fn parser_reparse_request(
     eval: &mut super::eval::Context,
     parser_id: TreesitParserId,
 ) -> Result<Option<ParserReparseRequest>, Flow> {
-    let (parser_value, orig_buffer_id, has_tree) = {
+    let (parser_value, orig_buffer_id, has_clean_tree) = {
         let parser = eval
             .treesit
             .parser(parser_id)
@@ -922,21 +922,21 @@ fn parser_reparse_request(
         (
             parser.value(),
             parser.orig_buffer_id(),
-            parser.tree().is_some(),
+            parser.tree().is_some() && matches!(parser.freshness(), ParserFreshness::Clean(_)),
         )
     };
 
     // GNU `treesit_ensure_parsed` (`src/treesit.c:1901-1949`): when the
-    // parser's buffer was killed, an already-parsed parser returns without
-    // reparsing (so `treesit-parser-root-node` still returns a node in the
-    // killed buffer), while an unparsed parser parses the empty killed buffer.
+    // parser's buffer was killed, a clean parsed parser (`!need_reparse`)
+    // returns without reparsing, whereas an unparsed or dirty (`need_reparse`)
+    // parser reparses the empty killed buffer and advances its timestamp.
     let Some(current_revision) = eval
         .edit
         .buffers
         .get(orig_buffer_id)
         .map(ParserInputRevision::for_buffer)
     else {
-        if has_tree {
+        if has_clean_tree {
             return Ok(None);
         }
         return Ok(Some(ParserReparseRequest {

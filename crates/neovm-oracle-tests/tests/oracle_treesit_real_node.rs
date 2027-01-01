@@ -197,16 +197,31 @@ fn real_json_indirect_buffer_and_killed_buffer_parser_parity() {
                    (kb2 (generate-new-buffer " *ts-kb-unparsed*"))
                    (kp2 (with-current-buffer kb2
                           (insert "[1, 2]")
-                          (treesit-parser-create 'json))))
+                          (treesit-parser-create 'json)))
+                   (kb3 (generate-new-buffer " *ts-kb-dirty*"))
+                   kp3 old-root3)
+              (with-current-buffer kb3
+                (insert "[1, 2]")
+                (setq kp3 (treesit-parser-create 'json))
+                (setq old-root3 (treesit-parser-root-node kp3))
+                (insert " "))
               (kill-buffer kb)
               (kill-buffer kb2)
+              (kill-buffer kb3)
               (let* ((kr (treesit-parser-root-node kp))
                      (kr2 (treesit-parser-root-node kp2))
+                     (dirty-before (treesit-node-check old-root3 'outdated))
+                     (kr3 (treesit-parser-root-node kp3))
+                     (dirty-after (treesit-node-check old-root3 'outdated))
                      (kb-res (list (treesit-parser-list kb)
                                    (treesit-node-p kr)
                                    (treesit-node-check kr 'outdated)
                                    (treesit-node-p kr2)
                                    (treesit-node-check kr2 'outdated)
+                                   dirty-before
+                                   (treesit-node-p kr3)
+                                   dirty-after
+                                   (treesit-node-check kr3 'outdated)
                                    (treesit-parser-tracking-line-column-p kp))))
                 (treesit-parser-delete kp)
                 (list linecol-res ind-count base-count after-ind-kill kb-res
@@ -214,6 +229,6 @@ fn real_json_indirect_buffer_and_killed_buffer_parser_parity() {
     );
     common::assert_oracle_parity_expect(
         &form,
-        expect_test::expect![[r#""OK ((t nil) 3 4 1 (nil t nil t nil nil) nil)""#]],
+        expect_test::expect![[r#""OK ((t nil) 3 4 1 (nil t nil t nil nil t t nil nil) nil)""#]],
     );
 }
