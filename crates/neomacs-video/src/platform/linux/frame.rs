@@ -1,7 +1,9 @@
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::sync::Arc;
 
 use gstreamer as gst;
 
+use super::cuda_vulkan::{CudaVulkanSlot, CudaVulkanSlotId};
 use crate::VideoColorimetry;
 
 pub(super) struct DmaBufObject {
@@ -27,13 +29,26 @@ pub(super) struct CpuPackedSurface {
 }
 
 pub(super) enum LinuxFrameStorage {
-    DmaBuf(std::sync::Arc<DmaBufSurface>),
+    DmaBuf(Arc<DmaBufSurface>),
+    CudaVulkan(Arc<CudaVulkanSlot>),
     CpuPacked(CpuPackedSurface),
 }
 
 pub(crate) struct LinuxFrameLease {
-    pub(super) _sample: gst::Sample,
+    /// Keeps GStreamer's sample alive only while Vulkan reads directly from
+    /// GStreamer's borrowed DMA-BUF memory. Copied CUDA-Vulkan surfaces and
+    /// CPU-packed copies release the decoder sample immediately so scarce
+    /// hardware decoder pools (such as NVDEC) are never pinned by Vulkan.
+    pub(super) _sample: Option<gst::Sample>,
     pub(super) storage: LinuxFrameStorage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct CudaVulkanSurfaceKey {
+    pub(super) slot_id: CudaVulkanSlotId,
+    pub(super) coded_width: u32,
+    pub(super) coded_height: u32,
+    pub(super) colorimetry: VideoColorimetry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

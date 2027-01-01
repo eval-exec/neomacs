@@ -651,41 +651,6 @@ unsafe fn format_modifiers(
     entries
 }
 
-/// NVIDIA's native GL texture modifier need not be Vulkan importable. Let
-/// GBM choose among single-plane layouts accepted by the actual importer.
-#[cfg(feature = "gl-dmabuf")]
-pub(super) fn gl_modifiers(device: &wgpu::Device) -> Vec<u64> {
-    // SAFETY: the live HAL guard supplies the matching device and instance.
-    let Some(hal) = (unsafe { device.as_hal::<wgpu::hal::api::Vulkan>() }) else {
-        return vec![];
-    };
-    let instance = hal.shared_instance().raw_instance();
-    let physical = hal.raw_physical_device();
-    // SAFETY: as above. Caller checked supports_dmabuf_import.
-    if unsafe { instance.get_physical_device_properties(physical) }.vendor_id != 0x10de {
-        return vec![];
-    }
-    let Ok(plan) = ImportPlan::new(
-        u32::from_le_bytes(*b"AB24"),
-        VideoGeometry::packed(1, 1),
-        VideoFrameFormat::Packed(PackedVideoFormat::Rgba8),
-        false,
-    ) else {
-        return vec![];
-    };
-    // SAFETY: supports_dmabuf_import checked the required device extensions.
-    unsafe { format_modifiers(instance, physical, plan.vk_format) }
-        .into_iter()
-        .map(|entry| entry.drm_format_modifier)
-        .filter(|&modifier| {
-            matches!(
-                plan.check_support(&hal, modifier, device.limits().max_texture_dimension_2d),
-                Ok(1)
-            )
-        })
-        .collect()
-}
-
 fn plane_layouts(
     params: &ImportParams<'_>,
     count: u32,

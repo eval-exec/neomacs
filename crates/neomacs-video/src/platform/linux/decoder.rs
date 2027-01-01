@@ -30,6 +30,7 @@ use crate::{
     VideoTransferCharacteristic, VideoWake,
 };
 
+use super::cuda_vulkan::{CudaVulkanBridge, LinuxCudaVulkanSupport};
 use super::frame::{
     CpuPackedSurface, DmaBufObject, DmaBufPlane, DmaBufSurface, LinuxFrameLease, LinuxFrameStorage,
 };
@@ -94,8 +95,6 @@ enum WorkerCommand {
 }
 
 pub(crate) struct GstreamerDecoder {
-    #[cfg(feature = "gl-dmabuf")]
-    gl_modifiers: Arc<[u64]>,
     output: BackendPublisher<LinuxFrameLease>,
     incoming: BackendInbox<LinuxFrameLease>,
     workers: HashMap<VideoId, Worker>,
@@ -104,6 +103,7 @@ pub(crate) struct GstreamerDecoder {
     import_policy: FrameImportPolicy,
     renderer_drm_device: Option<LinuxDrmDevice>,
     dmabuf_support: LinuxDmaBufSupport,
+    cuda_vulkan_support: LinuxCudaVulkanSupport,
 }
 
 struct Worker {
@@ -114,8 +114,6 @@ struct Worker {
 }
 
 struct WorkerStartup {
-    #[cfg(feature = "gl-dmabuf")]
-    gl_modifiers: Arc<[u64]>,
     id: VideoId,
     source: VideoSource,
     initial_playback: InitialPlayback,
@@ -123,6 +121,7 @@ struct WorkerStartup {
     import_policy: FrameImportPolicy,
     renderer_drm_device: Option<LinuxDrmDevice>,
     dmabuf_support: LinuxDmaBufSupport,
+    cuda_vulkan_support: LinuxCudaVulkanSupport,
     linear_fallback_requested: Arc<AtomicBool>,
 }
 
@@ -145,6 +144,7 @@ impl GstreamerDecoder {
         import_policy: FrameImportPolicy,
         renderer_drm_device: Option<LinuxDrmDevice>,
         dmabuf_support: LinuxDmaBufSupport,
+        cuda_vulkan_support: LinuxCudaVulkanSupport,
     ) -> Result<Self, String> {
         gst::init().map_err(|error| error.to_string())?;
         let (output, incoming) = backend_bridge(wake);
@@ -161,24 +161,13 @@ impl GstreamerDecoder {
             output,
             incoming,
             workers: HashMap::new(),
-            #[cfg(feature = "gl-dmabuf")]
-            gl_modifiers: Arc::default(),
             worker_reaper: Some(worker_reaper),
             reaper_join: Some(reaper_join),
             import_policy,
             renderer_drm_device,
             dmabuf_support,
+            cuda_vulkan_support,
         })
-    }
-
-    #[cfg(feature = "gl-dmabuf")]
-    pub(super) fn with_gl_bridge(mut self, device: &wgpu::Device) -> Self {
-        if matches!(self.dmabuf_support, LinuxDmaBufSupport::Available(_))
-            && self.import_policy.permits(VideoCompositorImport::GpuBlit)
-        {
-            self.gl_modifiers = super::dmabuf::gl_modifiers(device).into();
-        }
-        self
     }
 
     fn open(
@@ -196,8 +185,7 @@ impl GstreamerDecoder {
         let import_policy = self.import_policy;
         let renderer_drm_device = self.renderer_drm_device;
         let dmabuf_support = self.dmabuf_support;
-        #[cfg(feature = "gl-dmabuf")]
-        let gl_modifiers = Arc::clone(&self.gl_modifiers);
+        let cuda_vulkan_support = self.cuda_vulkan_support.clone();
         let shutting_down = Arc::new(AtomicBool::new(false));
         let worker_shutdown = Arc::clone(&shutting_down);
         let linear_fallback_requested = Arc::new(AtomicBool::new(false));
@@ -207,8 +195,6 @@ impl GstreamerDecoder {
             .spawn(move || {
                 run_worker(
                     WorkerStartup {
-                        #[cfg(feature = "gl-dmabuf")]
-                        gl_modifiers,
                         id,
                         source,
                         initial_playback,
@@ -216,6 +202,7 @@ impl GstreamerDecoder {
                         import_policy,
                         renderer_drm_device,
                         dmabuf_support,
+                        cuda_vulkan_support,
                         linear_fallback_requested: worker_fallback_requested,
                     },
                     command_rx,
@@ -343,6 +330,7 @@ fn install_linear_fallback(
     sink_pad: &gst::Pad,
     import_policy: FrameImportPolicy,
     dmabuf_support: LinuxDmaBufSupport,
+    cuda_formats: Option<NativeVideoFormatSupport>,
     negotiation: &mut DmaDrmNegotiation,
     output_generation: &mut DecoderOutputGeneration,
     deadline: &mut Option<Instant>,
@@ -356,6 +344,7 @@ fn install_linear_fallback(
     let fallback_caps = preferred_sink_caps(
         import_policy,
         dmabuf_support,
+        cuda_formats,
         DmaDrmNegotiation::LinearFallback,
     );
     appsink.set_caps(Some(&fallback_caps));
@@ -387,8 +376,6 @@ fn run_worker_inner(
     shutting_down: &AtomicBool,
 ) -> Result<(), crate::VideoCommandError> {
     let WorkerStartup {
-        #[cfg(feature = "gl-dmabuf")]
-        gl_modifiers,
         id,
         source,
         initial_playback,
@@ -396,18 +383,24 @@ fn run_worker_inner(
         import_policy,
         renderer_drm_device,
         dmabuf_support,
+        cuda_vulkan_support,
         linear_fallback_requested,
     } = startup;
-    #[cfg(feature = "gl-dmabuf")]
-    let mut bridge = match (&source, renderer_drm_device) {
-        (VideoSource::File(_), Some(node)) if !gl_modifiers.is_empty() => {
-            super::gl_bridge::Bridge::open(node, gl_modifiers)
-        }
+    let mut cuda_bridge = match (
+        &cuda_vulkan_support,
+        import_policy.permits(VideoCompositorImport::GpuBlit),
+    ) {
+        (LinuxCudaVulkanSupport::Available(cap), true) => Some(CudaVulkanBridge::new(cap.clone())),
         _ => None,
     };
     let uri = source_uri(source)?;
     let mut dma_drm_negotiation = DmaDrmNegotiation::Preferred;
-    let caps = preferred_sink_caps(import_policy, dmabuf_support, dma_drm_negotiation);
+    let caps = preferred_sink_caps(
+        import_policy,
+        dmabuf_support,
+        cuda_vulkan_support.native_formats(),
+        dma_drm_negotiation,
+    );
     let appsink = gst_app::AppSink::builder()
         .caps(&caps)
         .max_buffers(2)
@@ -446,16 +439,6 @@ fn run_worker_inner(
         .property("audio-sink", &audio_sink)
         .build()
         .map_err(|error| format!("failed to create {playbin_factory}: {error}"))?;
-    #[cfg(feature = "gl-dmabuf")]
-    if bridge.is_some()
-        && let Err(reason) = super::gl_bridge::preroll(&pipeline, &appsink, shutting_down)
-    {
-        tracing::debug!(%reason, "GL video unavailable; using normal playback negotiation");
-        let _ = pipeline.set_state(gst::State::Null);
-        pipeline.set_property("video-sink", &appsink);
-        appsink.set_caps(Some(&caps));
-        bridge = None;
-    }
     let bus = pipeline
         .bus()
         .ok_or_else(|| "GStreamer playback element has no bus".to_string())?;
@@ -493,6 +476,9 @@ fn run_worker_inner(
                 &sink_pad,
                 import_policy,
                 dmabuf_support,
+                cuda_bridge
+                    .as_ref()
+                    .and_then(|_| cuda_vulkan_support.native_formats()),
                 &mut dma_drm_negotiation,
                 &mut output_generation,
                 &mut fallback_deadline,
@@ -525,6 +511,9 @@ fn run_worker_inner(
                         &sink_pad,
                         import_policy,
                         dmabuf_support,
+                        cuda_bridge
+                            .as_ref()
+                            .and_then(|_| cuda_vulkan_support.native_formats()),
                         &mut dma_drm_negotiation,
                         &mut output_generation,
                         &mut fallback_deadline,
@@ -537,12 +526,12 @@ fn run_worker_inner(
         }
 
         // Preroll is a one-shot pull. Leave it and any queued EOS on the
-        // pipeline until we can deliver the paused preview. Recheck commands
-        // between waits so a seek, resume or close can supersede this request.
-        #[cfg(feature = "gl-dmabuf")]
+        // pipeline until a CUDA-Vulkan pool slot is free so we can deliver
+        // the paused preview. Recheck commands between waits so a seek, resume
+        // or close can supersede this request.
         if need_preroll
             && output_generation == DecoderOutputGeneration::INITIAL
-            && bridge.as_ref().is_some_and(super::gl_bridge::Bridge::full)
+            && cuda_bridge.as_ref().is_some_and(CudaVulkanBridge::full)
         {
             thread::sleep(Duration::from_millis(10));
             continue;
@@ -611,7 +600,9 @@ fn run_worker_inner(
             let caps = sample
                 .caps()
                 .ok_or_else(|| "decoded video sample has no caps".to_owned())?;
-            if dma_drm_negotiation == DmaDrmNegotiation::LinearFallback && is_modern_dma_drm(caps)?
+            if dma_drm_negotiation == DmaDrmNegotiation::LinearFallback
+                && (is_modern_dma_drm(caps)?
+                    || (cuda_bridge.is_none() && caps_has_cuda_memory(caps)))
             {
                 // AppSink can still contain buffers queued under the old caps
                 // when the RECONFIGURE event is processed. Those buffers are
@@ -629,6 +620,9 @@ fn run_worker_inner(
                             &sink_pad,
                             import_policy,
                             dmabuf_support,
+                            cuda_bridge
+                                .as_ref()
+                                .and_then(|_| cuda_vulkan_support.native_formats()),
                             &mut dma_drm_negotiation,
                             &mut output_generation,
                             &mut fallback_deadline,
@@ -672,9 +666,8 @@ fn run_worker_inner(
             };
             // Playing frames may be dropped under backpressure. Still handle
             // EOS below if we already consumed the terminal bus message.
-            if let Some(frame) = decode_sample(
-                #[cfg(feature = "gl-dmabuf")]
-                &mut bridge,
+            match decode_sample(
+                &mut cuda_bridge,
                 sample,
                 shutting_down,
                 epoch,
@@ -685,24 +678,56 @@ fn run_worker_inner(
                 pipeline_drm_identity(&pipeline),
                 decoder.kind,
             )? {
-                if !announced {
-                    output.event(BackendEvent::DecoderSelected {
-                        id,
-                        decoder: decoder.clone(),
-                    });
-                    output.event(BackendEvent::Opened {
-                        id,
-                        width: frame.geometry.display_width,
-                        height: frame.geometry.display_height,
-                        initial_state: if playing {
-                            VideoSessionState::Playing
-                        } else {
-                            VideoSessionState::Paused
-                        },
-                    });
-                    announced = true;
+                DecodeSampleOutcome::Frame(frame) => {
+                    if !announced {
+                        output.event(BackendEvent::DecoderSelected {
+                            id,
+                            decoder: decoder.clone(),
+                        });
+                        output.event(BackendEvent::Opened {
+                            id,
+                            width: frame.geometry.display_width,
+                            height: frame.geometry.display_height,
+                            initial_state: if playing {
+                                VideoSessionState::Playing
+                            } else {
+                                VideoSessionState::Paused
+                            },
+                        });
+                        announced = true;
+                    }
+                    output.frame(measurement_epoch, id, frame);
                 }
-                output.frame(measurement_epoch, id, frame);
+                DecodeSampleOutcome::DroppedBackpressure => {}
+                DecodeSampleOutcome::RequestCpuFallback(reason) => {
+                    tracing::warn!(
+                        video_id = id.get(),
+                        %reason,
+                        "CUDA-Vulkan video transfer failed; renegotiating to CPU upload"
+                    );
+                    cuda_bridge = None;
+                    match request_linear_fallback(&linear_fallback_requested, output_generation) {
+                        DecoderReconfiguration::Applied { generation } => {
+                            install_linear_fallback(
+                                &appsink,
+                                &sink_pad,
+                                import_policy,
+                                dmabuf_support,
+                                None,
+                                &mut dma_drm_negotiation,
+                                &mut output_generation,
+                                &mut fallback_deadline,
+                                generation,
+                            )?;
+                            need_preroll = !playing;
+                            fallback_announcement_pending = true;
+                        }
+                        DecoderReconfiguration::Superseded => {}
+                        DecoderReconfiguration::Unsupported => {
+                            return Err(reason.into());
+                        }
+                    }
+                }
             }
         }
         reject_incomplete_fallback_at_eos(reached_eos, fallback_deadline)?;
@@ -780,6 +805,7 @@ fn apply_command(
     sink_pad: &gst::Pad,
     import_policy: FrameImportPolicy,
     dmabuf_support: LinuxDmaBufSupport,
+    cuda_formats: Option<NativeVideoFormatSupport>,
     dma_drm_negotiation: &mut DmaDrmNegotiation,
     output_generation: &mut DecoderOutputGeneration,
     fallback_deadline: &mut Option<Instant>,
@@ -876,6 +902,7 @@ fn apply_command(
                 sink_pad,
                 import_policy,
                 dmabuf_support,
+                cuda_formats,
                 dma_drm_negotiation,
                 output_generation,
                 fallback_deadline,
@@ -920,9 +947,12 @@ fn source_uri(source: VideoSource) -> Result<String, String> {
 fn preferred_sink_caps(
     policy: FrameImportPolicy,
     dmabuf_support: LinuxDmaBufSupport,
+    cuda_formats: Option<NativeVideoFormatSupport>,
     dma_drm_negotiation: DmaDrmNegotiation,
 ) -> gst::Caps {
     let mut builder = gst::Caps::builder_full();
+    let emit_hardware_tiers = dma_drm_negotiation == DmaDrmNegotiation::Preferred
+        || !matches!(policy, FrameImportPolicy::AllowCpuUpload);
     match dmabuf_support {
         LinuxDmaBufSupport::Available(native_formats) => {
             // Modern GStreamer includes a hardware/driver-specific modifier in
@@ -940,9 +970,7 @@ fn preferred_sink_caps(
             // `LinearFallback` causes `playsink`'s `videoconvert` to stay in
             // `memory:DMABuf` without forwarding `VideoMeta`, aborting with
             // `not-negotiated (-4)`. Drop straight to system memory instead.
-            let emit_dmabuf_tiers = dma_drm_negotiation == DmaDrmNegotiation::Preferred
-                || !matches!(policy, FrameImportPolicy::AllowCpuUpload);
-            if emit_dmabuf_tiers {
+            if emit_hardware_tiers {
                 if native_formats.any() && dma_drm_negotiation == DmaDrmNegotiation::Preferred {
                     builder = builder.structure_with_features(
                         gst::Structure::builder("video/x-raw")
@@ -1004,6 +1032,33 @@ fn preferred_sink_caps(
                 );
             }
         }
+    }
+    if emit_hardware_tiers
+        && policy.permits(VideoCompositorImport::GpuBlit)
+        && let Some(cuda_formats) = cuda_formats
+    {
+        let mut biplanar_cuda_formats = Vec::with_capacity(2);
+        if cuda_formats.p010 {
+            biplanar_cuda_formats.push("P010_10LE");
+        }
+        if cuda_formats.nv12 {
+            biplanar_cuda_formats.push("NV12");
+        }
+        if !biplanar_cuda_formats.is_empty() {
+            builder = builder.structure_with_features(
+                gst::Structure::builder("video/x-raw")
+                    .field("format", gst::List::new(biplanar_cuda_formats))
+                    .build(),
+                gst::CapsFeatures::new(["memory:CUDAMemory"]),
+            );
+        }
+        builder = builder.structure_with_features(
+            gst::Structure::builder("video/x-raw")
+                .field("format", gst::List::new(["RGBA", "BGRA"]))
+                .field("colorimetry", "sRGB")
+                .build(),
+            gst::CapsFeatures::new(["memory:CUDAMemory"]),
+        );
     }
     if matches!(policy, FrameImportPolicy::AllowCpuUpload) {
         builder
@@ -1081,9 +1136,35 @@ fn stream_pts(segment: Option<&gst::Segment>, pts: Option<gst::ClockTime>) -> Me
     MediaTime::from_nanos(time.nseconds())
 }
 
+/// Result of decoding one GStreamer sample on the Linux worker thread.
+enum DecodeSampleOutcome {
+    Frame(DecodedFrame<LinuxFrameLease>),
+    DroppedBackpressure,
+    RequestCpuFallback(String),
+}
+
+fn caps_has_cuda_memory(caps: &gst::CapsRef) -> bool {
+    caps.features(0)
+        .is_some_and(|features| features.contains("memory:CUDAMemory"))
+}
+
+fn cuda_frame_format(format: gst_video::VideoFormat) -> Result<VideoFrameFormat, String> {
+    match format {
+        gst_video::VideoFormat::Nv12 => {
+            Ok(VideoFrameFormat::BiPlanar420(BiPlanarVideoFormat::Nv12))
+        }
+        gst_video::VideoFormat::P01010le => {
+            Ok(VideoFrameFormat::BiPlanar420(BiPlanarVideoFormat::P010))
+        }
+        gst_video::VideoFormat::Rgba => Ok(VideoFrameFormat::Packed(PackedVideoFormat::Rgba8)),
+        gst_video::VideoFormat::Bgra => Ok(VideoFrameFormat::Packed(PackedVideoFormat::Bgra8)),
+        other => Err(format!("unsupported CUDA video format {other:?}")),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decode_sample(
-    #[cfg(feature = "gl-dmabuf")] bridge: &mut Option<super::gl_bridge::Bridge>,
+    cuda_bridge: &mut Option<CudaVulkanBridge>,
     sample: gst::Sample,
     shutting_down: &AtomicBool,
     epoch: PlaybackEpoch,
@@ -1093,7 +1174,7 @@ fn decode_sample(
     renderer_drm_device: Option<LinuxDrmDevice>,
     pipeline_drm_topology: PipelineDrmTopology,
     decoder_kind: VideoDecoderKind,
-) -> Result<Option<DecodedFrame<LinuxFrameLease>>, crate::VideoCommandError> {
+) -> Result<DecodeSampleOutcome, crate::VideoCommandError> {
     let caps = sample
         .caps()
         .ok_or_else(|| "decoded video sample has no caps".to_string())?;
@@ -1135,12 +1216,12 @@ fn decode_sample(
             .into());
         }
         if !wait_for_decoder_write(&surface, shutting_down)? {
-            return Ok(None);
+            return Ok(DecodeSampleOutcome::DroppedBackpressure);
         }
         let colorimetry = colorimetry_from_video_info(&info, format);
-        return Ok(Some(DecodedFrame {
+        return Ok(DecodeSampleOutcome::Frame(DecodedFrame {
             lease: LinuxFrameLease {
-                _sample: sample,
+                _sample: Some(sample),
                 storage: LinuxFrameStorage::DmaBuf(Arc::new(surface)),
             },
             decode_residency,
@@ -1151,6 +1232,68 @@ fn decode_sample(
             output_generation,
             decoder_import: DecodedFrameImport::Deferred,
         }));
+    }
+
+    if caps_has_cuda_memory(caps) {
+        if !import_policy.permits(VideoCompositorImport::GpuBlit) {
+            return Err(format!(
+                "decoded CUDA video requires {:?}, forbidden by {import_policy:?}",
+                VideoCompositorImport::GpuBlit
+            )
+            .into());
+        }
+        let info = gst_video::VideoInfo::from_caps(caps)
+            .map_err(|error| format!("invalid CUDA video caps: {error}"))?;
+        let format = cuda_frame_format(info.format())?;
+        let geometry =
+            geometry_from_info(&info, buffer.meta::<gst_video::VideoCropMeta>(), rotation);
+        let colorimetry = colorimetry_from_video_info(&info, format);
+        let decode_residency = match decoder_kind {
+            VideoDecoderKind::Hardware => {
+                VideoDecodeResidency::HardwareDecoderReportsRendererDevice
+            }
+            VideoDecoderKind::Software => VideoDecodeResidency::Software,
+            VideoDecoderKind::Unknown => VideoDecodeResidency::Unknown,
+        };
+        let Some(active) = cuda_bridge.as_mut() else {
+            let reason =
+                "CUDA-Vulkan interop bridge is not active for memory:CUDAMemory sample".to_owned();
+            return if import_policy.permits(VideoCompositorImport::CpuUpload) {
+                Ok(DecodeSampleOutcome::RequestCpuFallback(reason))
+            } else {
+                Err(reason.into())
+            };
+        };
+        return match active.copy_from_buffer(buffer, &info, format) {
+            Ok(Some(slot)) => Ok(DecodeSampleOutcome::Frame(DecodedFrame {
+                lease: LinuxFrameLease {
+                    // The VRAM copy finished into our independent Vulkan plane
+                    // slot; drop `sample` now so NVDEC's hardware surface pool
+                    // is never pinned by Vulkan retirement.
+                    _sample: None,
+                    storage: LinuxFrameStorage::CudaVulkan(slot),
+                },
+                decode_residency,
+                timing,
+                geometry,
+                format,
+                colorimetry,
+                output_generation,
+                decoder_import: DecodedFrameImport::Completed(
+                    crate::backend::CompletedFrameImport::GpuBlit {
+                        reported_bytes: format
+                            .allocation_bytes(geometry)
+                            .ok()
+                            .map(|bytes| bytes as u64),
+                    },
+                ),
+            })),
+            Ok(None) => Ok(DecodeSampleOutcome::DroppedBackpressure),
+            Err(reason) if import_policy.permits(VideoCompositorImport::CpuUpload) => {
+                Ok(DecodeSampleOutcome::RequestCpuFallback(reason))
+            }
+            Err(reason) => Err(reason.into()),
+        };
     }
 
     let info = gst_video::VideoInfo::from_caps(caps)
@@ -1166,46 +1309,6 @@ fn decode_sample(
         VideoDecoderKind::Software => VideoDecodeResidency::Software,
         VideoDecoderKind::Unknown => VideoDecodeResidency::Unknown,
     };
-    #[cfg(feature = "gl-dmabuf")]
-    if let Some(active) = bridge.as_mut()
-        && output_generation == DecoderOutputGeneration::INITIAL
-    {
-        let transfer = dma_buf_compositor_import(renderer_drm_device, pipeline_drm_topology)
-            .and_then(|_| {
-                active
-                    .copy(buffer, &info)
-                    .map_err(crate::VideoCommandError::from)
-            });
-        match transfer {
-            Ok(Some(surface)) => {
-                return Ok(Some(DecodedFrame {
-                    lease: LinuxFrameLease {
-                        _sample: sample,
-                        storage: LinuxFrameStorage::DmaBuf(surface),
-                    },
-                    decode_residency,
-                    timing,
-                    geometry,
-                    format,
-                    colorimetry: VideoColorimetry::SRGB,
-                    output_generation,
-                    decoder_import: DecodedFrameImport::Completed(
-                        crate::backend::CompletedFrameImport::GpuBlit {
-                            reported_bytes: Some(
-                                u64::from(info.width()) * u64::from(info.height()) * 4,
-                            ),
-                        },
-                    ),
-                }));
-            }
-            Ok(None) => return Ok(None),
-            Err(reason) if import_policy.permits(VideoCompositorImport::CpuUpload) => {
-                tracing::warn!(%reason, "GL video transfer unavailable; using CPU upload");
-                *bridge = None;
-            }
-            Err(reason) => return Err(reason),
-        }
-    }
     if !import_policy.permits(VideoCompositorImport::CpuUpload) {
         return Err(format!(
             "decoded video requires {:?}, forbidden by {import_policy:?}",
@@ -1224,9 +1327,9 @@ fn decode_sample(
         stride: u32::try_from(info.stride()[0])
             .map_err(|_| "negative video row stride is unsupported".to_string())?,
     };
-    Ok(Some(DecodedFrame {
+    Ok(DecodeSampleOutcome::Frame(DecodedFrame {
         lease: LinuxFrameLease {
-            _sample: sample,
+            _sample: None,
             storage: LinuxFrameStorage::CpuPacked(storage),
         },
         decode_residency,

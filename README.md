@@ -232,18 +232,11 @@ See the [Docker guide](docs/docker.md).
 The Linux product links the system GStreamer runtime and provides video. Every
 Linux artifact carries it: the `.deb` and `.rpm` declare the dependency, and the
 AppImage bundles that closure, though codec plugin families still come from the
-host.
-
-For local video files on NVIDIA, source builds can opt into
-`cargo xtask fresh-build --profile release-fast --features video-gl-dmabuf`.
-This requires GStreamer GL, GBM and EGL development libraries, plus the
-GStreamer OpenGL and NVDEC plugins at runtime. With a CUDA-compatible EGL
-context and a shared DRM layout, playback uses a GPU copy into a Vulkan
-DMA-BUF instead of a CPU upload. `neomacs-video-diagnostics` reports this as
-`gpu-blit`, not zero-copy. If GL negotiation fails, playback retries the
-usual paths allowed by the import policy. On Wayland, if GStreamer selects
-an incompatible GL context, try launching Neomacs with
-`GST_GL_PLATFORM=egl GST_GL_WINDOW=wayland GST_GL_API=opengl3`.
+host. Hardware video transport is negotiated automatically at runtime with no
+extra build features: VA-API/V4L2 decoders use direct zero-copy Vulkan DMA-BUF
+import, and NVIDIA `nvcodec` decoders use runtime-probed CUDA-to-Vulkan external
+memory (`OPAQUE_FD`, native NV12/P010) when `libcuda.so.1` and
+`libgstcuda-1.0.so.0` are present on the matching GPU.
 
 The `.rpm` is built inside an el9 container, so it installs on RHEL 9, Rocky,
 Alma and Fedora 43+ — a package built on Ubuntu cannot, because `rpmbuild`

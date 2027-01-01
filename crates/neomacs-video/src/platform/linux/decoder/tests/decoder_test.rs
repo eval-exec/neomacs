@@ -137,6 +137,7 @@ fn packed_dmabuf_fallback_retains_its_srgb_contract() {
             nv12: true,
             p010: true,
         }),
+        None,
         DmaDrmNegotiation::Preferred,
     );
 
@@ -172,6 +173,7 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
             nv12: true,
             p010: false,
         }),
+        None,
         DmaDrmNegotiation::Preferred,
     );
     assert_eq!(
@@ -197,6 +199,7 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
             nv12: true,
             p010: false,
         }),
+        None,
         DmaDrmNegotiation::LinearFallback,
     );
     assert_eq!(fallback_caps.size(), 2);
@@ -212,6 +215,7 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
             nv12: true,
             p010: true,
         }),
+        None,
         DmaDrmNegotiation::Preferred,
     );
     assert_eq!(
@@ -237,6 +241,7 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
             nv12: false,
             p010: false,
         }),
+        None,
         DmaDrmNegotiation::Preferred,
     );
     assert_eq!(packed_only.size(), 1);
@@ -252,6 +257,7 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
     let unavailable_playback = preferred_sink_caps(
         FrameImportPolicy::PLAYBACK_DEFAULT,
         LinuxDmaBufSupport::Unavailable,
+        None,
         DmaDrmNegotiation::Preferred,
     );
     assert_eq!(unavailable_playback.size(), 1);
@@ -276,6 +282,7 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
             nv12: true,
             p010: false,
         }),
+        None,
         DmaDrmNegotiation::LinearFallback,
     );
     assert_eq!(playback_fallback.size(), 1);
@@ -524,8 +531,7 @@ fn frame_pts_follows_stream_time_at_open_and_after_seek() {
             .caps(&caps)
             .segment(segment)
             .build();
-        let frame = super::decode_sample(
-            #[cfg(feature = "gl-dmabuf")]
+        let super::DecodeSampleOutcome::Frame(frame) = super::decode_sample(
             &mut None,
             sample,
             &std::sync::atomic::AtomicBool::new(false),
@@ -537,8 +543,13 @@ fn frame_pts_follows_stream_time_at_open_and_after_seek() {
             PipelineDrmTopology::UNKNOWN,
             VideoDecoderKind::Software,
         )
-        .unwrap()
-        .expect("decoded RGBA frame");
+        .unwrap() else {
+            panic!("expected decoded RGBA frame");
+        };
+        assert!(
+            frame.lease._sample.is_none(),
+            "CPU copy must release the GStreamer sample immediately"
+        );
         frame.timing.pts.as_nanos()
     };
     assert_eq!(pts(&segment, 80), 0);
@@ -598,8 +609,14 @@ fn h264_mp4_opens_and_decodes_on_linux_gstreamer() {
     let _cleanup = TempFileGuard(tmp_path.clone());
 
     let run_decode = |policy: FrameImportPolicy, dmabuf_support: LinuxDmaBufSupport| {
-        let mut decoder =
-            GstreamerDecoder::new(VideoWake::new(|| {}), policy, None, dmabuf_support).unwrap();
+        let mut decoder = GstreamerDecoder::new(
+            VideoWake::new(|| {}),
+            policy,
+            None,
+            dmabuf_support,
+            super::super::cuda_vulkan::LinuxCudaVulkanSupport::Unavailable,
+        )
+        .unwrap();
         let id = VideoId::new(1);
         decoder
             .command(VideoCommand::Open {
@@ -698,4 +715,155 @@ fn h264_mp4_opens_and_decodes_on_linux_gstreamer() {
         hw_opened && hw_frames > 0 && hw_failure.is_none(),
         "PLAYBACK_DEFAULT must open and decode H.264 with hardware-capable caps; got opened={hw_opened} frames={hw_frames} failure={hw_failure:?}"
     );
+}
+
+#[test]
+fn sink_caps_order_dmabuf_then_cuda_memory_then_system_memory_by_policy() {
+    gstreamer::init().unwrap();
+    let cuda_both = Some(NativeVideoFormatSupport::new(true, true));
+    let dmabuf_both = LinuxDmaBufSupport::Available(NativeVideoFormatSupport::new(true, true));
+
+    // AllowCpuUpload with CUDA-Vulkan: 3 DMA-BUF tiers, 2 CUDAMemory tiers, 1 CPU tier.
+    let caps = preferred_sink_caps(
+        FrameImportPolicy::AllowCpuUpload,
+        dmabuf_both,
+        cuda_both,
+        DmaDrmNegotiation::Preferred,
+    );
+    assert_eq!(caps.size(), 6);
+    assert!(
+        caps.features(0)
+            .is_some_and(|f| f.contains("memory:DMABuf")),
+        "zero-copy DMA-BUF must remain higher priority than CUDA-Vulkan"
+    );
+    assert!(
+        caps.features(3)
+            .is_some_and(|f| f.contains("memory:CUDAMemory")),
+        "bi-planar CUDAMemory tier must follow DMA-BUF"
+    );
+    let cuda_biplanar: Vec<_> = caps
+        .structure(3)
+        .unwrap()
+        .get::<gstreamer::List>("format")
+        .unwrap()
+        .iter()
+        .map(|v| v.get::<String>().unwrap())
+        .collect();
+    assert_eq!(cuda_biplanar, ["P010_10LE", "NV12"]);
+    assert!(
+        caps.features(4)
+            .is_some_and(|f| f.contains("memory:CUDAMemory"))
+    );
+    assert_eq!(
+        caps.structure(4)
+            .unwrap()
+            .get::<String>("colorimetry")
+            .unwrap(),
+        "sRGB"
+    );
+    assert!(
+        !caps
+            .features(5)
+            .is_some_and(|f| f.contains("memory:CUDAMemory") || f.contains("memory:DMABuf")),
+        "system memory must remain lowest priority"
+    );
+
+    // RequireDirectSurface forbids GpuBlit, so CUDAMemory must never be advertised.
+    let strict = preferred_sink_caps(
+        FrameImportPolicy::RequireDirectSurface,
+        dmabuf_both,
+        cuda_both,
+        DmaDrmNegotiation::Preferred,
+    );
+    assert_eq!(strict.size(), 3);
+    assert!(
+        (0..strict.size()).all(|idx| {
+            !strict
+                .features(idx)
+                .is_some_and(|f| f.contains("memory:CUDAMemory"))
+        }),
+        "RequireDirectSurface must not advertise memory:CUDAMemory"
+    );
+
+    // LinearFallback under AllowCpuUpload drops both DMA-BUF and CUDAMemory to system memory.
+    let fallback = preferred_sink_caps(
+        FrameImportPolicy::AllowCpuUpload,
+        dmabuf_both,
+        cuda_both,
+        DmaDrmNegotiation::LinearFallback,
+    );
+    assert_eq!(fallback.size(), 1);
+    assert!(
+        !fallback
+            .features(0)
+            .is_some_and(|f| f.contains("memory:CUDAMemory") || f.contains("memory:DMABuf"))
+    );
+}
+
+#[test]
+fn cuda_memory_sample_respects_import_policy_and_cpu_fallback() {
+    gstreamer::init().unwrap();
+    let caps = gstreamer::Caps::builder("video/x-raw")
+        .features(["memory:CUDAMemory"])
+        .field("format", "NV12")
+        .field("width", 64i32)
+        .field("height", 32i32)
+        .field("framerate", gstreamer::Fraction::new(30, 1))
+        .build();
+    let make_sample = || {
+        let buffer = gstreamer::Buffer::with_size(64 * 32 * 3 / 2).unwrap();
+        gstreamer::Sample::builder()
+            .buffer(&buffer)
+            .caps(&caps)
+            .build()
+    };
+
+    // Strict RequireDirectSurface rejects CUDAMemory outright.
+    let err = super::decode_sample(
+        &mut None,
+        make_sample(),
+        &std::sync::atomic::AtomicBool::new(false),
+        crate::PlaybackEpoch::INITIAL,
+        DecoderOutputGeneration::INITIAL,
+        VideoRotation::None,
+        FrameImportPolicy::RequireDirectSurface,
+        None,
+        PipelineDrmTopology::UNKNOWN,
+        VideoDecoderKind::Hardware,
+    );
+    assert!(err.is_err());
+
+    // AllowCpuUpload with no active CUDA bridge requests clean CPU fallback.
+    let outcome = super::decode_sample(
+        &mut None,
+        make_sample(),
+        &std::sync::atomic::AtomicBool::new(false),
+        crate::PlaybackEpoch::INITIAL,
+        DecoderOutputGeneration::INITIAL,
+        VideoRotation::None,
+        FrameImportPolicy::AllowCpuUpload,
+        None,
+        PipelineDrmTopology::UNKNOWN,
+        VideoDecoderKind::Hardware,
+    )
+    .unwrap();
+    assert!(matches!(
+        outcome,
+        super::DecodeSampleOutcome::RequestCpuFallback(_)
+    ));
+
+    // AllowGpuBlit with no active CUDA bridge fails instead of silently falling back to CPU.
+    let err = super::decode_sample(
+        &mut None,
+        make_sample(),
+        &std::sync::atomic::AtomicBool::new(false),
+        crate::PlaybackEpoch::INITIAL,
+        DecoderOutputGeneration::INITIAL,
+        VideoRotation::None,
+        FrameImportPolicy::AllowGpuBlit,
+        None,
+        PipelineDrmTopology::UNKNOWN,
+        VideoDecoderKind::Hardware,
+    );
+    assert!(err.is_err());
 }
