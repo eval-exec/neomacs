@@ -326,15 +326,18 @@ objc2-web-kit = { version = "0.3", features = [
     "WKContentWorld",
     "WKFrameInfo",
     "WKNavigation",
+    "WKNavigationAction",
     "WKNavigationDelegate",
     "WKPreferences",
     "WKScriptMessage",
     "WKScriptMessageHandler",
+    "WKUIDelegate",
     "WKUserContentController",
     "WKUserScript",
     "WKWebView",
     "WKWebViewConfiguration",
     "WKWebsiteDataStore",
+    "WKWindowFeatures",
 ] }
 wayland-backend = { version = "0.3.15", features = ["client_system", "dlopen"] }
 wayland-client = { version = "0.31.14", features = ["system", "dlopen"] }
