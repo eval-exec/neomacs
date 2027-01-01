@@ -3,13 +3,12 @@ use std::os::fd::AsRawFd;
 use std::sync::Arc;
 
 use ash::vk;
+use cudarc::driver::sys as cu;
 
 use super::{
-    CudaArray3dDescriptor, CudaArrayFormat, CudaExternalMemoryHandleDesc,
-    CudaExternalMemoryMipmappedArrayDesc, CudaMemcpy2d, ExternalPlanesRelease, GST_MAP_READ_CUDA,
-    GstCudaMemoryHeader, LinuxCudaVulkanSupport, PlaneLayout, acquire_external_planes,
-    create_exported_vulkan_plane, plane_layout_for_format, probe_cuda_vulkan_support,
-    query_vulkan_external_memory_identity,
+    ExternalPlanesRelease, GST_MAP_READ_CUDA, GstCudaMemoryHeader, LinuxCudaVulkanSupport,
+    PlaneLayout, acquire_external_planes, create_exported_vulkan_plane, plane_layout_for_format,
+    probe_cuda_vulkan_support, query_vulkan_external_memory_identity,
 };
 use crate::sampling::{GpuFrameRelease, GpuVideoContext, VideoSamplingResources};
 use crate::{
@@ -18,48 +17,16 @@ use crate::{
 };
 
 #[test]
-fn cuda_driver_api_struct_abi_matches_64bit_linux_cuda_h() {
-    // Verified against NVIDIA CUDA Driver API v2 (`cuda.h`) on LP64 Linux.
+fn cuda_and_gst_cuda_abi_constants_match_linux_headers() {
     assert_eq!(GST_MAP_READ_CUDA, 131_073);
-
-    assert_eq!(size_of::<CudaExternalMemoryHandleDesc>(), 104);
-    assert_eq!(offset_of!(CudaExternalMemoryHandleDesc, handle_type), 0);
-    assert_eq!(offset_of!(CudaExternalMemoryHandleDesc, handle), 8);
-    assert_eq!(offset_of!(CudaExternalMemoryHandleDesc, size), 24);
-    assert_eq!(offset_of!(CudaExternalMemoryHandleDesc, flags), 32);
-    assert_eq!(offset_of!(CudaExternalMemoryHandleDesc, reserved), 36);
-
-    assert_eq!(size_of::<CudaArray3dDescriptor>(), 40);
-    assert_eq!(offset_of!(CudaArray3dDescriptor, width), 0);
-    assert_eq!(offset_of!(CudaArray3dDescriptor, height), 8);
-    assert_eq!(offset_of!(CudaArray3dDescriptor, depth), 16);
-    assert_eq!(offset_of!(CudaArray3dDescriptor, format), 24);
-    assert_eq!(offset_of!(CudaArray3dDescriptor, num_channels), 28);
-    assert_eq!(offset_of!(CudaArray3dDescriptor, flags), 32);
-
-    assert_eq!(size_of::<CudaExternalMemoryMipmappedArrayDesc>(), 120);
-    assert_eq!(offset_of!(CudaExternalMemoryMipmappedArrayDesc, offset), 0);
+    assert_eq!(cu::CUDA_EXTERNAL_MEMORY_DEDICATED, 1);
+    assert_eq!(size_of::<cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC>(), 104);
+    assert_eq!(size_of::<cu::CUDA_ARRAY3D_DESCRIPTOR>(), 40);
     assert_eq!(
-        offset_of!(CudaExternalMemoryMipmappedArrayDesc, array_desc),
-        8
+        size_of::<cu::CUDA_EXTERNAL_MEMORY_MIPMAPPED_ARRAY_DESC>(),
+        120
     );
-    assert_eq!(
-        offset_of!(CudaExternalMemoryMipmappedArrayDesc, num_levels),
-        48
-    );
-    assert_eq!(
-        offset_of!(CudaExternalMemoryMipmappedArrayDesc, reserved),
-        52
-    );
-
-    assert_eq!(size_of::<CudaMemcpy2d>(), 128);
-    assert_eq!(offset_of!(CudaMemcpy2d, src_memory_type), 16);
-    assert_eq!(offset_of!(CudaMemcpy2d, src_device), 32);
-    assert_eq!(offset_of!(CudaMemcpy2d, dst_x_in_bytes), 56);
-    assert_eq!(offset_of!(CudaMemcpy2d, dst_array), 96);
-    assert_eq!(offset_of!(CudaMemcpy2d, width_in_bytes), 112);
-    assert_eq!(offset_of!(CudaMemcpy2d, height), 120);
-
+    assert_eq!(size_of::<cu::CUDA_MEMCPY2D>(), 128);
     assert_eq!(
         offset_of!(GstCudaMemoryHeader, context),
         size_of::<gstreamer::ffi::GstMemory>()
@@ -87,7 +54,10 @@ fn plane_layout_derives_exact_biplanar_and_packed_specs() {
         (1920, 1080, 1920)
     );
     assert_eq!(luma.vk_format, vk::Format::R8_UNORM);
-    assert_eq!(luma.cuda_format, CudaArrayFormat::UnsignedInt8);
+    assert_eq!(
+        luma.cuda_format,
+        cu::CUarray_format::CU_AD_FORMAT_UNSIGNED_INT8
+    );
     assert_eq!(luma.cuda_channels, 1);
     assert_eq!(
         (chroma.width, chroma.height, chroma.width_in_bytes),
@@ -115,7 +85,10 @@ fn plane_layout_derives_exact_biplanar_and_packed_specs() {
         (3840, 2160, 7680)
     );
     assert_eq!(luma.vk_format, vk::Format::R16_UNORM);
-    assert_eq!(luma.cuda_format, CudaArrayFormat::UnsignedInt16);
+    assert_eq!(
+        luma.cuda_format,
+        cu::CUarray_format::CU_AD_FORMAT_UNSIGNED_INT16
+    );
     assert_eq!(
         (chroma.width, chroma.height, chroma.width_in_bytes),
         (1920, 1080, 7680)
