@@ -525,6 +525,8 @@ fn frame_pts_follows_stream_time_at_open_and_after_seek() {
             .segment(segment)
             .build();
         let frame = super::decode_sample(
+            #[cfg(feature = "gl-dmabuf")]
+            &mut None,
             sample,
             &std::sync::atomic::AtomicBool::new(false),
             crate::PlaybackEpoch::INITIAL,
