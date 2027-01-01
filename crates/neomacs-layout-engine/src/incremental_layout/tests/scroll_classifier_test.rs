@@ -445,6 +445,32 @@ fn scroll_replay_refuses_vertical_shift_for_window_fitted_video_rows() {
     // computed for its old y=32 instead of y=0); shifted reuse must bail.
     let curr = synthetic_key(20, 25);
     assert!(m.scroll_replay(&curr).is_none());
+
+    // Even a subpixel shift (such as a fractional-pixel vscroll delta that can
+    // cross `floor(body_bottom - row.pixel_y)`) must refuse shifted prefix reuse.
+    let body: Vec<(usize, &MatrixRow)> = m
+        .matrix
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (i, row))
+        .collect();
+    assert!(
+        m.build_shifted_prefix_replay(
+            &synthetic_key(0, 5),
+            &body,
+            0,
+            2,
+            0.0005,
+            30,
+            48.0,
+            false,
+            100.25,
+            false,
+        )
+        .is_none(),
+        "subpixel vertical shift on a window-fitted video row must bail"
+    );
 }
 
 #[test]

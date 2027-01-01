@@ -454,7 +454,8 @@ pub(super) enum VerticalShiftPolicy {
     /// Normal retained rows may shift downward (`dy >= -0.5`).
     AllowDownward,
     /// A retained row contains a window-fitted video whose height depends on
-    /// remaining viewport height; only an unshifted match (`|dy| <= 0.5`) is valid.
+    /// remaining viewport height; only an exact unshifted match (`dy == 0.0`)
+    /// is valid.
     RequireUnshifted,
 }
 
@@ -551,12 +552,10 @@ impl EditSyncStop {
         let dy = y - self.first_unchanged_y;
         match self.shift_policy {
             VerticalShiftPolicy::AllowDownward if dy < -0.5 => return None,
-            VerticalShiftPolicy::RequireUnshifted
-                if dy.abs() >= 0.5 || y.floor() != self.first_unchanged_y.floor() =>
-            {
-                // Shifting a row containing a window-fitted video (including
-                // exact `|dy| == 0.5` where installers shift, or subpixel moves
-                // crossing a pixel floor boundary) would keep stale fitted height.
+            VerticalShiftPolicy::RequireUnshifted if dy != 0.0 => {
+                // Any nonzero vertical shift can change `fit_video_to_window`'s
+                // floored `(body_bottom - row.pixel_y)` height; re-lay out instead
+                // of reusing a stale fitted video height.
                 return None;
             }
             VerticalShiftPolicy::AllowDownward | VerticalShiftPolicy::RequireUnshifted => {}

@@ -88,6 +88,10 @@ fn observe(root: &Path, binary: &Path, name: &str) -> String {
         GuiRunOptions::with_timeout(Duration::from_secs(30)),
     )
     .unwrap();
+    assert!(
+        !result.timed_out && result.exit_code == Some(0),
+        "editor did not exit cleanly: {result:#?}"
+    );
     let raw = fs::read_to_string(&result_path).unwrap_or_default();
     assert!(raw.ends_with("END\n"), "{result:#?}\noutput:\n{raw}");
     raw
@@ -112,8 +116,19 @@ fn macos_text_below_a_string_newline_keeps_its_row_while_typing_like_gnu() {
         "macos-string-newline-edit-neo",
     );
     assert!(
-        gnu.starts_with("after-string (1 1 1 1 1 1)\n"),
-        "GNU keeps the text on the row below the string:\n{gnu}"
+        !gnu.contains("(signal ") && !neo.contains("(signal "),
+        "probe cases must not signal:\nGNU:\n{gnu}\nNeomacs:\n{neo}"
     );
+    let expected = concat!(
+        "after-string (1 1 1 1 1 1)\n",
+        "before-string (1 1 1 1 1 1)\n",
+        "two-newlines (2 2 2 2 2 2)\n",
+        "text-and-newline (1 1 1 1 1 1)\n",
+        "later-line (2 2 2 2 2 2)\n",
+        "inside-line (1 1 1 1 1 1)\n",
+        "display-string (2 2 2 2 2 2)\n",
+        "END\n",
+    );
+    assert_eq!(gnu, expected, "GNU oracle output mismatch");
     assert_eq!(neo, gnu);
 }

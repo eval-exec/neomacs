@@ -2884,14 +2884,13 @@ impl RetainedWindowMatrix {
         edit: bool,
     ) -> Option<ScrollReplay> {
         if dvpos != 0.0
-            && body[s..=last].iter().any(|(_, row)| {
-                row.contains_window_fitted_video()
-                    && (dvpos.abs() > 0.001 || (row.pixel_y + dvpos).floor() != row.pixel_y.floor())
-            })
+            && body[s..=last]
+                .iter()
+                .any(|(_, row)| row.contains_window_fitted_video())
         {
             // A window-fitted video's height is derived from
-            // `body_bottom - row.pixel_y`; moving the row vertically without
-            // re-laying it out leaves stale fitted height.
+            // `floor(body_bottom - row.pixel_y)`; any nonzero vertical shift
+            // can change the fitted height, so re-lay out instead of reusing.
             return None;
         }
         let reused_count = last - s + 1;
