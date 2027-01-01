@@ -45,6 +45,49 @@ use std::cell::Cell;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+/// Slot index of the numeric side-table registry ID inside every tree-sitter
+/// record-like object (`TsParser`, `TsNode`, `TsCompiledQuery`).
+pub const TREESIT_RECORD_ID_SLOT: usize = 1;
+
+/// Registry IDs of tree-sitter GC objects swept since the last evaluator drain.
+///
+/// Plain `u64` data (never traced as GC values), mirroring
+/// `pending_surface_destroys` and `pending_video_destroys`. Monotonic IDs in
+/// `TreeSitterManager` are never reused, so recording an ID during an
+/// incremental sweep slice and reclaiming its entry at cycle completion cannot
+/// alias a newly created parser, node, or query.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct PendingTreesitDestroys {
+    pub parsers: Vec<u64>,
+    pub nodes: Vec<u64>,
+    pub queries: Vec<u64>,
+}
+
+impl PendingTreesitDestroys {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.parsers.is_empty() && self.nodes.is_empty() && self.queries.is_empty()
+    }
+
+    #[inline]
+    pub(super) fn record_record_obj(&mut self, obj: &RecordObj) {
+        let target = match obj.header.type_tag {
+            VecLikeType::TsParser => &mut self.parsers,
+            VecLikeType::TsNode => &mut self.nodes,
+            VecLikeType::TsCompiledQuery => &mut self.queries,
+            _ => return,
+        };
+        if let Some(id) = obj
+            .data
+            .get(TREESIT_RECORD_ID_SLOT)
+            .and_then(|v| v.as_fixnum())
+            .and_then(|n| u64::try_from(n).ok())
+        {
+            target.push(id);
+        }
+    }
+}
+
 /// Monotonic epoch bumped whenever `TaggedHeap::unchain_dead_markers`
 /// splices at least one dead `MarkerObj` out of any buffer's marker chain.
 ///
@@ -1167,6 +1210,10 @@ pub struct TaggedHeap {
     /// Mirrored as a fast-path hint into `StoreWindows::itu_engaged` (C1).
     /// Trailing, so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
     itu_engaged: Cell<u8>,
+    /// Registry IDs of swept tree-sitter parsers, nodes, and compiled queries
+    /// waiting for the evaluator's post-collection drain (`TreeSitterManager`).
+    /// Trailing, so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
+    pending_treesit_destroys: PendingTreesitDestroys,
     /// B14c: stopped-world peer/work private buffer inventory overlay installed
     /// only during `StoppedCollectorJob::run` in `gc-memory-telemetry` builds.
     /// Trailing and feature-gated so default builds keep identical layout/cost.
@@ -1382,6 +1429,7 @@ impl TaggedHeap {
             cons_write_sink: std::sync::OnceLock::new(),
             jit_cons_write_tick: Cell::new(0),
             itu_engaged: Cell::new(0),
+            pending_treesit_destroys: PendingTreesitDestroys::default(),
             sweep_cons_live_cells: 0,
             sweep_noncons_pending: std::ptr::null_mut(),
             sweep_noncons_live_bytes: 0,

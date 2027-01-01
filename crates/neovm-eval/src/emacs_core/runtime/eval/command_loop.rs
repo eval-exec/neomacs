@@ -1355,6 +1355,29 @@ impl Context {
         }
     }
 
+    /// Detach live tree-sitter parsers and drop per-buffer tree-sitter state
+    /// (line/column tracking, caches, pending edits) for every buffer retired
+    /// by `kill-buffer` (GNU `Fkill_buffer` -> `reset_buffer_local_variables`,
+    /// `src/buffer.c:2147`).
+    #[doc(hidden)]
+    pub fn notify_treesit_buffers_killed(&mut self, buffers: &[BufferId]) {
+        self.treesit.on_buffers_killed(buffers);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn treesit_for_test(&self) -> &neovm_text::emacs_core::treesit::TreeSitterManager {
+        &self.treesit
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn treesit_mut_for_test(
+        &mut self,
+    ) -> &mut neovm_text::emacs_core::treesit::TreeSitterManager {
+        &mut self.treesit
+    }
+
     /// Whether redisplay-scope revisions are still recorded for BUFFER.
     ///
     /// The `kill-buffer` unit row uses this to tell a pruned entry from one
@@ -2385,6 +2408,7 @@ impl Context {
         // single drain point for `TaggedHeap::pending_surface_destroys`.
         self.drain_pending_surface_destroys();
         self.drain_pending_video_destroys();
+        self.drain_pending_treesit_destroys();
         // GNU `garbage_collect` runs the doomed finalizers before
         // `post-gc-hook`.  A collection that completes while the cconv memo
         // observes a Lisp run leaves both to the end of that run.
@@ -2426,6 +2450,7 @@ impl Context {
         self.tagged_heap.drain_pending_native_destroys();
         self.drain_pending_surface_destroys();
         self.drain_pending_video_destroys();
+        self.drain_pending_treesit_destroys();
         if !self.cconv_memo_defers_gc_hooks() {
             self.run_doomed_finalizers()?;
             self.run_post_gc_hook();
@@ -3359,6 +3384,130 @@ impl Context {
             if let Err(err) = host.destroy_video(id) {
                 tracing::debug!(video_id = id.get(), "gc video destroy failed: {err}");
             }
+        }
+    }
+
+    /// Reclaim tree-sitter parsers, nodes, and compiled queries whose Lisp
+    /// handles were swept by the just-finished collection (GNU `cleanup_vector`
+    /// -> `treesit_delete_parser` / `treesit_delete_query`, `src/alloc.c:3145-3154`).
+    #[doc(hidden)]
+    pub fn drain_pending_treesit_destroys(&mut self) {
+        // `TreeSitterManager` is World-owned on Main (`Authority::World`); off-Main
+        // Green/parallel worker Contexts share `TaggedHeap` but own an empty
+        // `self.treesit`. Taking the shared queue on a routed worker would drop
+        // Main's pending destroy IDs on the floor, leaking Main's side tables.
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain | super::HostRouteTier::NoHost => {}
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {
+                return;
+            }
+        }
+        let destroys = self.tagged_heap.take_pending_treesit_destroys();
+        if destroys.is_empty() {
+            return;
+        }
+        let mut buffers_to_kill = Vec::new();
+        for parser_id in destroys.parsers {
+            if let Some(buffer_id) = self.treesit.reclaim_parser(parser_id) {
+                buffers_to_kill.push(buffer_id);
+            }
+        }
+        for node_id in destroys.nodes {
+            self.treesit.reclaim_node(node_id);
+        }
+        for query_id in destroys.queries {
+            self.treesit.reclaim_query(query_id);
+        }
+        for buffer_id in buffers_to_kill {
+            self.retire_gc_treesit_scratch_buffer(buffer_id);
+        }
+    }
+
+    /// GC-safe retirement for a private `treesit-parse-string` scratch buffer
+    /// whose owning parser was just reclaimed (`need_to_gc_buffer`, GNU
+    /// `treesit_delete_parser`, `src/treesit.c:2099-2100`). Runs without
+    /// invoking Lisp hooks, preserves a live current buffer and valid window /
+    /// frame buffer lists if Lisp inspected or selected the scratch buffer (or
+    /// created an indirect buffer of it), and prunes every retired ID from
+    /// redisplay, tree-sitter, and owner-binding side tables.
+    fn retire_gc_treesit_scratch_buffer(&mut self, buffer_id: BufferId) {
+        let Some(dying) = self.edit.buffers.collect_killed_buffer_ids(buffer_id) else {
+            return;
+        };
+        let current_is_dying = self
+            .edit
+            .buffers
+            .current_buffer_id()
+            .is_some_and(|current| dying.contains(&current));
+        let any_shown = self.frame_manager().frames.values().any(|frame| {
+            frame.tree.leaf_ids().into_iter().any(|wid| {
+                frame
+                    .tree
+                    .find(wid)
+                    .and_then(|win| win.buffer_id())
+                    .is_some_and(|bid| dying.contains(&bid))
+            }) || frame
+                .minibuffer_leaf
+                .as_ref()
+                .and_then(|mb| mb.buffer_id())
+                .is_some_and(|bid| dying.contains(&bid))
+        });
+        if current_is_dying || any_shown {
+            let Some(fallback) = self
+                .edit
+                .buffers
+                .buffer_list()
+                .into_iter()
+                .find(|bid| !dying.contains(bid))
+            else {
+                // Never leave Emacs without any live current buffer (matches
+                // GNU `Fkill_buffer` refusing to kill the sole remaining buffer).
+                return;
+            };
+            for frame in self.frame_manager_mut().frames.values_mut() {
+                for &dying_id in &dying {
+                    frame.tree.replace_buffer_id(dying_id, fallback);
+                    if let Some(minibuffer_leaf) = frame.minibuffer_leaf.as_mut() {
+                        minibuffer_leaf.replace_buffer_id(dying_id, fallback);
+                    }
+                }
+            }
+            if current_is_dying {
+                let _ = self.set_current_buffer_unrecorded(fallback);
+            }
+        }
+        for fid in self.frame_manager().frame_list() {
+            if let Some(frame) = self.frame_manager_mut().get_mut(fid) {
+                frame.buffer_list.retain(|bid| !dying.contains(bid));
+                frame.buried_buffer_list.retain(|bid| !dying.contains(bid));
+            }
+        }
+        let buffer_defaults = self.edit.buffers.buffer_defaults;
+        {
+            let (mut buffers, mut obarray_view) = self.buffer_view_and_obarray_view_mut();
+            // SAFETY: GC drain runs with exclusive `&mut self` before any Lisp
+            // finalizer or `post-gc-hook`; only buffer-local variable cells of
+            // dying scratch buffers are reset here.
+            unsafe {
+                obarray_view.with_legacy_value_write(|obarray| {
+                    for &killed_id in &dying {
+                        let _ = buffers.kill_all_buffer_local_variables(
+                            killed_id,
+                            obarray,
+                            true,
+                            &buffer_defaults,
+                        );
+                    }
+                });
+            }
+        }
+        let Some(killed) = self.edit.buffers.kill_buffer_collect(buffer_id) else {
+            return;
+        };
+        self.forget_buffer_redisplay_revisions(&killed);
+        self.treesit.on_buffers_killed(&killed);
+        if !self.owner().is_dormant() {
+            self.owner_buffers_killed(&killed);
         }
     }
 

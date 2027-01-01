@@ -2640,3 +2640,332 @@ fn treesit_unchanged_edit_keeps_prior_reparse_pending() {
         "cancel_buffer_edit must clear unfinished pending edit reservation"
     );
 }
+
+#[test]
+fn deleted_treesit_parsers_are_reclaimed_by_gc() {
+    let (mut eval, live_parser) = eval_with_json_parser("[1, 2, 3]");
+    let live_parser = root_val(&mut eval, live_parser);
+    let live_parser_id = runtime::parser_id(live_parser).expect("live parser id");
+    let _live_root =
+        builtin_treesit_parser_root_node(&mut eval, &[live_parser]).expect("live root");
+
+    let mut deleted_ids = Vec::new();
+    for _ in 0..64 {
+        let parser = builtin_treesit_parser_create(
+            &mut eval,
+            &[Value::symbol("json"), Value::NIL, Value::T],
+        )
+        .expect("create temporary parser");
+        let parser_id = runtime::parser_id(parser).expect("temp parser id");
+        let _root = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("temp root");
+        builtin_treesit_parser_delete(&mut eval, &[parser]).expect("delete temporary parser");
+        deleted_ids.push(parser_id);
+    }
+
+    // Deleted parsers are immediately unrooted so the next GC can collect them.
+    let roots = eval.treesit.roots();
+    assert!(
+        roots.contains(&live_parser),
+        "live attached parser must stay rooted"
+    );
+    assert_eq!(
+        roots.iter().filter(|v| runtime::is_parser(**v)).count(),
+        1,
+        "deleted parsers must not remain rooted in TreeSitterManager::roots()"
+    );
+
+    eval.gc_collect_exact();
+
+    assert!(
+        eval.treesit.parser(live_parser_id).is_some(),
+        "live parser must survive GC"
+    );
+    for id in deleted_ids {
+        assert!(
+            eval.treesit.parser(id).is_none(),
+            "unreachable deleted parser {id} must be reclaimed by GC"
+        );
+    }
+}
+
+#[test]
+fn deleted_parser_stays_alive_while_node_is_reachable_then_reclaims() {
+    let (mut eval, parser) = eval_with_json_parser("[1, 2, 3]");
+    let parser_id = runtime::parser_id(parser).expect("parser id");
+    let root = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root");
+    let root_id = runtime::node_id(root).expect("root node id");
+
+    // Root only the node, not the parser, then delete the parser.
+    let root_slot = eval.save_eval_temp_roots();
+    let root = root_val(&mut eval, root);
+    builtin_treesit_parser_delete(&mut eval, &[parser]).expect("delete parser");
+
+    eval.gc_collect_exact();
+
+    // GNU 31.1: the node keeps its deleted parser alive while reachable.
+    assert!(
+        eval.treesit.parser(parser_id).is_some(),
+        "deleted parser referenced by a reachable node must stay alive across GC"
+    );
+    assert!(
+        eval.treesit.node(root_id).is_some(),
+        "reachable node entry must stay alive across GC"
+    );
+    assert_eq!(
+        builtin_treesit_node_type(&mut eval, &[root]).expect("node type on deleted parser"),
+        Value::string("document")
+    );
+    assert_eq!(
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("outdated")])
+            .expect("node outdated check"),
+        Value::NIL
+    );
+    assert_eq!(
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("live")])
+            .expect("node live check"),
+        Value::NIL
+    );
+
+    // Drop the node root; GC must now reclaim both node and parser.
+    eval.restore_eval_temp_roots(root_slot);
+    eval.gc_collect_exact();
+
+    assert!(
+        eval.treesit.parser(parser_id).is_none(),
+        "deleted parser must be reclaimed once its last referencing node is gone"
+    );
+    assert!(
+        eval.treesit.node(root_id).is_none(),
+        "node entry must be reclaimed once its node and parser are gone"
+    );
+}
+
+#[test]
+fn treesit_parse_string_detaches_parser_and_gc_kills_temp_buffer() {
+    let (mut eval, _seed) = eval_with_json_parser("[]");
+    let root_slot = eval.save_eval_temp_roots();
+    let node =
+        builtin_treesit_parse_string(&mut eval, &[Value::string("[1, 2]"), Value::symbol("json")])
+            .expect("treesit-parse-string");
+    let node = root_val(&mut eval, node);
+    let parser = builtin_treesit_node_parser(&[node]).expect("node parser");
+    let parser_id = runtime::parser_id(parser).expect("parser id");
+    let buf_val = builtin_treesit_parser_buffer(&mut eval, &[parser]).expect("parser buffer");
+    let buf_id = buf_val.as_buffer_id().expect("buffer id");
+
+    // GNU 31.1 (`src/treesit.c:2885`): temp buffer's parser list is nil.
+    let listed = builtin_treesit_parser_list(&mut eval, &[buf_val]).expect("parser list");
+    assert_eq!(
+        listed,
+        Value::NIL,
+        "treesit-parse-string must detach its parser from the temp buffer's parser list"
+    );
+    assert!(eval.edit.buffers.get(buf_id).is_some());
+
+    // Dropping the returned node leaves parser unreachable -> GC kills temp buffer.
+    eval.restore_eval_temp_roots(root_slot);
+    eval.gc_collect_exact();
+
+    assert!(
+        eval.treesit.parser(parser_id).is_none(),
+        "unreachable treesit-parse-string parser must be reclaimed by GC"
+    );
+    assert!(
+        eval.edit.buffers.get(buf_id).is_none(),
+        "temp buffer created by treesit-parse-string must be killed when parser is GC'd"
+    );
+}
+
+#[test]
+fn killed_buffer_detaches_parsers_and_reclaims_unreachable_ones_while_preserving_held_parser() {
+    let (mut eval, _seed) = eval_with_json_parser("[]");
+    let doomed = eval
+        .edit
+        .buffers
+        .create_buffer_with_hook_inhibition(" *ts-kill-test*", true);
+    eval.edit
+        .buffers
+        .get_mut(doomed)
+        .expect("doomed buffer")
+        .insert("[1, 2]");
+
+    // Create two parsers on `doomed`: one unreachable after kill, one held by Lisp.
+    let unheld = builtin_treesit_parser_create(
+        &mut eval,
+        &[Value::symbol("json"), Value::make_buffer(doomed), Value::T],
+    )
+    .expect("create unheld parser");
+    let unheld_id = runtime::parser_id(unheld).expect("unheld id");
+    let _unheld_root = builtin_treesit_parser_root_node(&mut eval, &[unheld]).expect("unheld root");
+
+    let held_slot = eval.save_eval_temp_roots();
+    let held = builtin_treesit_parser_create(
+        &mut eval,
+        &[Value::symbol("json"), Value::make_buffer(doomed), Value::T],
+    )
+    .expect("create held parser");
+    let held = root_val(&mut eval, held);
+    let held_id = runtime::parser_id(held).expect("held id");
+    let held_root = builtin_treesit_parser_root_node(&mut eval, &[held]).expect("held root");
+    let held_root = root_val(&mut eval, held_root);
+
+    // Kill the buffer and notify treesit (as `builtin_kill_buffer` does).
+    assert!(eval.edit.buffers.kill_buffer(doomed));
+    eval.treesit.on_buffers_killed(&[doomed]);
+    eval.gc_collect_exact();
+
+    assert!(
+        eval.treesit.parser(unheld_id).is_none(),
+        "unreachable parser of killed buffer must be reclaimed by GC"
+    );
+    assert!(
+        eval.treesit.parser(held_id).is_some(),
+        "held parser of killed buffer must survive GC while reachable"
+    );
+    // GNU 31.1: held parser still reports its language and deletes once; node signals buffer-killed.
+    assert_eq!(
+        builtin_treesit_parser_language(&mut eval, &[held]).expect("language on killed buffer"),
+        Value::symbol("json")
+    );
+    expect_signal(
+        builtin_treesit_node_type(&mut eval, &[held_root]),
+        "treesit-node-buffer-killed",
+    );
+    assert_eq!(
+        builtin_treesit_node_check(&mut eval, &[held_root, Value::symbol("outdated")])
+            .expect("outdated check on killed buffer"),
+        Value::NIL
+    );
+    builtin_treesit_parser_delete(&mut eval, &[held]).expect("first delete on killed buffer");
+    expect_signal(
+        builtin_treesit_parser_delete(&mut eval, &[held]),
+        "treesit-parser-deleted",
+    );
+
+    // Drop the Lisp roots; GC must now reclaim the held parser and its node too.
+    eval.restore_eval_temp_roots(held_slot);
+    eval.gc_collect_exact();
+    assert!(
+        eval.treesit.parser(held_id).is_none(),
+        "held parser of killed buffer must be reclaimed once unrooted"
+    );
+}
+
+#[test]
+fn unreachable_nodes_and_compiled_queries_are_reclaimed_by_gc() {
+    let (mut eval, parser, live_root) = rooted_json_parser_and_root("[1, 2, 3]");
+    let live_root_id = runtime::node_id(live_root).expect("live root id");
+
+    // Allocate many transient nodes on a live parser without reparsing, plus
+    // transient compiled queries.
+    let mut dead_node_ids = Vec::new();
+    for _ in 0..64 {
+        let n = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("transient root");
+        dead_node_ids.push(runtime::node_id(n).expect("transient node id"));
+    }
+    let mut dead_query_ids = Vec::new();
+    for _ in 0..32 {
+        let q = builtin_treesit_query_compile(
+            &mut eval,
+            &[
+                Value::symbol("json"),
+                Value::string("(number) @n"),
+                Value::T,
+            ],
+        )
+        .expect("eagerly compile transient query");
+        let qid = runtime::query_id(q).expect("transient query id");
+        assert!(
+            eval.treesit
+                .query(qid)
+                .and_then(|entry| entry.compiled())
+                .is_some(),
+            "eager query compilation must populate the native compiled query before GC"
+        );
+        dead_query_ids.push(qid);
+    }
+
+    eval.gc_collect_exact();
+
+    assert!(
+        eval.treesit.node(live_root_id).is_some(),
+        "rooted node on live parser must survive GC"
+    );
+    for id in dead_node_ids {
+        assert!(
+            eval.treesit.node(id).is_none(),
+            "unreachable node {id} on live parser must be reclaimed by GC"
+        );
+    }
+    for id in dead_query_ids {
+        assert!(
+            eval.treesit.query(id).is_none(),
+            "unreachable compiled query {id} must be reclaimed by GC"
+        );
+    }
+    assert_eq!(eval.treesit.node_count(), 1);
+    assert_eq!(eval.treesit.query_count(), 0);
+}
+
+#[test]
+fn gc_reclaiming_parse_string_scratch_buffer_when_current_or_indirect_keeps_live_current_buffer() {
+    let (mut eval, _seed) = eval_with_json_parser("[]");
+    let survivor = eval.edit.buffers.current_buffer_id().expect("survivor");
+    let root_slot = eval.save_eval_temp_roots();
+    let node =
+        builtin_treesit_parse_string(&mut eval, &[Value::string("[1, 2]"), Value::symbol("json")])
+            .expect("treesit-parse-string");
+    let node = root_val(&mut eval, node);
+    let parser = builtin_treesit_node_parser(&[node]).expect("node parser");
+    let scratch_id = builtin_treesit_parser_buffer(&mut eval, &[parser])
+        .expect("scratch buffer")
+        .as_buffer_id()
+        .expect("scratch buffer id");
+    // Make an indirect child of the scratch buffer, attach a parser to it, and
+    // select the indirect child as the current buffer before dropping the node.
+    let indirect_id = eval
+        .edit
+        .buffers
+        .create_indirect_buffer(scratch_id, " *ts-parse-string-indirect*", false)
+        .expect("indirect buffer");
+    let ind_parser = builtin_treesit_parser_create(
+        &mut eval,
+        &[
+            Value::symbol("json"),
+            Value::make_buffer(indirect_id),
+            Value::T,
+        ],
+    )
+    .expect("indirect parser");
+    let ind_parser_id = runtime::parser_id(ind_parser).expect("indirect parser id");
+    eval.set_current_buffer_unrecorded(indirect_id)
+        .expect("select indirect child");
+
+    // Drop the node root and collect: scratch buffer + indirect child must both
+    // die cleanly, current buffer must switch to a live survivor, and the
+    // indirect buffer's unheld parser must be detached (and reclaimed on the
+    // next collection).
+    eval.restore_eval_temp_roots(root_slot);
+    eval.gc_collect_exact();
+    assert!(
+        eval.edit.buffers.get(scratch_id).is_none(),
+        "scratch buffer must be retired on parser GC"
+    );
+    assert!(
+        eval.edit.buffers.get(indirect_id).is_none(),
+        "indirect child of scratch buffer must be retired with it"
+    );
+    let current = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("GC scratch retirement must preserve a live current buffer");
+    assert_eq!(current, survivor);
+    assert!(eval.edit.buffers.get(current).is_some());
+
+    eval.gc_collect_exact();
+    assert!(
+        eval.treesit.parser(ind_parser_id).is_none(),
+        "parser detached when indirect scratch child died must be reclaimed on subsequent GC"
+    );
+}

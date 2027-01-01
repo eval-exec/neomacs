@@ -291,6 +291,7 @@ const _: () = {
                 + size_of::<std::cell::Cell<u64>>()
                 + size_of::<std::cell::Cell<u8>>()
                 + (align_of::<TaggedHeap>() - size_of::<std::cell::Cell<u8>>())
+                + size_of::<super::PendingTreesitDestroys>()
     );
     assert!(align_of::<TaggedHeap>() == 8);
     assert!(offset_of!(TaggedHeap, mutator_gc) == 24);

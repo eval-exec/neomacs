@@ -466,6 +466,7 @@ pub(crate) fn builtin_kill_buffer(
     // drop every id this retirement freed, or a reused BufferId would inherit
     // the dead buffer's body/prevent revisions.
     eval.forget_buffer_redisplay_revisions(&killed_ids);
+    eval.notify_treesit_buffers_killed(&killed_ids);
     if !eval.owner().is_dormant() {
         eval.owner_buffers_killed(&killed_ids);
     }

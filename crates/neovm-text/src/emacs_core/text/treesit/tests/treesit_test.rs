@@ -169,10 +169,29 @@ fn walk_edit_node_collection_filters_stale_reparse_epoch_and_tree_ptr() {
         tree,
     };
 
+    let parser_id = manager.insert_parser(
+        Value::NIL,
+        BufferId(1),
+        BufferId(1),
+        neovm_value::intern::intern("json"),
+        Value::NIL,
+        Parser::new(),
+        false,
+    );
+    let other_parser_id = manager.insert_parser(
+        Value::NIL,
+        BufferId(1),
+        BufferId(1),
+        neovm_value::intern::intern("json"),
+        Value::NIL,
+        Parser::new(),
+        false,
+    );
+
     manager.nodes.insert(
         10,
         NodeEntry {
-            parser_id: 1,
+            parser_id,
             raw: raw_for(live_tree_ptr, 0x100),
             reparse_epoch: 2,
         },
@@ -180,7 +199,7 @@ fn walk_edit_node_collection_filters_stale_reparse_epoch_and_tree_ptr() {
     manager.nodes.insert(
         11,
         NodeEntry {
-            parser_id: 1,
+            parser_id,
             raw: raw_for(live_tree_ptr, 0x200),
             reparse_epoch: 1, // stale reparse_epoch
         },
@@ -188,7 +207,7 @@ fn walk_edit_node_collection_filters_stale_reparse_epoch_and_tree_ptr() {
     manager.nodes.insert(
         12,
         NodeEntry {
-            parser_id: 1,
+            parser_id,
             raw: raw_for(stale_tree_ptr, 0x300),
             reparse_epoch: 2, // stale tree pointer
         },
@@ -196,14 +215,26 @@ fn walk_edit_node_collection_filters_stale_reparse_epoch_and_tree_ptr() {
     manager.nodes.insert(
         13,
         NodeEntry {
-            parser_id: 2, // unrelated parser
+            parser_id: other_parser_id, // unrelated parser
             raw: raw_for(stale_tree_ptr, 0x400),
             reparse_epoch: 1,
         },
     );
+    manager
+        .parsers
+        .get_mut(&parser_id)
+        .expect("parser 1")
+        .node_ids
+        .extend([10, 11, 12]);
+    manager
+        .parsers
+        .get_mut(&other_parser_id)
+        .expect("parser 2")
+        .node_ids
+        .insert(13);
 
     let (live_nodes, mut stale_removals) =
-        manager.collect_nodes_for_walk_edit(1, 2, live_tree_ptr as usize);
+        manager.collect_nodes_for_walk_edit(parser_id, 2, live_tree_ptr as usize);
     stale_removals.sort_by_key(|(id, _)| *id);
 
     assert_eq!(live_nodes.len(), 1);
