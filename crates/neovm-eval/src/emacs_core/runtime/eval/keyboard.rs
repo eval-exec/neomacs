@@ -8364,15 +8364,7 @@ impl crate::emacs_core::eval::Context {
                 let coalesce = self
                     .visible_variable_value_or_nil("mwheel-coalesce-scroll-events")
                     .is_truthy();
-                let (col_width, line_height) = self
-                    .event_frame_id(target_frame_id)
-                    .and_then(|frame_id| self.frames.get(frame_id))
-                    .map_or((8.0, 16.0), |frame| {
-                        (
-                            f64::from(frame.char_width.max(1.0)),
-                            f64::from(frame.char_height.max(1.0)),
-                        )
-                    });
+                let (col_width, line_height) = self.pixel_scroll_line_dimensions(target_frame_id);
                 let CoalescedScroll::Emit { primary, secondary } = self
                     .command_loop
                     .keyboard
@@ -10674,6 +10666,38 @@ impl crate::emacs_core::eval::Context {
                 Value::list(vec![head, position])
             }
         }
+    }
+
+    /// Pixel step sizes `(col_width, line_height)` for touchpad scroll coalescing.
+    ///
+    /// On the macOS/NS surface, GNU `src/nsterm.m:7828-7875` reads
+    /// `ns-mwheel-line-height` and, when it is a fixnum, uses that pixel height
+    /// as the step threshold for both vertical and horizontal touchpad
+    /// scrolling; `nil`, non-fixnums, or non-positive values fall back to the
+    /// target frame's default character dimensions. Off the NS surface,
+    /// `ns-mwheel-line-height` is ignored so a shared init file cannot affect
+    /// X11/Wayland/Windows scrolling.
+    fn pixel_scroll_line_dimensions(&self, target_frame_id: u64) -> (f64, f64) {
+        if crate::platform_surface::platform_surface()
+            == crate::platform_surface::PlatformSurface::Ns
+        {
+            if let Some(height) = self
+                .visible_variable_value_or_nil("ns-mwheel-line-height")
+                .as_fixnum()
+                .filter(|&n| n > 0)
+            {
+                let step = height as f64;
+                return (step, step);
+            }
+        }
+        self.event_frame_id(target_frame_id)
+            .and_then(|frame_id| self.frames.get(frame_id))
+            .map_or((8.0, 16.0), |frame| {
+                (
+                    f64::from(frame.char_width.max(1.0)),
+                    f64::from(frame.char_height.max(1.0)),
+                )
+            })
     }
 
     /// The pixels in a wheel click's fifth element, as in GNU's `list3` at

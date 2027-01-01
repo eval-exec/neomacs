@@ -115,6 +115,11 @@ fn ns_surface_binds_the_ns_c_family_and_omits_the_x11_c_family() {
                 "{name}"
             );
         }
+        assert_eq!(boundp(&mut eval, "ns-mwheel-line-height"), "OK t");
+        assert_eq!(
+            value(&mut eval, "(symbol-value 'ns-mwheel-line-height)"),
+            "OK nil"
+        );
         assert_eq!(
             value(&mut eval, "(symbol-value 'ns-scroll-event-delta-factor)"),
             "OK 1.0"

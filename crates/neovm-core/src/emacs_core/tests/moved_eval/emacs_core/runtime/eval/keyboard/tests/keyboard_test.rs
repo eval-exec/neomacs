@@ -4227,6 +4227,96 @@ fn mwheel_coalesce_scroll_events_accumulates_sub_line_touchpad_steps() {
 }
 
 #[test]
+fn ns_mwheel_line_height_overrides_touchpad_coalescing_on_ns_surface() {
+    neovm_eval::test_support::authority::with_platform_surface_for_test("ns", &mut || {
+        let (mut eval, frame_id, _window) = frame_with_a_divider();
+        let start = observe_platform_now();
+        let step = |eval: &mut Context, ms: u64, dx: f32, dy: f32| {
+            eval.handle_read_char_input_event(
+                InputEvent::PixelScroll {
+                    delta_x: dx,
+                    delta_y: dy,
+                    x: 22.0,
+                    y: 22.0,
+                    modifiers: Modifiers::none(),
+                    target_frame_id: frame_id.0,
+                    time: start.plus(std::time::Duration::from_millis(ms)),
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+        };
+
+        // Positive fixnum overrides the 16px frame line height (GNU nsterm.m:7828-7875).
+        eval.eval_str("(setq ns-mwheel-line-height 30)").unwrap();
+        assert!(step(&mut eval, 0, 0.0, -16.0).is_none());
+        assert!(step(&mut eval, 10, 0.0, -10.0).is_none());
+        let emitted = step(&mut eval, 20, 0.0, -6.0).expect("crossing 30px emits wheel-down");
+        let parts = neovm_value::value::list_to_vec(&emitted).unwrap();
+        assert_eq!(parts[0].as_bare_symbol_name(), Some("wheel-down"));
+        assert_eq!(parts[3].as_fixnum(), Some(1));
+        assert_eq!(parts[4].cons_cdr().as_float(), Some(-30.0));
+        // Residual -2px + -28px = -30px crosses the second 30px line cleanly (0 remainder).
+        let second = step(&mut eval, 25, 0.0, -28.0).expect("residual -2px + -28px emits");
+        let second_parts = neovm_value::value::list_to_vec(&second).unwrap();
+        assert_eq!(second_parts[3].as_fixnum(), Some(1));
+        assert_eq!(second_parts[4].cons_cdr().as_float(), Some(-30.0));
+
+        // Horizontal touchpad coalescing uses the same `lineHeight` on NS.
+        assert!(step(&mut eval, 30, 16.0, 0.0).is_none());
+        let horiz = step(&mut eval, 40, 14.0, 0.0).expect("crossing 30px emits wheel-left");
+        let horiz_parts = neovm_value::value::list_to_vec(&horiz).unwrap();
+        assert_eq!(horiz_parts[0].as_bare_symbol_name(), Some("wheel-left"));
+        assert_eq!(horiz_parts[3].as_fixnum(), Some(1));
+        assert_eq!(horiz_parts[4].cons_car().as_float(), Some(30.0));
+
+        // Non-fixnum or non-positive values fall back to the default frame line height (16px).
+        for expr in [
+            "(setq ns-mwheel-line-height nil)",
+            "(setq ns-mwheel-line-height 30.0)",
+            "(setq ns-mwheel-line-height \"30\")",
+            "(setq ns-mwheel-line-height 0)",
+            "(setq ns-mwheel-line-height -10)",
+        ] {
+            eval.eval_str(expr).unwrap();
+            let ev = step(&mut eval, 1000, 0.0, -16.0)
+                .unwrap_or_else(|| panic!("{expr}: 16px fallback must emit"));
+            let ev_parts = neovm_value::value::list_to_vec(&ev).unwrap();
+            assert_eq!(ev_parts[3].as_fixnum(), Some(1), "{expr}");
+            assert_eq!(ev_parts[4].cons_cdr().as_float(), Some(-16.0), "{expr}");
+        }
+    });
+}
+
+#[test]
+fn ns_mwheel_line_height_is_ignored_off_ns_surface() {
+    neovm_eval::test_support::authority::with_platform_surface_for_test("x11", &mut || {
+        let (mut eval, frame_id, _window) = frame_with_a_divider();
+        let start = observe_platform_now();
+        eval.eval_str("(setq ns-mwheel-line-height 100)").unwrap();
+        let emitted = eval
+            .handle_read_char_input_event(
+                InputEvent::PixelScroll {
+                    delta_x: 0.0,
+                    delta_y: -16.0,
+                    x: 22.0,
+                    y: 22.0,
+                    modifiers: Modifiers::none(),
+                    target_frame_id: frame_id.0,
+                    time: start,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("x11 must ignore ns-mwheel-line-height and emit at 16px");
+        let parts = neovm_value::value::list_to_vec(&emitted).unwrap();
+        assert_eq!(parts[0].as_bare_symbol_name(), Some("wheel-down"));
+        assert_eq!(parts[3].as_fixnum(), Some(1));
+        assert_eq!(parts[4].cons_cdr().as_float(), Some(-16.0));
+    });
+}
+
+#[test]
 fn chrome_height_change_suppresses_mouse_drag_and_movement() {
     let (mut eval, frame_id, _window) = frame_with_a_divider();
     eval.eval_str("(setq track-mouse t)").unwrap();
