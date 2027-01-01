@@ -1993,10 +1993,34 @@ pub fn node_id(value: Value) -> Option<TreesitNodeId> {
     TreesitNodeId::from_fixnum(items.get(NODE_SLOT_ID)?)
 }
 
+/// State of slot 1 on a valid `TsCompiledQuery` record.
+///
+/// A query restored from a portable dump stores `0` (`PdumpPlaceholder`,
+/// matching GNU `dump_treesit_compiled_query` clearing its C pointers) until
+/// lazy compilation binds a live [`TreesitQueryId`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum CompiledQuerySlot {
+    PdumpPlaceholder,
+    Live(TreesitQueryId),
+}
+
+#[doc(hidden)]
+pub fn query_slot(value: Value) -> Option<CompiledQuerySlot> {
+    let items = value.as_treesit_compiled_query_data()?;
+    let slot = items.get(QUERY_SLOT_ID)?;
+    if let Some(id) = TreesitQueryId::from_fixnum(slot) {
+        return Some(CompiledQuerySlot::Live(id));
+    }
+    (slot.as_fixnum() == Some(0)).then_some(CompiledQuerySlot::PdumpPlaceholder)
+}
+
 #[doc(hidden)]
 pub fn query_id(value: Value) -> Option<TreesitQueryId> {
-    let items = value.as_treesit_compiled_query_data()?;
-    TreesitQueryId::from_fixnum(items.get(QUERY_SLOT_ID)?)
+    match query_slot(value)? {
+        CompiledQuerySlot::Live(id) => Some(id),
+        CompiledQuerySlot::PdumpPlaceholder => None,
+    }
 }
 
 #[doc(hidden)]

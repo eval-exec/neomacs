@@ -12110,7 +12110,7 @@ fn treesit_parse_string_and_linecol_cache_are_runtime_backed() {
 }
 
 #[test]
-fn treesit_parse_string_temp_buffer_is_cleaned_up_with_parser_delete() {
+fn treesit_parse_string_temp_buffer_is_cleaned_up_on_gc() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     install_test_treesit_json_language(&mut eval);
@@ -12126,7 +12126,13 @@ fn treesit_parse_string_temp_buffer_is_cleaned_up_with_parser_delete() {
     let buffer_id = buffer.as_buffer_id().unwrap();
     assert!(eval.edit.buffers.get(buffer_id).is_some());
 
+    // GNU `Ftreesit_parser_delete` does not kill `need_to_gc_buffer`;
+    // `treesit_delete_parser` kills the private scratch buffer when GC sweeps
+    // the unreachable parser (`src/treesit.c:2097-2103`).
     crate::emacs_core::builtins::builtin_treesit_parser_delete(&mut eval, &[parser]).unwrap();
+    assert!(eval.edit.buffers.get(buffer_id).is_some());
+
+    eval.eval_str("(garbage-collect)").unwrap();
     assert!(eval.edit.buffers.get(buffer_id).is_none());
 }
 
