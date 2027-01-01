@@ -52,7 +52,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
   ::: $RUST/core/src/ptr/non_null.rs
    |
    |   pub struct NonNull<T: PointeeSized> {
-   |   ----------------------------------- doesn't satisfy 40 bounds
+   |   ----------------------------------- doesn't satisfy 41 bounds
    |
   ::: $WORKSPACE/crates/neovm-value/src/cold_retained.rs
    |
@@ -342,6 +342,10 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `*const u8: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `NonNull<Op>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `*const TaggedValue: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn FnMut(DaemonLifecycleEvent) -> Result<(), std::string::String> + Send + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut GcHeader: std::marker::Sync`
@@ -458,10 +462,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `Cell<neovm_core::tagged::gc::barrier_window::BarrierWindow>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `*const c_void: Send`
-           which is required by `neovm_core::Context: std::marker::Sync`
-           `*const tree_sitter::ffi::TSTree: Send`
-           which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn std::io::Write + Send + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `std::sync::mpsc::Receiver<Result<Vec<std::net::SocketAddr>, std::string::String>>: std::marker::Sync`
@@ -471,6 +471,10 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `Rc<Cell<*const ()>>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<collection_reads::store_state::WorldObservations>: Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `*const c_void: Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `*const tree_sitter::ffi::TSTree: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<RefCell<neovm_core::buffer::buffer_text::BufferTextStorage>>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -529,8 +533,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `Rc<neovm_core::buffer::buffer::LabeledRestrictionMarkers>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*const AtomicTaggedValue: std::marker::Sync`
-           which is required by `neovm_core::Context: std::marker::Sync`
-           `*const TaggedValue: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*const CharTableObj: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`

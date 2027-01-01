@@ -52,7 +52,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
   ::: $RUST/core/src/ptr/non_null.rs
    |
    |   pub struct NonNull<T: PointeeSized> {
-   |   ----------------------------------- doesn't satisfy 44 bounds
+   |   ----------------------------------- doesn't satisfy 45 bounds
    |
   ::: $RUST/std/src/sync/mpsc.rs
    |
@@ -307,6 +307,10 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: Send`
            `*const u8: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
+           `NonNull<Op>: Send`
+           which is required by `neovm_core::Context: Send`
+           `*const TaggedValue: Send`
+           which is required by `neovm_core::Context: Send`
            `*mut GcHeader: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `Cell<u8>: std::marker::Sync`
@@ -417,10 +421,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: Send`
            `Cell<neovm_core::tagged::gc::barrier_window::BarrierWindow>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
-           `*const c_void: Send`
-           which is required by `neovm_core::Context: Send`
-           `*const tree_sitter::ffi::TSTree: Send`
-           which is required by `neovm_core::Context: Send`
            `Rc<CachedWordWrapPolicy>: Send`
            which is required by `neovm_core::Context: Send`
            `Rc<Cell<Vec<TaggedValue>>>: std::marker::Sync`
@@ -428,6 +428,10 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `Rc<Cell<*const ()>>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `Rc<collection_reads::store_state::WorldObservations>: Send`
+           which is required by `neovm_core::Context: Send`
+           `*const c_void: Send`
+           which is required by `neovm_core::Context: Send`
+           `*const tree_sitter::ffi::TSTree: Send`
            which is required by `neovm_core::Context: Send`
            `Rc<Vec<AutomaticCompositionSpan>>: Send`
            which is required by `neovm_core::Context: Send`
