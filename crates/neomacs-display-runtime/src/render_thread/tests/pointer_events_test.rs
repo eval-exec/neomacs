@@ -671,12 +671,14 @@ fn older_ns_settings_revision_cannot_overwrite_newer_settings() {
     let older = NsSettingsSnapshot::capture(NsSettings {
         click_through: true,
         antialias_text: true,
+        use_thin_smoothing: false,
         auto_hide_menu_bar: false,
         native_fullscreen: true,
     });
     let newer = NsSettingsSnapshot::capture(NsSettings {
         click_through: false,
         antialias_text: false,
+        use_thin_smoothing: true,
         auto_hide_menu_bar: true,
         native_fullscreen: false,
     });

@@ -34,6 +34,13 @@ fn ns_window_variables_are_published_with_frames_on_the_ns_surface() {
                 ..defaults
             },
         ),
+        (
+            "ns-use-thin-smoothing t",
+            NsSettings {
+                use_thin_smoothing: true,
+                ..defaults
+            },
+        ),
     ];
     for surface in ["ns", "x11"] {
         neovm_eval::test_support::authority::with_platform_surface_for_test(surface, &mut || {
@@ -44,7 +51,8 @@ fn ns_window_variables_are_published_with_frames_on_the_ns_surface() {
             for (assignment, ns_settings) in changed {
                 eval.eval_str(&format!(
                     "(setq ns-use-native-fullscreen t ns-auto-hide-menu-bar nil
-                           ns-click-through t ns-antialias-text t {assignment})"
+                           ns-click-through t ns-antialias-text t
+                           ns-use-thin-smoothing nil {assignment})"
                 ))
                 .unwrap();
                 let FrameLayoutAttempt::Prepared(output) =

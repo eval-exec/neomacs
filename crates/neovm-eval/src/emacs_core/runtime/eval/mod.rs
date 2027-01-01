@@ -633,7 +633,7 @@ pub(crate) struct RedisplaySignature {
     has_minibuffer_selected_window: bool,
     /// Exact bitpack of `NsSettings` (4 bits) + `ScrollInputPolicy` platform
     /// tag & booleans (4 bits).
-    platform_policy_flags: u8,
+    platform_policy_flags: u16,
     /// Selected window's `isearch-mode` key-routing policy for native web views
     /// (packed into the padding between `platform_policy_flags` and
     /// `scroll_delta_factor_bits`, preserving the 288-byte footprint).
@@ -9561,6 +9561,7 @@ impl Context {
             auto_hide_menu_bar: truth("ns-auto-hide-menu-bar", defaults.auto_hide_menu_bar),
             click_through: truth("ns-click-through", defaults.click_through),
             antialias_text: truth("ns-antialias-text", defaults.antialias_text),
+            use_thin_smoothing: truth("ns-use-thin-smoothing", defaults.use_thin_smoothing),
         }
     }
 }

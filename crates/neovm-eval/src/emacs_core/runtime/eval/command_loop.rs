@@ -1661,17 +1661,17 @@ impl Context {
     }
 
     /// Pack the active platform display/scroll policy into
-    /// [`RedisplaySignature`] (`platform_policy_flags: u8` + exact 64-bit
+    /// [`RedisplaySignature`] (`platform_policy_flags: u16` + exact 64-bit
     /// `scroll_delta_factor_bits: u64`) so settings-only changes (such as a
     /// timer toggling `ns-click-through`, `ns-antialias-text`,
-    /// `ns-auto-hide-menu-bar`, `ns-use-mwheel-acceleration`,
-    /// `ns-use-mwheel-momentum`, or any scroll delta factor) are never skipped
-    /// by idle redisplay.
+    /// `ns-use-thin-smoothing`, `ns-auto-hide-menu-bar`,
+    /// `ns-use-mwheel-acceleration`, `ns-use-mwheel-momentum`, or any scroll
+    /// delta factor) are never skipped by idle redisplay.
     fn platform_policy_redisplay_stamp(
         ns: neomacs_display_protocol::NsSettings,
         scroll: neomacs_display_protocol::ScrollInputPolicy,
-    ) -> (u8, u64) {
-        let mut flags = 0u8;
+    ) -> (u16, u64) {
+        let mut flags = 0u16;
         if ns.native_fullscreen {
             flags |= 1 << 0;
         }
@@ -1683,6 +1683,9 @@ impl Context {
         }
         if ns.antialias_text {
             flags |= 1 << 3;
+        }
+        if ns.use_thin_smoothing {
+            flags |= 1 << 8;
         }
         let delta_bits = match scroll.platform {
             neomacs_display_protocol::PlatformScrollPolicy::Generic => 0u64,

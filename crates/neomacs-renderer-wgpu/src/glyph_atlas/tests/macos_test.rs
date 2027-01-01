@@ -750,3 +750,87 @@ fn text_without_antialiasing_has_no_synthetic_bold() {
     };
     assert!(mask(FontSynthesis::None) == mask(FontSynthesis::Bold));
 }
+
+/// GNU enables CoreGraphics's thin font smoothing style (`16`) when
+/// `ns-use-thin-smoothing` is non-nil (`src/macfont.m:3052-3056`), invalidates
+/// cached glyph masks on toggle, and never thickens antialiased strokes.
+#[test]
+fn thin_font_smoothing_applies_style_16_and_invalidates_cache() {
+    // Verify the live CoreGraphics CGBitmapContext actually transitions to
+    // GNU's thin font smoothing style (`16`).
+    let mut pixels = vec![255u8; 32 * 32 * 4];
+    let colorspace = CGColorSpace::new_device_rgb().unwrap();
+    let context = unsafe {
+        CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast(),
+            32,
+            32,
+            8,
+            32 * 4,
+            Some(&colorspace),
+            CGImageByteOrderInfo::Order32Big.0 | CGImageAlphaInfo::NoneSkipLast.0,
+        )
+    }
+    .unwrap();
+    type CgContextGetFontSmoothingStyle = unsafe extern "C" fn(*mut c_void) -> libc::c_int;
+    let get_style_ptr = unsafe {
+        libc::dlsym(
+            libc::RTLD_DEFAULT,
+            c"CGContextGetFontSmoothingStyle".as_ptr(),
+        )
+    };
+    assert!(
+        !get_style_ptr.is_null(),
+        "CoreGraphics must export CGContextGetFontSmoothingStyle on macOS"
+    );
+    let get_style: CgContextGetFontSmoothingStyle = unsafe { std::mem::transmute(get_style_ptr) };
+    apply_thin_font_smoothing(&context);
+    let applied = unsafe { get_style(NonNull::from(&*context).as_ptr().cast::<c_void>()) };
+    assert_eq!(applied, THIN_FONT_SMOOTHING_STYLE);
+
+    let (font, name) = monaco();
+    let mut native = NativeRasterizer::default();
+    assert!(
+        !native.set_smoothing(FontSmoothing::Default),
+        "setting the already-active default smoothing must not invalidate"
+    );
+    let default_sum: u64 = ['m', 'g', 'O']
+        .into_iter()
+        .map(|ch| {
+            native
+                .rasterize(&font, &name, key(&font, ch, 24.0), &[], FontSynthesis::None)
+                .unwrap()
+                .data
+                .into_iter()
+                .map(u64::from)
+                .sum::<u64>()
+        })
+        .sum();
+
+    assert!(
+        native.set_smoothing(FontSmoothing::Thin),
+        "switching to thin smoothing must invalidate cached masks"
+    );
+    assert!(
+        !native.set_smoothing(FontSmoothing::Thin),
+        "re-applying thin smoothing must not invalidate again"
+    );
+    let thin_sum: u64 = ['m', 'g', 'O']
+        .into_iter()
+        .map(|ch| {
+            native
+                .rasterize(&font, &name, key(&font, ch, 24.0), &[], FontSynthesis::None)
+                .unwrap()
+                .data
+                .into_iter()
+                .map(u64::from)
+                .sum::<u64>()
+        })
+        .sum();
+
+    assert!(
+        thin_sum > 0 && thin_sum <= default_sum,
+        "expected thin smoothing coverage ({thin_sum}) to be non-empty and no thicker than default ({default_sum})"
+    );
+    assert!(native.set_smoothing(FontSmoothing::Default));
+}

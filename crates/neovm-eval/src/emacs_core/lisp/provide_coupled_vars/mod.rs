@@ -424,7 +424,7 @@ pub(crate) static PROVIDE_COUPLED_VARIABLES: &[ProvideCoupledVariable] = &[
     absent("ns-use-native-fullscreen", &[Ns], "nsterm.m:11657").ns_bound(NS_SURFACE),
     absent("ns-use-proxy-icon", &[Ns], "nsfns.m:4233").ns_bound(NS_SURFACE),
     absent("ns-use-srgb-colorspace", &[Ns], "nsterm.m:11671").ns_bound(NS_SURFACE),
-    absent("ns-use-thin-smoothing", &[Ns], "nsterm.m:11644"),
+    absent("ns-use-thin-smoothing", &[Ns], "nsterm.m:11644").ns_bound(NS_SURFACE),
     absent("ns-version-string", &[Ns], "nsfns.m:4229"),
     absent("ns-working-text", &[Ns], "nsterm.m:11559"),
     absent("pgtk-keysym-table", &[Pgtk], "pgtkterm.c:7494"),
