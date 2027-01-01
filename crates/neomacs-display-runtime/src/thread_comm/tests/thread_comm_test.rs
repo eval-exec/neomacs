@@ -556,7 +556,11 @@ fn input_event_mouse_scroll_construction() {
         500.0,
         0,
         PointerAction::Scroll {
-            delta: ScrollDelta::Lines { x: 0.0, y: -3.0 },
+            delta: ScrollDelta::Lines {
+                x: 0.0,
+                y: -3.0,
+                travel: None,
+            },
             modifiers: 0,
         },
     );
@@ -565,7 +569,14 @@ fn input_event_mouse_scroll_construction() {
             action: PointerAction::Scroll { delta, .. },
             ..
         }) => {
-            assert_eq!(delta, ScrollDelta::Lines { x: 0.0, y: -3.0 });
+            assert_eq!(
+                delta,
+                ScrollDelta::Lines {
+                    x: 0.0,
+                    y: -3.0,
+                    travel: None
+                }
+            );
         }
         _ => panic!("Wrong variant"),
     }

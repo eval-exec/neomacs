@@ -5,8 +5,8 @@
 //! bridge queues a converted event.
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
-use neomacs_display_protocol::ImageFontContext;
 use neomacs_display_protocol::menu::MenuBarGeneration;
+use neomacs_display_protocol::{ImageFontContext, WheelTravel};
 use neovm_display_identity::FrameId;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -88,8 +88,16 @@ pub enum PointerTarget {
 /// boolean precision flag can disagree with the meaning of the numbers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ScrollDelta {
-    Lines { x: f32, y: f32 },
-    Pixels { x: f32, y: f32 },
+    Lines {
+        x: f32,
+        y: f32,
+        /// The distance before rounding, where the platform reports one.
+        travel: Option<WheelTravel>,
+    },
+    Pixels {
+        x: f32,
+        y: f32,
+    },
 }
 
 /// Pointer action interpreted at one [`PointerPosition`].

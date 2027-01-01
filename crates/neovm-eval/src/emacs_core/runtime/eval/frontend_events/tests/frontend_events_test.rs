@@ -295,6 +295,7 @@ fn every_transport_variant_has_locked_down_semantics() {
         InputEvent::MouseScroll {
             delta_x: 0.0,
             delta_y: 1.0,
+            travel: None,
             x: 0.0,
             y: 0.0,
             modifiers: Modifiers::none(),
