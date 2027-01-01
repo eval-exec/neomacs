@@ -239,6 +239,9 @@ case $(uname -s) in
                 --with-tree-sitter
                 --with-lcms2
                 --with-sqlite3
+                # GNU Emacs 31.1 supports xwidgets on macOS Cocoa using the
+                # Apple SDK WebKit.framework (configure.ac:4491-4499).
+                --with-xwidgets
                 --with-native-compilation=no
                 --without-compress-install
                 # Darwin's file-notify backend (src/kqueue.c); asking for it
@@ -297,7 +300,10 @@ case $(uname -s) in
             # The same choices as the Linux reference: SQLite (loaded as
             # libsqlite3-0.dll through dynamic-library-alist,
             # lisp/term/w32-nt.el:96), no sound, and no host-dependent ACL
-            # support.
+            # support.  --with-xwidgets is NOT available on w32: GNU Emacs 31.1
+            # configure.ac:4500-4502 explicitly rejects it ("xwidgets requested,
+            # it requires GTK3 as X window toolkit or macOS Cocoa as window
+            # system.").
             --with-sound=no
             --with-sqlite3
             --disable-acl
@@ -315,6 +321,9 @@ case $(uname -s) in
             # window system.
             --with-x-toolkit=gtk3
             --without-pgtk
+            # Enable WebKitGTK xwidgets on GTK3 (configure.ac:4453-4508,
+            # 7294-7296; requires webkit2gtk-4.1 and libXcomposite).
+            --with-xwidgets
             --with-tree-sitter
             # Real package-notification tests use the oracle as a private
             # D-Bus service; require the native primitives rather than letting
