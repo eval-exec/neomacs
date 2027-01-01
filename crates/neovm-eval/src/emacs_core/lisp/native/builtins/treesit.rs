@@ -1038,19 +1038,21 @@ fn ensure_parser_parsed(
 }
 
 fn ensure_query_compiled(eval: &mut super::eval::Context, query: Value) -> Result<(), Flow> {
-    if !runtime::is_compiled_query(query) {
-        return Err(compiled_query_type_error("treesit-query-compile", query));
-    }
-    let existing_id = runtime::query_id(query);
-    if let Some(id) = existing_id
-        && eval
-            .treesit
-            .query(id)
-            .and_then(|entry| entry.compiled())
-            .is_some()
-    {
-        return Ok(());
-    }
+    let existing_id = match runtime::query_slot(query) {
+        Some(runtime::CompiledQuerySlot::Live(id)) => {
+            if eval
+                .treesit
+                .query(id)
+                .and_then(|entry| entry.compiled())
+                .is_some()
+            {
+                return Ok(());
+            }
+            Some(id)
+        }
+        Some(runtime::CompiledQuerySlot::PdumpPlaceholder) => None,
+        None => return Err(compiled_query_type_error("treesit-query-compile", query)),
+    };
 
     let language = query_record_slot(query, QUERY_SLOT_LANGUAGE)?;
     let language_sym = parse_symbol_arg("treesit-query-compile", &language, eval.symbol_mode())?;
@@ -4088,14 +4090,21 @@ pub fn builtin_treesit_query_eagerly_compiled_p(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    expect_args("treesit-query-eagerly-compiled-p", &args, 1)?;
-    let id = runtime::query_id(args[0])
-        .ok_or_else(|| compiled_query_type_error("treesit-query-eagerly-compiled-p", args[0]))?;
-    let compiled = eval
-        .treesit
-        .query(id)
-        .and_then(|entry| entry.compiled())
-        .is_some();
+    expect_args("treesit-query-eagerly-compiled-p", args, 1)?;
+    let compiled = match runtime::query_slot(args[0]) {
+        Some(runtime::CompiledQuerySlot::Live(id)) => eval
+            .treesit
+            .query(id)
+            .and_then(|entry| entry.compiled())
+            .is_some(),
+        Some(runtime::CompiledQuerySlot::PdumpPlaceholder) => false,
+        None => {
+            return Err(compiled_query_type_error(
+                "treesit-query-eagerly-compiled-p",
+                args[0],
+            ));
+        }
+    };
     Ok(if compiled { Value::T } else { Value::NIL })
 }
 
@@ -4119,8 +4128,8 @@ pub fn builtin_treesit_query_expand_in_state(
 
 #[doc(hidden)]
 pub fn builtin_treesit_query_language(args: &[Value]) -> EvalResult {
-    expect_args("treesit-query-language", &args, 1)?;
-    let _ = runtime::query_id(args[0])
+    expect_args("treesit-query-language", args, 1)?;
+    let _ = runtime::query_slot(args[0])
         .ok_or_else(|| compiled_query_type_error("treesit-query-language", args[0]))?;
     query_record_slot(args[0], QUERY_SLOT_LANGUAGE)
 }
@@ -4137,8 +4146,8 @@ pub fn builtin_treesit_query_p(args: &[Value]) -> EvalResult {
 
 #[doc(hidden)]
 pub fn builtin_treesit_query_source(args: &[Value]) -> EvalResult {
-    expect_args("treesit-query-source", &args, 1)?;
-    let _ = runtime::query_id(args[0])
+    expect_args("treesit-query-source", args, 1)?;
+    let _ = runtime::query_slot(args[0])
         .ok_or_else(|| compiled_query_type_error("treesit-query-source", args[0]))?;
     query_record_slot(args[0], QUERY_SLOT_SOURCE)
 }
