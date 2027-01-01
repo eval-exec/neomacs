@@ -299,6 +299,25 @@ pub(crate) enum CoalescedScroll {
     },
 }
 
+/// Platform-specific pixel/touchpad scroll coalescing contract.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PixelScrollCoalescePolicy {
+    /// `mwheel-coalesce-scroll-events` is nil: emit every delta immediately
+    /// with `line_count: None` and reset any accumulated remainder.
+    Uncoalesced,
+    /// Non-NS platforms (`pgtkterm.c` / X11 / Wayland / Windows): separate
+    /// column/line thresholds (`>=`), whole-step consumed pixel payload, and
+    /// optional secondary axis on simultaneous diagonal threshold crossing.
+    IndependentAxes { col_width: f64, line_height: f64 },
+    /// macOS AppKit (`src/nsterm.m:7823-7882`): single `line_height` for both
+    /// axes (`ns-mwheel-line-height` if positive fixnum, else default frame
+    /// line height), strict `>` threshold, dominant-axis single emission that
+    /// zeroes the orthogonal accumulator, full accumulated delta payload with
+    /// C `%` remainder retention, and `ns-use-mwheel-acceleration` clamping
+    /// (`lines = 1` when disabled).
+    NsTouchpad { line_height: f64, accelerate: bool },
+}
+
 /// Per-keyboard fractional pixel scroll accumulator for
 /// `mwheel-coalesce-scroll-events`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -317,81 +336,152 @@ impl PixelScrollCoalescer {
         &mut self,
         delta_x: f64,
         delta_y: f64,
-        col_width: f64,
-        line_height: f64,
-        coalesce: bool,
+        policy: PixelScrollCoalescePolicy,
     ) -> CoalescedScroll {
-        if !coalesce {
-            self.reset();
-            return CoalescedScroll::Emit {
-                primary: CoalescedScrollStep {
-                    direction: WheelDirection::of_delta(delta_x as f32, delta_y as f32),
-                    line_count: None,
-                    pixel_x: delta_x,
-                    pixel_y: delta_y,
-                },
-                secondary: None,
-            };
-        }
-
-        let col_step = col_width.max(1.0);
-        let line_step = line_height.max(1.0);
-        self.acc_x += delta_x;
-        self.acc_y += delta_y;
-
-        let horiz_dominant = self.acc_x.abs() > self.acc_y.abs();
-        let steps_x = (self.acc_x.abs() / col_step).floor() as i64;
-        let steps_y = (self.acc_y.abs() / line_step).floor() as i64;
-
-        let horiz = (steps_x > 0).then(|| {
-            let direction = if self.acc_x > 0.0 {
-                WheelDirection::Left
-            } else {
-                WheelDirection::Right
-            };
-            let consumed_x = (steps_x as f64) * col_step * self.acc_x.signum();
-            self.acc_x -= consumed_x;
-            CoalescedScrollStep {
-                direction,
-                line_count: Some(steps_x),
-                pixel_x: consumed_x,
-                pixel_y: 0.0,
+        match policy {
+            PixelScrollCoalescePolicy::Uncoalesced => {
+                self.reset();
+                CoalescedScroll::Emit {
+                    primary: CoalescedScrollStep {
+                        direction: WheelDirection::of_delta(delta_x as f32, delta_y as f32),
+                        line_count: None,
+                        pixel_x: delta_x,
+                        pixel_y: delta_y,
+                    },
+                    secondary: None,
+                }
             }
-        });
-        let vert = (steps_y > 0).then(|| {
-            let direction = if self.acc_y > 0.0 {
-                WheelDirection::Up
-            } else {
-                WheelDirection::Down
-            };
-            let consumed_y = (steps_y as f64) * line_step * self.acc_y.signum();
-            self.acc_y -= consumed_y;
-            CoalescedScrollStep {
-                direction,
-                line_count: Some(steps_y),
-                pixel_x: 0.0,
-                pixel_y: consumed_y,
-            }
-        });
+            PixelScrollCoalescePolicy::NsTouchpad {
+                line_height,
+                accelerate,
+            } => {
+                let step = line_height.max(1.0);
+                self.acc_x += delta_x;
+                self.acc_y += delta_y;
 
-        match (horiz, vert) {
-            (Some(h), Some(v)) if horiz_dominant => CoalescedScroll::Emit {
-                primary: h,
-                secondary: Some(v),
-            },
-            (Some(h), Some(v)) => CoalescedScroll::Emit {
-                primary: v,
-                secondary: Some(h),
-            },
-            (Some(h), None) => CoalescedScroll::Emit {
-                primary: h,
-                secondary: None,
-            },
-            (None, Some(v)) => CoalescedScroll::Emit {
-                primary: v,
-                secondary: None,
-            },
-            (None, None) => CoalescedScroll::Absorbed,
+                let abs_x = self.acc_x.abs();
+                let abs_y = self.acc_y.abs();
+                // GNU `src/nsterm.m:7849-7881`: dominant axis only, strict `>`
+                // against the shared `lineHeight`, report full accumulated
+                // delta before retaining `% lineHeight` and clearing the
+                // orthogonal axis, and clamp multi-line bursts when
+                // `ns-use-mwheel-acceleration` is nil.
+                if abs_x > abs_y && abs_x > step {
+                    let direction = if self.acc_x > 0.0 {
+                        WheelDirection::Left
+                    } else {
+                        WheelDirection::Right
+                    };
+                    let raw_lines = (abs_x / step).floor() as i64;
+                    let lines = if !accelerate && raw_lines > 1 {
+                        1
+                    } else {
+                        raw_lines
+                    };
+                    let pixel_x = self.acc_x;
+                    self.acc_x %= step;
+                    self.acc_y = 0.0;
+                    CoalescedScroll::Emit {
+                        primary: CoalescedScrollStep {
+                            direction,
+                            line_count: Some(lines),
+                            pixel_x,
+                            pixel_y: 0.0,
+                        },
+                        secondary: None,
+                    }
+                } else if abs_y >= abs_x && abs_y > step {
+                    let direction = if self.acc_y > 0.0 {
+                        WheelDirection::Up
+                    } else {
+                        WheelDirection::Down
+                    };
+                    let raw_lines = (abs_y / step).floor() as i64;
+                    let lines = if !accelerate && raw_lines > 1 {
+                        1
+                    } else {
+                        raw_lines
+                    };
+                    let pixel_y = self.acc_y;
+                    self.acc_y %= step;
+                    self.acc_x = 0.0;
+                    CoalescedScroll::Emit {
+                        primary: CoalescedScrollStep {
+                            direction,
+                            line_count: Some(lines),
+                            pixel_x: 0.0,
+                            pixel_y,
+                        },
+                        secondary: None,
+                    }
+                } else {
+                    CoalescedScroll::Absorbed
+                }
+            }
+            PixelScrollCoalescePolicy::IndependentAxes {
+                col_width,
+                line_height,
+            } => {
+                let col_step = col_width.max(1.0);
+                let line_step = line_height.max(1.0);
+                self.acc_x += delta_x;
+                self.acc_y += delta_y;
+
+                let horiz_dominant = self.acc_x.abs() > self.acc_y.abs();
+                let steps_x = (self.acc_x.abs() / col_step).floor() as i64;
+                let steps_y = (self.acc_y.abs() / line_step).floor() as i64;
+
+                let horiz = (steps_x > 0).then(|| {
+                    let direction = if self.acc_x > 0.0 {
+                        WheelDirection::Left
+                    } else {
+                        WheelDirection::Right
+                    };
+                    let consumed_x = (steps_x as f64) * col_step * self.acc_x.signum();
+                    self.acc_x -= consumed_x;
+                    CoalescedScrollStep {
+                        direction,
+                        line_count: Some(steps_x),
+                        pixel_x: consumed_x,
+                        pixel_y: 0.0,
+                    }
+                });
+                let vert = (steps_y > 0).then(|| {
+                    let direction = if self.acc_y > 0.0 {
+                        WheelDirection::Up
+                    } else {
+                        WheelDirection::Down
+                    };
+                    let consumed_y = (steps_y as f64) * line_step * self.acc_y.signum();
+                    self.acc_y -= consumed_y;
+                    CoalescedScrollStep {
+                        direction,
+                        line_count: Some(steps_y),
+                        pixel_x: 0.0,
+                        pixel_y: consumed_y,
+                    }
+                });
+
+                match (horiz, vert) {
+                    (Some(h), Some(v)) if horiz_dominant => CoalescedScroll::Emit {
+                        primary: h,
+                        secondary: Some(v),
+                    },
+                    (Some(h), Some(v)) => CoalescedScroll::Emit {
+                        primary: v,
+                        secondary: Some(h),
+                    },
+                    (Some(h), None) => CoalescedScroll::Emit {
+                        primary: h,
+                        secondary: None,
+                    },
+                    (None, Some(v)) => CoalescedScroll::Emit {
+                        primary: v,
+                        secondary: None,
+                    },
+                    (None, None) => CoalescedScroll::Absorbed,
+                }
+            }
         }
     }
 }
@@ -476,12 +566,9 @@ impl MouseButtons {
         &mut self,
         delta_x: f64,
         delta_y: f64,
-        col_width: f64,
-        line_height: f64,
-        coalesce: bool,
+        policy: PixelScrollCoalescePolicy,
     ) -> CoalescedScroll {
-        self.pixel_scroll
-            .push(delta_x, delta_y, col_width, line_height, coalesce)
+        self.pixel_scroll.push(delta_x, delta_y, policy)
     }
 
     /// Discard any accumulated sub-line pixel scroll remainder.

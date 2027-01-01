@@ -81,7 +81,8 @@ pub use crate::emacs_core::eval::data::command_loop::{
 };
 use crate::emacs_core::eval::data::mouse_clicks::{
     ButtonGesture, ClickCount, ClickFuzz, ClickPoint, ClickSource, CoalescedScroll,
-    CoalescedScrollStep, DoubleClickTime, ReleasedButton, WheelDirection, event_timestamp,
+    CoalescedScrollStep, DoubleClickTime, PixelScrollCoalescePolicy, ReleasedButton,
+    WheelDirection, event_timestamp,
 };
 use neomacs_display_protocol::WheelTravel;
 use neomacs_display_protocol::frame_time::EventTime;
@@ -8361,22 +8362,13 @@ impl crate::emacs_core::eval::Context {
                 {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                let coalesce = self
-                    .visible_variable_value_or_nil("mwheel-coalesce-scroll-events")
-                    .is_truthy();
-                let (col_width, line_height) = self.pixel_scroll_line_dimensions(target_frame_id);
+                let policy = self.pixel_scroll_coalesce_policy(target_frame_id);
                 let CoalescedScroll::Emit { primary, secondary } = self
                     .command_loop
                     .keyboard
                     .kboard
                     .mouse
-                    .coalesce_pixel_scroll(
-                        f64::from(delta_x),
-                        f64::from(delta_y),
-                        col_width,
-                        line_height,
-                        coalesce,
-                    )
+                    .coalesce_pixel_scroll(f64::from(delta_x), f64::from(delta_y), policy)
                 else {
                     return Ok(ReadCharInputOutcome::Consumed);
                 };
@@ -10668,36 +10660,51 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
-    /// Pixel step sizes `(col_width, line_height)` for touchpad scroll coalescing.
+    /// Active platform policy for touchpad pixel-scroll coalescing.
     ///
-    /// On the macOS/NS surface, GNU `src/nsterm.m:7828-7875` reads
-    /// `ns-mwheel-line-height` and, when it is a fixnum, uses that pixel height
-    /// as the step threshold for both vertical and horizontal touchpad
-    /// scrolling; `nil`, non-fixnums, or non-positive values fall back to the
-    /// target frame's default character dimensions. Off the NS surface,
-    /// `ns-mwheel-line-height` is ignored so a shared init file cannot affect
-    /// X11/Wayland/Windows scrolling.
-    fn pixel_scroll_line_dimensions(&self, target_frame_id: u64) -> (f64, f64) {
-        if crate::platform_surface::platform_surface()
-            == crate::platform_surface::PlatformSurface::Ns
-        {
-            if let Some(height) = self
-                .visible_variable_value_or_nil("ns-mwheel-line-height")
-                .as_fixnum()
-                .filter(|&n| n > 0)
-            {
-                let step = height as f64;
-                return (step, step);
-            }
+    /// On the macOS/NS surface, GNU `src/nsterm.m:7828-7882` uses a single
+    /// `lineHeight` for both vertical and horizontal touchpad scrolling:
+    /// `ns-mwheel-line-height` when it is a positive fixnum, otherwise the
+    /// target frame's default line pixel height (never `char_width`), along
+    /// with `ns-use-mwheel-acceleration` for multi-line bursts. Off the NS
+    /// surface, `ns-mwheel-line-height` is ignored so shared init files cannot
+    /// affect X11/Wayland/Windows scrolling.
+    fn pixel_scroll_coalesce_policy(&self, target_frame_id: u64) -> PixelScrollCoalescePolicy {
+        let coalesce = self
+            .visible_variable_value_or_nil("mwheel-coalesce-scroll-events")
+            .is_truthy();
+        if !coalesce {
+            return PixelScrollCoalescePolicy::Uncoalesced;
         }
-        self.event_frame_id(target_frame_id)
+        let (col_width, default_line_height) = self
+            .event_frame_id(target_frame_id)
             .and_then(|frame_id| self.frames.get(frame_id))
             .map_or((8.0, 16.0), |frame| {
                 (
                     f64::from(frame.char_width.max(1.0)),
                     f64::from(frame.char_height.max(1.0)),
                 )
-            })
+            });
+        if crate::platform_surface::platform_surface()
+            == crate::platform_surface::PlatformSurface::Ns
+        {
+            let line_height = self
+                .visible_variable_value_or_nil("ns-mwheel-line-height")
+                .as_fixnum()
+                .filter(|&n| n > 0)
+                .map_or(default_line_height, |n| n as f64);
+            let accelerate = self
+                .visible_variable_value_or_nil("ns-use-mwheel-acceleration")
+                .is_truthy();
+            return PixelScrollCoalescePolicy::NsTouchpad {
+                line_height,
+                accelerate,
+            };
+        }
+        PixelScrollCoalescePolicy::IndependentAxes {
+            col_width,
+            line_height: default_line_height,
+        }
     }
 
     /// The pixels in a wheel click's fifth element, as in GNU's `list3` at

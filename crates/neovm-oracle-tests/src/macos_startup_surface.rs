@@ -80,6 +80,21 @@ fn oracle_macos_wheel_does_not_accelerate() {
     );
 }
 
+/// `src/nsterm.m:11649-11692`: `ns-use-thin-smoothing`, `ns-mwheel-line-height`,
+/// and `ns-use-mwheel-acceleration` are bound at C startup on macOS NS.
+#[test]
+fn oracle_macos_ns_mwheel_line_height_and_thin_smoothing_defaults() {
+    assert_oracle_parity_expect(
+        r#"(list (boundp 'ns-mwheel-line-height)
+                 ns-mwheel-line-height
+                 (boundp 'ns-use-thin-smoothing)
+                 ns-use-thin-smoothing
+                 (boundp 'ns-use-mwheel-acceleration)
+                 ns-use-mwheel-acceleration)"#,
+        expect![[r#""OK (t nil t nil t t)""#]],
+    );
+}
+
 /// `src/nsfns.m:2574-2608`: argument checks, and the operation and file name
 /// passed to a file name handler.  Nothing is trashed.
 #[test]

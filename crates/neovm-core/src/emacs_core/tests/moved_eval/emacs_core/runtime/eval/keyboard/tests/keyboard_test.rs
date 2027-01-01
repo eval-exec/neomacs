@@ -4190,40 +4190,42 @@ fn a_wheel_that_turns_fast_counts_up() {
 
 #[test]
 fn mwheel_coalesce_scroll_events_accumulates_sub_line_touchpad_steps() {
-    let (mut eval, frame_id, _window) = frame_with_a_divider();
-    let start = observe_platform_now();
-    // Default `mwheel-coalesce-scroll-events' is t; frame line height is 16px.
-    let step = |eval: &mut Context, ms: u64, dy: f32| {
-        eval.handle_read_char_input_event(
-            InputEvent::PixelScroll {
-                delta_x: 0.0,
-                delta_y: dy,
-                x: 22.0,
-                y: 22.0,
-                modifiers: Modifiers::none(),
-                target_frame_id: frame_id.0,
-                time: start.plus(std::time::Duration::from_millis(ms)),
-            },
-            TtyInputDecoding::KeyboardCodingSystem,
-        )
-        .unwrap()
-    };
-    assert!(step(&mut eval, 0, -6.0).is_none());
-    assert!(step(&mut eval, 10, -6.0).is_none());
-    let first = step(&mut eval, 20, -6.0).expect("crossing 16px emits wheel-down");
-    let first_parts = neovm_value::value::list_to_vec(&first).unwrap();
-    assert_eq!(first_parts[0].as_bare_symbol_name(), Some("wheel-down"));
-    assert_eq!(first_parts[2].as_fixnum(), Some(1));
-    assert_eq!(first_parts[3].as_fixnum(), Some(1));
-    // Residual -2px + -14px = -16px crosses the next line within double-click-time.
-    let second = step(&mut eval, 30, -14.0).expect("second line emits double-wheel-down");
-    let second_parts = neovm_value::value::list_to_vec(&second).unwrap();
-    assert_eq!(
-        second_parts[0].as_bare_symbol_name(),
-        Some("double-wheel-down")
-    );
-    assert_eq!(second_parts[2].as_fixnum(), Some(2));
-    assert_eq!(second_parts[3].as_fixnum(), Some(1));
+    neovm_eval::test_support::authority::with_platform_surface_for_test("x11", &mut || {
+        let (mut eval, frame_id, _window) = frame_with_a_divider();
+        let start = observe_platform_now();
+        // Default `mwheel-coalesce-scroll-events' is t; frame line height is 16px.
+        let step = |eval: &mut Context, ms: u64, dy: f32| {
+            eval.handle_read_char_input_event(
+                InputEvent::PixelScroll {
+                    delta_x: 0.0,
+                    delta_y: dy,
+                    x: 22.0,
+                    y: 22.0,
+                    modifiers: Modifiers::none(),
+                    target_frame_id: frame_id.0,
+                    time: start.plus(std::time::Duration::from_millis(ms)),
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+        };
+        assert!(step(&mut eval, 0, -6.0).is_none());
+        assert!(step(&mut eval, 10, -6.0).is_none());
+        let first = step(&mut eval, 20, -6.0).expect("crossing 16px emits wheel-down");
+        let first_parts = neovm_value::value::list_to_vec(&first).unwrap();
+        assert_eq!(first_parts[0].as_bare_symbol_name(), Some("wheel-down"));
+        assert_eq!(first_parts[2].as_fixnum(), Some(1));
+        assert_eq!(first_parts[3].as_fixnum(), Some(1));
+        // Residual -2px + -14px = -16px crosses the next line within double-click-time.
+        let second = step(&mut eval, 30, -14.0).expect("second line emits double-wheel-down");
+        let second_parts = neovm_value::value::list_to_vec(&second).unwrap();
+        assert_eq!(
+            second_parts[0].as_bare_symbol_name(),
+            Some("double-wheel-down")
+        );
+        assert_eq!(second_parts[2].as_fixnum(), Some(2));
+        assert_eq!(second_parts[3].as_fixnum(), Some(1));
+    });
 }
 
 #[test]
@@ -4247,30 +4249,53 @@ fn ns_mwheel_line_height_overrides_touchpad_coalescing_on_ns_surface() {
             .unwrap()
         };
 
-        // Positive fixnum overrides the 16px frame line height (GNU nsterm.m:7828-7875).
+        // Positive fixnum overrides the 16px frame line height (GNU nsterm.m:7828-7877).
         eval.eval_str("(setq ns-mwheel-line-height 30)").unwrap();
         assert!(step(&mut eval, 0, 0.0, -16.0).is_none());
         assert!(step(&mut eval, 10, 0.0, -10.0).is_none());
-        let emitted = step(&mut eval, 20, 0.0, -6.0).expect("crossing 30px emits wheel-down");
+        // -32px strictly exceeds 30px: emits full accumulated delta (-32.0) and retains -2.0.
+        let emitted = step(&mut eval, 20, 0.0, -6.0).expect("exceeding 30px emits wheel-down");
         let parts = neovm_value::value::list_to_vec(&emitted).unwrap();
         assert_eq!(parts[0].as_bare_symbol_name(), Some("wheel-down"));
         assert_eq!(parts[3].as_fixnum(), Some(1));
-        assert_eq!(parts[4].cons_cdr().as_float(), Some(-30.0));
-        // Residual -2px + -28px = -30px crosses the second 30px line cleanly (0 remainder).
-        let second = step(&mut eval, 25, 0.0, -28.0).expect("residual -2px + -28px emits");
+        assert_eq!(parts[4].cons_cdr().as_float(), Some(-32.0));
+        // Residual -2px + -28px = -30px equals threshold -> stays absorbed (`>` in nsterm.m:7866).
+        assert!(step(&mut eval, 25, 0.0, -28.0).is_none());
+        let second = step(&mut eval, 26, 0.0, -1.0).expect("-31px strictly exceeds 30px");
         let second_parts = neovm_value::value::list_to_vec(&second).unwrap();
+        assert_eq!(
+            second_parts[0].as_bare_symbol_name(),
+            Some("double-wheel-down")
+        );
         assert_eq!(second_parts[3].as_fixnum(), Some(1));
-        assert_eq!(second_parts[4].cons_cdr().as_float(), Some(-30.0));
+        assert_eq!(second_parts[4].cons_cdr().as_float(), Some(-31.0));
 
-        // Horizontal touchpad coalescing uses the same `lineHeight` on NS.
+        // Horizontal touchpad coalescing uses the same strict `>` threshold (`nsterm.m:7851`).
         assert!(step(&mut eval, 30, 16.0, 0.0).is_none());
-        let horiz = step(&mut eval, 40, 14.0, 0.0).expect("crossing 30px emits wheel-left");
+        assert!(step(&mut eval, 40, 14.0, 0.0).is_none());
+        let horiz = step(&mut eval, 41, 1.0, 0.0).expect("31px strictly exceeds 30px");
         let horiz_parts = neovm_value::value::list_to_vec(&horiz).unwrap();
         assert_eq!(horiz_parts[0].as_bare_symbol_name(), Some("wheel-left"));
         assert_eq!(horiz_parts[3].as_fixnum(), Some(1));
-        assert_eq!(horiz_parts[4].cons_car().as_float(), Some(30.0));
+        assert_eq!(horiz_parts[4].cons_car().as_float(), Some(31.0));
 
-        // Non-fixnum or non-positive values fall back to the default frame line height (16px).
+        // `ns-use-mwheel-acceleration` nil clamps multi-line touchpad bursts to 1 line
+        // (`nsterm.m:7880-7881`) while keeping the full accumulated pixel payload.
+        eval.eval_str("(setq ns-use-mwheel-acceleration nil)")
+            .unwrap();
+        let clamped = step(&mut eval, 100, 0.0, -65.0).expect("65px emits clamped wheel-down");
+        let clamped_parts = neovm_value::value::list_to_vec(&clamped).unwrap();
+        assert_eq!(clamped_parts[3].as_fixnum(), Some(1));
+        assert_eq!(clamped_parts[4].cons_cdr().as_float(), Some(-65.0));
+        eval.eval_str("(setq ns-use-mwheel-acceleration t)")
+            .unwrap();
+        let accel = step(&mut eval, 200, 0.0, -65.0).expect("65px emits accelerated wheel-down");
+        let accel_parts = neovm_value::value::list_to_vec(&accel).unwrap();
+        assert_eq!(accel_parts[3].as_fixnum(), Some(2));
+        assert_eq!(accel_parts[4].cons_cdr().as_float(), Some(-70.0));
+
+        // Non-fixnum or non-positive values fall back to default frame line height (16px)
+        // for BOTH vertical and horizontal axes (never `char_width` 8px horizontally).
         for expr in [
             "(setq ns-mwheel-line-height nil)",
             "(setq ns-mwheel-line-height 30.0)",
@@ -4279,11 +4304,45 @@ fn ns_mwheel_line_height_overrides_touchpad_coalescing_on_ns_surface() {
             "(setq ns-mwheel-line-height -10)",
         ] {
             eval.eval_str(expr).unwrap();
-            let ev = step(&mut eval, 1000, 0.0, -16.0)
-                .unwrap_or_else(|| panic!("{expr}: 16px fallback must emit"));
+            // Clear any fractional remainder before probing each fallback cleanly.
+            let _ = step(&mut eval, 900, 0.0, -100.0);
+            // Reset remainder to 0 by toggling uncoalesced once via `mwheel-coalesce-scroll-events`.
+            eval.eval_str("(setq mwheel-coalesce-scroll-events nil)")
+                .unwrap();
+            let _ = step(&mut eval, 901, 0.0, -1.0);
+            eval.eval_str("(setq mwheel-coalesce-scroll-events t)")
+                .unwrap();
+
+            // Vertical: 16px stays absorbed, +1px (17px) emits with full payload -17.0.
+            assert!(
+                step(&mut eval, 1000, 0.0, -16.0).is_none(),
+                "{expr}: exact 16px vertical must remain absorbed"
+            );
+            let ev = step(&mut eval, 1001, 0.0, -1.0)
+                .unwrap_or_else(|| panic!("{expr}: 17px vertical fallback must emit"));
             let ev_parts = neovm_value::value::list_to_vec(&ev).unwrap();
             assert_eq!(ev_parts[3].as_fixnum(), Some(1), "{expr}");
-            assert_eq!(ev_parts[4].cons_cdr().as_float(), Some(-16.0), "{expr}");
+            assert_eq!(ev_parts[4].cons_cdr().as_float(), Some(-17.0), "{expr}");
+
+            // Horizontal: 10px (> char_width 8px) and 16px both stay absorbed; 17px emits.
+            assert!(
+                step(&mut eval, 1010, 10.0, 0.0).is_none(),
+                "{expr}: 10px horizontal must use 16px lineHeight, not 8px char_width"
+            );
+            assert!(
+                step(&mut eval, 1011, 6.0, 0.0).is_none(),
+                "{expr}: exact 16px horizontal must remain absorbed"
+            );
+            let hev = step(&mut eval, 1012, 1.0, 0.0)
+                .unwrap_or_else(|| panic!("{expr}: 17px horizontal fallback must emit"));
+            let hev_parts = neovm_value::value::list_to_vec(&hev).unwrap();
+            assert_eq!(
+                hev_parts[0].as_bare_symbol_name(),
+                Some("wheel-left"),
+                "{expr}"
+            );
+            assert_eq!(hev_parts[3].as_fixnum(), Some(1), "{expr}");
+            assert_eq!(hev_parts[4].cons_car().as_float(), Some(17.0), "{expr}");
         }
     });
 }

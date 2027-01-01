@@ -175,18 +175,22 @@ fn drag_tracking_suppresses_until_release_or_next_press() {
 #[test]
 fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
     let mut mouse = MouseButtons::default();
+    let policy = PixelScrollCoalescePolicy::IndependentAxes {
+        col_width: 8.0,
+        line_height: 16.0,
+    };
     // Sub-line deltas (< 16px) are absorbed while coalescing is enabled.
     assert_eq!(
-        mouse.coalesce_pixel_scroll(0.0, -6.0, 8.0, 16.0, true),
+        mouse.coalesce_pixel_scroll(0.0, -6.0, policy),
         CoalescedScroll::Absorbed
     );
     assert_eq!(
-        mouse.coalesce_pixel_scroll(0.0, -6.0, 8.0, 16.0, true),
+        mouse.coalesce_pixel_scroll(0.0, -6.0, policy),
         CoalescedScroll::Absorbed
     );
     // Crossing 16px (-18px total) emits 1 line (-16.0 consumed) and keeps -2.0 remainder.
     assert_eq!(
-        mouse.coalesce_pixel_scroll(0.0, -6.0, 8.0, 16.0, true),
+        mouse.coalesce_pixel_scroll(0.0, -6.0, policy),
         CoalescedScroll::Emit {
             primary: CoalescedScrollStep {
                 direction: WheelDirection::Down,
@@ -199,7 +203,7 @@ fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
     );
     // Remaining -2.0 + -14.0 = -16.0 crosses the next line immediately without double-counting.
     assert_eq!(
-        mouse.coalesce_pixel_scroll(0.0, -14.0, 8.0, 16.0, true),
+        mouse.coalesce_pixel_scroll(0.0, -14.0, policy),
         CoalescedScroll::Emit {
             primary: CoalescedScrollStep {
                 direction: WheelDirection::Down,
@@ -213,7 +217,7 @@ fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
     // A horizontal step meeting col_width=8 is not blocked by a sub-threshold
     // vertical component (10 < 16); vertical remainder stays intact.
     assert_eq!(
-        mouse.coalesce_pixel_scroll(9.0, 10.0, 8.0, 16.0, true),
+        mouse.coalesce_pixel_scroll(9.0, 10.0, policy),
         CoalescedScroll::Emit {
             primary: CoalescedScrollStep {
                 direction: WheelDirection::Left,
@@ -226,7 +230,7 @@ fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
     );
     // Adding 6px vertical reaches 16px using the preserved 10px vertical remainder.
     assert_eq!(
-        mouse.coalesce_pixel_scroll(0.0, 6.0, 8.0, 16.0, true),
+        mouse.coalesce_pixel_scroll(0.0, 6.0, policy),
         CoalescedScroll::Emit {
             primary: CoalescedScrollStep {
                 direction: WheelDirection::Up,
@@ -241,7 +245,7 @@ fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
     // only fractional remainders (so a follow-up (1, 0) never replays vertical).
     mouse.reset_pixel_scroll();
     assert_eq!(
-        mouse.coalesce_pixel_scroll(24.0, 16.0, 8.0, 16.0, true),
+        mouse.coalesce_pixel_scroll(24.0, 16.0, policy),
         CoalescedScroll::Emit {
             primary: CoalescedScrollStep {
                 direction: WheelDirection::Left,
@@ -258,18 +262,99 @@ fn pixel_scroll_coalescer_accumulates_sub_line_steps_and_preserves_remainder() {
         }
     );
     assert_eq!(
-        mouse.coalesce_pixel_scroll(1.0, 0.0, 8.0, 16.0, true),
+        mouse.coalesce_pixel_scroll(1.0, 0.0, policy),
         CoalescedScroll::Absorbed
     );
     // Uncoalesced mode emits sub-line deltas immediately with `line_count: None`.
     assert_eq!(
-        mouse.coalesce_pixel_scroll(1.5, -4.25, 8.0, 16.0, false),
+        mouse.coalesce_pixel_scroll(1.5, -4.25, PixelScrollCoalescePolicy::Uncoalesced),
         CoalescedScroll::Emit {
             primary: CoalescedScrollStep {
                 direction: WheelDirection::Down,
                 line_count: None,
                 pixel_x: 1.5,
                 pixel_y: -4.25,
+            },
+            secondary: None,
+        }
+    );
+}
+
+#[test]
+fn ns_touchpad_coalescer_matches_gnu_nsterm_threshold_payload_and_acceleration() {
+    let mut mouse = MouseButtons::default();
+    let policy = PixelScrollCoalescePolicy::NsTouchpad {
+        line_height: 30.0,
+        accelerate: true,
+    };
+    // Exact threshold (30px) stays absorbed (`abs(totalDeltaY) > lineHeight`).
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, -30.0, policy),
+        CoalescedScroll::Absorbed
+    );
+    // Crossing by 2px (-32px total) emits full accumulated delta (-32.0) and retains -2.0.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, -2.0, policy),
+        CoalescedScroll::Emit {
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: -32.0,
+            },
+            secondary: None,
+        }
+    );
+    // Remainder -2 + -28 = -30 stays absorbed; +(-1) = -31 emits.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, -28.0, policy),
+        CoalescedScroll::Absorbed
+    );
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, -1.0, policy),
+        CoalescedScroll::Emit {
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: -31.0,
+            },
+            secondary: None,
+        }
+    );
+    // Diagonal scroll emits only the dominant axis and zeroes the orthogonal axis.
+    mouse.reset_pixel_scroll();
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(32.0, -40.0, policy),
+        CoalescedScroll::Emit {
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: -40.0,
+            },
+            secondary: None,
+        }
+    );
+    // Orthogonal horizontal accumulator was cleared, so +10px stays absorbed.
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(10.0, 0.0, policy),
+        CoalescedScroll::Absorbed
+    );
+    // Multi-line burst clamps to 1 line when `ns-use-mwheel-acceleration` is nil.
+    mouse.reset_pixel_scroll();
+    let unaccelerated = PixelScrollCoalescePolicy::NsTouchpad {
+        line_height: 30.0,
+        accelerate: false,
+    };
+    assert_eq!(
+        mouse.coalesce_pixel_scroll(0.0, -65.0, unaccelerated),
+        CoalescedScroll::Emit {
+            primary: CoalescedScrollStep {
+                direction: WheelDirection::Down,
+                line_count: Some(1),
+                pixel_x: 0.0,
+                pixel_y: -65.0,
             },
             secondary: None,
         }

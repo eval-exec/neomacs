@@ -128,6 +128,8 @@ impl BackingKey {
 pub(super) struct NativeRasterizer {
     /// Kept by `clear()`: it is a preference, not a cache.
     options: AppKitTextRasterOptions,
+    #[cfg(test)]
+    last_observed_smoothing_style: std::cell::Cell<Option<libc::c_int>>,
     // Independently pinned collection faces can map the same file at different
     // addresses. File-backed faces share one zero-copy `CFData` per `(path, len)`
     // and in-memory faces intern by content hash + byte comparison. `clear()`
@@ -258,6 +260,11 @@ impl NativeRasterizer {
         std::mem::replace(&mut self.options, options) != options
     }
 
+    #[cfg(test)]
+    pub(super) fn last_observed_smoothing_style(&self) -> Option<libc::c_int> {
+        self.last_observed_smoothing_style.get()
+    }
+
     pub(super) fn clear(&mut self) {
         self.fonts.clear();
         self.sources.clear();
@@ -341,7 +348,15 @@ impl NativeRasterizer {
             .fonts
             .entry(font_key)
             .or_insert_with_key(|entry_key| instantiate_ct_font(base, size, &entry_key.variations));
-        rasterize(font, key, plan, polarity, self.options)
+        rasterize(
+            font,
+            key,
+            plan,
+            polarity,
+            self.options,
+            #[cfg(test)]
+            &self.last_observed_smoothing_style,
+        )
     }
 }
 
@@ -552,12 +567,30 @@ fn instantiate_ct_font(
     unsafe { base.copy_with_attributes(size.into(), ptr::null(), Some(&descriptor)) }
 }
 
+#[cfg(test)]
+fn query_cg_context_font_smoothing_style(context: &CGContext) -> Option<libc::c_int> {
+    type CgContextGetFontSmoothingStyle = unsafe extern "C" fn(*mut c_void) -> libc::c_int;
+    let ptr = unsafe {
+        libc::dlsym(
+            libc::RTLD_DEFAULT,
+            c"CGContextGetFontSmoothingStyle".as_ptr(),
+        )
+    };
+    if ptr.is_null() {
+        return None;
+    }
+    let get_style: CgContextGetFontSmoothingStyle =
+        unsafe { std::mem::transmute::<*mut c_void, CgContextGetFontSmoothingStyle>(ptr) };
+    Some(unsafe { get_style(NonNull::from(context).as_ptr().cast::<c_void>()) })
+}
+
 fn rasterize(
     font: &CTFont,
     key: CacheKey,
     plan: GlyphSynthesisPlan,
     polarity: MaskPolarity,
     options: AppKitTextRasterOptions,
+    #[cfg(test)] observed_smoothing_style: &std::cell::Cell<Option<libc::c_int>>,
 ) -> Option<RasterGlyphImage> {
     let mut glyph = key.glyph_id;
     // SAFETY: one live glyph, no per-glyph output array, count is one.
@@ -664,6 +697,8 @@ fn rasterize(
     if options.smoothing == FontSmoothing::Thin {
         apply_thin_font_smoothing(&context);
     }
+    #[cfg(test)]
+    observed_smoothing_style.set(query_cg_context_font_smoothing_style(&context));
     CGContext::set_allows_font_subpixel_positioning(Some(&context), true);
     CGContext::set_should_subpixel_position_fonts(Some(&context), true);
     CGContext::set_should_subpixel_quantize_fonts(Some(&context), false);
