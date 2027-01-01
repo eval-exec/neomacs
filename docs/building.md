@@ -298,6 +298,10 @@ What works, as of the follow-ups to
 - New windows: a link with `target="_blank"` or a `window.open` call loads in
   the view that asked, as in GNU Emacs.  No new view or frame is made.
 - File uploads: an `<input type="file">` opens the system file panel.
+- Downloads: a response the browser cannot display reaches Lisp as
+  `(xwidget-event download-callback XWIDGET URL MIME-TYPE FILE-NAME)`, and
+  `xwidget-webkit-callback` asks where to save it.  As in GNU Emacs, Lisp
+  fetches the URL again, without the page's cookies.
 
 Known gaps:
 

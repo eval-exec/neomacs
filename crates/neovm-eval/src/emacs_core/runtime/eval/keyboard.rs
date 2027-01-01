@@ -208,6 +208,15 @@ pub enum FrontendWebViewEvent {
         generation: u64,
         navigation: Option<u64>,
     },
+    /// A response the browser cannot display; the evaluator turns it into
+    /// `(xwidget-event download-callback XWIDGET URL MIME-TYPE FILE-NAME)`.
+    DownloadRequested {
+        id: neomacs_display_protocol::WebViewId,
+        generation: u64,
+        uri: String,
+        mime_type: String,
+        file_name: String,
+    },
     ScriptFinished {
         view: neomacs_display_protocol::WebViewId,
         generation: u64,

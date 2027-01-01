@@ -174,6 +174,19 @@ fn convert_webview_event(event: &neomacs_webview::WebViewEvent) -> FrontendWebVi
             generation: generation.get(),
             navigation: navigation.map(neomacs_webview::NavigationId::get),
         },
+        WebViewEvent::DownloadRequested {
+            id,
+            generation,
+            uri,
+            mime_type,
+            file_name,
+        } => FrontendWebViewEvent::DownloadRequested {
+            id: *id,
+            generation: generation.get(),
+            uri: uri.clone(),
+            mime_type: mime_type.clone(),
+            file_name: file_name.clone(),
+        },
         WebViewEvent::ScriptFinished {
             view,
             generation,

@@ -176,10 +176,30 @@ impl XwidgetStateHost for XwidgetState {
                 if finished {
                     self.set_webkit_load_progress(*id, 1.0);
                 }
-                match load_changed_event(self, *id, *phase) {
+                match xwidget_event(self, *id, "load-changed", &[phase.gnu_name()]) {
                     Some(event) => XwidgetFrontendEffect::QueueXwidgetEvent {
                         event,
                         redisplay: finished,
+                    },
+                    None => XwidgetFrontendEffect::None,
+                }
+            }
+            FrontendWebViewEvent::DownloadRequested {
+                id,
+                generation,
+                uri,
+                mime_type,
+                file_name,
+            } if self
+                .webkit_state
+                .get(id)
+                .is_some_and(|state| state.generation == *generation) =>
+            {
+                let strings = [uri.as_str(), mime_type, file_name];
+                match xwidget_event(self, *id, "download-callback", &strings) {
+                    Some(event) => XwidgetFrontendEffect::QueueXwidgetEvent {
+                        event,
+                        redisplay: false,
                     },
                     None => XwidgetFrontendEffect::None,
                 }
@@ -248,6 +268,7 @@ impl XwidgetStateHost for XwidgetState {
             | FrontendWebViewEvent::LoadProgressChanged { .. }
             | FrontendWebViewEvent::LoadChanged { .. }
             | FrontendWebViewEvent::LoadFinished { .. }
+            | FrontendWebViewEvent::DownloadRequested { .. }
             | FrontendWebViewEvent::ScriptFinished { .. }
             | FrontendWebViewEvent::FocusChanged { .. }
             | FrontendWebViewEvent::HistoryChanged { .. } => XwidgetFrontendEffect::None,
@@ -255,19 +276,22 @@ impl XwidgetStateHost for XwidgetState {
     }
 }
 
-/// GNU's `(xwidget-event load-changed XWIDGET STRING)` for one phase.
-fn load_changed_event(
+/// GNU's `(xwidget-event KIND XWIDGET STRING...)`, as
+/// `store_xwidget_event_string` and `store_xwidget_download_callback_event`
+/// make it (src/xwidget.c:2278-2315).
+fn xwidget_event(
     state: &XwidgetState,
     id: WebViewId,
-    phase: FrontendLoadPhase,
+    kind: &'static str,
+    strings: &[&str],
 ) -> Option<Value> {
-    let xwidget = state.xwidget_for_webview(id)?;
-    Some(Value::list(vec![
+    let mut event = vec![
         Value::symbol("xwidget-event"),
-        Value::symbol("load-changed"),
-        xwidget,
-        Value::string(phase.gnu_name()),
-    ]))
+        Value::symbol(kind),
+        state.xwidget_for_webview(id)?,
+    ];
+    event.extend(strings.iter().map(|string| Value::string(*string)));
+    Some(Value::list(event))
 }
 
 fn frontend_web_value_to_lisp(value: &FrontendWebValue) -> Value {

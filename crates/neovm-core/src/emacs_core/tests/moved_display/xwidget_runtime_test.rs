@@ -527,6 +527,62 @@ fn xwidget_webkit_goto_uri_resets_progress_until_the_backend_measures_it() {
 /// keys its progress timer on the first phase and renames the buffer on
 /// "load-finished".  The event goes through `special-event-map' like any
 /// other, so the test binds the handler the way xwidget.el does.
+/// GNU `store_xwidget_download_callback_event` (src/xwidget.c:2297-2315),
+/// handled by `xwidget-webkit-callback` in lisp/xwidget.el.
+#[test]
+fn download_requests_reach_lisp_as_gnu_xwidget_events() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::test_utils::runtime_startup_context();
+    ctx.provide_value(Value::symbol("xwidget"), None)
+        .expect("provide xwidget in the startup runtime");
+    ctx.set_display_host(Box::new(RecordingXwidgetDisplayHost::default()));
+    eval(
+        &mut ctx,
+        r#"
+(setq xw-download-test (make-xwidget 'webkit "Title" 10 20)
+      xw-download-events nil)
+(define-key special-event-map [xwidget-event]
+  (lambda () (interactive) (push last-input-event xw-download-events)))
+"#,
+    );
+    ctx.apply_xwidget_frontend_event(&FrontendWebViewEvent::Ready {
+        id: WebViewId::new(1),
+        generation: 1,
+    })
+    .unwrap();
+    // Generation 0 is a browser that was replaced: dropped.
+    for generation in [0, 1] {
+        ctx.apply_xwidget_frontend_event(&FrontendWebViewEvent::DownloadRequested {
+            id: WebViewId::new(1),
+            generation,
+            uri: format!("http://localhost/{generation}"),
+            mime_type: "application/octet-stream".to_owned(),
+            file_name: "caf\u{e9}.bin".to_owned(),
+        })
+        .unwrap();
+        eval(&mut ctx, "(read-event nil nil 0.1)");
+    }
+
+    let result = eval(
+        &mut ctx,
+        r#"
+(mapcar (lambda (ev) (list (car ev) (nth 1 ev) (eq (nth 2 ev) xw-download-test) (nthcdr 3 ev)))
+        xw-download-events)
+"#,
+    );
+    let expected = eval(
+        &mut ctx,
+        r#"'((xwidget-event download-callback t
+     ("http://localhost/1" "application/octet-stream" "caf\u00e9.bin")))"#,
+    );
+    assert!(
+        neovm_value::value::equal_value(&result, &expected, 0),
+        "GNU event shape: {}",
+        neovm_eval::emacs_core::print::print_value(&result)
+    );
+    eval(&mut ctx, "(kill-xwidget xw-download-test)");
+}
+
 #[test]
 fn load_changed_events_reach_lisp_as_gnu_xwidget_events() {
     crate::test_utils::init_test_tracing();

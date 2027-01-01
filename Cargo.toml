@@ -317,6 +317,7 @@ objc2-foundation = { version = "0.3", features = [
     "NSString",
     "NSURL",
     "NSURLRequest",
+    "NSURLResponse",
     "NSValue",
 ] }
 objc2-web-kit = { version = "0.3", features = [
@@ -328,6 +329,7 @@ objc2-web-kit = { version = "0.3", features = [
     "WKNavigation",
     "WKNavigationAction",
     "WKNavigationDelegate",
+    "WKNavigationResponse",
     "WKOpenPanelParameters",
     "WKPreferences",
     "WKScriptMessage",

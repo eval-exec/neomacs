@@ -104,6 +104,36 @@ fn webview_title_change_reaches_the_evaluator_with_typed_identity() {
 }
 
 #[test]
+fn webview_download_request_reaches_the_evaluator_with_url_type_and_name() {
+    let id = neomacs_display_protocol::WebViewId::new(19);
+    let event = convert_display_event(&DisplayEvent::WebView(
+        neomacs_webview::WebViewEvent::DownloadRequested {
+            id,
+            generation: neomacs_webview::WebViewGeneration::new(3),
+            uri: "http://localhost/data.bin".to_owned(),
+            mime_type: "application/octet-stream".to_owned(),
+            file_name: "data.bin".to_owned(),
+        },
+    ));
+
+    assert!(matches!(
+        event,
+        Some(KbInputEvent::WebView(
+            neovm_core::keyboard::FrontendWebViewEvent::DownloadRequested {
+                id: actual,
+                generation: 3,
+                uri,
+                mime_type,
+                file_name,
+            }
+        )) if actual == id
+            && uri == "http://localhost/data.bin"
+            && mime_type == "application/octet-stream"
+            && file_name == "data.bin"
+    ));
+}
+
+#[test]
 fn webview_process_failure_reaches_the_evaluator_without_losing_the_reason() {
     let id = neomacs_display_protocol::WebViewId::new(18);
     let event = convert_display_event(&DisplayEvent::WebView(
