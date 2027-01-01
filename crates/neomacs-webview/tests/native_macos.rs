@@ -368,6 +368,14 @@ mod page {
     use neomacs_atomic_publish::non_publishing::StageDir;
     use neomacs_test_env::{RelativeTestPath, TestScratchDir};
     use neomacs_webview::*;
+    use objc2::{
+        ClassType,
+        rc::Retained,
+        runtime::{Imp, Sel},
+        sel,
+    };
+    use objc2_app_kit::{NSModalResponse, NSModalResponseCancel, NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::{NSArray, NSString, NSURL};
     use std::time::{Duration, Instant};
     use winit::{
         application::ApplicationHandler,
@@ -466,6 +474,117 @@ mod page {
             .unwrap();
     }
 
+    /// Answer the file panel as a user would, without showing it: choose one
+    /// file, or two if the panel allows that, or cancel.
+    fn answer_file_panel(run_modal: extern "C-unwind" fn(&NSOpenPanel, Sel) -> NSModalResponse) {
+        extern "C-unwind" fn urls(panel: &NSOpenPanel, _: Sel) -> *mut NSArray<NSURL> {
+            let count = if panel.allowsMultipleSelection() {
+                2
+            } else {
+                1
+            };
+            let urls: Vec<_> = ["/neomacs-test/one.txt", "/neomacs-test/two.txt"][..count]
+                .iter()
+                .map(|path| NSURL::fileURLWithPath(&NSString::from_str(path)))
+                .collect();
+            Retained::autorelease_return(NSArray::from_retained_slice(&urls))
+        }
+        let replace = |selector, imp| {
+            let method = NSOpenPanel::class().instance_method(selector).unwrap();
+            // SAFETY: each replacement has the method's own signature, and
+            // this process runs one test and then exits.
+            unsafe { method.set_implementation(imp) };
+        };
+        // SAFETY: the runtime stores an untyped pointer and calls it with the
+        // arguments of the method it replaces.
+        unsafe {
+            replace(
+                sel!(runModal),
+                std::mem::transmute::<
+                    extern "C-unwind" fn(&NSOpenPanel, Sel) -> NSModalResponse,
+                    Imp,
+                >(run_modal),
+            );
+            replace(
+                sel!(URLs),
+                std::mem::transmute::<
+                    extern "C-unwind" fn(&NSOpenPanel, Sel) -> *mut NSArray<NSURL>,
+                    Imp,
+                >(urls),
+            );
+        }
+    }
+
+    extern "C-unwind" fn choose(panel: &NSOpenPanel, _: Sel) -> NSModalResponse {
+        if panel.canChooseFiles() && !panel.canChooseDirectories() {
+            NSModalResponseOK
+        } else {
+            NSModalResponseCancel
+        }
+    }
+
+    /// GNU and WebKit both answer a cancelled panel with nil, so count the
+    /// panels: without one the page sees the same cancellation.
+    extern "C-unwind" fn cancel(_: &NSOpenPanel, _: Sel) -> NSModalResponse {
+        println!("file panel cancelled");
+        CANCELLED.store(true, std::sync::atomic::Ordering::Relaxed);
+        NSModalResponseCancel
+    }
+    static CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// A page whose title becomes the names of the files it was given.
+    const UPLOAD: (&str, &str) = (
+        "start.html",
+        "<!doctype html><meta charset=utf-8><title>start</title>
+         <input id=one type=file><input id=many type=file multiple>
+         <script>
+         for (const input of document.querySelectorAll('input')) {
+             input.onchange = () =>
+                 document.title = [...input.files].map(file => file.name).join(' ');
+             input.oncancel = () => document.title = 'cancelled';
+         }
+         </script>",
+    );
+
+    pub fn file_input_gets_the_file_chosen_in_the_panel() {
+        answer_file_panel(choose);
+        run(
+            &[UPLOAD],
+            Case {
+                script: "one.click()",
+                expected: |event| matches!(event, WebViewEvent::TitleChanged { title, .. } if title == "one.txt"),
+            },
+        );
+    }
+
+    pub fn multiple_file_input_gets_every_chosen_file() {
+        answer_file_panel(choose);
+        run(
+            &[UPLOAD],
+            Case {
+                script: "many.click()",
+                expected: |event| {
+                    matches!(event, WebViewEvent::TitleChanged { title, .. }
+                        if title == "one.txt two.txt")
+                },
+            },
+        );
+    }
+
+    pub fn cancelling_the_file_panel_cancels_the_file_input() {
+        answer_file_panel(cancel);
+        run(
+            &[UPLOAD],
+            Case {
+                script: "one.click()",
+                expected: |event| {
+                    matches!(event, WebViewEvent::TitleChanged { title, .. } if title == "cancelled")
+                        && CANCELLED.load(std::sync::atomic::Ordering::Relaxed)
+                },
+            },
+        );
+    }
+
     fn titled_next(event: &WebViewEvent) -> bool {
         matches!(event, WebViewEvent::TitleChanged { title, .. } if title == "next")
     }
@@ -510,6 +629,18 @@ const TESTS: &[(&str, fn())] = &[
     (
         "window_open_loads_in_the_same_view_and_returns_null",
         page::window_open_loads_in_the_same_view_and_returns_null,
+    ),
+    (
+        "file_input_gets_the_file_chosen_in_the_panel",
+        page::file_input_gets_the_file_chosen_in_the_panel,
+    ),
+    (
+        "multiple_file_input_gets_every_chosen_file",
+        page::multiple_file_input_gets_every_chosen_file,
+    ),
+    (
+        "cancelling_the_file_panel_cancels_the_file_input",
+        page::cancelling_the_file_panel_cancels_the_file_input,
     ),
 ];
 #[cfg(not(target_os = "macos"))]

@@ -297,6 +297,7 @@ What works, as of the follow-ups to
   goes through the responder chain.
 - New windows: a link with `target="_blank"` or a `window.open` call loads in
   the view that asked, as in GNU Emacs.  No new view or frame is made.
+- File uploads: an `<input type="file">` opens the system file panel.
 
 Known gaps:
 

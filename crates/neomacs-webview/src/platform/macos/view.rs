@@ -11,24 +11,26 @@ use std::ffi::c_void;
 use std::ptr;
 use std::rc::Rc;
 
-use block2::RcBlock;
+use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
 };
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSResponder, NSView};
+use objc2_app_kit::{
+    NSEvent, NSEventModifierFlags, NSEventType, NSModalResponseOK, NSOpenPanel, NSResponder, NSView,
+};
 use objc2_core_foundation::{CFBoolean, CFType};
 use objc2_foundation::{
-    NSError, NSJSONSerialization, NSJSONWritingOptions, NSKeyValueObservingOptions, NSNumber,
-    NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSPoint, NSRect, NSSize,
-    NSString, NSURL, NSURLRequest, NSUTF8StringEncoding, ns_string,
+    NSArray, NSError, NSJSONSerialization, NSJSONWritingOptions, NSKeyValueObservingOptions,
+    NSNumber, NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSPoint, NSRect,
+    NSSize, NSString, NSURL, NSURLRequest, NSUTF8StringEncoding, ns_string,
 };
 use objc2_web_kit::{
-    WKBackForwardListItem, WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationDelegate,
-    WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKUserContentController, WKUserScript,
-    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
-    WKWindowFeatures,
+    WKBackForwardListItem, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction,
+    WKNavigationDelegate, WKOpenPanelParameters, WKScriptMessage, WKScriptMessageHandler,
+    WKUIDelegate, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 
 use super::focus::{
@@ -263,8 +265,40 @@ define_class!(
             });
             None
         }
+
+        /// The user clicked a page's `<input type="file">`. WebKit raises an
+        /// exception unless the completion handler is called exactly once.
+        /// Port of nsxwidget.m:206-220.
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        #[allow(non_snake_case)]
+        unsafe fn webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler(
+            &self,
+            _web_view: &WKWebView,
+            parameters: &WKOpenPanelParameters,
+            _frame: &WKFrameInfo,
+            completion: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
+        ) {
+            let mut chosen = None;
+            run_objc_callback(|| {
+                // SAFETY: WebKit passes live parameters on the main thread.
+                let multiple = unsafe { parameters.allowsMultipleSelection() };
+                chosen = choose_files(self.mtm(), multiple);
+            });
+            completion.call((chosen
+                .as_deref()
+                .map_or(ptr::null_mut(), |urls| ptr::from_ref(urls).cast_mut()),));
+        }
     }
 );
+
+/// Ask for files to upload, or return nothing when the user cancels.
+fn choose_files(mtm: MainThreadMarker, multiple: bool) -> Option<Retained<NSArray<NSURL>>> {
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(multiple);
+    (panel.runModal() == NSModalResponseOK).then(|| panel.URLs())
+}
 
 impl WebViewUiDelegate {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
