@@ -9,7 +9,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::TextAntialias;
+pub use macos::{AppKitTextRasterOptions, FontSmoothing, TextAntialias};
 pub mod pages;
 pub mod types;
 mod variations;
@@ -2791,10 +2791,11 @@ impl WgpuGlyphAtlas {
         }
     }
 
-    /// Smooth glyph edges or not. A change drops the masks made so far.
+    /// Update macOS AppKit text rasterization preferences (`ns-antialias-text`
+    /// and `ns-use-thin-smoothing`). A change drops the masks made so far.
     #[cfg(target_os = "macos")]
-    pub fn set_text_antialias(&mut self, antialias: TextAntialias) {
-        if self.native_rasterizer.set_antialias(antialias) {
+    pub fn set_appkit_text_raster_options(&mut self, options: AppKitTextRasterOptions) {
+        if self.native_rasterizer.set_options(options) {
             self.clear();
         }
     }

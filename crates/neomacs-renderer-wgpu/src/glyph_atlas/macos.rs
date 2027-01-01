@@ -127,7 +127,7 @@ impl BackingKey {
 #[derive(Default)]
 pub(super) struct NativeRasterizer {
     /// Kept by `clear()`: it is a preference, not a cache.
-    antialias: TextAntialias,
+    options: AppKitTextRasterOptions,
     // Independently pinned collection faces can map the same file at different
     // addresses. File-backed faces share one zero-copy `CFData` per `(path, len)`
     // and in-memory faces intern by content hash + byte comparison. `clear()`
@@ -157,14 +157,105 @@ impl TextAntialias {
     }
 }
 
+/// Core Graphics font smoothing style (`ns-use-thin-smoothing`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontSmoothing {
+    /// AppKit/Core Graphics default smoothing (`ns-use-thin-smoothing` nil).
+    #[default]
+    Default,
+    /// Thinner strokes (`src/macfont.m:3052-3056`: `CGContextSetFontSmoothingStyle(ctx, 16)`).
+    Thin,
+}
+
+impl FontSmoothing {
+    pub fn from_thin_enabled(enabled: bool) -> Self {
+        if enabled { Self::Thin } else { Self::Default }
+    }
+}
+
+/// AppKit text rasterization preferences published from `ns-antialias-text`
+/// and `ns-use-thin-smoothing`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AppKitTextRasterOptions {
+    pub antialias: TextAntialias,
+    pub smoothing: FontSmoothing,
+}
+
+impl AppKitTextRasterOptions {
+    pub fn from_ns_settings(antialias_text: bool, use_thin_smoothing: bool) -> Self {
+        Self {
+            antialias: TextAntialias::from_enabled(antialias_text),
+            smoothing: FontSmoothing::from_thin_enabled(use_thin_smoothing),
+        }
+    }
+}
+
+/// GNU `src/macfont.m:3055` passes style `16` to CoreGraphics's
+/// `CGContextSetFontSmoothingStyle` when `ns-use-thin-smoothing` is non-nil.
+const THIN_FONT_SMOOTHING_STYLE: libc::c_int = 16;
+
+type CgContextSetFontSmoothingStyle = unsafe extern "C" fn(*mut c_void, libc::c_int);
+
+fn cg_context_set_font_smoothing_style_fn() -> Option<CgContextSetFontSmoothingStyle> {
+    static SYM: std::sync::OnceLock<Option<CgContextSetFontSmoothingStyle>> =
+        std::sync::OnceLock::new();
+    *SYM.get_or_init(|| {
+        // Weak dynamic resolution avoids link-time coupling to CoreGraphics's
+        // private `CGContextSetFontSmoothingStyle` symbol and degrades cleanly
+        // to a no-op if a future macOS release removes it.
+        // SAFETY: `RTLD_DEFAULT` searches the current process image; the C
+        // signature `void CGContextSetFontSmoothingStyle(CGContextRef, int)`
+        // matches GNU Emacs `src/macfont.m:3055`.
+        let ptr = unsafe {
+            libc::dlsym(
+                libc::RTLD_DEFAULT,
+                c"CGContextSetFontSmoothingStyle".as_ptr(),
+            )
+        };
+        if ptr.is_null() {
+            tracing::debug!("macOS CGContextSetFontSmoothingStyle symbol unavailable");
+            None
+        } else {
+            // SAFETY: non-null symbol pointer resolved for the matching C ABI.
+            Some(unsafe { std::mem::transmute::<*mut c_void, CgContextSetFontSmoothingStyle>(ptr) })
+        }
+    })
+}
+
+fn apply_thin_font_smoothing(context: &CGContext) {
+    if let Some(set_style) = cg_context_set_font_smoothing_style_fn() {
+        // SAFETY: `context` is a live `CGContext` owned by the caller for the
+        // duration of this call; `THIN_FONT_SMOOTHING_STYLE` (16) is GNU's
+        // `src/macfont.m:3055` style constant.
+        unsafe {
+            set_style(
+                NonNull::from(context).as_ptr().cast::<c_void>(),
+                THIN_FONT_SMOOTHING_STYLE,
+            );
+        }
+    }
+}
+
 impl NativeRasterizer {
     pub(super) fn antialias(&self) -> TextAntialias {
-        self.antialias
+        self.options.antialias
     }
 
     /// Returns whether masks made so far are out of date.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn set_antialias(&mut self, antialias: TextAntialias) -> bool {
-        std::mem::replace(&mut self.antialias, antialias) != antialias
+        std::mem::replace(&mut self.options.antialias, antialias) != antialias
+    }
+
+    /// Returns whether masks made so far are out of date.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn set_smoothing(&mut self, smoothing: FontSmoothing) -> bool {
+        std::mem::replace(&mut self.options.smoothing, smoothing) != smoothing
+    }
+
+    /// Returns whether masks made so far are out of date.
+    pub(super) fn set_options(&mut self, options: AppKitTextRasterOptions) -> bool {
+        std::mem::replace(&mut self.options, options) != options
     }
 
     pub(super) fn clear(&mut self) {
@@ -228,7 +319,7 @@ impl NativeRasterizer {
         );
         // GNU leaves synthetic bold out of text that is not antialiased
         // (`src/macfont.m:3023`).
-        if self.antialias == TextAntialias::Off {
+        if self.options.antialias == TextAntialias::Off {
             plan.bold = BoldSynthesis::None;
         }
         // Zero-copy CoreFoundation backing retaining `source`'s `Arc<Font>`.
@@ -250,7 +341,7 @@ impl NativeRasterizer {
             .fonts
             .entry(font_key)
             .or_insert_with_key(|entry_key| instantiate_ct_font(base, size, &entry_key.variations));
-        rasterize(font, key, plan, polarity, self.antialias)
+        rasterize(font, key, plan, polarity, self.options)
     }
 }
 
@@ -466,7 +557,7 @@ fn rasterize(
     key: CacheKey,
     plan: GlyphSynthesisPlan,
     polarity: MaskPolarity,
-    antialias: TextAntialias,
+    options: AppKitTextRasterOptions,
 ) -> Option<RasterGlyphImage> {
     let mut glyph = key.glyph_id;
     // SAFETY: one live glyph, no per-glyph output array, count is one.
@@ -565,11 +656,14 @@ fn rasterize(
             CGImageByteOrderInfo::Order32Big.0 | CGImageAlphaInfo::NoneSkipLast.0,
         )
     }?;
-    CGContext::set_should_antialias(Some(&context), antialias == TextAntialias::On);
+    CGContext::set_should_antialias(Some(&context), options.antialias == TextAntialias::On);
     // GNU draws on screen without touching these flags, so the window context
     // keeps its default smoothing, which is what this adapter must reproduce.
     CGContext::set_allows_font_smoothing(Some(&context), true);
     CGContext::set_should_smooth_fonts(Some(&context), true);
+    if options.smoothing == FontSmoothing::Thin {
+        apply_thin_font_smoothing(&context);
+    }
     CGContext::set_allows_font_subpixel_positioning(Some(&context), true);
     CGContext::set_should_subpixel_position_fonts(Some(&context), true);
     CGContext::set_should_subpixel_quantize_fonts(Some(&context), false);

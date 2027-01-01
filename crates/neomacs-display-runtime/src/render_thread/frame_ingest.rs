@@ -599,10 +599,13 @@ impl RenderApp {
             return;
         }
         self.ns_settings_revision = self.ns_settings_revision.max(snapshot.revision);
-        if self.ns_settings.antialias_text != snapshot.settings.antialias_text {
+        if self.ns_settings.antialias_text != snapshot.settings.antialias_text
+            || self.ns_settings.use_thin_smoothing != snapshot.settings.use_thin_smoothing
+        {
             self.set_font_raster_options(crate::display_raster::DisplayRasterOptions::AppKit(
-                crate::display_raster::TextAntialias::from_enabled(
+                crate::display_raster::AppKitTextRasterOptions::from_ns_settings(
                     snapshot.settings.antialias_text,
+                    snapshot.settings.use_thin_smoothing,
                 ),
             ));
         }

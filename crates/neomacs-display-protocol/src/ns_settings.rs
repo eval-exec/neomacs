@@ -120,6 +120,8 @@ pub struct NsSettings {
     pub click_through: bool,
     /// `ns-antialias-text` (`src/nsterm.m:11645`).
     pub antialias_text: bool,
+    /// `ns-use-thin-smoothing` (`src/nsterm.m:11649`).
+    pub use_thin_smoothing: bool,
 }
 
 impl NsSettings {
@@ -137,6 +139,7 @@ impl Default for NsSettings {
             auto_hide_menu_bar: false,
             click_through: true,
             antialias_text: true,
+            use_thin_smoothing: false,
         }
     }
 }
