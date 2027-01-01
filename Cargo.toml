@@ -328,6 +328,7 @@ objc2-web-kit = { version = "0.3", features = [
     "WKNavigation",
     "WKNavigationAction",
     "WKNavigationDelegate",
+    "WKOpenPanelParameters",
     "WKPreferences",
     "WKScriptMessage",
     "WKScriptMessageHandler",

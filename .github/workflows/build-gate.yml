@@ -335,7 +335,7 @@ jobs:
 
       # WKWebView must run on the process main thread. Its native test runner
       # checks actual AppKit frames and the settled DOM viewport after idle,
-      # and what the view does when a page asks for a new window.
+      # and what the view does when a page asks for a new window or a file.
       - name: Test native macOS xwidget views
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         shell: bash
@@ -345,7 +345,7 @@ jobs:
           cargo nextest run --locked -p neomacs-webview --features webview \
             --test native_macos \
             --no-tests=fail --success-output final 2>&1 | tee nextest-native-webview.txt
-          grep -E 'Summary \[.*\] 3 tests? run:' nextest-native-webview.txt
+          grep -E 'Summary \[.*\] 6 tests? run:' nextest-native-webview.txt
 
       - name: cargo check opt-in macOS GUI test features
         if: ${{ !cancelled() && runner.os == 'macOS' }}
