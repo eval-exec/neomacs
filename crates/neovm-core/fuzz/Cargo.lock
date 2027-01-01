@@ -470,7 +470,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-atomic-publish"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "tempfile",
  "windows-sys",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-display-protocol"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "bitflags",
  "neovm-display-identity",
@@ -502,14 +502,14 @@ dependencies = [
 
 [[package]]
 name = "neovm-display-identity"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "neovm-edit"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "libc",
  "malachite",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-text"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "bitflags",
  "encoding_rs",
@@ -559,7 +559,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-value"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "bitflags",
  "bytemuck",

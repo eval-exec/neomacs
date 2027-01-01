@@ -222,7 +222,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "neomacs-atomic-publish"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "tempfile",
  "windows-sys",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-test-env"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "libc",
  "neomacs-atomic-publish",
