@@ -2883,10 +2883,11 @@ impl RetainedWindowMatrix {
         visible_bottom: f32,
         edit: bool,
     ) -> Option<ScrollReplay> {
-        if dvpos.abs() > 0.001
-            && body[s..=last]
-                .iter()
-                .any(|(_, row)| row.contains_window_fitted_video())
+        if dvpos != 0.0
+            && body[s..=last].iter().any(|(_, row)| {
+                row.contains_window_fitted_video()
+                    && (dvpos.abs() > 0.001 || (row.pixel_y + dvpos).floor() != row.pixel_y.floor())
+            })
         {
             // A window-fitted video's height is derived from
             // `body_bottom - row.pixel_y`; moving the row vertically without

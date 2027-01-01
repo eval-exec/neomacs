@@ -420,8 +420,19 @@ fn edit_sync_refuses_vertical_shift_for_window_fitted_video_rows() {
 
     // Unshifted (dy == 0) still synchronizes cleanly.
     assert!(stop.reached_at(LayoutCharPos0::new(100), 50.0, 5).is_some());
+    // Exact |dy| == 0.5 boundary (where installers apply shift_y) must bail.
+    assert!(stop.reached_at(LayoutCharPos0::new(100), 50.5, 5).is_none());
+    assert!(stop.reached_at(LayoutCharPos0::new(100), 49.5, 5).is_none());
     // Shifted downward (dy > 0.5) must bail so the walker recomputes fitted height.
     assert!(stop.reached_at(LayoutCharPos0::new(100), 66.0, 6).is_none());
+    // Even a subpixel shift crossing a pixel floor boundary must bail.
+    plan.first_unchanged_y = 49.8;
+    let subpixel_stop = plan.stop();
+    assert!(
+        subpixel_stop
+            .reached_at(LayoutCharPos0::new(100), 50.05, 5)
+            .is_none()
+    );
 }
 
 #[cfg(test)]
