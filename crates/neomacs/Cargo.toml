@@ -63,7 +63,6 @@ dbus-vendored = ["neovm-core/dbus-vendored"]
 vm-profile = ["neovm-core/vm-profile"]
 neo-term = ["neomacs-display-runtime/neo-term"]
 video = ["neomacs-display-runtime/video"]
-video-gl-dmabuf = ["video", "neomacs-display-runtime/video-gl-dmabuf"]
 webview = ["neomacs-display-runtime/webview", "neovm-core/webview"]
 # Opt-in in-process native GUI test driver (for macOS NSMenu/NSToolbar tests).
 gui-test-control = ["neomacs-display-runtime/gui-test-control"]
