@@ -1015,6 +1015,19 @@ fn advertise_required_video_meta(query: &mut gst::query::Allocation) {
     }
 }
 
+// PlaybackClock uses stream positions. Raw PTS can include a composition
+// offset, and running time would lose the media position after a seek.
+fn stream_pts(segment: Option<&gst::Segment>, pts: Option<gst::ClockTime>) -> MediaTime {
+    let Some(pts) = pts else {
+        return MediaTime::ZERO;
+    };
+    let time = segment
+        .and_then(|segment| segment.downcast_ref::<gst::ClockTime>())
+        .and_then(|segment| segment.to_stream_time(pts))
+        .unwrap_or(pts);
+    MediaTime::from_nanos(time.nseconds())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decode_sample(
     sample: gst::Sample,
@@ -1034,7 +1047,7 @@ fn decode_sample(
         .buffer()
         .ok_or_else(|| "decoded video sample has no buffer".to_string())?;
     let timing = FrameTiming {
-        pts: MediaTime::from_nanos(buffer.pts().map_or(0, |time| time.nseconds())),
+        pts: stream_pts(sample.segment(), buffer.pts()),
         duration: MediaTime::from_nanos(buffer.duration().map_or(0, |time| time.nseconds())),
         epoch,
     };

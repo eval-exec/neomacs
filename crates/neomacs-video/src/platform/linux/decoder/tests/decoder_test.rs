@@ -500,6 +500,55 @@ fn opaque_xrgb_dmabufs_do_not_enter_the_alpha_sampling_pipeline() {
 }
 
 #[test]
+fn frame_pts_follows_stream_time_at_open_and_after_seek() {
+    use gstreamer::{ClockTime, FormattedSegment};
+
+    gstreamer::init().unwrap();
+    let mut segment = FormattedSegment::<ClockTime>::new();
+    // Two frames of composition offset at 25 fps are not playback delay.
+    segment.set_start(ClockTime::from_mseconds(80));
+    let caps = gstreamer::Caps::builder("video/x-raw")
+        .field("format", "RGBA")
+        .field("width", 2i32)
+        .field("height", 2i32)
+        .field("framerate", gstreamer::Fraction::new(25, 1))
+        .build();
+    let pts = |segment: &FormattedSegment<ClockTime>, ms| {
+        let mut buffer = gstreamer::Buffer::with_size(16).unwrap();
+        buffer
+            .get_mut()
+            .unwrap()
+            .set_pts(ClockTime::from_mseconds(ms));
+        let sample = gstreamer::Sample::builder()
+            .buffer(&buffer)
+            .caps(&caps)
+            .segment(segment)
+            .build();
+        let frame = super::decode_sample(
+            sample,
+            &std::sync::atomic::AtomicBool::new(false),
+            crate::PlaybackEpoch::INITIAL,
+            DecoderOutputGeneration::INITIAL,
+            VideoRotation::None,
+            FrameImportPolicy::AllowCpuUpload,
+            None,
+            PipelineDrmTopology::UNKNOWN,
+            VideoDecoderKind::Software,
+        )
+        .unwrap()
+        .expect("decoded RGBA frame");
+        frame.timing.pts.as_nanos()
+    };
+    assert_eq!(pts(&segment, 80), 0);
+    assert_eq!(pts(&segment, 120), 40_000_000);
+
+    // Stream time, unlike running time, retains the seek position.
+    segment.set_start(ClockTime::from_mseconds(2080));
+    segment.set_time(ClockTime::from_seconds(2));
+    assert_eq!(pts(&segment, 2080), 2_000_000_000);
+}
+
+#[test]
 fn h264_mp4_opens_and_decodes_on_linux_gstreamer() {
     use super::GstreamerDecoder;
     use crate::backend::{BackendEvent, DecoderBackend};
