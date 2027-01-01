@@ -29,6 +29,11 @@ impl LinuxDrmDevice {
         Self { major, minor }
     }
 
+    #[cfg(feature = "gl-dmabuf")]
+    pub(crate) fn render_node(self) -> std::path::PathBuf {
+        std::path::PathBuf::from(format!("/dev/dri/renderD{}", self.minor))
+    }
+
     pub(crate) fn from_path(path: &std::path::Path) -> Option<Self> {
         use std::os::unix::fs::{FileTypeExt, MetadataExt};
 

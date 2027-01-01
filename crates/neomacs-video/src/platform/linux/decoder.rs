@@ -94,6 +94,8 @@ enum WorkerCommand {
 }
 
 pub(crate) struct GstreamerDecoder {
+    #[cfg(feature = "gl-dmabuf")]
+    gl_modifiers: Arc<[u64]>,
     output: BackendPublisher<LinuxFrameLease>,
     incoming: BackendInbox<LinuxFrameLease>,
     workers: HashMap<VideoId, Worker>,
@@ -112,6 +114,8 @@ struct Worker {
 }
 
 struct WorkerStartup {
+    #[cfg(feature = "gl-dmabuf")]
+    gl_modifiers: Arc<[u64]>,
     id: VideoId,
     source: VideoSource,
     initial_playback: InitialPlayback,
@@ -157,12 +161,24 @@ impl GstreamerDecoder {
             output,
             incoming,
             workers: HashMap::new(),
+            #[cfg(feature = "gl-dmabuf")]
+            gl_modifiers: Arc::default(),
             worker_reaper: Some(worker_reaper),
             reaper_join: Some(reaper_join),
             import_policy,
             renderer_drm_device,
             dmabuf_support,
         })
+    }
+
+    #[cfg(feature = "gl-dmabuf")]
+    pub(super) fn with_gl_bridge(mut self, device: &wgpu::Device) -> Self {
+        if matches!(self.dmabuf_support, LinuxDmaBufSupport::Available(_))
+            && self.import_policy.permits(VideoCompositorImport::GpuBlit)
+        {
+            self.gl_modifiers = super::dmabuf::gl_modifiers(device).into();
+        }
+        self
     }
 
     fn open(
@@ -180,6 +196,8 @@ impl GstreamerDecoder {
         let import_policy = self.import_policy;
         let renderer_drm_device = self.renderer_drm_device;
         let dmabuf_support = self.dmabuf_support;
+        #[cfg(feature = "gl-dmabuf")]
+        let gl_modifiers = Arc::clone(&self.gl_modifiers);
         let shutting_down = Arc::new(AtomicBool::new(false));
         let worker_shutdown = Arc::clone(&shutting_down);
         let linear_fallback_requested = Arc::new(AtomicBool::new(false));
@@ -189,6 +207,8 @@ impl GstreamerDecoder {
             .spawn(move || {
                 run_worker(
                     WorkerStartup {
+                        #[cfg(feature = "gl-dmabuf")]
+                        gl_modifiers,
                         id,
                         source,
                         initial_playback,
@@ -367,6 +387,8 @@ fn run_worker_inner(
     shutting_down: &AtomicBool,
 ) -> Result<(), crate::VideoCommandError> {
     let WorkerStartup {
+        #[cfg(feature = "gl-dmabuf")]
+        gl_modifiers,
         id,
         source,
         initial_playback,
@@ -376,6 +398,13 @@ fn run_worker_inner(
         dmabuf_support,
         linear_fallback_requested,
     } = startup;
+    #[cfg(feature = "gl-dmabuf")]
+    let mut bridge = match (&source, renderer_drm_device) {
+        (VideoSource::File(_), Some(node)) if !gl_modifiers.is_empty() => {
+            super::gl_bridge::Bridge::open(node, gl_modifiers)
+        }
+        _ => None,
+    };
     let uri = source_uri(source)?;
     let mut dma_drm_negotiation = DmaDrmNegotiation::Preferred;
     let caps = preferred_sink_caps(import_policy, dmabuf_support, dma_drm_negotiation);
@@ -417,6 +446,16 @@ fn run_worker_inner(
         .property("audio-sink", &audio_sink)
         .build()
         .map_err(|error| format!("failed to create {playbin_factory}: {error}"))?;
+    #[cfg(feature = "gl-dmabuf")]
+    if bridge.is_some()
+        && let Err(reason) = super::gl_bridge::preroll(&pipeline, &appsink, shutting_down)
+    {
+        tracing::debug!(%reason, "GL video unavailable; using normal playback negotiation");
+        let _ = pipeline.set_state(gst::State::Null);
+        pipeline.set_property("video-sink", &appsink);
+        appsink.set_caps(Some(&caps));
+        bridge = None;
+    }
     let bus = pipeline
         .bus()
         .ok_or_else(|| "GStreamer playback element has no bus".to_string())?;
@@ -620,6 +659,8 @@ fn run_worker_inner(
                 }
             };
             let Some(frame) = decode_sample(
+                #[cfg(feature = "gl-dmabuf")]
+                &mut bridge,
                 sample,
                 shutting_down,
                 epoch,
@@ -1030,6 +1071,7 @@ fn stream_pts(segment: Option<&gst::Segment>, pts: Option<gst::ClockTime>) -> Me
 
 #[allow(clippy::too_many_arguments)]
 fn decode_sample(
+    #[cfg(feature = "gl-dmabuf")] bridge: &mut Option<super::gl_bridge::Bridge>,
     sample: gst::Sample,
     shutting_down: &AtomicBool,
     epoch: PlaybackEpoch,
@@ -1087,7 +1129,7 @@ fn decode_sample(
         return Ok(Some(DecodedFrame {
             lease: LinuxFrameLease {
                 _sample: sample,
-                storage: LinuxFrameStorage::DmaBuf(surface),
+                storage: LinuxFrameStorage::DmaBuf(Arc::new(surface)),
             },
             decode_residency,
             timing,
@@ -1107,6 +1149,53 @@ fn decode_sample(
         format => return Err(format!("unsupported packed video format {format:?}").into()),
     };
     let geometry = geometry_from_info(&info, buffer.meta::<gst_video::VideoCropMeta>(), rotation);
+    let decode_residency = match decoder_kind {
+        VideoDecoderKind::Hardware => VideoDecodeResidency::HardwareUnverified,
+        VideoDecoderKind::Software => VideoDecodeResidency::Software,
+        VideoDecoderKind::Unknown => VideoDecodeResidency::Unknown,
+    };
+    #[cfg(feature = "gl-dmabuf")]
+    if let Some(active) = bridge.as_mut()
+        && output_generation == DecoderOutputGeneration::INITIAL
+    {
+        dma_buf_compositor_import(renderer_drm_device, pipeline_drm_topology)?;
+        match active.copy(buffer, &info) {
+            Ok(Some(surface)) => {
+                return Ok(Some(DecodedFrame {
+                    lease: LinuxFrameLease {
+                        _sample: sample,
+                        storage: LinuxFrameStorage::DmaBuf(surface),
+                    },
+                    decode_residency,
+                    timing,
+                    geometry,
+                    format,
+                    colorimetry: VideoColorimetry::SRGB,
+                    output_generation,
+                    decoder_import: DecodedFrameImport::Completed(
+                        crate::backend::CompletedFrameImport::GpuBlit {
+                            reported_bytes: Some(
+                                u64::from(info.width()) * u64::from(info.height()) * 4,
+                            ),
+                        },
+                    ),
+                }));
+            }
+            Ok(None) => return Ok(None),
+            Err(reason) if import_policy.permits(VideoCompositorImport::CpuUpload) => {
+                tracing::warn!(%reason, "GL video transfer unavailable; using CPU upload");
+                *bridge = None;
+            }
+            Err(reason) => return Err(reason.into()),
+        }
+    }
+    if !import_policy.permits(VideoCompositorImport::CpuUpload) {
+        return Err(format!(
+            "decoded video requires {:?}, forbidden by {import_policy:?}",
+            VideoCompositorImport::CpuUpload
+        )
+        .into());
+    }
     let bytes = {
         let map = buffer
             .map_readable()
@@ -1118,23 +1207,12 @@ fn decode_sample(
         stride: u32::try_from(info.stride()[0])
             .map_err(|_| "negative video row stride is unsupported".to_string())?,
     };
-    if !import_policy.permits(VideoCompositorImport::CpuUpload) {
-        return Err(format!(
-            "decoded video requires {:?}, forbidden by {import_policy:?}",
-            VideoCompositorImport::CpuUpload
-        )
-        .into());
-    }
     Ok(Some(DecodedFrame {
         lease: LinuxFrameLease {
             _sample: sample,
             storage: LinuxFrameStorage::CpuPacked(storage),
         },
-        decode_residency: match decoder_kind {
-            VideoDecoderKind::Hardware => VideoDecodeResidency::HardwareUnverified,
-            VideoDecoderKind::Software => VideoDecodeResidency::Software,
-            VideoDecoderKind::Unknown => VideoDecodeResidency::Unknown,
-        },
+        decode_residency,
         timing,
         geometry,
         format,

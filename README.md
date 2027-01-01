@@ -234,6 +234,17 @@ Linux artifact carries it: the `.deb` and `.rpm` declare the dependency, and the
 AppImage bundles that closure, though codec plugin families still come from the
 host.
 
+For local video files on NVIDIA, source builds can opt into
+`cargo xtask fresh-build --profile release-fast --features video-gl-dmabuf`.
+This requires GStreamer GL, GBM and EGL development libraries, plus the
+GStreamer OpenGL and NVDEC plugins at runtime. With a CUDA-compatible EGL
+context and a shared DRM layout, playback uses a GPU copy into a Vulkan
+DMA-BUF instead of a CPU upload. `neomacs-video-diagnostics` reports this as
+`gpu-blit`, not zero-copy. If GL negotiation fails, playback retries the
+usual paths allowed by the import policy. On Wayland, if GStreamer selects
+an incompatible GL context, try launching Neomacs with
+`GST_GL_PLATFORM=egl GST_GL_WINDOW=wayland GST_GL_API=opengl3`.
+
 The `.rpm` is built inside an el9 container, so it installs on RHEL 9, Rocky,
 Alma and Fedora 43+ — a package built on Ubuntu cannot, because `rpmbuild`
 records the build host's ncurses and glibc symbol versions as requirements. See

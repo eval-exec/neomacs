@@ -9,6 +9,7 @@ description = "Cross-platform GPU-resident video playback for Neomacs"
 
 [features]
 default = []
+gl-dmabuf = ["dep:gstreamer-gl", "dep:gbm", "dep:khronos-egl", "dep:glow"]
 # Explicit real-GPU test support; the ordinary video interface stays native-type-free.
 native-validation-fixtures = []
 
@@ -22,6 +23,10 @@ wgpu-hal.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ash.workspace = true
+gstreamer-gl = { workspace = true, features = ["v1_20"], optional = true }
+gbm = { workspace = true, optional = true }
+khronos-egl = { workspace = true, optional = true }
+glow = { workspace = true, optional = true }
 libc.workspace = true
 crossbeam-channel.workspace = true
 gstreamer = { workspace = true, features = ["v1_20"] }

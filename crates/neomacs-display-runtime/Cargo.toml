@@ -118,6 +118,7 @@ video = [
     "dep:neomacs-video",
     "neomacs-renderer-wgpu/video",
 ]
+video-gl-dmabuf = ["video-dmabuf", "neomacs-video/gl-dmabuf"]
 video-dmabuf = [
     "video",
     "neomacs-renderer-wgpu/video-dmabuf",

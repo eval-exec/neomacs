@@ -1,6 +1,8 @@
 mod decoder;
 mod dmabuf;
 mod frame;
+#[cfg(feature = "gl-dmabuf")]
+mod gl_bridge;
 mod importer;
 
 #[cfg(feature = "native-validation-fixtures")]
@@ -50,6 +52,8 @@ impl ProductionPlatform for LinuxPlatform {
                 backend: VideoDecodeBackend::GStreamer,
                 message,
             })?;
+        #[cfg(feature = "gl-dmabuf")]
+        let decoder = decoder.with_gl_bridge(gpu.device());
         Ok((decoder, LinuxFrameImporter::new(gpu)))
     }
 }

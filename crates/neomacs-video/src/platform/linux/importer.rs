@@ -56,6 +56,7 @@ impl FrameImporter<LinuxFrameLease> for LinuxFrameImporter {
             format,
             colorimetry,
             output_generation,
+            decoder_import,
             ..
         } = frame;
         match &lease.storage {
@@ -144,7 +145,9 @@ impl FrameImporter<LinuxFrameLease> for LinuxFrameImporter {
                 };
                 Ok(FrameImportOutcome::Ready(ImportedFrame {
                     sampled,
-                    completed_import: CompletedFrameImport::BorrowedNativeSurface,
+                    completed_import: decoder_import
+                        .completed()
+                        .unwrap_or(CompletedFrameImport::BorrowedNativeSurface),
                 }))
             }
             LinuxFrameStorage::CpuPacked(surface) => {
