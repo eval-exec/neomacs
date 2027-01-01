@@ -29,7 +29,7 @@
 use std::ffi::{c_uint, c_void};
 use std::mem::MaybeUninit;
 use std::num::NonZeroU64;
-use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -128,6 +128,7 @@ impl CudaDriverApi {
         let lib = unsafe { cu::culib() };
         const REQUIRED_SYMBOLS: &[&[u8]] = &[
             b"cuInit\0",
+            b"cuGetErrorString\0",
             b"cuDeviceGetCount\0",
             b"cuDeviceGet\0",
             b"cuCtxGetDevice\0",
@@ -980,26 +981,23 @@ impl ScopedCuExternalMemory {
         fd: OwnedFd,
         allocation_size: u64,
     ) -> Result<Self, String> {
-        let raw_fd = fd.into_raw_fd();
         // Vulkan dedicated optimal-tiled VkImage exports require
         // `CUDA_EXTERNAL_MEMORY_DEDICATED`, which `cudarc`'s higher-level
         // `import_external_memory_opaque_fd` helper leaves unset (`flags: 0`).
         let mem_desc = cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC {
             type_: cu::CUexternalMemoryHandleType::CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD,
-            handle: cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC_st__bindgen_ty_1 { fd: raw_fd },
+            handle: cu::CUDA_EXTERNAL_MEMORY_HANDLE_DESC_st__bindgen_ty_1 { fd: fd.as_raw_fd() },
             size: allocation_size,
             flags: cu::CUDA_EXTERNAL_MEMORY_DEDICATED,
             reserved: [0; 16],
         };
         let mut ext_mem: cu::CUexternalMemory = std::ptr::null_mut();
         let rc = unsafe { cu::cuImportExternalMemory(&mut ext_mem, &mem_desc) };
-        if let Err(err) = check_cuda(rc, "cuImportExternalMemory(OPAQUE_FD)") {
-            // Per CUDA Driver API spec, CUDA assumes FD ownership only on success.
-            unsafe {
-                libc::close(raw_fd);
-            }
-            return Err(err);
-        }
+        // Per CUDA Driver API spec, CUDA assumes FD ownership only on success;
+        // keeping `fd` as `OwnedFd` until after `check_cuda` ensures Drop
+        // closes it on any error or unwind.
+        check_cuda(rc, "cuImportExternalMemory(OPAQUE_FD)")?;
+        let _ = fd.into_raw_fd();
         Ok(Self {
             handle: Some(ext_mem),
         })
