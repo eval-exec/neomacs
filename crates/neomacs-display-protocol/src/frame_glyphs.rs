@@ -332,6 +332,7 @@ pub enum FrameGlyph {
 
     /// Video glyph (inline in buffer)
     Video {
+        fit_window: bool,
         window_id: DisplayWindowId,
         row_role: GlyphRowRole,
         clip_rect: Option<Rect>,
@@ -2333,6 +2334,7 @@ impl FrameGlyphBuffer {
     /// Add a video glyph
     pub fn add_video(&mut self, video_id: VideoId, x: f32, y: f32, width: f32, height: f32) {
         self.glyphs.push(FrameGlyph::Video {
+            fit_window: false,
             window_id: self.current_window_id,
             row_role: self.current_row_role,
             clip_rect: self.current_clip_rect,

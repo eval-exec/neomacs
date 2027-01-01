@@ -5301,7 +5301,12 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             DisplayMediaReplacementKind::EmptyImageSlice => {
                 unreachable!("empty image slices return before glyph construction")
             }
-            DisplayMediaReplacementKind::Video { video_id, opacity } => GlyphType::Video {
+            DisplayMediaReplacementKind::Video {
+                video_id,
+                opacity,
+                fit_window,
+            } => GlyphType::Video {
+                fit_window,
                 video_id,
                 width_cols,
                 opacity,

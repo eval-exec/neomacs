@@ -167,3 +167,18 @@ fn bordered_fractional_image_replay_snaps_to_device_texels_across_scales() {
         }
     }
 }
+
+#[test]
+#[cfg(feature = "video")]
+fn fitted_video_centers_the_display_aspect_ratio_in_each_window() {
+    use neomacs_display_protocol::Rect;
+    let video = VideoGeometry::packed(1440, 900);
+    assert_eq!(
+        super::fit_video_rect(Rect::new(10.0, 20.0, 640.0, 600.0), video),
+        Rect::new(10.0, 120.0, 640.0, 400.0)
+    );
+    assert_eq!(
+        super::fit_video_rect(Rect::new(10.0, 20.0, 960.0, 400.0), video),
+        Rect::new(170.0, 20.0, 640.0, 400.0)
+    );
+}

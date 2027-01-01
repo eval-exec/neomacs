@@ -27,6 +27,7 @@ fn nonowning_types() -> Vec<GlyphType> {
             presentation: crate::ImageGlyphPresentation::Texture,
         },
         GlyphType::Video {
+            fit_window: false,
             video_id: VideoId::new(23),
             width_cols: 4,
             opacity: 0.75,
@@ -315,6 +316,7 @@ fn complete_row_metadata_wire_and_storage_match_legacy_content() {
 fn copy_preserves_float_bits_and_shared_row_isolation() {
     let mut value = glyph(
         GlyphType::Video {
+            fit_window: false,
             video_id: VideoId::new(3),
             width_cols: 2,
             opacity: f32::from_bits(0x7fc0_1234),

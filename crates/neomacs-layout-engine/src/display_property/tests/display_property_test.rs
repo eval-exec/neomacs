@@ -563,6 +563,7 @@ fn display_replacement_property_accepts_only_matching_media_replacements() {
         shown: None,
     });
     let video = DisplayMediaReplacement::video(DisplayVideoItem {
+        fit_window: false,
         video_id: VideoId::new(2),
         width: 30.0,
         height: 40.0,

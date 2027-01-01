@@ -1041,7 +1041,7 @@ impl DisplayPropertyReplacementRowRenderRequest {
         B: LayoutBufferView,
         FS: crate::neovm_bridge::FaceServices,
     >(
-        self,
+        mut self,
         buffer: &B,
         state: &mut TextRowSourceRenderState<'_, FS>,
         face_ids: &mut FrameFaceAttempt,
@@ -1049,6 +1049,14 @@ impl DisplayPropertyReplacementRowRenderRequest {
         row_geometry: &mut DisplayRowGeometryState,
         active_face_state: &DisplayRowActiveFaceState,
     ) -> DisplayPropertyReplacementRowRender {
+        if let Some(bottom) = append_surface.body_bottom
+            && let DisplayPropertyReplacementSourceItem::Media(
+                DisplayReplacementMediaSourceResolution::Media(item),
+            ) = &mut self.append_request.item
+        {
+            let width = append_surface.right_edge() - self.append_request.start_position.x_px();
+            item.fit_video_to_window(width, bottom - row_geometry.y());
+        }
         let cursor_policy = self.append_request.cursor_policy();
         self.append_request
             .into_plan(buffer, state, active_face_state, face_ids)

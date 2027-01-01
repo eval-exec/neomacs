@@ -54,6 +54,7 @@ enum DisplayMediaKey {
     Loop,
     LoopCount,
     Autoplay,
+    FitWindow,
     Opacity,
     Xwidget,
     Id,
@@ -338,6 +339,7 @@ impl DisplayImageAscentPolicy {
 
 #[derive(Clone, Debug)]
 pub(crate) struct DisplayVideoLayout {
+    pub(crate) fit_window: bool,
     pub(crate) reference: DisplayVideoReference,
     pub(crate) width: f32,
     pub(crate) height: f32,
@@ -598,6 +600,7 @@ pub(crate) fn parse_display_video_layout(
     let mut width = fallback_width.max(1.0);
     let mut height = fallback_height.max(1.0);
     let mut opacity = 1.0;
+    let mut fit_window = false;
 
     let mut i = 1usize;
     while i + 1 < items.len() {
@@ -613,6 +616,7 @@ pub(crate) fn parse_display_video_layout(
                     height = parsed.max(1) as f32;
                 }
             }
+            Some(DisplayMediaKey::FitWindow) => fit_window = !value.is_nil(),
             Some(DisplayMediaKey::Opacity) => {
                 if let Some(number) = value.as_number_f64().filter(|number| number.is_finite()) {
                     opacity = number.clamp(0.0, 1.0) as f32;
@@ -625,6 +629,7 @@ pub(crate) fn parse_display_video_layout(
 
     let reference = parse_video_display_reference(&items, false)?;
     Some(DisplayVideoLayout {
+        fit_window,
         reference,
         width,
         height,

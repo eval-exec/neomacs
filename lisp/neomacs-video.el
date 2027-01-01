@@ -41,10 +41,14 @@
   "Native video playback in Neomacs."
   :group 'multimedia)
 
-(defcustom neomacs-video-mode-size '(960 . 540)
+(defcustom neomacs-video-mode-size nil
   "Display size used when visiting a video file.
-The value is a cons cell (WIDTH . HEIGHT) in pixels."
-  :type '(cons (integer :tag "Width") (integer :tag "Height"))
+With nil, fit the video to each window, preserving its aspect ratio.
+This uses `:fit-window' on buffer text.  Overlay strings, including
+`before-string', keep their specified or fallback dimensions.
+A cons cell (WIDTH . HEIGHT) requests a fixed size in pixels."
+  :type '(choice (const :tag "Fit to window" nil)
+                 (cons (integer :tag "Width") (integer :tag "Height")))
   :group 'neomacs-video)
 
 (defvar neomacs-video--players
@@ -169,7 +173,9 @@ Return the opaque video-session handle.  Point is left after the video."
     ;; complete byte range with one display object.
     (add-text-properties
      (point-min) (point-max)
-     `(display (video :id ,handle :width ,width :height ,height)
+     `(display (video :id ,handle ,@(if neomacs-video-mode-size
+                                        `(:width ,width :height ,height)
+                                      '(:fit-window t)))
                neomacs-video-id ,handle
                read-only t
                front-sticky (read-only)

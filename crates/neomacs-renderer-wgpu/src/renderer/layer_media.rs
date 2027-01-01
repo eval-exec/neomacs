@@ -312,6 +312,20 @@ pub(super) fn video_quad_vertices(
     })
 }
 
+#[cfg(feature = "video")]
+fn fit_video_rect(slot: Rect, geometry: neomacs_video::VideoGeometry) -> Rect {
+    let width = geometry.display_width.max(1) as f32;
+    let height = geometry.display_height.max(1) as f32;
+    let scale = (slot.width / width).min(slot.height / height);
+    let (width, height) = (width * scale, height * scale);
+    Rect::new(
+        slot.x + (slot.width - width) / 2.0,
+        slot.y + (slot.height - height) / 2.0,
+        width,
+        height,
+    )
+}
+
 /// Resolve scene geometry and native sampling metadata together from one
 /// immutable preparation. Root and child-frame paths share this operation so
 /// neither re-queries video state between vertex generation and binding.
@@ -332,6 +346,7 @@ pub(super) fn collect_prepared_video_quads_for_overlay(
                 return None;
             }
             let FrameGlyph::Video {
+                fit_window,
                 video_id,
                 x,
                 y,
@@ -345,14 +360,22 @@ pub(super) fn collect_prepared_video_quads_for_overlay(
                 return None;
             };
             let frame = draws.get(*video_id)?;
-            let x = *x + offset_x;
-            let y = *y + offset_y;
+            let mut slot = Rect::new(*x + offset_x, *y + offset_y, *width, *height);
+            if *fit_window {
+                slot = fit_video_rect(slot, frame.geometry());
+            }
             let translated_clip = clip_rect.map(|clip| Rect {
                 x: clip.x + offset_x,
                 y: clip.y + offset_y,
                 ..clip
             });
-            let clipped = clipped_media_rect(x, y, *width, *height, translated_clip.as_ref())?;
+            let clipped = clipped_media_rect(
+                slot.x,
+                slot.y,
+                slot.width,
+                slot.height,
+                translated_clip.as_ref(),
+            )?;
             Some(MediaQuad {
                 id: *video_id,
                 vertices: video_quad_vertices(

@@ -12996,6 +12996,7 @@ fn display_replacement_append_context_installs_video_replacements() {
     let active_face = test_active_face_state(FaceId::new(3), 8.0);
     let media_item = DisplayReplacementMediaSourceItem::new(
         DisplayMediaReplacement::video(DisplayVideoItem {
+            fit_window: false,
             video_id: VideoId::new(88),
             width: 80.0,
             height: 45.0,
@@ -13038,6 +13039,7 @@ fn display_replacement_append_context_installs_video_replacements() {
             assert!(matches!(
                 glyph.glyph_type,
                 neomacs_display_protocol::glyph_matrix::GlyphType::Video {
+                    fit_window: false,
                     video_id,
                     width_cols: 10,
                     opacity: 0.5,
