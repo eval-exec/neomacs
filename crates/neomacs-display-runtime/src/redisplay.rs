@@ -95,8 +95,20 @@ impl PreparedFrameDisplay {
         self,
         evaluator: &mut Context,
     ) -> Result<SealedFramePresentation, PresentationActivateError> {
-        self.ticket.activate(evaluator)?;
-        Ok(self.state)
+        // No renderer reports back for a presentation activated here, so the
+        // mouse targets of the one it replaces must be released now.
+        match self.ticket.activate(evaluator) {
+            Ok(replaced) => {
+                if let Some(replaced) = replaced {
+                    evaluator.retire_interaction_presentation(replaced.get());
+                }
+                Ok(self.state)
+            }
+            Err(error) => {
+                evaluator.retire_interaction_presentation(self.ticket.presentation.get());
+                Err(error)
+            }
+        }
     }
 
     pub fn discard(self, evaluator: &mut Context) -> FrameDisplayState {
@@ -1296,3 +1308,7 @@ impl neovm_core::emacs_core::eval::DisplayAuthority for RedisplayRuntime {
 #[cfg(test)]
 #[path = "redisplay/tests/engine_slot_test.rs"]
 mod engine_slot_tests;
+
+#[cfg(test)]
+#[path = "redisplay/tests/activation_retirement_test.rs"]
+mod activation_retirement_tests;
