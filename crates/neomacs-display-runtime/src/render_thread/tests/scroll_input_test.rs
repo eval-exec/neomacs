@@ -213,71 +213,52 @@ fn pixel_reversals_conserve_net_displacement() {
 }
 
 #[test]
-fn ns_factor_scales_only_pixel_deltas_and_preserves_fractional_conservation() {
+fn ns_pixel_deltas_stay_unscaled_and_truncate_toward_zero_with_conservation() {
     let mut input = ScrollInput::default();
     let mut t = target();
 
-    // Custom scaling: 0.5 and 2.0 on PixelDelta (scale = 2.0) on NS policy.
-    t.policy = ScrollInputPolicy::ns(0.5, true);
+    // `ns-scroll-event-delta-factor` is applied on the evaluator thread AFTER
+    // line counting (GNU `src/nsterm.m:7856-7915`), so `ScrollInput::convert`
+    // forwards unscaled logical pixels regardless of `delta_factor`.
+    for factor in [0.5, 2.0, 0.0, -0.5] {
+        t.policy = ScrollInputPolicy::ns(factor, true);
+        assert_eq!(
+            input.convert(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -8.0)),
+                t,
+                TouchPhase::Moved,
+                ScrollSource::Finger,
+            ),
+            ScrollOutcome::Emit(ScrollDelta::Pixels { x: 2.0, y: -4.0 }),
+            "factor={factor} must not scale pixel deltas before NS line counting"
+        );
+    }
+
+    // Truncating toward zero prevents a fractional 15.9px delta (31.8 physical
+    // at 2x scale) from rounding up across a 16px line boundary, while still
+    // conserving the fractional 0.9px remainder for subsequent events.
+    input.reset();
+    t.policy = ScrollInputPolicy::ns(1.0, true);
     assert_eq!(
         input.convert(
-            MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -8.0)),
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -31.8)),
             t,
             TouchPhase::Moved,
             ScrollSource::Finger,
         ),
-        ScrollOutcome::Emit(ScrollDelta::Pixels { x: 1.0, y: -2.0 })
+        ScrollOutcome::Emit(ScrollDelta::Pixels { x: 0.0, y: -15.0 })
     );
-
-    t.policy = ScrollInputPolicy::ns(2.0, true);
     assert_eq!(
         input.convert(
-            MouseScrollDelta::PixelDelta(PhysicalPosition::new(2.0, -4.0)),
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -0.2)),
             t,
             TouchPhase::Moved,
             ScrollSource::Finger,
         ),
-        ScrollOutcome::Emit(ScrollDelta::Pixels { x: 2.0, y: -4.0 })
+        ScrollOutcome::Emit(ScrollDelta::Pixels { x: 0.0, y: -1.0 })
     );
 
-    // Zero factor suppresses pixel scrolling for Lisp while remaining a valid
-    // buffered sample for raw consumers.
-    t.policy = ScrollInputPolicy::ns(0.0, true);
-    assert_eq!(
-        input.convert(
-            MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -8.0)),
-            t,
-            TouchPhase::Moved,
-            ScrollSource::Finger,
-        ),
-        ScrollOutcome::Buffered
-    );
-
-    // Negative factor reverses direction per GNU nsterm.m:7911-7915.
-    t.policy = ScrollInputPolicy::ns(-0.5, true);
-    assert_eq!(
-        input.convert(
-            MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -8.0)),
-            t,
-            TouchPhase::Moved,
-            ScrollSource::Finger,
-        ),
-        ScrollOutcome::Emit(ScrollDelta::Pixels { x: -1.0, y: 2.0 })
-    );
-
-    // Non-finite factor resets and drops rather than producing NaN/Inf.
-    t.policy = ScrollInputPolicy::ns(f64::NAN, true);
-    assert_eq!(
-        input.convert(
-            MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -8.0)),
-            t,
-            TouchPhase::Moved,
-            ScrollSource::Finger,
-        ),
-        ScrollOutcome::Suppress
-    );
-
-    // LineDelta and ContinuousLineDelta are unaffected by ns_factor.
+    // LineDelta and ContinuousLineDelta remain unaffected.
     t.policy = ScrollInputPolicy::ns(0.5, true);
     assert_eq!(
         input.convert(
@@ -305,7 +286,8 @@ fn ns_factor_scales_only_pixel_deltas_and_preserves_fractional_conservation() {
         ScrollOutcome::Emit(ScrollDelta::Pixels { x: 0.0, y: -16.0 })
     );
 
-    // Fractional conservation still holds under ns_factor = 0.5.
+    // Fractional conservation still holds across repeated micro-deltas.
+    input.reset();
     let mut sum = 0.0;
     for _ in 0..80 {
         if let ScrollOutcome::Emit(ScrollDelta::Pixels { y, .. }) = input.convert(
@@ -317,7 +299,7 @@ fn ns_factor_scales_only_pixel_deltas_and_preserves_fractional_conservation() {
             sum += y;
         }
     }
-    assert_eq!(sum, 10.0);
+    assert_eq!(sum, 20.0);
 }
 
 #[test]

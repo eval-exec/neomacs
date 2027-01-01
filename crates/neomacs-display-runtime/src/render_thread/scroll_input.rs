@@ -12,7 +12,9 @@
 //!   suppression and `ns-scroll-event-delta-factor` are statically inactive.
 
 use crate::thread_comm::ScrollDelta;
-use neomacs_display_protocol::{DisplayWindowId, ScrollInputPolicy, WheelTravel};
+use neomacs_display_protocol::{
+    DisplayWindowId, PlatformScrollPolicy, ScrollInputPolicy, WheelTravel,
+};
 use winit::event::{DeviceId, MouseScrollDelta, ScrollSource, TouchPhase};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,13 +122,10 @@ impl ScrollInput {
         }
         match units {
             Units::Pixels => {
-                let ns_factor = target.policy.ns_pixel_delta_factor();
-                if !ns_factor.is_finite() {
-                    self.reset_accumulator();
-                    return ScrollOutcome::Suppress;
-                }
-                x *= ns_factor;
-                y *= ns_factor;
+                // On macOS/NS, GNU `src/nsterm.m:7856-7915` coalesces and
+                // counts `lines` on the unscaled logical pixel delta and
+                // applies `ns-scroll-event-delta-factor` only to the emitted
+                // `(x . y)` pixel payload on the evaluator thread.
             }
             Units::Continuous => {
                 let x11_factor = target.policy.x11_delta_factor();
@@ -172,6 +171,9 @@ impl ScrollInput {
             self.reset_accumulator();
             self.context = Some((target, units));
         }
+        let truncate_to_zero = units == Units::Lines
+            || (units == Units::Pixels
+                && matches!(target.policy.platform, PlatformScrollPolicy::Ns { .. }));
         let mut output = [0.0; 2];
         for (axis, delta) in [x, y].into_iter().enumerate() {
             let sum = self.remainder[axis] + delta;
@@ -179,7 +181,11 @@ impl ScrollInput {
                 self.reset_accumulator();
                 return ScrollOutcome::Suppress;
             }
-            output[axis] = if units == Units::Lines {
+            // GNU NS holds precise deltas in C `int` accumulators
+            // (`src/nsterm.m:7825, 7843-7844`): truncating toward zero keeps a
+            // sub-line delta like 15.9px from rounding up across a 16px line
+            // boundary while still conserving fractional motion in `remainder`.
+            output[axis] = if truncate_to_zero {
                 sum.trunc()
             } else {
                 sum.round()

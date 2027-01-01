@@ -310,14 +310,16 @@ pub(crate) enum PixelScrollCoalescePolicy {
     /// column/line thresholds (`>=`), whole-step consumed pixel payload, and
     /// optional secondary axis on simultaneous diagonal threshold crossing.
     IndependentAxes { col_width: f64, line_height: f64 },
-    /// macOS AppKit (`src/nsterm.m:7823-7882`): single `line_height` for both
+    /// macOS AppKit (`src/nsterm.m:7823-7916`): single `line_height` for both
     /// axes (`ns-mwheel-line-height` if positive fixnum, else default frame
     /// line height), dominant-axis single emission that zeroes the orthogonal
-    /// accumulator, full accumulated delta payload, and
-    /// `ns-use-mwheel-acceleration` clamping (`lines = 1` when disabled).
+    /// accumulator, `ns-use-mwheel-acceleration` clamping (`lines = 1` when
+    /// disabled), and `ns-scroll-event-delta-factor` (`delta_factor`) applied
+    /// only to the reported `(pixel_x, pixel_y)` payload after line counting.
     NsTouchpad {
         line_height: f64,
         accelerate: bool,
+        delta_factor: f64,
         emission: NsTouchpadEmission,
     },
 }
@@ -368,6 +370,7 @@ impl PixelScrollCoalescer {
             PixelScrollCoalescePolicy::NsTouchpad {
                 line_height,
                 accelerate,
+                delta_factor,
                 emission,
             } => {
                 let step = line_height.max(1.0);
@@ -391,6 +394,16 @@ impl PixelScrollCoalescer {
                 };
                 let lines = (total.abs() / step).floor() as i64;
                 let line_count = Some(if accelerate { lines } else { lines.min(1) });
+                // GNU `src/nsterm.m:7911-7915`: apply `ns-scroll-event-delta-factor`
+                // to the reported `int x, y` payload only AFTER line counting and
+                // direction selection. Normalize `-0.0` to `0.0`.
+                let factor = if delta_factor.is_finite() {
+                    delta_factor
+                } else {
+                    1.0
+                };
+                let scaled = (total * factor).trunc();
+                let reported = if scaled == 0.0 { 0.0 } else { scaled };
                 self.reset();
                 let primary = if horizontal {
                     self.acc_x = remainder;
@@ -401,7 +414,7 @@ impl PixelScrollCoalescer {
                             WheelDirection::Right
                         },
                         line_count,
-                        pixel_x: total,
+                        pixel_x: reported,
                         pixel_y: 0.0,
                     }
                 } else {
@@ -414,7 +427,7 @@ impl PixelScrollCoalescer {
                         },
                         line_count,
                         pixel_x: 0.0,
-                        pixel_y: total,
+                        pixel_y: reported,
                     }
                 };
                 CoalescedScroll::Emit {

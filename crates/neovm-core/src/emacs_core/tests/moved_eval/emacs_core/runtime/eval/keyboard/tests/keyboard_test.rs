@@ -4268,6 +4268,30 @@ fn ns_touchpad_events_count_their_lines_without_coalescing() {
             assert_eq!(parts[4].cons_car().as_float(), Some(pixels.0), "{name}");
             assert_eq!(parts[4].cons_cdr().as_float(), Some(pixels.1), "{name}");
         }
+
+        // `ns-scroll-event-delta-factor` scales only the reported `(x . y)`
+        // pixel payload, never the line count (GNU `src/nsterm.m:7856-7915`).
+        eval.eval_str("(setq ns-scroll-event-delta-factor 2.0)")
+            .unwrap();
+        let scaled = eval
+            .handle_read_char_input_event(
+                InputEvent::PixelScroll {
+                    delta_x: 0.0,
+                    delta_y: -15.0,
+                    x: 22.0,
+                    y: 22.0,
+                    modifiers: Modifiers::none(),
+                    target_frame_id: frame_id.0,
+                    time: start.plus(std::time::Duration::from_millis(3000)),
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("uncoalesced -15px delta emits one event");
+        let scaled_parts = neovm_value::value::list_to_vec(&scaled).unwrap();
+        assert_eq!(scaled_parts[0].as_bare_symbol_name(), Some("wheel-down"));
+        assert_eq!(scaled_parts[3].as_fixnum(), Some(0));
+        assert_eq!(scaled_parts[4].cons_cdr().as_float(), Some(-30.0));
     });
 }
 

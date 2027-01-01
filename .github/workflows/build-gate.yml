@@ -346,7 +346,7 @@ jobs:
           cargo nextest run --locked -p neomacs-webview --features webview \
             --test native_macos \
             --no-tests=fail --success-output final 2>&1 | tee nextest-native-webview.txt
-          grep -E 'Summary \[.*\] 7 tests? run:' nextest-native-webview.txt
+          scripts/ci/assert-nextest-summary.sh nextest-native-webview.txt 7
 
       - name: cargo check opt-in macOS GUI test features
         if: ${{ !cancelled() && runner.os == 'macOS' }}

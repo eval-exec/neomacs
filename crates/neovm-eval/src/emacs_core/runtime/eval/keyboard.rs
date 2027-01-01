@@ -10703,9 +10703,11 @@ impl crate::emacs_core::eval::Context {
             let accelerate = self
                 .visible_variable_value_or_nil("ns-use-mwheel-acceleration")
                 .is_truthy();
+            let delta_factor = self.scroll_input_policy().ns_pixel_delta_factor();
             return PixelScrollCoalescePolicy::NsTouchpad {
                 line_height,
                 accelerate,
+                delta_factor,
                 emission: if coalesce {
                     NsTouchpadEmission::WholeLines
                 } else {
