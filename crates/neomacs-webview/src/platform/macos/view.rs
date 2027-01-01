@@ -28,9 +28,10 @@ use objc2_foundation::{
 };
 use objc2_web_kit::{
     WKBackForwardListItem, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction,
-    WKNavigationDelegate, WKOpenPanelParameters, WKScriptMessage, WKScriptMessageHandler,
-    WKUIDelegate, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+    WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKOpenPanelParameters,
+    WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKUserContentController, WKUserScript,
+    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKWindowFeatures,
 };
 
 use super::focus::{
@@ -128,6 +129,43 @@ define_class!(
             navigation: Option<&WKNavigation>,
         ) {
             self.publish_navigation(navigation, NavigationMilestone::Committed);
+        }
+
+        /// A response WebKit cannot display is a download: the load stops and
+        /// Lisp saves the file (nsxwidget.m:150-165).
+        #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
+        #[allow(non_snake_case)]
+        unsafe fn webView_decidePolicyForNavigationResponse_decisionHandler(
+            &self,
+            _web_view: &WKWebView,
+            response: &WKNavigationResponse,
+            decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
+        ) {
+            // SAFETY: WebKit passes a live response on the main thread.
+            if unsafe { response.canShowMIMEType() } {
+                decide.call((WKNavigationResponsePolicy::Allow,));
+                return;
+            }
+            decide.call((WKNavigationResponsePolicy::Cancel,));
+            run_objc_callback(|| {
+                // SAFETY: as above.
+                let response = unsafe { response.response() };
+                let text = |text: Option<Retained<NSString>>| {
+                    text.map(|text| text.to_string()).unwrap_or_default()
+                };
+                let ivars = self.ivars();
+                ivars
+                    .events
+                    .borrow_mut()
+                    .push(WebViewEvent::DownloadRequested {
+                        id: ivars.id,
+                        generation: ivars.generation,
+                        uri: text(response.URL().and_then(|url| url.absoluteString())),
+                        mime_type: text(response.MIMEType()),
+                        file_name: text(response.suggestedFilename()),
+                    });
+                ivars.wake.notify();
+            });
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]

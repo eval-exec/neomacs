@@ -585,6 +585,30 @@ mod page {
         );
     }
 
+    pub fn response_that_cannot_be_shown_is_reported_as_a_download() {
+        run(
+            &[
+                (
+                    "start.html",
+                    "<!doctype html><title>start</title><a href=data.neoprobe>data</a>",
+                ),
+                ("data.neoprobe", "data"),
+            ],
+            Case {
+                script: "document.querySelector('a').click()",
+                expected: |event| {
+                    matches!(
+                        event,
+                        WebViewEvent::DownloadRequested { uri, mime_type, file_name, .. }
+                            if uri.ends_with("/data.neoprobe")
+                                && mime_type == "application/octet-stream"
+                                && file_name == "data.neoprobe"
+                    )
+                },
+            },
+        );
+    }
+
     fn titled_next(event: &WebViewEvent) -> bool {
         matches!(event, WebViewEvent::TitleChanged { title, .. } if title == "next")
     }
@@ -641,6 +665,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "cancelling_the_file_panel_cancels_the_file_input",
         page::cancelling_the_file_panel_cancels_the_file_input,
+    ),
+    (
+        "response_that_cannot_be_shown_is_reported_as_a_download",
+        page::response_that_cannot_be_shown_is_reported_as_a_download,
     ),
 ];
 #[cfg(not(target_os = "macos"))]

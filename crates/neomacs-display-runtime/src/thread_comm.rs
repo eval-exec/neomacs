@@ -1852,6 +1852,9 @@ impl RenderComms {
                 }
                 neomacs_webview::WebViewEvent::LoadChanged { .. } => "webview-load-changed",
                 neomacs_webview::WebViewEvent::LoadFinished { .. } => "webview-load-finished",
+                neomacs_webview::WebViewEvent::DownloadRequested { .. } => {
+                    "webview-download-requested"
+                }
                 neomacs_webview::WebViewEvent::ScriptFinished { .. } => "webview-script-finished",
                 neomacs_webview::WebViewEvent::ProcessFailed { .. } => "webview-process-failed",
                 neomacs_webview::WebViewEvent::FocusChanged { .. } => "webview-focus-changed",

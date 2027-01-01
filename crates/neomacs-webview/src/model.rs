@@ -573,6 +573,15 @@ pub enum WebViewEvent {
         generation: WebViewGeneration,
         navigation: Option<NavigationId>,
     },
+    /// The browser received a response it cannot display and dropped it. Lisp
+    /// decides whether and where to save it.
+    DownloadRequested {
+        id: WebViewId,
+        generation: WebViewGeneration,
+        uri: String,
+        mime_type: String,
+        file_name: String,
+    },
     ScriptFinished {
         view: WebViewId,
         generation: WebViewGeneration,
@@ -615,6 +624,7 @@ impl WebViewEvent {
             | Self::LoadProgressChanged { id, generation, .. }
             | Self::LoadChanged { id, generation, .. }
             | Self::LoadFinished { id, generation, .. }
+            | Self::DownloadRequested { id, generation, .. }
             | Self::ProcessFailed { id, generation, .. }
             | Self::FocusChanged { id, generation, .. }
             | Self::HistoryChanged { id, generation, .. } => (*id, *generation),
