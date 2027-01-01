@@ -829,6 +829,46 @@ fn frame_font_installation_invalidates_atlas_on_catalog_generation_change() {
     assert!(atlas.eviction_generation() > established);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_text_raster_options_invalidates_glyph_atlas_on_smoothing_change() {
+    use crate::AppKitTextRasterOptions;
+
+    let (_, _, mut atlas) = try_test_device_and_atlas()
+        .expect("macOS AppKit raster options test requires a real GPU adapter");
+
+    let default_opts = AppKitTextRasterOptions::default();
+    let thin_opts = AppKitTextRasterOptions::from_ns_settings(true, true);
+
+    let initial = atlas.eviction_generation();
+    atlas.set_appkit_text_raster_options(default_opts);
+    assert_eq!(
+        atlas.eviction_generation(),
+        initial,
+        "re-applying unchanged default AppKit raster options must not clear the atlas"
+    );
+
+    atlas.set_appkit_text_raster_options(thin_opts);
+    let after_thin = atlas.eviction_generation();
+    assert!(
+        after_thin > initial,
+        "enabling thin font smoothing must clear cached masks and advance eviction_generation"
+    );
+
+    atlas.set_appkit_text_raster_options(thin_opts);
+    assert_eq!(
+        atlas.eviction_generation(),
+        after_thin,
+        "re-applying unchanged thin smoothing options must not clear the atlas again"
+    );
+
+    atlas.set_appkit_text_raster_options(default_opts);
+    assert!(
+        atlas.eviction_generation() > after_thin,
+        "disabling thin font smoothing must clear cached masks and advance eviction_generation"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn frame_binding_restores_captured_pgtk_policy_across_cache_and_catalog_clears() {
