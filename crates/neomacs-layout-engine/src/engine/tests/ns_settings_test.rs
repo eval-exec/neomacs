@@ -117,3 +117,65 @@ fn isearch_in_the_selected_windows_buffer_is_published_as_the_web_view_key_polic
         );
     }
 }
+
+/// Setting or clearing `isearch-mode` alone (with no other visible change)
+/// must still invalidate `RedisplaySignature` so idle redisplay publishes the
+/// updated `WebViewKeyPolicy` to the AppKit render thread.
+#[test]
+fn isearch_mode_changes_invalidate_redisplay_signature() {
+    let (mut eval, frame, _, _) = incr_editing_frame("alpha\nbeta\n", 800, 240);
+    realize_test_gui_frame(&mut eval, frame);
+
+    let before = eval.redisplay_signature();
+    eval.eval_str(
+        "(save-current-buffer (set-buffer (window-buffer))
+           (set (make-local-variable 'isearch-mode) t))",
+    )
+    .expect("enable isearch-mode");
+    let during = eval.redisplay_signature();
+    assert_ne!(
+        before, during,
+        "enabling isearch-mode in the selected window's buffer must change RedisplaySignature"
+    );
+    assert!(
+        before
+            .moved_fields(&during)
+            .iter()
+            .any(|field| field == "webview_key_policy"),
+        "expected webview_key_policy in moved_fields"
+    );
+
+    eval.eval_str(
+        "(save-current-buffer (set-buffer (window-buffer))
+           (set (make-local-variable 'isearch-mode) nil))",
+    )
+    .expect("disable isearch-mode");
+    let after = eval.redisplay_signature();
+    assert_ne!(
+        during, after,
+        "clearing isearch-mode in the selected window's buffer must change RedisplaySignature"
+    );
+    assert!(
+        during
+            .moved_fields(&after)
+            .iter()
+            .any(|field| field == "webview_key_policy"),
+        "expected webview_key_policy in moved_fields when clearing isearch-mode"
+    );
+
+    // Toggling `isearch-mode` in a non-selected buffer must not affect the policy.
+    let before_other = eval.redisplay_signature();
+    eval.eval_str(
+        "(save-current-buffer (set-buffer (get-buffer-create \" *elsewhere*\"))
+           (set (make-local-variable 'isearch-mode) t))",
+    )
+    .expect("toggle unrelated buffer isearch-mode");
+    let after_other = eval.redisplay_signature();
+    assert!(
+        !before_other
+            .moved_fields(&after_other)
+            .iter()
+            .any(|field| field == "webview_key_policy"),
+        "non-selected buffer isearch-mode must not move webview_key_policy"
+    );
+}

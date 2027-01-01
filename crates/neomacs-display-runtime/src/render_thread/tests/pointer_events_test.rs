@@ -696,3 +696,31 @@ fn older_ns_settings_revision_cannot_overwrite_newer_settings() {
     });
     assert_eq!(app.ns_settings, newer.settings);
 }
+
+#[cfg(all(target_os = "macos", feature = "webview"))]
+#[test]
+fn adopt_webview_key_policy_clears_stale_focus_and_ignores_older_revisions() {
+    use neomacs_display_protocol::{NsSettings, NsSettingsSnapshot, WebViewKeyPolicy};
+
+    let (mut app, _rx) = make_test_app();
+    let older = NsSettingsSnapshot::capture(NsSettings::default()).revision;
+    let newer = NsSettingsSnapshot::capture(NsSettings::default()).revision;
+    assert!(older.is_older_than(newer));
+
+    let target = neomacs_webview::WebViewInputTarget::new(
+        neomacs_webview::WebViewId(7),
+        neomacs_webview::WebViewGeneration(1),
+    );
+    app.focused_webview = Some(target);
+
+    // Adopting `EmacsKeepsKeys` clears any cached focused webview target.
+    app.adopt_webview_key_policy(newer, WebViewKeyPolicy::EmacsKeepsKeys);
+    assert_eq!(app.webview_key_policy_revision, newer);
+    assert_eq!(app.focused_webview, None);
+
+    // An older revision cannot regress `webview_key_policy_revision` or clobber focus.
+    app.focused_webview = Some(target);
+    app.adopt_webview_key_policy(older, WebViewKeyPolicy::EmacsKeepsKeys);
+    assert_eq!(app.webview_key_policy_revision, newer);
+    assert_eq!(app.focused_webview, Some(target));
+}

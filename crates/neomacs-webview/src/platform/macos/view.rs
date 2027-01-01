@@ -417,6 +417,12 @@ define_class!(
                     if let Some(emacs_view) = emacs_view {
                         if self.give_focus_back_to_emacs() {
                             self.hand_text_input_to(&emacs_view);
+                        } else if let Some(context) = self.inputContext() {
+                            // Even if AppKit refuses first-responder transfer,
+                            // deactivate the web view's text input context so
+                            // forwarding `keyDown:` cannot leak `insertText:`
+                            // back into the page input.
+                            context.deactivate();
                         }
                         emacs_view.keyDown(event);
                     }

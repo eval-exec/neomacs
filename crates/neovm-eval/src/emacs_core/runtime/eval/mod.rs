@@ -634,6 +634,10 @@ pub(crate) struct RedisplaySignature {
     /// Exact bitpack of `NsSettings` (4 bits) + `ScrollInputPolicy` platform
     /// tag & booleans (4 bits).
     platform_policy_flags: u8,
+    /// Selected window's `isearch-mode` key-routing policy for native web views
+    /// (packed into the padding between `platform_policy_flags` and
+    /// `scroll_delta_factor_bits`, preserving the 288-byte footprint).
+    webview_key_policy: neomacs_display_protocol::WebViewKeyPolicy,
     /// Exact IEEE-754 bits of the active backend's scroll delta factor.
     scroll_delta_factor_bits: u64,
     input_checkpoint: Vec<neomacs_display_protocol::input_progress::InputCheckpoint>,
@@ -715,6 +719,7 @@ impl RedisplaySignature {
         {
             moved.push("platform_policy".to_string());
         }
+        field!(webview_key_policy);
         field!(input_checkpoint);
         field!(selected_frame);
         field!(selected_window);

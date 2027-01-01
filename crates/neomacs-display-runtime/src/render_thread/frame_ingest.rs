@@ -623,6 +623,13 @@ impl RenderApp {
             return;
         }
         self.webview_key_policy_revision = self.webview_key_policy_revision.max(revision);
+        if policy == neomacs_display_protocol::WebViewKeyPolicy::EmacsKeepsKeys {
+            // While `isearch-mode` is active, `EmacsWebView::keyDown:` returns
+            // AppKit first responder to the Emacs view. Clear the renderer's
+            // cached focus target so clicking the same web view after search
+            // exits is not deduplicated against a stale target.
+            self.focused_webview = None;
+        }
         if let Some(system) = self.webview_system.as_mut() {
             system.set_key_policy(policy);
         }

@@ -1731,6 +1731,7 @@ impl Context {
             has_active_minibuffer_window: self.active_minibuffer_window.is_some(),
             has_minibuffer_selected_window: self.minibuffer_selected_window.is_some(),
             platform_policy_flags,
+            webview_key_policy: self.webview_key_policy(),
             scroll_delta_factor_bits,
             input_checkpoint: self.input_progress.checkpoint(),
             selected_frame,
