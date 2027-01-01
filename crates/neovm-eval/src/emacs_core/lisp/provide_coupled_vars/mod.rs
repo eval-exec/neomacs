@@ -411,7 +411,7 @@ pub(crate) static PROVIDE_COUPLED_VARIABLES: &[ProvideCoupledVariable] = &[
     absent("ns-input-line", &[Ns], "nsterm.m:11543"),
     absent("ns-input-spi-arg", &[Ns], "nsterm.m:11551"),
     absent("ns-input-spi-name", &[Ns], "nsterm.m:11547"),
-    absent("ns-mwheel-line-height", &[Ns], "nsterm.m:11683"),
+    absent("ns-mwheel-line-height", &[Ns], "nsterm.m:11683").ns_bound(NS_SURFACE),
     absent("ns-reg-to-script", &[Ns], "nsfont.m:1749"),
     absent("ns-right-alternate-modifier", &[Ns], "nsterm.m:11573").ns_bound(NS_SURFACE),
     absent("ns-right-command-modifier", &[Ns], "nsterm.m:11598").ns_bound(NS_SURFACE),
