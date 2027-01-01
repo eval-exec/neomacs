@@ -709,13 +709,18 @@ fn adopt_webview_key_policy_ignores_older_and_unordered_revisions() {
     let newer = NsSettingsSnapshot::capture(NsSettings::default()).revision;
     assert!(older.is_older_than(newer));
 
-    app.adopt_webview_key_policy(newer, WebViewKeyPolicy::EmacsKeepsKeys);
+    assert!(app.adopt_webview_key_policy(newer, WebViewKeyPolicy::EmacsKeepsKeys));
     assert_eq!(app.webview_key_policy_revision, newer);
+    assert_eq!(app.webview_key_policy, WebViewKeyPolicy::EmacsKeepsKeys);
 
-    // An older or unordered revision cannot regress `webview_key_policy_revision`.
-    app.adopt_webview_key_policy(older, WebViewKeyPolicy::AskPage);
+    // Older and unordered revisions must be rejected without replacing the adopted policy.
+    assert!(!app.adopt_webview_key_policy(older, WebViewKeyPolicy::AskPage));
     assert_eq!(app.webview_key_policy_revision, newer);
+    assert_eq!(app.webview_key_policy, WebViewKeyPolicy::EmacsKeepsKeys);
 
-    app.adopt_webview_key_policy(NsSettingsRevision::UNORDERED, WebViewKeyPolicy::AskPage);
+    assert!(
+        !app.adopt_webview_key_policy(NsSettingsRevision::UNORDERED, WebViewKeyPolicy::AskPage,)
+    );
     assert_eq!(app.webview_key_policy_revision, newer);
+    assert_eq!(app.webview_key_policy, WebViewKeyPolicy::EmacsKeepsKeys);
 }

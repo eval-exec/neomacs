@@ -1618,7 +1618,9 @@ pub(super) struct RenderApp {
     pub(super) ns_settings: neomacs_display_protocol::NsSettings,
     #[cfg(target_os = "macos")]
     pub(super) ns_settings_revision: neomacs_display_protocol::NsSettingsRevision,
-    /// The newest frame revision whose web view key policy was adopted.
+    /// The newest adopted web view key policy and its frame revision.
+    #[cfg(all(target_os = "macos", feature = "webview"))]
+    pub(super) webview_key_policy: neomacs_display_protocol::WebViewKeyPolicy,
     #[cfg(all(target_os = "macos", feature = "webview"))]
     pub(super) webview_key_policy_revision: neomacs_display_protocol::NsSettingsRevision,
     #[cfg(target_os = "macos")]
@@ -1871,6 +1873,8 @@ impl RenderApp {
             ns_settings: neomacs_display_protocol::NsSettings::default(),
             #[cfg(target_os = "macos")]
             ns_settings_revision: neomacs_display_protocol::NsSettingsRevision::UNORDERED,
+            #[cfg(all(target_os = "macos", feature = "webview"))]
+            webview_key_policy: neomacs_display_protocol::WebViewKeyPolicy::default(),
             #[cfg(all(target_os = "macos", feature = "webview"))]
             webview_key_policy_revision: neomacs_display_protocol::NsSettingsRevision::UNORDERED,
             #[cfg(target_os = "macos")]

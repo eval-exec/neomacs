@@ -407,7 +407,9 @@ impl RenderApp {
                 }
             } else {
                 match neomacs_webview::WebViewSystem::new(config, self.webview_wake.clone()) {
-                    Ok(system) => {
+                    Ok(mut system) => {
+                        #[cfg(target_os = "macos")]
+                        system.set_key_policy(self.webview_key_policy);
                         self.webview_system = Some(system);
                         // GNU re-claims SIGCHLD after WebKit/Glib touch it
                         // (src/xwidget.c:382, :3128, :4281, :4303); the WPE
