@@ -44,6 +44,8 @@
 (defcustom neomacs-video-mode-size nil
   "Display size used when visiting a video file.
 With nil, fit the video to each window, preserving its aspect ratio.
+This uses `:fit-window' on buffer text.  Overlay strings, including
+`before-string', keep their specified or fallback dimensions.
 A cons cell (WIDTH . HEIGHT) requests a fixed size in pixels."
   :type '(choice (const :tag "Fit to window" nil)
                  (cons (integer :tag "Width") (integer :tag "Height")))

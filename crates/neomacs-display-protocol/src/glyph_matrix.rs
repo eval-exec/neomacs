@@ -118,6 +118,7 @@ pub enum GlyphType {
     /// Inline video, represented by the same row primitive that reserves its
     /// layout slot.
     Video {
+        #[serde(default)]
         fit_window: bool,
         video_id: VideoId,
         width_cols: u16,

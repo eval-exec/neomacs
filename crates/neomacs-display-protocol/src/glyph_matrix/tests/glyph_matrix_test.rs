@@ -3650,3 +3650,19 @@ fn materialize_with_media_collects_deduplicated_images_and_videos_and_streams_te
     let (_, empty_media) = text_only.materialize_with_media();
     assert!(empty_media.is_empty());
 }
+
+#[test]
+fn legacy_video_glyph_defaults_to_fixed_size() {
+    let glyph = GlyphType::Video {
+        video_id: VideoId::new(42),
+        width_cols: 10,
+        opacity: 1.0,
+        fit_window: false,
+    };
+    let mut legacy = serde_json::to_value(&glyph).unwrap();
+    legacy["Video"]
+        .as_object_mut()
+        .unwrap()
+        .remove("fit_window");
+    assert_eq!(serde_json::from_value::<GlyphType>(legacy).unwrap(), glyph);
+}

@@ -1049,13 +1049,13 @@ impl DisplayPropertyReplacementRowRenderRequest {
         row_geometry: &mut DisplayRowGeometryState,
         active_face_state: &DisplayRowActiveFaceState,
     ) -> DisplayPropertyReplacementRowRender {
-        if let Some(height) = append_surface.body_height
+        if let Some(bottom) = append_surface.body_bottom
             && let DisplayPropertyReplacementSourceItem::Media(
                 DisplayReplacementMediaSourceResolution::Media(item),
             ) = &mut self.append_request.item
         {
             let width = append_surface.right_edge() - self.append_request.start_position.x_px();
-            item.fit_video_to_window(width, height);
+            item.fit_video_to_window(width, bottom - row_geometry.y());
         }
         let cursor_policy = self.append_request.cursor_policy();
         self.append_request

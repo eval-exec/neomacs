@@ -18778,8 +18778,7 @@ fn layout_frame_rust_emits_inline_video_glyphs_for_display_video_specs() {
     assert!(requests[0].autoplay);
 }
 
-#[test]
-fn window_fitted_video_uses_the_narrow_window_body() {
+fn fitted_video_slot(prefix: &str) -> (f32, f32, f32) {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let video_requests = Arc::new(Mutex::new(Vec::new()));
     eval.set_display_host(Box::new(RecordingImageDisplayHost {
@@ -18795,11 +18794,11 @@ fn window_fitted_video_uses_the_narrow_window_body() {
         .id();
     {
         let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
-        buf.insert("V");
+        buf.insert(&format!("{prefix}V"));
         buf.goto_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(0));
         buf.put_text_property(
-            0,
-            1,
+            prefix.len(),
+            prefix.len() + 1,
             Value::symbol("display"),
             Value::list(vec![
                 Value::symbol("video"),
@@ -18829,21 +18828,40 @@ fn window_fitted_video_uses_the_narrow_window_body() {
         .as_ref()
         .expect("frame display state");
     let presentation = state.materialize();
-    let (width, height) = presentation
+    presentation
         .glyphs
         .iter()
         .find_map(|glyph| match glyph {
             FrameGlyph::Video {
                 fit_window: true,
+                y,
                 width,
                 height,
                 ..
-            } => Some((*width, *height)),
+            } => Some((*y, *width, *height)),
             _ => None,
         })
-        .expect("video must remain visible below the former 960px default");
+        .expect("video must remain visible below the former 960px default")
+}
+
+// Layout reserves the slot. The renderer test
+// `fitted_video_centers_the_display_aspect_ratio_in_each_window` checks the picture.
+#[test]
+fn window_fitted_video_uses_the_narrow_window_body() {
+    let (_, width, height) = fitted_video_slot("");
     assert!((250.0..=320.0).contains(&width), "width: {width}");
     assert!((40.0..120.0).contains(&height), "height: {height}");
+}
+
+#[test]
+fn window_fitted_video_below_text_stops_at_the_body_bottom() {
+    let (top, _, full) = fitted_video_slot("");
+    let (y, _, remaining) = fitted_video_slot("line\n");
+    assert!(y > top);
+    assert!(
+        (y + remaining - top - full).abs() <= 1.0,
+        "{y}+{remaining} vs {top}+{full}"
+    );
 }
 
 #[test]
