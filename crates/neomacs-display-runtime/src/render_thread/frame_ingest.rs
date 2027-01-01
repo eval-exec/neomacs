@@ -610,20 +610,29 @@ impl RenderApp {
         self.update_menu_bar_visibility();
     }
 
-    /// Clear any cached focused webview target when Emacs takes key routing for
-    /// `isearch-mode`, so clicking the same web view after search exits is not
-    /// deduplicated against a stale target.
+    /// Revision-gated adoption of `WebViewKeyPolicy`: ignores any revision older
+    /// than `*current_revision`, advances `*current_revision`, and clears any
+    /// cached focused webview target when Emacs takes key routing for
+    /// `isearch-mode` (so clicking the same web view after search exits is not
+    /// deduplicated against a stale target).
     #[cfg(any(test, all(target_os = "macos", feature = "webview")))]
-    pub(super) fn clear_stale_webview_focus_for_policy<T>(
+    pub(super) fn adopt_webview_key_policy_state<T>(
+        current_revision: &mut neomacs_display_protocol::NsSettingsRevision,
         focused_webview: &mut Option<T>,
+        revision: neomacs_display_protocol::NsSettingsRevision,
         policy: neomacs_display_protocol::WebViewKeyPolicy,
-    ) {
+    ) -> bool {
+        if revision.is_older_than(*current_revision) {
+            return false;
+        }
+        *current_revision = (*current_revision).max(revision);
         match policy {
             neomacs_display_protocol::WebViewKeyPolicy::EmacsKeepsKeys => {
                 *focused_webview = None;
             }
             neomacs_display_protocol::WebViewKeyPolicy::AskPage => {}
         }
+        true
     }
 
     /// Hand the web views the evaluator's answer about `isearch-mode`
@@ -635,11 +644,14 @@ impl RenderApp {
         revision: neomacs_display_protocol::NsSettingsRevision,
         policy: neomacs_display_protocol::WebViewKeyPolicy,
     ) {
-        if revision.is_older_than(self.webview_key_policy_revision) {
+        if !Self::adopt_webview_key_policy_state(
+            &mut self.webview_key_policy_revision,
+            &mut self.focused_webview,
+            revision,
+            policy,
+        ) {
             return;
         }
-        self.webview_key_policy_revision = self.webview_key_policy_revision.max(revision);
-        Self::clear_stale_webview_focus_for_policy(&mut self.focused_webview, policy);
         if let Some(system) = self.webview_system.as_mut() {
             system.set_key_policy(policy);
         }
