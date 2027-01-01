@@ -57,6 +57,7 @@ struct Session<F, S> {
     mailbox: PresentationFrameQueue<crate::backend::DecodedFrame<F>>,
     sampled: Option<S>,
     clock: Option<PlaybackClock>,
+    awaiting_seek_frame: bool,
     epoch: PlaybackEpoch,
     output_generation: OutputGenerationState,
     diagnostics: SessionCounters,
@@ -231,6 +232,7 @@ impl<F, S> Session<F, S> {
             PlaybackAction::Seek(position) => {
                 self.epoch = self.epoch.next();
                 self.mailbox.clear();
+                self.awaiting_seek_frame = true;
                 if let Some(clock) = &mut self.clock {
                     clock.seek(position, now);
                 }
@@ -557,6 +559,7 @@ impl<P: Platform> VideoSystemImpl<P> {
                         mailbox: PresentationFrameQueue::default(),
                         sampled: None,
                         clock: None,
+                        awaiting_seek_frame: false,
                         epoch: PlaybackEpoch::INITIAL,
                         output_generation: OutputGenerationState::INITIAL,
                         diagnostics: SessionCounters::default(),
@@ -1184,7 +1187,9 @@ impl<P: Platform> VideoSystemImpl<P> {
                 if frame.timing.epoch < session.epoch {
                     return None;
                 }
-                if frame.timing.epoch > session.epoch {
+                // Seek already advanced the epoch before the decoder delivered its first frame.
+                if frame.timing.epoch > session.epoch || session.awaiting_seek_frame {
+                    session.awaiting_seek_frame = false;
                     session.epoch = frame.timing.epoch;
                     session.mailbox.clear();
                     if let Some(clock) = &mut session.clock {

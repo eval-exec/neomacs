@@ -574,6 +574,39 @@ fn h264_mp4_opens_and_decodes_on_linux_gstreamer() {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+
+        if frames > 0 {
+            // Seek within this half-second clip's first GOP. A key-unit seek
+            // returns to the start, behind the restored playback clock.
+            let target = crate::MediaTime::from_nanos(300_000_000);
+            decoder
+                .command(VideoCommand::Playback {
+                    id,
+                    action: crate::PlaybackAction::Seek(target),
+                })
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            'seek: loop {
+                assert!(Instant::now() < deadline, "no frame after seek");
+                for event in decoder.service(&VideoServiceRequest::new(Instant::now())) {
+                    match event {
+                        BackendEvent::Frame { frame, .. }
+                            if frame.timing.epoch > crate::PlaybackEpoch::INITIAL =>
+                        {
+                            assert!(
+                                frame.timing.pts.as_nanos() + 33_333_334 >= target.as_nanos(),
+                                "seek to {target:?} resumed at {:?}",
+                                frame.timing.pts
+                            );
+                            break 'seek;
+                        }
+                        BackendEvent::Failed { error, .. } => panic!("seek failed: {error}"),
+                        _ => {}
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         let _ = decoder.command(VideoCommand::Close { id });
         (opened, frames, failure)
     };

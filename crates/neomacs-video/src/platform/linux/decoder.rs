@@ -766,7 +766,7 @@ fn apply_command(
         WorkerCommand::Seek(position) => {
             pipeline
                 .seek_simple(
-                    gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+                    gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
                     gst::ClockTime::from_nseconds(position.as_nanos()),
                 )
                 .map_err(|error| format!("failed to seek video: {error}"))?;

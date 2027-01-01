@@ -1264,6 +1264,18 @@ fn seek_epoch_rejects_a_decoder_frame_from_before_the_discontinuity() {
 
     assert!(result.ready_frames.is_empty());
     assert_eq!(system.sampled(id), None);
+
+    // Even an accurate seek can take longer than a frame. Only the first
+    // current-epoch frame should anchor the clock, not the stale one above.
+    let mut first = fake_frame_with_duration(id, 8, 1_000, 40);
+    let BackendEvent::Frame { frame, .. } = &mut first else {
+        unreachable!();
+    };
+    frame.timing.epoch = PlaybackEpoch::INITIAL.next();
+    control.publish(first);
+    let result = system.service(now + Duration::from_nanos(3_000));
+    assert_eq!(result.ready_frames.len(), 1);
+    assert_eq!(system.session_diagnostics()[0].late_dropped_frames, 0);
 }
 
 #[test]
