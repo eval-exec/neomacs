@@ -89,3 +89,55 @@ fn killing_the_current_indirect_buffer_leaves_no_stale_mirror() {
         "the mirror left the killed indirect buffer's local limit"
     );
 }
+
+#[test]
+fn kill_buffer_detaches_and_gc_reclaims_treesit_parsers_end_to_end() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    eval.set_variable("kill-buffer-quit-windows", Value::T);
+    let json_sym = neovm_value::intern::intern("json");
+    eval.treesit_mut_for_test().cache_loaded_language(
+        json_sym,
+        neovm_text::emacs_core::treesit::LoadedLanguage::from_loaded_parts(
+            tree_sitter_json::LANGUAGE.into(),
+            None,
+            None,
+        ),
+    );
+    let doomed = eval.edit.buffers.create_buffer("*ts-kill-e2e-doomed*");
+    let survivor = eval.edit.buffers.create_buffer("*ts-kill-e2e-survivor*");
+    assert!(eval.edit.buffers.switch_current_unrecorded(survivor));
+    eval.edit
+        .buffers
+        .get_mut(doomed)
+        .expect("doomed buffer")
+        .insert("[1, 2, 3]");
+
+    let parser = neovm_eval::emacs_core::builtins::treesit::builtin_treesit_parser_create(
+        &mut eval,
+        &[Value::symbol("json"), Value::make_buffer(doomed), Value::T],
+    )
+    .expect("create parser on doomed buffer");
+    let parser_id = neovm_text::emacs_core::treesit::parser_id(parser).expect("parser id");
+    let _root = neovm_eval::emacs_core::builtins::treesit::builtin_treesit_parser_root_node(
+        &mut eval,
+        &[parser],
+    )
+    .expect("parse doomed buffer");
+    assert_eq!(eval.treesit_for_test().live_parser_count(), 1);
+
+    let killed =
+        builtin_kill_buffer(&mut eval, &[Value::make_buffer(doomed)]).expect("builtin_kill_buffer");
+    assert_eq!(killed, Value::T);
+    assert_eq!(
+        eval.treesit_for_test().live_parser_count(),
+        0,
+        "builtin_kill_buffer must detach killed buffer's parsers from the live index"
+    );
+
+    eval.gc_collect_exact();
+    assert!(
+        eval.treesit_for_test().parser(parser_id).is_none(),
+        "GC after builtin_kill_buffer must reclaim the unreachable parser"
+    );
+}

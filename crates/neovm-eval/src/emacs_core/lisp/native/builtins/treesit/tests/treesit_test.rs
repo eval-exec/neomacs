@@ -2867,10 +2867,22 @@ fn unreachable_nodes_and_compiled_queries_are_reclaimed_by_gc() {
     for _ in 0..32 {
         let q = builtin_treesit_query_compile(
             &mut eval,
-            &[Value::symbol("json"), Value::string("(number) @n")],
+            &[
+                Value::symbol("json"),
+                Value::string("(number) @n"),
+                Value::T,
+            ],
         )
-        .expect("compile transient query");
-        dead_query_ids.push(runtime::query_id(q).expect("transient query id"));
+        .expect("eagerly compile transient query");
+        let qid = runtime::query_id(q).expect("transient query id");
+        assert!(
+            eval.treesit
+                .query(qid)
+                .and_then(|entry| entry.compiled())
+                .is_some(),
+            "eager query compilation must populate the native compiled query before GC"
+        );
+        dead_query_ids.push(qid);
     }
 
     eval.gc_collect_exact();
@@ -2893,4 +2905,67 @@ fn unreachable_nodes_and_compiled_queries_are_reclaimed_by_gc() {
     }
     assert_eq!(eval.treesit.node_count(), 1);
     assert_eq!(eval.treesit.query_count(), 0);
+}
+
+#[test]
+fn gc_reclaiming_parse_string_scratch_buffer_when_current_or_indirect_keeps_live_current_buffer() {
+    let (mut eval, _seed) = eval_with_json_parser("[]");
+    let survivor = eval.edit.buffers.current_buffer_id().expect("survivor");
+    let root_slot = eval.save_eval_temp_roots();
+    let node =
+        builtin_treesit_parse_string(&mut eval, &[Value::string("[1, 2]"), Value::symbol("json")])
+            .expect("treesit-parse-string");
+    let node = root_val(&mut eval, node);
+    let parser = builtin_treesit_node_parser(&[node]).expect("node parser");
+    let scratch_id = builtin_treesit_parser_buffer(&mut eval, &[parser])
+        .expect("scratch buffer")
+        .as_buffer_id()
+        .expect("scratch buffer id");
+    // Make an indirect child of the scratch buffer, attach a parser to it, and
+    // select the indirect child as the current buffer before dropping the node.
+    let indirect_id = eval
+        .edit
+        .buffers
+        .create_indirect_buffer(scratch_id, " *ts-parse-string-indirect*", false)
+        .expect("indirect buffer");
+    let ind_parser = builtin_treesit_parser_create(
+        &mut eval,
+        &[
+            Value::symbol("json"),
+            Value::make_buffer(indirect_id),
+            Value::T,
+        ],
+    )
+    .expect("indirect parser");
+    let ind_parser_id = runtime::parser_id(ind_parser).expect("indirect parser id");
+    eval.set_current_buffer_unrecorded(indirect_id)
+        .expect("select indirect child");
+
+    // Drop the node root and collect: scratch buffer + indirect child must both
+    // die cleanly, current buffer must switch to a live survivor, and the
+    // indirect buffer's unheld parser must be detached (and reclaimed on the
+    // next collection).
+    eval.restore_eval_temp_roots(root_slot);
+    eval.gc_collect_exact();
+    assert!(
+        eval.edit.buffers.get(scratch_id).is_none(),
+        "scratch buffer must be retired on parser GC"
+    );
+    assert!(
+        eval.edit.buffers.get(indirect_id).is_none(),
+        "indirect child of scratch buffer must be retired with it"
+    );
+    let current = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("GC scratch retirement must preserve a live current buffer");
+    assert_eq!(current, survivor);
+    assert!(eval.edit.buffers.get(current).is_some());
+
+    eval.gc_collect_exact();
+    assert!(
+        eval.treesit.parser(ind_parser_id).is_none(),
+        "parser detached when indirect scratch child died must be reclaimed on subsequent GC"
+    );
 }
