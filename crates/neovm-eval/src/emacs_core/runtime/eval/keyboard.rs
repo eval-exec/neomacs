@@ -81,8 +81,8 @@ pub use crate::emacs_core::eval::data::command_loop::{
 };
 use crate::emacs_core::eval::data::mouse_clicks::{
     ButtonGesture, ClickCount, ClickFuzz, ClickPoint, ClickSource, CoalescedScroll,
-    CoalescedScrollStep, DoubleClickTime, PixelScrollCoalescePolicy, ReleasedButton,
-    WheelDirection, event_timestamp,
+    CoalescedScrollStep, DoubleClickTime, NsTouchpadEmission, PixelScrollCoalescePolicy,
+    ReleasedButton, WheelDirection, event_timestamp,
 };
 use neomacs_display_protocol::WheelTravel;
 use neomacs_display_protocol::frame_time::EventTime;
@@ -10666,16 +10666,14 @@ impl crate::emacs_core::eval::Context {
     /// `lineHeight` for both vertical and horizontal touchpad scrolling:
     /// `ns-mwheel-line-height` when it is a positive fixnum, otherwise the
     /// target frame's default line pixel height (never `char_width`), along
-    /// with `ns-use-mwheel-acceleration` for multi-line bursts. Off the NS
+    /// with `ns-use-mwheel-acceleration` for multi-line bursts. It counts the
+    /// lines whether or not `mwheel-coalesce-scroll-events` is set. Off the NS
     /// surface, `ns-mwheel-line-height` is ignored so shared init files cannot
     /// affect X11/Wayland/Windows scrolling.
     fn pixel_scroll_coalesce_policy(&self, target_frame_id: u64) -> PixelScrollCoalescePolicy {
         let coalesce = self
             .visible_variable_value_or_nil("mwheel-coalesce-scroll-events")
             .is_truthy();
-        if !coalesce {
-            return PixelScrollCoalescePolicy::Uncoalesced;
-        }
         let (col_width, default_line_height) = self
             .event_frame_id(target_frame_id)
             .and_then(|frame_id| self.frames.get(frame_id))
@@ -10699,7 +10697,15 @@ impl crate::emacs_core::eval::Context {
             return PixelScrollCoalescePolicy::NsTouchpad {
                 line_height,
                 accelerate,
+                emission: if coalesce {
+                    NsTouchpadEmission::WholeLines
+                } else {
+                    NsTouchpadEmission::EveryDelta
+                },
             };
+        }
+        if !coalesce {
+            return PixelScrollCoalescePolicy::Uncoalesced;
         }
         PixelScrollCoalescePolicy::IndependentAxes {
             col_width,

@@ -274,9 +274,9 @@ pub(crate) enum DragTrackingState {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CoalescedScrollStep {
     pub(crate) direction: WheelDirection,
-    /// Whole line/column steps scrolled (`Some(n)` when coalesced), or
-    /// `None` (Lisp `nil`, matching `pgtkterm.c:6298`) when
-    /// `mwheel-coalesce-scroll-events` is nil.
+    /// Whole line/column steps scrolled. Without coalescing it is `None`
+    /// (Lisp `nil`, as in `pgtkterm.c:6298`), except on macOS, where GNU
+    /// counts the lines either way (`nsterm.m:7856`, `:7871`).
     pub(crate) line_count: Option<i64>,
     pub(crate) pixel_x: f64,
     pub(crate) pixel_y: f64,
@@ -302,8 +302,9 @@ pub(crate) enum CoalescedScroll {
 /// Platform-specific pixel/touchpad scroll coalescing contract.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PixelScrollCoalescePolicy {
-    /// `mwheel-coalesce-scroll-events` is nil: emit every delta immediately
-    /// with `line_count: None` and reset any accumulated remainder.
+    /// `mwheel-coalesce-scroll-events` is nil outside macOS: emit every delta
+    /// immediately with `line_count: None` and reset any accumulated
+    /// remainder.
     Uncoalesced,
     /// Non-NS platforms (`pgtkterm.c` / X11 / Wayland / Windows): separate
     /// column/line thresholds (`>=`), whole-step consumed pixel payload, and
@@ -311,11 +312,24 @@ pub(crate) enum PixelScrollCoalescePolicy {
     IndependentAxes { col_width: f64, line_height: f64 },
     /// macOS AppKit (`src/nsterm.m:7823-7882`): single `line_height` for both
     /// axes (`ns-mwheel-line-height` if positive fixnum, else default frame
-    /// line height), strict `>` threshold, dominant-axis single emission that
-    /// zeroes the orthogonal accumulator, full accumulated delta payload with
-    /// C `%` remainder retention, and `ns-use-mwheel-acceleration` clamping
-    /// (`lines = 1` when disabled).
-    NsTouchpad { line_height: f64, accelerate: bool },
+    /// line height), dominant-axis single emission that zeroes the orthogonal
+    /// accumulator, full accumulated delta payload, and
+    /// `ns-use-mwheel-acceleration` clamping (`lines = 1` when disabled).
+    NsTouchpad {
+        line_height: f64,
+        accelerate: bool,
+        emission: NsTouchpadEmission,
+    },
+}
+
+/// When GNU's `nsterm.m` sends a touchpad event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NsTouchpadEmission {
+    /// `mwheel-coalesce-scroll-events` is non-nil: after more than one line
+    /// (strict `>`), keeping the C `%` remainder.
+    WholeLines,
+    /// It is nil: for every delta, so the line count can be 0.
+    EveryDelta,
 }
 
 /// Per-keyboard fractional pixel scroll accumulator for
@@ -354,68 +368,58 @@ impl PixelScrollCoalescer {
             PixelScrollCoalescePolicy::NsTouchpad {
                 line_height,
                 accelerate,
+                emission,
             } => {
                 let step = line_height.max(1.0);
+                if emission == NsTouchpadEmission::EveryDelta {
+                    // Coalescing was turned off: drop what it had kept.
+                    self.reset();
+                }
                 self.acc_x += delta_x;
                 self.acc_y += delta_y;
 
-                let abs_x = self.acc_x.abs();
-                let abs_y = self.acc_y.abs();
-                // GNU `src/nsterm.m:7849-7881`: dominant axis only, strict `>`
-                // against the shared `lineHeight`, report full accumulated
-                // delta before retaining `% lineHeight` and clearing the
-                // orthogonal axis, and clamp multi-line bursts when
-                // `ns-use-mwheel-acceleration` is nil.
-                if abs_x > abs_y && abs_x > step {
-                    let direction = if self.acc_x > 0.0 {
-                        WheelDirection::Left
-                    } else {
-                        WheelDirection::Right
-                    };
-                    let raw_lines = (abs_x / step).floor() as i64;
-                    let lines = if !accelerate && raw_lines > 1 {
-                        1
-                    } else {
-                        raw_lines
-                    };
-                    let pixel_x = self.acc_x;
-                    self.acc_x %= step;
-                    self.acc_y = 0.0;
-                    CoalescedScroll::Emit {
-                        primary: CoalescedScrollStep {
-                            direction,
-                            line_count: Some(lines),
-                            pixel_x,
-                            pixel_y: 0.0,
-                        },
-                        secondary: None,
+                // GNU `src/nsterm.m:7849-7881`: only the dominant axis counts,
+                // and the event clears what the other one accumulated.
+                let horizontal = self.acc_x.abs() > self.acc_y.abs();
+                let total = if horizontal { self.acc_x } else { self.acc_y };
+                let remainder = match emission {
+                    NsTouchpadEmission::WholeLines if total.abs() <= step => {
+                        return CoalescedScroll::Absorbed;
                     }
-                } else if abs_y >= abs_x && abs_y > step {
-                    let direction = if self.acc_y > 0.0 {
-                        WheelDirection::Up
-                    } else {
-                        WheelDirection::Down
-                    };
-                    let raw_lines = (abs_y / step).floor() as i64;
-                    let lines = if !accelerate && raw_lines > 1 {
-                        1
-                    } else {
-                        raw_lines
-                    };
-                    let pixel_y = self.acc_y;
-                    self.acc_y %= step;
-                    self.acc_x = 0.0;
-                    CoalescedScroll::Emit {
-                        primary: CoalescedScrollStep {
-                            direction,
-                            line_count: Some(lines),
-                            pixel_x: 0.0,
-                            pixel_y,
+                    NsTouchpadEmission::WholeLines => total % step,
+                    NsTouchpadEmission::EveryDelta => 0.0,
+                };
+                let lines = (total.abs() / step).floor() as i64;
+                let line_count = Some(if accelerate { lines } else { lines.min(1) });
+                self.reset();
+                let primary = if horizontal {
+                    self.acc_x = remainder;
+                    CoalescedScrollStep {
+                        direction: if total > 0.0 {
+                            WheelDirection::Left
+                        } else {
+                            WheelDirection::Right
                         },
-                        secondary: None,
+                        line_count,
+                        pixel_x: total,
+                        pixel_y: 0.0,
                     }
                 } else {
-                    CoalescedScroll::Absorbed
+                    self.acc_y = remainder;
+                    CoalescedScrollStep {
+                        direction: if total > 0.0 {
+                            WheelDirection::Up
+                        } else {
+                            WheelDirection::Down
+                        },
+                        line_count,
+                        pixel_x: 0.0,
+                        pixel_y: total,
+                    }
+                };
+                CoalescedScroll::Emit {
+                    primary,
+                    secondary: None,
                 }
             }
             PixelScrollCoalescePolicy::IndependentAxes {
