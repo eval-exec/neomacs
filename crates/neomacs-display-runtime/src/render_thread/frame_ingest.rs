@@ -610,6 +610,22 @@ impl RenderApp {
         self.update_menu_bar_visibility();
     }
 
+    /// Clear any cached focused webview target when Emacs takes key routing for
+    /// `isearch-mode`, so clicking the same web view after search exits is not
+    /// deduplicated against a stale target.
+    #[cfg(any(test, all(target_os = "macos", feature = "webview")))]
+    pub(super) fn clear_stale_webview_focus_for_policy<T>(
+        focused_webview: &mut Option<T>,
+        policy: neomacs_display_protocol::WebViewKeyPolicy,
+    ) {
+        match policy {
+            neomacs_display_protocol::WebViewKeyPolicy::EmacsKeepsKeys => {
+                *focused_webview = None;
+            }
+            neomacs_display_protocol::WebViewKeyPolicy::AskPage => {}
+        }
+    }
+
     /// Hand the web views the evaluator's answer about `isearch-mode`
     /// (`src/nsxwidget.m:246-253`), ignoring a frame older than the newest
     /// one already adopted.
@@ -623,13 +639,7 @@ impl RenderApp {
             return;
         }
         self.webview_key_policy_revision = self.webview_key_policy_revision.max(revision);
-        if policy == neomacs_display_protocol::WebViewKeyPolicy::EmacsKeepsKeys {
-            // While `isearch-mode` is active, `EmacsWebView::keyDown:` returns
-            // AppKit first responder to the Emacs view. Clear the renderer's
-            // cached focus target so clicking the same web view after search
-            // exits is not deduplicated against a stale target.
-            self.focused_webview = None;
-        }
+        Self::clear_stale_webview_focus_for_policy(&mut self.focused_webview, policy);
         if let Some(system) = self.webview_system.as_mut() {
             system.set_key_policy(policy);
         }
