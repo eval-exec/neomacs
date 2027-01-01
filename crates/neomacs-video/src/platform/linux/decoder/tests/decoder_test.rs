@@ -500,6 +500,30 @@ fn opaque_xrgb_dmabufs_do_not_enter_the_alpha_sampling_pipeline() {
 }
 
 #[test]
+fn frame_pts_follows_stream_time_at_open_and_after_seek() {
+    use gstreamer::{ClockTime, FormattedSegment};
+
+    gstreamer::init().unwrap();
+    let mut segment = FormattedSegment::<ClockTime>::new();
+    // Two frames of composition offset at 25 fps are not playback delay.
+    segment.set_start(ClockTime::from_mseconds(80));
+    let pts = |segment: &FormattedSegment<ClockTime>, ms| {
+        super::stream_pts(
+            Some(segment.upcast_ref()),
+            Some(ClockTime::from_mseconds(ms)),
+        )
+        .as_nanos()
+    };
+    assert_eq!(pts(&segment, 80), 0);
+    assert_eq!(pts(&segment, 120), 40_000_000);
+
+    // Stream time, unlike running time, retains the seek position.
+    segment.set_start(ClockTime::from_mseconds(2080));
+    segment.set_time(ClockTime::from_seconds(2));
+    assert_eq!(pts(&segment, 2080), 2_000_000_000);
+}
+
+#[test]
 fn h264_mp4_opens_and_decodes_on_linux_gstreamer() {
     use super::GstreamerDecoder;
     use crate::backend::{BackendEvent, DecoderBackend};
