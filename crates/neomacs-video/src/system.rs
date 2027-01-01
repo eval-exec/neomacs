@@ -57,6 +57,7 @@ struct Session<F, S> {
     mailbox: PresentationFrameQueue<crate::backend::DecodedFrame<F>>,
     sampled: Option<S>,
     clock: Option<PlaybackClock>,
+    pending_seek_target: Option<MediaTime>,
     epoch: PlaybackEpoch,
     output_generation: OutputGenerationState,
     diagnostics: SessionCounters,
@@ -219,6 +220,7 @@ impl<F, S> Session<F, S> {
                 }
             }
             PlaybackAction::Stop => {
+                self.pending_seek_target = None;
                 self.epoch = self.epoch.next();
                 self.mailbox.clear();
                 self.desired_playing = false;
@@ -231,6 +233,7 @@ impl<F, S> Session<F, S> {
             PlaybackAction::Seek(position) => {
                 self.epoch = self.epoch.next();
                 self.mailbox.clear();
+                self.pending_seek_target = Some(position);
                 if let Some(clock) = &mut self.clock {
                     clock.seek(position, now);
                 }
@@ -557,6 +560,7 @@ impl<P: Platform> VideoSystemImpl<P> {
                         mailbox: PresentationFrameQueue::default(),
                         sampled: None,
                         clock: None,
+                        pending_seek_target: None,
                         epoch: PlaybackEpoch::INITIAL,
                         output_generation: OutputGenerationState::INITIAL,
                         diagnostics: SessionCounters::default(),
@@ -1184,7 +1188,26 @@ impl<P: Platform> VideoSystemImpl<P> {
                 if frame.timing.epoch < session.epoch {
                     return None;
                 }
-                if frame.timing.epoch > session.epoch {
+                // Some backends stamp old-position frames with the new epoch.
+                // Only compensate for seek latency near the
+                // target. Earlier samples still go through normal late dropping.
+                let mut anchor = frame.timing.epoch > session.epoch;
+                if let Some(target) = session.pending_seek_target {
+                    let pts = frame.timing.pts;
+                    // Allow two reordered frames plus rounding in raw decoder PTS,
+                    // but never let a long sample justify a large clock jump.
+                    let tolerance = frame
+                        .timing
+                        .duration
+                        .as_nanos()
+                        .saturating_mul(3)
+                        .min(250_000_000);
+                    anchor |= pts.as_nanos().abs_diff(target.as_nanos()) <= tolerance;
+                    if anchor || pts > target {
+                        session.pending_seek_target = None;
+                    }
+                }
+                if anchor {
                     session.epoch = frame.timing.epoch;
                     session.mailbox.clear();
                     if let Some(clock) = &mut session.clock {
@@ -1254,6 +1277,7 @@ impl<P: Platform> VideoSystemImpl<P> {
             BackendEvent::Looped { id, remaining } => {
                 let session = self.sessions.get_mut(&id)?;
                 session.loop_mode = remaining;
+                session.pending_seek_target = None;
                 session.epoch = session.epoch.next();
                 session.mailbox.clear();
                 if let Some(clock) = &mut session.clock {

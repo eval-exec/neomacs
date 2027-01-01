@@ -1229,8 +1229,7 @@ fn expired_frame_is_dropped_before_native_import() {
     assert_eq!(diagnostics[0].late_dropped_frames, 1);
 }
 
-#[test]
-fn seek_epoch_rejects_a_decoder_frame_from_before_the_discontinuity() {
+fn seeking_system(target: u64) -> (VideoSystemImpl<FakePlatform>, FakeControl, VideoId, Instant) {
     let id = VideoId::new(93);
     let (mut system, control) = fake_system();
     system
@@ -1253,17 +1252,55 @@ fn seek_epoch_rejects_a_decoder_frame_from_before_the_discontinuity() {
         .command_at(
             VideoCommand::Playback {
                 id,
-                action: super::PlaybackAction::Seek(MediaTime::from_nanos(1_000)),
+                action: super::PlaybackAction::Seek(MediaTime::from_nanos(target)),
             },
             now,
         )
         .unwrap();
+    (system, control, id, now)
+}
+
+#[test]
+fn seek_does_not_rewind_to_old_content_stamped_with_the_new_epoch() {
+    let (mut system, control, id, now) = seeking_system(60_000_000_000);
+    // A native backend may tag an old-position sample with the new epoch.
+    for (lease, pts, delay) in [(7, 1_000_000_000, 100), (8, 60_000_000_000, 200)] {
+        let mut event = fake_frame_with_duration(id, lease, pts, 40_000_000);
+        let BackendEvent::Frame { frame, .. } = &mut event else {
+            unreachable!()
+        };
+        frame.timing.epoch = PlaybackEpoch::INITIAL.next();
+        control.publish(event);
+        let result = system.service(now + Duration::from_millis(delay));
+        if lease == 7 {
+            assert!(result.ready_frames.is_empty());
+        } else {
+            assert_eq!(result.ready_frames.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn seek_epoch_rejects_a_decoder_frame_from_before_the_discontinuity() {
+    let (mut system, control, id, now) = seeking_system(1_000);
     control.publish(fake_frame(id, 7, 0));
 
     let result = system.service(now + Duration::from_nanos(2_000));
 
     assert!(result.ready_frames.is_empty());
     assert_eq!(system.sampled(id), None);
+
+    // Even an accurate seek can take longer than a frame. Only the first
+    // current-epoch frame should anchor the clock, not the stale one above.
+    let mut first = fake_frame_with_duration(id, 8, 1_000, 40);
+    let BackendEvent::Frame { frame, .. } = &mut first else {
+        unreachable!();
+    };
+    frame.timing.epoch = PlaybackEpoch::INITIAL.next();
+    control.publish(first);
+    let result = system.service(now + Duration::from_nanos(10_000));
+    assert_eq!(result.ready_frames.len(), 1);
+    assert_eq!(system.session_diagnostics()[0].late_dropped_frames, 0);
 }
 
 #[test]

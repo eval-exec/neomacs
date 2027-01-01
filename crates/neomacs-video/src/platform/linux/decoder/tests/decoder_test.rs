@@ -519,8 +519,10 @@ fn h264_mp4_opens_and_decodes_on_linux_gstreamer() {
         "neomacs-video-h264-regression-{}.mp4",
         std::process::id()
     ));
+    // Disable B-frame composition offsets so raw PTS and the seek target
+    // share a timeline. Keep inter frames to detect key-unit seeks.
     let pipeline = gstreamer::parse::launch(&format!(
-        "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1,format=I420 ! x264enc ! mp4mux ! filesink location={}",
+        "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1,format=I420 ! x264enc bframes=0 ! mp4mux ! filesink location={}",
         tmp_path.display()
     ))
     .unwrap();
@@ -571,6 +573,40 @@ fn h264_mp4_opens_and_decodes_on_linux_gstreamer() {
                 }
             }
             if frames == 0 && failure.is_none() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        if frames > 0 {
+            // Seek within this half-second clip's first GOP. A key-unit seek
+            // returns to the start, behind the restored playback clock.
+            let target = crate::MediaTime::from_nanos(300_000_000);
+            decoder
+                .command(VideoCommand::Playback {
+                    id,
+                    action: crate::PlaybackAction::Seek(target),
+                })
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            'seek: loop {
+                assert!(Instant::now() < deadline, "no frame after seek");
+                for event in decoder.service(&VideoServiceRequest::new(Instant::now())) {
+                    match event {
+                        BackendEvent::Frame { frame, .. }
+                            if frame.timing.epoch > crate::PlaybackEpoch::INITIAL =>
+                        {
+                            assert!(
+                                frame.timing.pts.as_nanos().abs_diff(target.as_nanos())
+                                    <= 33_333_334,
+                                "seek to {target:?} resumed at {:?}",
+                                frame.timing.pts
+                            );
+                            break 'seek;
+                        }
+                        BackendEvent::Failed { error, .. } => panic!("seek failed: {error}"),
+                        _ => {}
+                    }
+                }
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
