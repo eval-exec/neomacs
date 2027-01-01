@@ -369,6 +369,8 @@ mod macos_fontset_info_oracle;
 mod macos_native_menus;
 #[path = "macos_startup_geometry_oracle.rs"]
 mod macos_startup_geometry_oracle;
+#[path = "macos_string_newline_edit_oracle.rs"]
+mod macos_string_newline_edit_oracle;
 
 #[path = "macos_menu_bar_oracle.rs"]
 mod macos_menu_bar_oracle;

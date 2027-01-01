@@ -3532,8 +3532,17 @@ impl RetainedWindowMatrix {
             .iter()
             .take_while(|(_, row)| row_pointers_stable(row))
             .count();
-        let first_dirty = first_dirty_by_charpos.min(stable_prefix);
+        let mut first_dirty = first_dirty_by_charpos.min(stable_prefix);
         let pointer_shrunk_prefix = first_dirty < first_dirty_by_charpos;
+        // A row that follows a newline inside a display or overlay string
+        // starts in the middle of that string, but its buffer position is the
+        // string's anchor. Restarting the walk there would draw the whole
+        // string again below the rows it already has. Like GNU
+        // `try_window_id` (xdisp.c:22863-22866), move up past the rows that
+        // end in a newline from a string, to the row where that line begins.
+        while first_dirty > 0 && body[first_dirty - 1].1.ends_in_newline_from_string {
+            first_dirty -= 1;
+        }
         let mut reused_rows = Vec::with_capacity(first_dirty);
         let mut above_indices: rustc_hash::FxHashSet<i64> =
             rustc_hash::FxHashSet::with_capacity_and_hasher(first_dirty, Default::default());
