@@ -208,33 +208,74 @@ fn oracle_neither_editor_declares_the_names_ledger_190_deleted() {
     crate::common::assert_oracle_parity_expect(&form, expect);
 }
 
+/// Common xwidget subrs registered across both GTK3 (`linux-gtk3`) and Cocoa
+/// (`macos-ns`) builds in GNU Emacs 31.1 (`src/xwidget.c:3947-4015`).
+///
+/// `xwidget-webkit-load-html` and `xwidget-webkit-back-forward-list` are
+/// `#ifdef USE_GTK`-only in GNU 31.1 (`src/xwidget.c:3999-4003`), so they are
+/// included on Linux/GTK and excluded from the cross-platform macOS list.
+#[cfg(not(target_os = "macos"))]
+const XWIDGET_SHARED_SUBRS: &str = XWIDGET_SUBRS;
+#[cfg(target_os = "macos")]
+const XWIDGET_SHARED_SUBRS: &str = "
+  delete-xwidget-view get-buffer-xwidgets kill-xwidget
+  make-xwidget set-xwidget-buffer set-xwidget-plist
+  set-xwidget-query-on-exit-flag xwidget-buffer xwidget-info
+  xwidget-live-p xwidget-perform-lispy-event xwidgetp xwidget-plist
+  xwidget-query-on-exit-flag xwidget-resize xwidget-size-request
+  xwidget-view-info xwidget-view-lookup xwidget-view-model
+  xwidget-view-p xwidget-view-window
+  xwidget-webkit-estimated-load-progress xwidget-webkit-execute-script
+  xwidget-webkit-finish-search xwidget-webkit-goto-history
+  xwidget-webkit-goto-uri
+  xwidget-webkit-next-result xwidget-webkit-previous-result
+  xwidget-webkit-search xwidget-webkit-set-cookie-storage-file
+  xwidget-webkit-stop-loading xwidget-webkit-title xwidget-webkit-uri
+  xwidget-webkit-zoom
+";
+
 /// The xwidget subr surface follows the RUNNING build's feature.
 ///
-/// GNU compiles the whole of `src/xwidget.c` only under `HAVE_XWIDGETS`;
-/// this port keys the same names on its `xwidgets` cargo feature. When the
-/// feature is absent (the reference profiles) neither editor declares the
-/// subrs; when it is present (the macOS product through `webview`) the
-/// catalog must declare them -- an internal-agreement claim, since the
-/// reference GNU oracle has no --with-xwidgets.
+/// GNU compiles `src/xwidget.c` under `HAVE_XWIDGETS` (enabled on the
+/// `linux-gtk3` and `macos-ns` reference oracles; unsupported by GNU on
+/// `windows-w32`). This port keys the same names on its `xwidgets` cargo
+/// feature.
 #[test]
 fn oracle_xwidget_subr_surface_follows_the_running_feature() {
     if crate::obarray_runtime_surface::neovm_advertises_xwidget_internal() {
-        let neovm = crate::common::run_neovm_eval(
-            "(list (and (fboundp 'make-xwidget) t)
-                   (and (fboundp 'xwidgetp) t)
-                   (and (fboundp 'xwidget-webkit-goto-uri) t))",
-        )
-        .expect("neomacs eval should run");
-        assert_eq!(
-            neovm, "OK (t t t)",
-            "a build that advertises xwidget-internal must declare the xwidget subrs"
-        );
+        #[cfg(not(windows))]
+        {
+            let form = probe(XWIDGET_SHARED_SUBRS, "");
+            let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
+            crate::common::assert_oracle_parity_expect(&form, expect);
+        }
+        #[cfg(windows)]
+        {
+            let neovm = crate::common::run_neovm_eval(
+                "(list (and (fboundp 'make-xwidget) t)
+                       (and (fboundp 'xwidgetp) t)
+                       (and (fboundp 'xwidget-webkit-goto-uri) t))",
+            )
+            .expect("neomacs eval should run");
+            assert_eq!(
+                neovm, "OK (t t t)",
+                "a build that advertises xwidget-internal must declare the xwidget subrs"
+            );
+        }
         return;
     }
 
     let form = probe("start-kbd-macro", XWIDGET_SUBRS);
-    let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
-    crate::common::assert_oracle_parity_expect(&form, expect);
+    #[cfg(not(windows))]
+    {
+        let neovm = crate::common::run_neovm_eval(&form).expect("neomacs eval should run");
+        assert_eq!(neovm, "OK (nil nil t)");
+    }
+    #[cfg(windows)]
+    {
+        let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
+        crate::common::assert_oracle_parity_expect(&form, expect);
+    }
 }
 
 /// The capability answers behind the largest of those deletions agree, and are

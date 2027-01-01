@@ -590,6 +590,93 @@ fn gnu_oracle_ci_action_wires_the_shared_recipes_and_profile() {
 }
 
 #[test]
+fn gnu_oracle_enables_xwidgets_on_linux_and_macos_only() {
+    let build = gnu_oracle_build_recipe();
+    let check = gnu_oracle_check_recipe();
+    let action = gnu_oracle_ci_action();
+
+    let linux_build = build
+        .split("profile=linux-gtk3")
+        .nth(1)
+        .and_then(|tail| tail.split("esac").next())
+        .expect("linux-gtk3 configure branch");
+    assert!(
+        linux_build
+            .split_whitespace()
+            .any(|w| w == "--with-xwidgets"),
+        "linux-gtk3 oracle must configure --with-xwidgets"
+    );
+
+    let macos_ns_build = build
+        .split("profile=macos-ns")
+        .nth(1)
+        .and_then(|tail| tail.split("elif ").next())
+        .expect("macos-ns configure branch");
+    assert!(
+        macos_ns_build
+            .split_whitespace()
+            .any(|w| w == "--with-xwidgets"),
+        "macos-ns oracle must configure --with-xwidgets"
+    );
+
+    let windows_build = build
+        .split("profile=windows-w32")
+        .nth(1)
+        .and_then(|tail| tail.split(";;").next())
+        .expect("windows-w32 configure branch");
+    assert!(
+        !windows_build
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .any(|line| line.split_whitespace().any(|w| w == "--with-xwidgets")),
+        "windows-w32 oracle must not pass --with-xwidgets (unsupported by GNU Emacs 31.1 configure.ac)"
+    );
+
+    for profile_arm in ["linux-gtk3)", "macos-ns)"] {
+        let block = check
+            .split(profile_arm)
+            .nth(1)
+            .and_then(|tail| tail.split(";;").next())
+            .expect("oracle check profile block");
+        let want_section = block.split("for forbidden").next().expect("want loop");
+        assert!(
+            want_section.split_whitespace().any(|w| w == "XWIDGETS"),
+            "{profile_arm} must require XWIDGETS in check-gnu-oracle.sh"
+        );
+    }
+
+    let windows_check = check
+        .split("\n    windows-w32)\n")
+        .nth(1)
+        .and_then(|tail| tail.split("\n        ;;\n").next())
+        .expect("windows-w32 check block");
+    let windows_forbidden = windows_check
+        .split("for forbidden")
+        .nth(1)
+        .expect("windows-w32 forbidden loop");
+    assert!(
+        windows_forbidden
+            .split_whitespace()
+            .any(|w| w.trim_end_matches(';') == "XWIDGETS"),
+        "windows-w32 must forbid XWIDGETS in check-gnu-oracle.sh"
+    );
+
+    let dependency_step = action
+        .split("- name: Install the oracle's runtime dependencies")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    - name:").next())
+        .expect("unconditional runtime dependency step");
+    for package in ["libwebkit2gtk-4.1-dev", "libxcomposite-dev"] {
+        assert!(
+            dependency_step
+                .split_whitespace()
+                .any(|word| word == package),
+            "Linux oracle runtime deps must install {package} for --with-xwidgets"
+        );
+    }
+}
+
+#[test]
 fn cranelift_dependencies_are_workspace_owned_and_share_one_release_line() {
     let workspace_manifest = include_str!(concat!(env!("CARGO_WORKSPACE_DIR"), "/Cargo.toml"));
     let versions: Vec<(&str, &str)> = workspace_manifest

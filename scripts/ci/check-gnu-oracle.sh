@@ -160,7 +160,7 @@ missing=
 case $profile in
     linux-gtk3)
         for want in \
-            X11 GTK3 TREE_SITTER PDUMPER DBUS GSETTINGS \
+            X11 GTK3 XWIDGETS TREE_SITTER PDUMPER DBUS GSETTINGS \
             GNUTLS LIBXML2 GMP SQLITE3 \
             PNG JPEG GIF TIFF WEBP RSVG LCMS2 ZLIB XPM CAIRO HARFBUZZ FREETYPE; do
             case " $features " in
@@ -192,7 +192,7 @@ window-system mouse bindings that keep describe-bindings aligned."
         # libwebp; the AppKit native image API covers png/jpeg/gif/tiff/heic
         # (image.c:13147-13186, 13226-13246) and HAVE_NS covers xpm, so the C
         # image libraries are deliberately absent.
-        for want in NS PDUMPER KQUEUE GNUTLS LIBXML2 MODULES THREADS RSVG WEBP TREE_SITTER LCMS2 SQLITE3; do
+        for want in NS XWIDGETS PDUMPER KQUEUE GNUTLS LIBXML2 MODULES THREADS RSVG WEBP TREE_SITTER LCMS2 SQLITE3; do
             case " $features " in
                 *" $want "*) ;;
                 *) missing="$missing $want" ;;
@@ -221,7 +221,7 @@ syms_of_fontset and compares a GUI Neomacs against a batch GNU."
                 *) missing="$missing $want" ;;
             esac
         done
-        for forbidden in NATIVE_COMP X11 GTK3 NS PGTK GCONF GSETTINGS SOUND LIBSYSTEMD; do
+        for forbidden in NATIVE_COMP X11 GTK3 NS PGTK XWIDGETS GCONF GSETTINGS SOUND LIBSYSTEMD; do
             case " $features " in
                 *" $forbidden "*) missing="$missing -$forbidden" ;;
             esac
@@ -249,7 +249,7 @@ window-system-less (--without-x --without-ns), as characterized."
                 *) missing="$missing $want" ;;
             esac
         done
-        for forbidden in NATIVE_COMP NS PGTK GCONF SOUND LIBSYSTEMD DBUS LUCID MOTIF; do
+        for forbidden in NATIVE_COMP NS PGTK XWIDGETS GCONF SOUND LIBSYSTEMD DBUS LUCID MOTIF; do
             case " $features " in
                 *" $forbidden "*) missing="$missing -$forbidden" ;;
             esac
@@ -275,7 +275,7 @@ differs from the Linux reference."
                 *) missing="$missing $want" ;;
             esac
         done
-        for forbidden in NATIVE_COMP SOUND ACL X11 GTK3 PGTK NS DBUS; do
+        for forbidden in NATIVE_COMP SOUND ACL X11 GTK3 PGTK NS DBUS XWIDGETS; do
             case " $features " in
                 *" $forbidden "*) missing="$missing -$forbidden" ;;
             esac
@@ -426,6 +426,15 @@ if [[ $lazy_refs -eq 0 ]]; then
 the installed Lisp tree is not canonical byte-compiler output"
 fi
 echo "installed bindings.elc: $(wc -c <"$installed_bindings" | tr -d ' ') bytes, $lazy_refs lazy docstring references"
+
+if [[ $profile == linux-gtk3 || $profile == macos-ns ]]; then
+    "$emacs" --batch --quick --eval "(progn
+  (unless (featurep 'xwidget-internal)
+    (error \"GNU oracle lacks xwidget-internal feature\"))
+  (unless (and (fboundp 'make-xwidget) (subrp (symbol-function 'make-xwidget)))
+    (error \"GNU oracle lacks native make-xwidget primitive\")))" ||
+        fail "the oracle was built with XWIDGETS but lacks the native xwidget surface"
+fi
 
 if [[ $profile == linux-gtk3 ]]; then
     "$emacs" --batch --quick --eval "(progn

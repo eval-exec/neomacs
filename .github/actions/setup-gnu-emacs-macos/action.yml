@@ -47,7 +47,7 @@ inputs:
       recipe scripts; bump this only when something outside them changes the
       installed tree (an intentionally different Homebrew dependency set).
     required: false
-    default: "1"
+    default: "2"
   profile:
     description: >-
       The build-gnu-oracle.sh Darwin profile.  macos-ns is the CI reference
