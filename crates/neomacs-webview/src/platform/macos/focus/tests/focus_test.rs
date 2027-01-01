@@ -1,9 +1,35 @@
 use super::super::focus::{
     FOCUS_PROBE, FocusProbe, GIVE_UP_FOCUS_MESSAGE, GNU_XW_SCRIPT, HostEpoch,
-    KEY_DOWN_MESSAGE_HANDLER, KeyDownMessage, KeyRoute, focus_transition, key_down_message,
-    route_key,
+    KEY_DOWN_MESSAGE_HANDLER, KeyDownMessage, KeyEntry, KeyRoute, focus_transition,
+    key_down_message, key_entry, route_key,
 };
 use crate::FocusIntent;
+use neomacs_display_protocol::WebViewKeyPolicy;
+
+/// GNU nsxwidget.m:246-253: while `isearch-mode` is non-nil in the current
+/// buffer, `keyDown:` makes the Emacs view first responder and sends it the
+/// key before the page is asked anything.  Otherwise the probe decides.
+#[test]
+fn while_isearch_is_active_emacs_takes_the_key_without_asking_the_page() {
+    assert_eq!(
+        key_entry(WebViewKeyPolicy::EmacsKeepsKeys),
+        KeyEntry::ReturnFocusToEmacs
+    );
+    assert_eq!(key_entry(WebViewKeyPolicy::AskPage), KeyEntry::ProbePage);
+    assert_eq!(
+        key_entry(WebViewKeyPolicy::default()),
+        KeyEntry::ProbePage,
+        "a view that has heard nothing from the evaluator asks the page"
+    );
+    assert_eq!(
+        WebViewKeyPolicy::from_isearch_active(true),
+        WebViewKeyPolicy::EmacsKeepsKeys
+    );
+    assert_eq!(
+        WebViewKeyPolicy::from_isearch_active(false),
+        WebViewKeyPolicy::AskPage
+    );
+}
 
 /// GNU nsxwidget.m:262-278: the page keeps a key only when `xwHasFocus()`
 /// answered true; an error goes to Emacs; a nil result falls through GNU's

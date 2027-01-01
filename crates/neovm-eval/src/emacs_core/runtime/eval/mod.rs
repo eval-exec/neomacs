@@ -634,6 +634,10 @@ pub(crate) struct RedisplaySignature {
     /// Exact bitpack of `NsSettings` (4 bits) + `ScrollInputPolicy` platform
     /// tag & booleans (4 bits).
     platform_policy_flags: u8,
+    /// Selected window's `isearch-mode` key-routing policy for native web views
+    /// (packed into the padding between `platform_policy_flags` and
+    /// `scroll_delta_factor_bits`, preserving the 288-byte footprint).
+    webview_key_policy: neomacs_display_protocol::WebViewKeyPolicy,
     /// Exact IEEE-754 bits of the active backend's scroll delta factor.
     scroll_delta_factor_bits: u64,
     input_checkpoint: Vec<neomacs_display_protocol::input_progress::InputCheckpoint>,
@@ -715,6 +719,7 @@ impl RedisplaySignature {
         {
             moved.push("platform_policy".to_string());
         }
+        field!(webview_key_policy);
         field!(input_checkpoint);
         field!(selected_frame);
         field!(selected_window);
@@ -9511,6 +9516,31 @@ impl Context {
             }
             PlatformSurface::W32 => ScrollInputPolicy::generic(),
         }
+    }
+
+    /// Whether a native web view may ask its page about keys.  GNU's
+    /// `keyDown:` reads `isearch-mode` in the current buffer on the thread
+    /// that runs Lisp (`src/nsxwidget.m:246-248`); here the AppKit thread
+    /// cannot, so the answer is published with each frame.  The buffer read
+    /// is the selected window's, which is the current buffer whenever the
+    /// command loop is waiting for a key.
+    pub fn webview_key_policy(&self) -> neomacs_display_protocol::WebViewKeyPolicy {
+        let active = self
+            .frames
+            .selected_window()
+            .and_then(|window| window.buffer_id())
+            .and_then(|buffer| {
+                // `buffer-local-value` signals for a void variable; GNU's
+                // `buffer_local_value` answers `Qunbound`, which is "no".
+                buffer_local_value_in(
+                    self,
+                    Value::symbol("isearch-mode"),
+                    Value::make_buffer(buffer),
+                )
+                .ok()
+            })
+            .is_some_and(|value| value.is_truthy());
+        neomacs_display_protocol::WebViewKeyPolicy::from_isearch_active(active)
     }
 
     /// Snapshot the NS window variables, `nsterm.m`'s C globals. Off the NS
