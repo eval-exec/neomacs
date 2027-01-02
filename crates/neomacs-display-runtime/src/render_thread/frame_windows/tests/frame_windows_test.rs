@@ -2836,6 +2836,56 @@ fn a_frame_hidden_without_a_window_keeps_what_its_next_window_needs() {
     assert!(mgr.take_windows_to_open().is_empty(), "hidden once more");
 }
 
+/// A resize stores Emacs pixels, and a closed window left its own scale.
+#[test]
+fn a_hidden_frame_resized_at_scale_two_opens_at_the_size_lisp_asked_for() {
+    let mut mgr = GuiFrameWindowManager::new();
+    mgr.hidden_windows = HiddenWindowPolicy::Closed;
+    let mut state = hidden_window_state(7);
+    if let FrameLifecycle::Pending { scale_factor, .. } = &mut state.lifecycle {
+        *scale_factor = 2.0;
+    }
+    mgr.windows.insert(FrameKey::Adopted(7), state);
+    let outcome = mgr
+        .get_mut(7)
+        .expect("the state of the frame")
+        .request_inner_size(800, 600, None);
+    assert!(matches!(
+        outcome,
+        crate::render_thread::surface_resize::ResizeRequestOutcome::PendingRealization
+    ));
+    mgr.set_visibility(7, WindowVisibility::Visible);
+    let open = mgr.take_windows_to_open();
+    assert_eq!((open[0].width, open[0].height), (800, 600));
+}
+
+#[test]
+fn a_pointer_hidden_by_typing_stays_hidden_in_the_next_window() {
+    for hidden in [false, true] {
+        let mut mgr = GuiFrameWindowManager::new();
+        mgr.hidden_windows = HiddenWindowPolicy::Closed;
+        mgr.windows
+            .insert(FrameKey::Adopted(7), hidden_window_state(7));
+        mgr.get_mut(7)
+            .expect("the state of the frame")
+            .set_mouse_hidden_for_typing(hidden);
+        mgr.set_visibility(7, WindowVisibility::Visible);
+        assert_eq!(
+            mgr.take_windows_to_open()[0].mouse_hidden_for_typing,
+            hidden
+        );
+    }
+}
+
+/// Startup holds commands for the window it makes. A hidden frame has none
+/// to wait for, so a lost device must not hold them.
+#[test]
+fn only_a_frame_without_its_first_window_awaits_startup() {
+    let starting = test_window_state_with_focus(1, false);
+    assert!(starting.lifecycle.awaits_startup_window());
+    assert!(!hidden_window_state(1).lifecycle.awaits_startup_window());
+}
+
 /// GNU's pgtk build has made the toplevel when `make-frame` returns.
 #[test]
 fn a_frame_deleted_at_once_still_gets_its_window_where_lisp_counts_them() {
@@ -2874,6 +2924,7 @@ fn pending_window_stores_all_fields() {
         decorated: true,
         background: None,
         shown: ShowOrder::default(),
+        mouse_hidden_for_typing: false,
     };
 
     assert_eq!(pw.emacs_frame_id, 123);
@@ -2900,6 +2951,7 @@ fn pending_window_unicode_title() {
         decorated: true,
         background: None,
         shown: ShowOrder::default(),
+        mouse_hidden_for_typing: false,
     };
 
     assert!(pw.title.contains('\u{2014}')); // em dash

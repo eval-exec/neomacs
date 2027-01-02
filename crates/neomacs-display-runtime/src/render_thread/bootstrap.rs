@@ -4,6 +4,9 @@ use super::startup::{
 };
 use super::{RenderApp, SharedImageRenderState, SharedMonitorInfo, surface_readback};
 use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameNativeWindowState};
+use crate::render_thread::gpu_startup::{
+    ActiveStage, LostSurfaceFormat, PendingBackendStages, PreparedDevice, StartupStageOps,
+};
 use crate::render_thread::state::RenderGpuContext;
 use crate::thread_comm::{FrameRef, InputEvent, RenderCommand, RenderComms, WindowCommand};
 use neomacs_renderer_wgpu::WgpuRenderer;
@@ -16,6 +19,29 @@ use winit::platform::x11::EventLoopBuilderExtX11;
 use winit::window::Window;
 #[cfg(target_os = "linux")]
 use x11_dl::xlib;
+
+/// A device the render thread owns, watched for a loss.
+struct AdoptedDevice {
+    gpu: RenderGpuContext,
+    backend_profile: super::render_quality::RenderBackendProfile,
+}
+
+/// What a new renderer draws on first. Each frame sets its own extent before
+/// it draws.
+#[derive(Clone, Copy)]
+struct RendererExtent {
+    width: u32,
+    height: u32,
+    scale_factor: f32,
+}
+
+impl RendererExtent {
+    const NO_WINDOW: Self = Self {
+        width: 1,
+        height: 1,
+        scale_factor: 1.0,
+    };
+}
 
 impl RenderApp {
     /// Record the installed adapter when it fails with no surface submission yet.
@@ -40,12 +66,82 @@ impl RenderApp {
 
         let instance_descriptor =
             crate::wgpu_instance_descriptor_with_display(event_loop.owned_display_handle());
-        let stages = super::gpu_startup::PendingBackendStages::from_descriptor(instance_descriptor);
+        let stages = PendingBackendStages::from_descriptor(instance_descriptor);
         let mut ops = super::gpu_startup::WgpuStageOps::new(window.clone());
+        let Some((active, device, queue)) = self.acquire_gpu(stages, &mut ops) else {
+            return;
+        };
+        let format =
+            super::gpu_startup::surface_format(&active.surface.get_capabilities(&active.adapter));
+        let pipelines = super::gpu_startup::compile_pipeline_set(
+            &device,
+            format,
+            neomacs_renderer_wgpu::CompileUrgency::Blocking,
+        );
+        self.install_wgpu(
+            super::gpu_startup::PreparedGpu {
+                window,
+                instance: active.instance,
+                surface: active.surface,
+                adapter: active.adapter,
+                device,
+                queue,
+            },
+            pipelines,
+        );
+    }
+
+    /// Replace a lost device while no window can tell what it supports. The
+    /// next window that opens finds the renderer ready.
+    fn init_wgpu_without_window(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        lost: Option<LostSurfaceFormat>,
+    ) {
+        tracing::info!("Initializing wgpu without a window");
+
+        let stages = PendingBackendStages::from_descriptor(
+            crate::wgpu_instance_descriptor_with_display(event_loop.owned_display_handle()),
+        );
+        let mut ops = super::gpu_startup::WindowlessStageOps::new(&stages);
+        let Some((active, device, queue)) = self.acquire_gpu(stages, &mut ops) else {
+            return;
+        };
+        let format =
+            super::gpu_startup::windowless_surface_format(lost, active.adapter.get_info().backend);
+        let pipelines = super::gpu_startup::compile_pipeline_set(
+            &device,
+            format,
+            neomacs_renderer_wgpu::CompileUrgency::Blocking,
+        );
+        let adopted = self.adopt_device(PreparedDevice {
+            instance: active.instance,
+            adapter: active.adapter,
+            device,
+            queue,
+        });
+        self.install_renderer(adopted.gpu, pipelines, RendererExtent::NO_WINDOW);
+        self.install_renderer_services(adopted.backend_profile);
+    }
+
+    /// Run the startup stages until one gives a device, and remember which
+    /// adapters failed.
+    fn acquire_gpu<O>(
+        &mut self,
+        stages: PendingBackendStages,
+        ops: &mut O,
+    ) -> Option<(ActiveStage<O>, wgpu::Device, wgpu::Queue)>
+    where
+        O: StartupStageOps<
+                Instance = wgpu::Instance,
+                Adapter = wgpu::Adapter,
+                Stages = PendingBackendStages,
+            >,
+    {
         match super::gpu_startup::run_sync_staged_startup(
             stages,
             self.startup_adapter_choice.clone(),
-            &mut ops,
+            ops,
             |stages, choice| stages.open_next(choice),
             |adapter| {
                 pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
@@ -73,25 +169,7 @@ impl RenderApp {
         ) {
             Ok((active, (device, queue), choice)) => {
                 self.startup_adapter_choice = choice;
-                let format = super::gpu_startup::surface_format(
-                    &active.surface.get_capabilities(&active.adapter),
-                );
-                let pipelines = super::gpu_startup::compile_pipeline_set(
-                    &device,
-                    format,
-                    neomacs_renderer_wgpu::CompileUrgency::Blocking,
-                );
-                self.install_wgpu(
-                    super::gpu_startup::PreparedGpu {
-                        window,
-                        instance: active.instance,
-                        surface: active.surface,
-                        adapter: active.adapter,
-                        device,
-                        queue,
-                    },
-                    pipelines,
-                );
+                Some((active, device, queue))
             }
             Err(failure) => {
                 self.startup_adapter_choice = failure.choice;
@@ -102,21 +180,15 @@ impl RenderApp {
                     error = %failure.error,
                     "Failed to initialize wgpu render thread"
                 );
+                None
             }
         }
     }
 
-    /// Install a device and the renderer assembled from PIPELINES, compiled
-    /// for that device and the surface's format.
-    pub(super) fn install_wgpu(
-        &mut self,
-        prepared: super::gpu_startup::PreparedGpu,
-        pipelines: neomacs_renderer_wgpu::RenderPipelineSet,
-    ) {
-        let super::gpu_startup::PreparedGpu {
-            window,
+    /// Share DEVICE with the renderer and watch it for a loss.
+    fn adopt_device(&self, prepared: PreparedDevice) -> AdoptedDevice {
+        let PreparedDevice {
             instance,
-            surface,
             adapter,
             device,
             queue,
@@ -153,12 +225,161 @@ impl RenderApp {
             lost_flag.store(true, std::sync::atomic::Ordering::SeqCst);
         });
 
+        AdoptedDevice {
+            gpu: RenderGpuContext {
+                instance,
+                adapter,
+                device,
+                queue,
+            },
+            backend_profile,
+        }
+    }
+
+    /// Build the renderer from PIPELINES, and give it back the media a lost
+    /// one had.
+    fn install_renderer(
+        &mut self,
+        gpu: RenderGpuContext,
+        pipelines: neomacs_renderer_wgpu::RenderPipelineSet,
+        extent: RendererExtent,
+    ) {
+        let format = pipelines.surface_format();
+        let image_decoder = self.comms.image_decoder.take().unwrap_or_default();
+        #[cfg(feature = "video")]
+        let renderer = WgpuRenderer::with_pipelines_and_video_runtime_and_image_decoder(
+            gpu.device.clone(),
+            gpu.queue.clone(),
+            pipelines,
+            extent.width,
+            extent.height,
+            extent.scale_factor,
+            self.video_gpu_generation,
+            self.video_wake.clone(),
+            image_decoder,
+        );
+        #[cfg(not(feature = "video"))]
+        let renderer = WgpuRenderer::with_pipelines_and_image_decoder(
+            gpu.device.clone(),
+            gpu.queue.clone(),
+            pipelines,
+            extent.width,
+            extent.height,
+            extent.scale_factor,
+            image_decoder,
+        );
+
+        tracing::info!(
+            "wgpu initialized: {}x{}, format: {:?}",
+            extent.width,
+            extent.height,
+            format
+        );
+        neomacs_display_protocol::startup_timeline::record(
+            neomacs_display_protocol::startup_timeline::StartupMilestone::RendererReady,
+        );
+
+        self.gpu = Some(gpu);
+        let mut renderer = renderer;
+        if let Some(max_bytes) = super::state::media_budget_env_limit() {
+            renderer.set_media_budget_limit(max_bytes);
+        }
+        self.renderer = Some(renderer);
+        self.publish_image_cache_usage();
+        #[cfg(feature = "video")]
+        if !self.pending_video_recovery.is_empty() {
+            if let Some(renderer) = self.renderer.as_mut() {
+                renderer.restore_videos_after_device_loss(std::mem::take(
+                    &mut self.pending_video_recovery,
+                ));
+            }
+            self.flush_video_failures();
+        }
+    }
+
+    /// What follows the renderer, with or without a window.
+    fn install_renderer_services(
+        &mut self,
+        backend_profile: super::render_quality::RenderBackendProfile,
+    ) {
+        // From here the renderer has its GPU, and every window there is has its
+        // surface. `process_commands()` runs next on this tick. Wake any
+        // startup resize or cache waiters now.
+        self.image_metadata.mark_renderer_ready();
+        self.install_backend_profile(backend_profile);
+
+        self.synchronize_toolbar_resources();
+
+        #[cfg(feature = "webview")]
+        {
+            #[allow(unused_mut)]
+            let mut config = neomacs_webview::WebViewSystemConfig::default();
+            #[cfg(target_os = "linux")]
+            if let Some(renderer) = self.renderer.as_ref() {
+                config.dma_buf_import_formats = renderer.webview_import_formats();
+            }
+            if let Some(system) = self.webview_system.as_mut() {
+                if let Err(error) = system.set_dma_buf_import_formats(config.dma_buf_import_formats)
+                {
+                    tracing::warn!(%error, "failed to update WebView renderer capabilities");
+                }
+            } else {
+                match neomacs_webview::WebViewSystem::new(config, self.webview_wake.clone()) {
+                    Ok(system) => {
+                        self.webview_system = Some(system);
+                        #[cfg(target_os = "macos")]
+                        if let Some(system) = self.webview_system.as_mut() {
+                            system.set_key_policy(self.webview_key_policy);
+                        }
+                        // GNU re-claims SIGCHLD after WebKit/Glib touch it
+                        // (src/xwidget.c:382, :3128, :4281, :4303); the WPE
+                        // stack is Neo's corresponding claim point.
+                        neovm_core::emacs_core::reclaim_child_signal();
+                    }
+                    Err(error) => {
+                        tracing::warn!(?error, "failed to initialize the WebView system");
+                    }
+                }
+            }
+        }
+
+        #[cfg(feature = "video")]
+        tracing::info!("Video cache initialized");
+    }
+
+    /// Install a device, the renderer assembled from PIPELINES, compiled
+    /// for that device and the surface's format, and the primary window.
+    pub(super) fn install_wgpu(
+        &mut self,
+        prepared: super::gpu_startup::PreparedGpu,
+        pipelines: neomacs_renderer_wgpu::RenderPipelineSet,
+    ) {
+        let super::gpu_startup::PreparedGpu {
+            window,
+            instance,
+            surface,
+            adapter,
+            device,
+            queue,
+        } = prepared;
+        let AdoptedDevice {
+            gpu,
+            backend_profile,
+        } = self.adopt_device(PreparedDevice {
+            instance,
+            adapter,
+            device,
+            queue,
+        });
+        let device = gpu.device.clone();
+        let surface_backend = gpu.adapter.get_info().backend;
+
         let phys = window.surface_size();
         let raw_scale_factor =
             super::surface_resize::observe_live_window_scale(window.as_ref()).raw_scale;
         let effective_scale = super::state::effective_window_scale_factor(raw_scale_factor);
 
-        let caps = surface.get_capabilities(&adapter);
+        let caps = surface.get_capabilities(&gpu.adapter);
         let format = pipelines.surface_format();
 
         let alpha_mode = if caps
@@ -220,61 +441,15 @@ impl RenderApp {
         }
         surface.configure(&device, &config);
 
-        let image_decoder = self.comms.image_decoder.take().unwrap_or_default();
-        #[cfg(feature = "video")]
-        let renderer = WgpuRenderer::with_pipelines_and_video_runtime_and_image_decoder(
-            device.clone(),
-            queue.clone(),
+        self.install_renderer(
+            gpu,
             pipelines,
-            pending_width,
-            pending_height,
-            pending_scale_factor as f32,
-            self.video_gpu_generation,
-            self.video_wake.clone(),
-            image_decoder,
+            RendererExtent {
+                width: pending_width,
+                height: pending_height,
+                scale_factor: pending_scale_factor as f32,
+            },
         );
-        #[cfg(not(feature = "video"))]
-        let renderer = WgpuRenderer::with_pipelines_and_image_decoder(
-            device.clone(),
-            queue.clone(),
-            pipelines,
-            pending_width,
-            pending_height,
-            pending_scale_factor as f32,
-            image_decoder,
-        );
-
-        tracing::info!(
-            "wgpu initialized: {}x{}, format: {:?}",
-            pending_width,
-            pending_height,
-            format
-        );
-        neomacs_display_protocol::startup_timeline::record(
-            neomacs_display_protocol::startup_timeline::StartupMilestone::RendererReady,
-        );
-
-        self.gpu = Some(RenderGpuContext {
-            instance,
-            adapter,
-            device: device.clone(),
-            queue: queue.clone(),
-        });
-        let mut renderer = renderer;
-        if let Some(max_bytes) = super::state::media_budget_env_limit() {
-            renderer.set_media_budget_limit(max_bytes);
-        }
-        self.renderer = Some(renderer);
-        self.publish_image_cache_usage();
-        #[cfg(feature = "video")]
-        if !self.pending_video_recovery.is_empty() {
-            if let Some(renderer) = self.renderer.as_mut() {
-                renderer.restore_videos_after_device_loss(std::mem::take(
-                    &mut self.pending_video_recovery,
-                ));
-            }
-            self.flush_video_failures();
-        }
 
         self.frame_windows
             .populate_primary_native(GuiFrameNativeWindowState {
@@ -291,7 +466,7 @@ impl RenderApp {
                 window,
                 surface,
                 surface_generation: super::frame_windows::next_surface_generation(),
-                surface_backend: adapter_info.backend,
+                surface_backend,
                 surface_config: config,
                 surface_config_sync: super::frame_windows::SurfaceConfigSync::Configured,
                 width: pending_width,
@@ -379,54 +554,12 @@ impl RenderApp {
             native.seed_or_publish_initial_fullscreen(&self.comms, emacs_frame_id);
             native.observe_and_publish_frame_insets(&self.comms, emacs_frame_id);
         }
-        // From here the renderer has both its GPU and its active primary
-        // native window, and `process_commands()` runs immediately next on
-        // this tick. Wake any startup resize or cache waiters now.
-        self.image_metadata.mark_renderer_ready();
         self.frame_windows
             .primary_window_mut()
             .unwrap()
             .render
             .populate_glyph_atlas(&device, pending_scale_factor);
-        self.install_backend_profile(backend_profile);
-
-        self.synchronize_toolbar_resources();
-
-        #[cfg(feature = "webview")]
-        {
-            #[allow(unused_mut)]
-            let mut config = neomacs_webview::WebViewSystemConfig::default();
-            #[cfg(target_os = "linux")]
-            if let Some(renderer) = self.renderer.as_ref() {
-                config.dma_buf_import_formats = renderer.webview_import_formats();
-            }
-            if let Some(system) = self.webview_system.as_mut() {
-                if let Err(error) = system.set_dma_buf_import_formats(config.dma_buf_import_formats)
-                {
-                    tracing::warn!(%error, "failed to update WebView renderer capabilities");
-                }
-            } else {
-                match neomacs_webview::WebViewSystem::new(config, self.webview_wake.clone()) {
-                    Ok(system) => {
-                        self.webview_system = Some(system);
-                        #[cfg(target_os = "macos")]
-                        if let Some(system) = self.webview_system.as_mut() {
-                            system.set_key_policy(self.webview_key_policy);
-                        }
-                        // GNU re-claims SIGCHLD after WebKit/Glib touch it
-                        // (src/xwidget.c:382, :3128, :4281, :4303); the WPE
-                        // stack is Neo's corresponding claim point.
-                        neovm_core::emacs_core::reclaim_child_signal();
-                    }
-                    Err(error) => {
-                        tracing::warn!(?error, "failed to initialize the WebView system");
-                    }
-                }
-            }
-        }
-
-        #[cfg(feature = "video")]
-        tracing::info!("Video cache initialized");
+        self.install_renderer_services(backend_profile);
     }
 
     /// Rebuild the entire GPU stack after the wgpu device was lost (a user
@@ -453,6 +586,14 @@ impl RenderApp {
         if let Some(renderer) = self.renderer.as_ref() {
             self.pending_video_recovery = renderer.video_recovery_manifests();
         }
+        let lost_format = self
+            .gpu
+            .as_ref()
+            .zip(self.renderer.as_ref())
+            .map(|(gpu, renderer)| LostSurfaceFormat {
+                backend: gpu.adapter.get_info().backend,
+                format: renderer.surface_format(),
+            });
         let disposition = super::device_loss::gpu_recovery_disposition();
         if let Some(renderer) = self.renderer.take() {
             // CPU decoding and pending pixels belong to the image pipeline,
@@ -496,23 +637,24 @@ impl RenderApp {
             }
         }
 
-        let Some(primary_window) = self
+        let primary_window = self
             .frame_windows
             .primary_window()
             .and_then(|window_state| window_state.window())
-            .cloned()
-        else {
-            tracing::error!("device-loss recovery: no active primary window, cannot rebuild wgpu");
-            return;
-        };
+            .cloned();
 
         // New instance/adapter/device/queue + primary surface + renderer;
         // also re-registers the device-lost callback and repopulates the
         // primary glyph atlas (cleared above). populate_primary_native is
         // replace-safe: it re-keys the same winit window id and preserves
-        // the Active lifecycle's IME/mouse state.
+        // the Active lifecycle's IME/mouse state. The primary frame can be
+        // without a window, hidden or deleted: then the other windows and the
+        // next one need the device no less.
         self.startup_adapter_exhausted = false;
-        self.init_wgpu(event_loop, primary_window);
+        match primary_window {
+            Some(window) => self.init_wgpu(event_loop, window),
+            None => self.init_wgpu_without_window(event_loop, lost_format),
+        }
 
         if self.gpu.is_none() {
             if self.startup_adapter_exhausted {

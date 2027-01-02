@@ -165,7 +165,7 @@ impl RenderApp {
         for window in self.frame_windows.windows_to_hide() {
             self.drop_scroll_bar_grab(window);
             // A closed window gets no events, so its focus ends here. This
-            // also lets go of the pointer and of the input method.
+            // also lets go of the input method.
             if self
                 .frame_windows
                 .get_by_winit_mut(window)
@@ -177,6 +177,8 @@ impl RenderApp {
                     winit::event::WindowEvent::Focused(false),
                 );
             }
+            // A window without the focus can hold the pointer too.
+            self.release_pointer(window);
         }
         for frame in self.frame_windows.close_hidden_windows() {
             crate::thread_comm::remove_native_window_ids(&self.comms.native_window_ids, frame);
@@ -185,6 +187,17 @@ impl RenderApp {
             if let Some(renderer) = self.renderer.as_mut() {
                 renderer.forget_gpu_budget_frame_window(frame);
             }
+        }
+    }
+
+    /// End a pointer capture, hover or press that WINDOW holds.
+    fn release_pointer(&mut self, window: winit::window::WindowId) {
+        let Some(state) = self.frame_windows.get_by_winit_mut(window) else {
+            return;
+        };
+        for presentation in state.render.cancel_pointer_interaction().1 {
+            self.comms
+                .send_input(InputEvent::PresentationRetired { presentation });
         }
     }
 
@@ -306,7 +319,7 @@ impl RenderApp {
         let needs_native = self
             .frame_windows
             .primary_window()
-            .is_some_and(|ws| !ws.lifecycle.is_active());
+            .is_some_and(|ws| ws.lifecycle.awaits_startup_window());
         if needs_native && self.gpu_startup.is_none() {
             let (
                 width,
@@ -649,7 +662,7 @@ impl RenderApp {
             && self
                 .frame_windows
                 .primary_window()
-                .is_some_and(|primary| !primary.lifecycle.is_active())
+                .is_some_and(|primary| primary.lifecycle.awaits_startup_window())
         {
             // Keep GPU-dependent commands in their original order, and serve
             // the ones that need no GPU now. Shutdown must remain observable

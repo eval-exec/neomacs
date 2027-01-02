@@ -61,6 +61,14 @@ where
     Ok(receiver)
 }
 
+/// A device the renderer can be built on. It needs no window.
+pub(super) struct PreparedDevice {
+    pub(super) instance: wgpu::Instance,
+    pub(super) adapter: wgpu::Adapter,
+    pub(super) device: wgpu::Device,
+    pub(super) queue: wgpu::Queue,
+}
+
 pub(super) struct PreparedGpu {
     pub(super) window: Arc<dyn Window>,
     pub(super) instance: wgpu::Instance,
@@ -2419,6 +2427,77 @@ impl StartupStageOps for WgpuStageOps {
     }
 }
 
+/// GPU startup while no frame has a window: a lost device is replaced also
+/// then, so that the next window finds one. Every adapter qualifies, as in
+/// [`predict_startup_adapter`].
+pub(super) struct WindowlessStageOps {
+    display_is_x11: bool,
+}
+
+impl WindowlessStageOps {
+    pub(super) fn new(stages: &PendingBackendStages) -> Self {
+        Self {
+            display_is_x11: stages.display_is_x11(),
+        }
+    }
+}
+
+impl StartupStageOps for WindowlessStageOps {
+    type Instance = wgpu::Instance;
+    type Surface = ();
+    type Adapter = wgpu::Adapter;
+    type Stages = PendingBackendStages;
+
+    fn stages_empty(stages: &Self::Stages) -> bool {
+        stages.is_empty()
+    }
+
+    fn empty_stages() -> Self::Stages {
+        PendingBackendStages::empty()
+    }
+
+    fn create_surface(
+        &mut self,
+        _instance: &Self::Instance,
+        _probed: &[ProbedLoader],
+    ) -> Result<Self::Surface, GpuStartupKind> {
+        Ok(())
+    }
+
+    fn select_adapter(
+        &mut self,
+        adapters: &[Self::Adapter],
+        _surface: &Self::Surface,
+        choice: &StartupAdapterChoice,
+    ) -> Option<(Self::Adapter, StartupAttemptTier)> {
+        predict_startup_adapter(adapters, self.display_is_x11, choice).map(|adapter| {
+            let tier = adapter_tier_for_info(&adapter.get_info(), self.display_is_x11);
+            (adapter, tier)
+        })
+    }
+
+    fn adapter_identity(&self, adapter: &Self::Adapter) -> AdapterIdentity {
+        AdapterIdentity::from_info(&adapter.get_info())
+    }
+}
+
+/// The surface format a lost renderer drew in, and the backend that gave it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LostSurfaceFormat {
+    pub(super) backend: wgpu::Backend,
+    pub(super) format: wgpu::TextureFormat,
+}
+
+/// The format of a renderer built while there is no surface to ask: the one
+/// the windows had on the same backend, else the one BACKEND usually gives.
+pub(super) fn windowless_surface_format(
+    lost: Option<LostSurfaceFormat>,
+    backend: wgpu::Backend,
+) -> wgpu::TextureFormat {
+    lost.filter(|lost| lost.backend == backend)
+        .map_or_else(|| predicted_surface_format(backend), |lost| lost.format)
+}
+
 /// Unprobed fallback stages left when an earlier stage stopped on `Hardware`.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct RemainingStartupPlan<D> {
@@ -2669,10 +2748,13 @@ impl PendingBackendStages {
 
     /// Open the next stage(s) in the plan, skipping any adapters already
     /// excluded by `choice`.
-    pub(super) fn open_next(
+    pub(super) fn open_next<O>(
         self,
         choice: &StartupAdapterChoice,
-    ) -> Result<OpenedStartupStage, GpuStartupKind> {
+    ) -> Result<OpenedStageData<O>, GpuStartupKind>
+    where
+        O: StartupStageOps<Instance = wgpu::Instance, Adapter = wgpu::Adapter, Stages = Self>,
+    {
         let Self {
             attempts,
             descriptor,
@@ -2699,7 +2781,7 @@ impl PendingBackendStages {
             },
             move |adapters| classify_startup_attempt(adapters, display_is_x11, choice),
         )?;
-        Ok(OpenedStartupStage {
+        Ok(OpenedStageData {
             instance: opened.instance,
             adapters: opened.adapters,
             remaining: Self {

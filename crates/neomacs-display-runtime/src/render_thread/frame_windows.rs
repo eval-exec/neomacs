@@ -3081,6 +3081,18 @@ impl FrameLifecycle {
         matches!(self, Self::Active { .. })
     }
 
+    /// The window that startup makes does not exist yet. A hidden frame does
+    /// not wait for one.
+    pub(super) fn awaits_startup_window(&self) -> bool {
+        matches!(
+            self,
+            Self::Pending {
+                absence: WindowAbsence::Startup,
+                ..
+            }
+        )
+    }
+
     pub fn window(&self) -> Option<&Arc<dyn Window>> {
         self.native().map(|n| &n.window)
     }
@@ -3300,7 +3312,7 @@ impl GuiFrameWindowState {
                 width: size.width,
                 height: size.height,
                 scale_factor,
-                mouse_hidden_for_typing: false,
+                mouse_hidden_for_typing: req.mouse_hidden_for_typing,
                 ime: ImeSessionState::Disabled,
                 chrome,
                 geometry_hints: req.geometry_hints,
@@ -3356,6 +3368,7 @@ impl GuiFrameWindowState {
             chrome,
             geometry_hints,
             pending_position,
+            mouse_hidden_for_typing,
             absence: WindowAbsence::Hidden { shown, focus },
             ..
         } = &self.lifecycle
@@ -3386,6 +3399,7 @@ impl GuiFrameWindowState {
             background: chrome.initial_background,
             decorated: chrome.decorations_enabled,
             shown: *shown,
+            mouse_hidden_for_typing: *mouse_hidden_for_typing,
         })
     }
 
@@ -4117,10 +4131,17 @@ impl GuiFrameWindowState {
             FrameLifecycle::Pending {
                 width: pw,
                 height: ph,
+                scale_factor,
+                absence,
                 ..
             } => {
-                *pw = width;
-                *ph = height;
+                (*pw, *ph) = match absence {
+                    WindowAbsence::Startup => (width, height),
+                    // In the pixels of the window it had.
+                    WindowAbsence::Hidden { .. } => window_size_from_emacs_pixels(width, height)
+                        .to_physical::<u32>(*scale_factor)
+                        .into(),
+                };
                 ResizeRequestOutcome::PendingRealization
             }
         }
@@ -4732,6 +4753,8 @@ pub(crate) struct PendingWindow {
     pub decorated: bool,
     /// When the frame was shown last.
     pub shown: ShowOrder,
+    /// The pointer is hidden until the mouse moves (GNU `make-pointer-invisible`).
+    pub mouse_hidden_for_typing: bool,
 }
 
 impl GuiFrameWindowManager {
@@ -5138,6 +5161,7 @@ impl GuiFrameWindowManager {
             background,
             decorated: self.chrome_defaults.decorations_enabled && decorated,
             shown,
+            mouse_hidden_for_typing: false,
         });
         retired_existing
     }
@@ -5788,6 +5812,10 @@ impl GuiFrameWindowManager {
                         apply_window_geometry_hints(window.as_ref(), geometry_hints);
                     }
 
+                    if req.mouse_hidden_for_typing {
+                        window.set_cursor_visible(false);
+                    }
+
                     let winit_id = window.id();
                     // Publish this frame's X11 window ids (if any) before the
                     // window moves into the lifecycle state.
@@ -5816,6 +5844,8 @@ impl GuiFrameWindowManager {
                             if let Some(atlas) = reopened.render.compositor.glyph_atlas.as_mut() {
                                 atlas.set_scale_factor(scale_factor as f32);
                             }
+                            // A device lost while the frame was hidden took the atlas.
+                            reopened.render.populate_glyph_atlas(device, scale_factor);
                             reopened.render.mark_dirty();
                             reopened.render
                         }
@@ -5873,7 +5903,7 @@ impl GuiFrameWindowManager {
                                     #[cfg(target_os = "macos")]
                                     placement_before_tool_bar: None,
                                 },
-                                mouse_hidden_for_typing: false,
+                                mouse_hidden_for_typing: req.mouse_hidden_for_typing,
                                 ime: ImeSessionState::Disabled,
                                 applied_geometry_hints: req.geometry_hints,
                             },
