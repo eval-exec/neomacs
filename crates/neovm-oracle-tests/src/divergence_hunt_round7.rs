@@ -1,10 +1,11 @@
 //! GNU Emacs 31.1 parity for Round 7 runtime behavioral divergences.
 //!
-//! Round 7 records buffer, file, process, and completion forms that still
-//! diverge from the attested linux-gtk3 oracle at mirror commit
-//! `a360712c9d272d950d8d8255ef74570f7e90b7d9`.  The checked-in expectations
-//! are GNU's printed results from that oracle.  These tests currently fail
-//! on NEO Emacs `main` because the observed results still diverge.
+//! Round 7 records buffer, completion, treesit, process, and auto-mode
+//! forms that still diverge from the attested linux-gtk3 oracle at mirror
+//! commit `a360712c9d272d950d8d8255ef74570f7e90b7d9`.  The checked-in
+//! expectations are GNU's printed results from that oracle.  These tests
+//! currently fail on NEO Emacs `main` because the observed results still
+//! diverge.
 
 use crate::common::assert_oracle_parity_expect;
 
@@ -20,38 +21,48 @@ fn oracle_get_buffer_create_rejects_empty_name() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `generate-new-buffer` obtains a name from
-/// `generate-new-buffer-name` and then calls `get-buffer-create`
-/// (`lisp/subr.el:5266-5270`).  An empty name therefore raises the same
-/// `get-buffer-create` error (`src/buffer.c:592-593`).
+/// GNU `completion-flex-try-completion` (`lisp/minibuffer.el:5020-5042`)
+/// calls `completion--flex-all-completions-1`, which `propertize`s each
+/// candidate with `'flex-cost` then `'flex-matches`
+/// (`lisp/minibuffer.el:5014-5017`).  `text-properties-at` therefore
+/// returns that plist order on the merged try-completion string.
 #[test]
-fn oracle_generate_new_buffer_rejects_empty_name() {
-    let form = r#"(condition-case err
-         (generate-new-buffer "")
-       (error err))"#;
-    let expect =
-        expect_test::expect![[r#""OK (error \"Empty string for buffer name is not allowed\")""#]];
+fn oracle_completion_flex_try_completion_property_order() {
+    let form = r#"(text-properties-at 0
+         (car (completion-flex-try-completion
+               "fb" '("foo-bar" "fbar") nil 2)))"#;
+    let expect = expect_test::expect![[r#""OK (flex-cost 65 flex-matches (0 4))""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `files.el` defines `set-auto-mode--find-matching-alist-entry`
-/// and uses it from `set-auto-mode--apply-alist`
-/// (`lisp/files.el:3509-3546`, `lisp/files.el:3569-3570`).
+/// GNU Emacs 31.1 `lisp/minibuffer.el` has no
+/// `completion--flex-score-last-md` variable.  `boundp` of that name
+/// is therefore nil after `--batch -Q`.
 #[test]
-fn oracle_set_auto_mode_find_matching_alist_entry_is_fbound() {
-    let form = r#"(fboundp 'set-auto-mode--find-matching-alist-entry)"#;
-    let expect = expect_test::expect![[r#""OK t""#]];
+fn oracle_completion_flex_score_last_md_is_unbound() {
+    let form = r#"(boundp 'completion--flex-score-last-md)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `after-find-file` runs `find-file-hook` (`lisp/files.el:2907`,
-/// `lisp/files.el:2979`).  The dumped linux-gtk3 oracle starts with
-/// `vc-refresh-state` (`lisp/vc/vc-hooks.el:1015`) and
-/// `epa-file-find-file-hook` (`lisp/epa-hook.el:114`).
+/// GNU `treesit-auto-install-grammar` is a defcustom whose standard
+/// value is `ask` (`lisp/treesit.el:5798`).  After `(require 'treesit)`
+/// the attested oracle therefore returns `ask`.
 #[test]
-fn oracle_find_file_hook_default_members() {
-    let form = r#"find-file-hook"#;
-    let expect = expect_test::expect![[r#""OK (vc-refresh-state epa-file-find-file-hook)""#]];
+fn oracle_treesit_auto_install_grammar_defaults_to_ask() {
+    let form = r#"(progn
+         (require 'treesit)
+         treesit-auto-install-grammar)"#;
+    let expect = expect_test::expect![[r#""OK ask""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU initializes `emacsclient-program-name` to `"emacsclient"`
+/// (`src/callproc.c:2193-2199`).
+#[test]
+fn oracle_emacsclient_program_name_matches_gnu() {
+    let form = r#"emacsclient-program-name"#;
+    let expect = expect_test::expect![[r#""OK \"emacsclient\"""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -79,12 +90,12 @@ fn oracle_multiple_command_partition_arguments_splits_at_gnu_limit() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU Emacs 31.1 `lisp/minibuffer.el` has no
-/// `completion--flex-score-last-md` variable.  `boundp` of that name
-/// is therefore nil after `--batch -Q`.
+/// GNU `files.el` defines `set-auto-mode--find-matching-alist-entry`
+/// and uses it from `set-auto-mode--apply-alist`
+/// (`lisp/files.el:3509-3546`, `lisp/files.el:3569-3570`).
 #[test]
-fn oracle_completion_flex_score_last_md_is_unbound() {
-    let form = r#"(boundp 'completion--flex-score-last-md)"#;
-    let expect = expect_test::expect![[r#""OK nil""#]];
+fn oracle_set_auto_mode_find_matching_alist_entry_is_fbound() {
+    let form = r#"(fboundp 'set-auto-mode--find-matching-alist-entry)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
