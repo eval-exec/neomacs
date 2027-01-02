@@ -76,11 +76,7 @@ impl GuiFrameRenderState {
             #[cfg(feature = "video")]
             self.refresh_visible_videos();
             self.compositor.dirty = true;
-            for presentation in removed_presentations {
-                if self.pointer_appearance.retire(presentation) {
-                    self.record_pointer_paint_transition(before);
-                }
-            }
+            self.replace_hovered_presentations(removed_presentations, before);
         }
         if self
             .cursor
@@ -221,12 +217,10 @@ impl GuiFrameRenderState {
                     self.compositor.dirty = true;
                 }
             }
-            if let Some(previous) = previous_presentation
-                && previous != next_presentation
-                && self.pointer_appearance.retire(previous)
-            {
-                self.record_pointer_paint_transition(before);
-            }
+            self.replace_hovered_presentations(
+                previous_presentation.filter(|previous| *previous != next_presentation),
+                before,
+            );
         }
         changed
     }

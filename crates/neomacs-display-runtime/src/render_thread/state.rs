@@ -1294,6 +1294,40 @@ impl ActivePointerAppearance {
     }
 }
 
+/// Whether the pointer is over a frame, and may highlight what is under it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum PointerPresence {
+    #[default]
+    Outside,
+    Inside,
+    /// Over the frame, but a menu is open or the pointer is hidden for typing.
+    /// GNU's `note_mouse_highlight` (src/xdisp.c) returns early then. A motion
+    /// ends it.
+    InsideWithoutHover,
+}
+
+impl PointerPresence {
+    pub(super) const fn is_inside(self) -> bool {
+        !matches!(self, Self::Outside)
+    }
+
+    pub(super) const fn may_hover(self) -> bool {
+        matches!(self, Self::Inside)
+    }
+
+    pub(super) fn suspend_hover(&mut self) {
+        if *self == Self::Inside {
+            *self = Self::InsideWithoutHover;
+        }
+    }
+
+    pub(super) fn resume_hover(&mut self) {
+        if *self == Self::InsideWithoutHover {
+            *self = Self::Inside;
+        }
+    }
+}
+
 /// Snapshot-qualified pointer visual selection.
 ///
 /// The pressed key is intentionally independent from the currently hovered

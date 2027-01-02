@@ -362,33 +362,9 @@ impl RenderApp {
         x: f32,
         y: f32,
     ) -> PointerOwner {
-        let Some((frame_x, frame_y)) = window_state.render.root_frame_point_from_surface(x, y)
-        else {
-            return PointerOwner::Expose {
-                frame_id: window_state.render.emacs_frame_id,
-                x,
-                y,
-            };
-        };
-        if let Some(hit) = window_state
-            .render
-            .compositor
-            .child_frames
-            .hit_test(frame_x, frame_y)
-        {
-            PointerOwner::Child {
-                frame_id: hit.frame_id().get(),
-                x: hit.local_x(),
-                y: hit.local_y(),
-            }
-        } else {
-            PointerOwner::Root {
-                frame_id: window_state.render.emacs_frame_id,
-                x: frame_x,
-                y: frame_y,
-            }
-        }
+        window_state.render.pointer_owner(x, y)
     }
+
     fn pointer_target_for_frame_window(
         window_state: &GuiFrameWindowState,
         x: f32,
@@ -1198,7 +1174,7 @@ impl RenderApp {
                     ));
                 }
                 if button == MouseButton::Left {
-                    let target = if window_state.render.pointer_inside {
+                    let target = if window_state.render.pointer.is_inside() {
                         pointer_owner
                             .target()
                             .map(|(x, y, frame_id)| (frame_id, x, y))

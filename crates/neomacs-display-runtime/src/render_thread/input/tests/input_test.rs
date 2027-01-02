@@ -7,7 +7,7 @@ use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameRenderState};
 use crate::render_thread::pointer_events::PointerOwner;
 use crate::render_thread::state::{
     ActivePointerAppearance, PointerAppearancePhase, PointerAppearanceState, PointerCursorIntent,
-    PresentedAppearanceKey, PresentedInteractionKey, PresentedPressCapture,
+    PointerPresence, PresentedAppearanceKey, PresentedInteractionKey, PresentedPressCapture,
 };
 use neomacs_display_protocol::frame_chrome::InteractionId;
 use neomacs_display_protocol::frame_chrome::PresentationId;
@@ -1343,6 +1343,123 @@ fn presented_pointer_integration_offset_frame(
     frame
 }
 
+/// A frame whose pointer rests at POSITION, showing presentation 70.
+fn frame_with_resting_pointer(position: (f32, f32)) -> GuiFrameRenderState {
+    let mut render = GuiFrameRenderState::new_without_device(
+        0x42,
+        false,
+        neomacs_display_protocol::frame_time::observe_platform_now(),
+    );
+    render.set_surface_state(
+        neomacs_display_protocol::SurfaceState::from_device_size(
+            140,
+            24,
+            neomacs_display_protocol::DeviceScale::new(1.0).unwrap(),
+        )
+        .unwrap(),
+    );
+    show_integration_frame(&mut render, 70);
+    render.set_mouse_pos(position);
+    render.update_presented_pointer_motion(Some((0x42, position.0, position.1)));
+    render
+}
+
+fn show_integration_frame(render: &mut GuiFrameRenderState, presentation: u64) {
+    let mut frame = presented_pointer_integration_frame(presentation);
+    set_test_frame_placement(&mut frame, 0x42, 0, 0.0, 0.0, 0);
+    render.set_current_frame(Some(frame), None, Default::default(), Default::default());
+}
+
+/// The presentation and appearance that the displayed root frame highlights.
+fn highlighted(render: &GuiFrameRenderState) -> Option<(u64, u32)> {
+    let frame = render.compositor.current_frame.as_ref().unwrap();
+    render
+        .pointer_selection_for(frame)
+        .map(|selection| (frame.presentation_id.get(), selection.appearance().get()))
+}
+
+#[test]
+fn a_redraw_keeps_the_highlight_under_a_resting_pointer() {
+    let mut render = frame_with_resting_pointer((20.0, 10.0));
+    assert_eq!(highlighted(&render), Some((70, 0)));
+    for presentation in [71, 72] {
+        render.finish_pointer_paint_render();
+        show_integration_frame(&mut render, presentation);
+        assert_eq!(highlighted(&render), Some((presentation, 0)));
+        assert!(render.has_pointer_paint_damage());
+    }
+}
+
+#[test]
+fn a_redraw_highlights_what_has_moved_under_a_resting_pointer() {
+    let mut render = frame_with_resting_pointer((130.0, 10.0));
+    assert_eq!(highlighted(&render), None);
+    let mut moved = presented_pointer_integration_frame(71);
+    moved
+        .install_presented_pointer(
+            vec![PresentedPointerRegion::new_owned(
+                PresentedRegionId::new(None, PresentedRegionKind::TabBar),
+                FrameRect::new(100.0, 0.0, 40.0, 24.0).unwrap(),
+                Some(InteractionId::new(3)),
+                Some(PointerAppearanceId::try_from(0usize).unwrap()),
+            )],
+            vec![PresentedPointerAppearance::new(
+                vec![PresentedPaintSpan::new(
+                    PresentedPrimitiveKind::Glyph,
+                    0,
+                    1,
+                    FrameRect::new(0.0, 0.0, 96.0, 24.0).unwrap(),
+                )],
+                PointerDrawMode::Face(FaceId::new(9)),
+                PointerDrawMode::Face(FaceId::new(9)),
+            )],
+        )
+        .expect("valid pointer map");
+    render.set_current_frame(Some(moved), None, Default::default(), Default::default());
+    assert_eq!(highlighted(&render), Some((71, 0)));
+}
+
+#[test]
+fn a_redraw_highlights_nothing_without_a_pointer_that_may_hover() {
+    let mut render = frame_with_resting_pointer((20.0, 10.0));
+    render.clear_pointer_hover();
+    show_integration_frame(&mut render, 71);
+    assert_eq!(highlighted(&render), None, "the pointer left the frame");
+
+    let mut render = frame_with_resting_pointer((20.0, 10.0));
+    render.menu_opened();
+    show_integration_frame(&mut render, 71);
+    assert_eq!(highlighted(&render), None, "a menu is open");
+
+    render.pointer.resume_hover();
+    show_integration_frame(&mut render, 72);
+    assert_eq!(highlighted(&render), Some((72, 0)));
+}
+
+#[test]
+fn a_redraw_of_a_child_frame_keeps_its_highlight_and_removal_shows_the_one_below() {
+    let child = |presentation| {
+        let mut frame = presented_pointer_integration_frame(presentation);
+        set_test_frame_placement(&mut frame, 0x99, 0x42, 0.0, 0.0, 1);
+        frame
+    };
+    let active = |render: &GuiFrameRenderState| {
+        render
+            .pointer_appearance
+            .active()
+            .map(|active| active.presentation().get())
+    };
+    let mut render = frame_with_resting_pointer((20.0, 10.0));
+    assert!(render.update_child_frame(child(170)));
+    assert_eq!(active(&render), Some(170), "the child covers the pointer");
+    assert!(render.update_child_frame(child(171)));
+    assert_eq!(active(&render), Some(171));
+    show_integration_frame(&mut render, 71);
+    assert_eq!(active(&render), Some(171), "the root is still covered");
+    assert!(render.remove_child_frame(0x99));
+    assert_eq!(active(&render), Some(71));
+}
+
 #[test]
 fn presented_pointer_integration_topmost_child_uses_local_coordinates_then_root_fallback() {
     let mut app = make_test_app(300, 200, 1.0);
@@ -2008,7 +2125,7 @@ fn cancellation_flushes_pinned_retirement_without_release() {
     assert_eq!(render.presented_capture(), None);
     assert!(!render.chrome.interaction.toolbar_press_captured);
     assert_eq!(render.chrome.interaction.toolbar_pressed, None);
-    assert!(!render.pointer_inside);
+    assert!(!render.pointer.is_inside());
 }
 
 #[test]
@@ -2018,7 +2135,7 @@ fn focus_cancellation_dirties_toolbar_and_compact_only_state() {
         false,
         neomacs_display_protocol::frame_time::observe_platform_now(),
     );
-    render.pointer_inside = true;
+    render.pointer = PointerPresence::Inside;
     render.chrome.interaction.toolbar_hovered = Some(1);
     render.chrome.interaction.toolbar_pressed = Some(1);
     render.chrome.interaction.toolbar_press_captured = true;
@@ -2031,7 +2148,7 @@ fn focus_cancellation_dirties_toolbar_and_compact_only_state() {
     assert!(changed);
     assert!(retirements.is_empty());
     assert!(render.compositor.dirty);
-    assert!(!render.pointer_inside);
+    assert!(!render.pointer.is_inside());
     assert_eq!(render.chrome.interaction.toolbar_hovered, None);
     assert_eq!(render.chrome.interaction.toolbar_pressed, None);
     assert_eq!(render.chrome.interaction.compact_bar_tool_hovered, None);
