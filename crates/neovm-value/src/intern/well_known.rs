@@ -494,6 +494,7 @@ well_known_table! {
     ScrollBarForeground = "scroll-bar-foreground",
     ScrollBarHeight = "scroll-bar-height",
     ScrollBarWidth = "scroll-bar-width",
+    ScrollBarAdjustThumbPortion = "scroll-bar-adjust-thumb-portion",
     ScrollMinibufferConservatively = "scroll-minibuffer-conservatively",
     SetWindowStart = "set-window-start",
     SetWindowVscroll = "set-window-vscroll",

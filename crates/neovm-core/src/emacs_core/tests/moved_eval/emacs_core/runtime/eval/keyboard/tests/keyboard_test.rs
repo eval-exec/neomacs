@@ -6075,6 +6075,82 @@ fn motion_nobody_read_is_reported_once_tracking_starts() {
     assert_eq!(pointer.motion(12.0, 20.0), None, "now it was");
 }
 
+/// GNU `make_scroll_bar_position` (src/keyboard.c:6114): `(WINDOW AREA
+/// (PORTION . WHOLE) TIMESTAMP PART)`.  GTK sends a click without modifiers;
+/// Cocoa sends a press, and lisp/term/ns-win.el binds that.
+#[test]
+fn a_scroll_bar_event_names_its_window_ratio_and_part() {
+    use neomacs_display_protocol::{
+        DisplayWindowId, ScrollBarAction, ScrollBarAxis, ScrollBarDirection, ScrollBarEvent,
+        ScrollBarRatio, ScrollBarToolkit,
+    };
+    let mut pointer = PointerMotion::new();
+    let target_frame_id = pointer.frame;
+    let window = pointer
+        .eval
+        .frame_manager()
+        .get(crate::window::FrameId(target_frame_id))
+        .expect("frame")
+        .selected_window;
+    let mut read = |toolkit, axis, action| {
+        let event = pointer
+            .eval
+            .handle_read_char_input_event(
+                InputEvent::ScrollBar {
+                    event: ScrollBarEvent {
+                        window: DisplayWindowId::new(window.0 as i64),
+                        axis,
+                        toolkit,
+                        action,
+                        ratio: ScrollBarRatio {
+                            portion: 7,
+                            whole: 20,
+                        },
+                    },
+                    modifiers: Modifiers::none(),
+                    target_frame_id,
+                    time: observe_platform_now(),
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .expect("read the event")
+            .expect("a scroll bar event is a command event");
+        let elements = crate::emacs_core::value::list_to_vec(&event).expect("event list");
+        let position = crate::emacs_core::value::list_to_vec(&elements[1]).expect("position");
+        assert_eq!(elements.len(), 2);
+        assert_eq!(position.len(), 5);
+        assert_eq!(position[0], Value::make_window(window.0));
+        assert!(position[3].is_fixnum(), "timestamp");
+        [elements[0], position[1], position[2], position[4]]
+            .map(|value| crate::emacs_core::print_value(&value))
+            .join(" ")
+    };
+    assert_eq!(
+        read(
+            ScrollBarToolkit::Gtk,
+            ScrollBarAxis::Vertical,
+            ScrollBarAction::MoveThumb
+        ),
+        "mouse-1 vertical-scroll-bar (7 . 20) handle"
+    );
+    assert_eq!(
+        read(
+            ScrollBarToolkit::Gtk,
+            ScrollBarAxis::Vertical,
+            ScrollBarAction::End
+        ),
+        "mouse-1 vertical-scroll-bar (7 . 20) end-scroll"
+    );
+    assert_eq!(
+        read(
+            ScrollBarToolkit::Cocoa,
+            ScrollBarAxis::Horizontal,
+            ScrollBarAction::Page(ScrollBarDirection::Forward)
+        ),
+        "down-mouse-1 horizontal-scroll-bar (7 . 20) after-handle"
+    );
+}
+
 /// A button event carries the pointer's position without being a movement.
 #[test]
 fn a_press_without_motion_updates_mouse_pixel_position() {

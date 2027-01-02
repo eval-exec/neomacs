@@ -1605,6 +1605,9 @@ pub(super) struct RenderApp {
     #[cfg(feature = "webview")]
     pub(super) webview_pointer_capture: Option<WebViewPointerCapture>,
 
+    /// The scroll bar the user holds, if any. There is one pointer.
+    pub(super) scroll_bar_grab: Option<super::scroll_bar_grab::WindowScrollBarGrab>,
+
     #[cfg(feature = "neo-term")]
     pub(super) terminal_manager: crate::terminal::TerminalManager,
     #[cfg(feature = "neo-term")]
@@ -1866,6 +1869,7 @@ impl RenderApp {
             focused_webview: None,
             #[cfg(feature = "webview")]
             webview_pointer_capture: None,
+            scroll_bar_grab: None,
             #[cfg(feature = "neo-term")]
             terminal_manager: crate::terminal::TerminalManager::new(),
             #[cfg(feature = "neo-term")]

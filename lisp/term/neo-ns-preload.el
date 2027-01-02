@@ -18,8 +18,8 @@
 ;; commands.
 ;;
 ;; Not ported from `ns-win' because Neomacs implements them differently or
-;; not at all: the scroll-bar and `drag-n-drop' bindings, the services that
-;; Emacs offers to other applications, and `frame-title-format'.
+;; not at all: the `drag-n-drop' bindings, the services that Emacs offers to
+;; other applications, and `frame-title-format'.
 
 ;;; Code:
 
@@ -45,6 +45,18 @@
 ;; Allow shift-clicks to work similarly to under Nextstep.
 (define-key global-map [S-mouse-1] 'mouse-save-then-kill)
 (global-unset-key [S-down-mouse-1])
+
+;;;; Scroll bars (GNU ns-win.el:719-724).
+;; A Cocoa scroll bar sends its events when the button goes down.
+
+(global-set-key [vertical-scroll-bar down-mouse-1] 'scroll-bar-toolkit-scroll)
+(global-set-key [horizontal-scroll-bar down-mouse-1] 'scroll-bar-toolkit-horizontal-scroll)
+(global-unset-key [vertical-scroll-bar mouse-1])
+(global-unset-key [vertical-scroll-bar drag-mouse-1])
+(global-unset-key [horizontal-scroll-bar mouse-1])
+(global-unset-key [horizontal-scroll-bar drag-mouse-1])
+
+;;;; More key bindings.
 
 (make-non-key-event 'ns-open-temp-file)
 (make-non-key-event 'ns-new-frame)

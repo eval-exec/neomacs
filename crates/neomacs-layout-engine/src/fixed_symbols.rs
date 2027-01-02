@@ -54,6 +54,8 @@ pub(crate) static X_CURSOR_FORE_PIXEL: WellKnown = WellKnown::XCursorForePixel;
 pub(crate) static BAR: WellKnown = WellKnown::Bar;
 pub(crate) static MODE_LINE_IN_NON_SELECTED_WINDOWS: WellKnown =
     WellKnown::ModeLineInNonSelectedWindows;
+pub(crate) static SCROLL_BAR_ADJUST_THUMB_PORTION: WellKnown =
+    WellKnown::ScrollBarAdjustThumbPortion;
 pub(crate) static SCROLL_MINIBUFFER_CONSERVATIVELY: WellKnown =
     WellKnown::ScrollMinibufferConservatively;
 pub(crate) static NEOMACS_CURSOR_EFFECT: WellKnown = WellKnown::NeomacsCursorEffect;

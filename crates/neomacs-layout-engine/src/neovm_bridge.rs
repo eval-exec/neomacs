@@ -111,7 +111,7 @@ use neomacs_display_protocol::TerminalColor;
 use neomacs_display_protocol::cursor::{CursorBarWidth, CursorKind, CursorSpec};
 use neomacs_display_protocol::face::{BasicFaceId, BoxLineWidth};
 use neomacs_display_protocol::types::{FaceId, Rect};
-use neomacs_display_protocol::{EffectsConfig, PresentedResizeEdge};
+use neomacs_display_protocol::{EffectsConfig, PresentedResizeEdge, ScrollBarThumbLength};
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
 // Lazy native key identities only. Every query checks the registry epoch;
@@ -123,7 +123,8 @@ use crate::fixed_symbols::{
     DEFAULT_FACE as DEFAULT_FACE_NAME, DISPLAY as DISPLAY_TEXT_PROPERTY,
     FACE as OVERLAY_FACE_PROPERTY, FRINGE_INDICATOR_ALIST, INVISIBLE as INVISIBLE_TEXT_PROPERTY,
     MODE_LINE_IN_NON_SELECTED_WINDOWS, NEOMACS_CURSOR_EFFECT, NOBREAK_CHAR_ASCII_DISPLAY,
-    PRIORITY as OVERLAY_PRIORITY_PROPERTY, SCROLL_MINIBUFFER_CONSERVATIVELY, X_STRETCH_CURSOR,
+    PRIORITY as OVERLAY_PRIORITY_PROPERTY, SCROLL_BAR_ADJUST_THUMB_PORTION,
+    SCROLL_MINIBUFFER_CONSERVATIVELY, X_STRETCH_CURSOR,
 };
 use neovm_core::emacs_core::intern::WellKnown;
 
@@ -2818,6 +2819,13 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_resolver(
     let scroll_bar_pixel_width = left_sb.max(right_sb);
     let scroll_bar_pixel_height = scroll_bar_geometry.horizontal_area_height.max(0) as f32;
     let horizontal_scroll_bar = scroll_bar_pixel_height > 0.0;
+    let scroll_bar_thumb_length =
+        if effective_buffer_bool_id(buffer, vars, &SCROLL_BAR_ADJUST_THUMB_PORTION) {
+            // `WINDOW_TOTAL_LINES` (src/gtkutil.c:5018).
+            ScrollBarThumbLength::WindowLines(window.total_lines(char_height))
+        } else {
+            ScrollBarThumbLength::Portion
+        };
 
     // Compute text bounds (bounds minus scroll bars, fringes, and margins).
     let left_fringe = left_fringe_width.max(0) as f32;
@@ -3210,6 +3218,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_resolver(
         right_margin_columns: i64::try_from(margins.right())
             .expect("right margin column count fits in evaluator geometry"),
         vertical_scroll_bar_side,
+        scroll_bar_thumb_length,
         horizontal_scroll_bar,
         scroll_bar_pixel_width,
         scroll_bar_pixel_height,

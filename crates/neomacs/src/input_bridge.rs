@@ -538,6 +538,17 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
         } else {
             KbInputEvent::raw_tty_bytes(bytes.clone(), *emacs_frame_id)
         }),
+        DisplayEvent::ScrollBar {
+            event,
+            modifiers,
+            emacs_frame_id,
+            time,
+        } => Some(KbInputEvent::ScrollBar {
+            event: *event,
+            modifiers: keyboard::render_modifiers_to_modifiers(*modifiers),
+            target_frame_id: *emacs_frame_id,
+            time: *time,
+        }),
         DisplayEvent::ApplicationOpenFile { path } => Some(KbInputEvent::NativeNonKey {
             kind: keyboard::NativeNonKeyKind::OpenFile(path.clone()),
             emacs_frame_id: 0,

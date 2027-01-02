@@ -2142,6 +2142,11 @@ impl GuiFrameRenderState {
     /// motion the pointer's frame-local position is not. A caller given the
     /// pair cannot reach for the raw coordinates instead, because the hit tests
     /// over these glyphs accept nothing but the witnessed point.
+    pub(super) fn glyphs_for_target(&self, target_frame_id: u64) -> Option<&[FrameGlyph]> {
+        self.frame_for_target(target_frame_id)
+            .map(|frame| frame.glyphs.as_slice())
+    }
+
     pub(super) fn glyph_hit_target(
         &self,
         target_frame_id: u64,
@@ -2151,6 +2156,33 @@ impl GuiFrameRenderState {
         let frame = self.frame_for_target(target_frame_id)?;
         let point = self.inverse_map(frame, x, y)?;
         Some((frame.glyphs.as_slice(), point))
+    }
+
+    /// The scroll bar a press at frame-local `(x, y)` belongs to.
+    ///
+    /// The presented regions decide first: a resize handle over the edge of a
+    /// bar keeps the press.
+    pub(super) fn scroll_bar_pressed_at(
+        &self,
+        target_frame_id: u64,
+        x: f32,
+        y: f32,
+    ) -> Result<Option<super::scroll_bar_grab::PressedTrack>, PresentedHitError> {
+        use neomacs_display_protocol::PresentedRegionKind;
+        let Some((_, Some(hit))) = self.presented_region_observation(target_frame_id, x, y)? else {
+            return Ok(None);
+        };
+        if !matches!(
+            hit.region().kind(),
+            PresentedRegionKind::LeftScrollBar
+                | PresentedRegionKind::RightScrollBar
+                | PresentedRegionKind::HorizontalScrollBar
+        ) {
+            return Ok(None);
+        }
+        Ok(self
+            .glyph_hit_target(target_frame_id, x, y)
+            .and_then(|(glyphs, point)| super::scroll_bar_grab::ScrollBarTrack::at(glyphs, point)))
     }
 
     /// Hit-tests pointer semantics from the immutable buffer currently shown

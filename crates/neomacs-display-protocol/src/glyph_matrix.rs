@@ -2479,16 +2479,12 @@ pub struct ScrollBarItem {
     pub window_id: DisplayWindowId,
     pub row_role: GlyphRowRole,
     pub clip_rect: Option<Rect>,
-    pub horizontal: bool,
+    pub axis: crate::ScrollBarAxis,
     pub x: f32,
     pub y: f32,
     pub width: f32,
     pub height: f32,
-    pub position: i64,
-    pub portion: i64,
-    pub whole: i64,
-    pub thumb_start: f32,
-    pub thumb_size: f32,
+    pub thumb: crate::ScrollBarThumb,
     pub track_color: Color,
     pub thumb_color: Color,
 }
@@ -3348,16 +3344,12 @@ impl FrameDisplayState {
                     window_id,
                     row_role,
                     clip_rect,
-                    horizontal,
+                    axis,
                     x,
                     y,
                     width,
                     height,
-                    position,
-                    portion,
-                    whole,
-                    thumb_start,
-                    thumb_size,
+                    thumb,
                     track_color,
                     thumb_color,
                 } => {
@@ -3365,16 +3357,12 @@ impl FrameDisplayState {
                         window_id: *window_id,
                         row_role: *row_role,
                         clip_rect: *clip_rect,
-                        horizontal: *horizontal,
+                        axis: *axis,
                         x: *x,
                         y: *y,
                         width: *width,
                         height: *height,
-                        position: *position,
-                        portion: *portion,
-                        whole: *whole,
-                        thumb_start: *thumb_start,
-                        thumb_size: *thumb_size,
+                        thumb: *thumb,
                         track_color: *track_color,
                         thumb_color: *thumb_color,
                     });
@@ -3787,7 +3775,7 @@ impl FrameDisplayState {
             let mut left_fringe_start = window_left;
             let mut right_fringe_end = window_right;
             for sb in &self.scroll_bars {
-                if sb.window_id != window_id || sb.horizontal {
+                if sb.window_id != window_id || sb.axis == crate::ScrollBarAxis::Horizontal {
                     continue;
                 }
                 // A bar left of the text bounds the left fringe on its left; a
@@ -3913,16 +3901,12 @@ impl FrameDisplayState {
                 window_id: sb.window_id,
                 row_role: sb.row_role,
                 clip_rect: sb.clip_rect,
-                horizontal: sb.horizontal,
+                axis: sb.axis,
                 x: sb.x,
                 y: sb.y,
                 width: sb.width,
                 height: sb.height,
-                position: sb.position,
-                portion: sb.portion,
-                whole: sb.whole,
-                thumb_start: sb.thumb_start,
-                thumb_size: sb.thumb_size,
+                thumb: sb.thumb,
                 track_color: sb.track_color,
                 thumb_color: sb.thumb_color,
             });

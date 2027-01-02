@@ -446,28 +446,25 @@ impl WgpuRenderer {
                     window_id: _,
                     row_role: _,
                     clip_rect: _,
-                    horizontal,
+                    axis,
                     x,
                     y,
                     width,
                     height,
-                    position: _,
-                    portion: _,
-                    whole: _,
-                    thumb_start,
-                    thumb_size,
+                    thumb,
                     track_color,
                     thumb_color,
                 } => {
+                    let horizontal = *axis == neomacs_display_protocol::ScrollBarAxis::Horizontal;
                     // The glyph rect keeps the full allocated band for layout
                     // and hit testing; GNU paints a narrower trough/slider
                     // centered inside it, so paint only the visible band.
                     let (band_offset, band_thickness) =
                         super::layer_chrome::scroll_bar_visible_band(
-                            if *horizontal { *height } else { *width },
+                            if horizontal { *height } else { *width },
                             self.effects.scroll_bar.width,
                         );
-                    let (track_x, track_y, track_w, track_h) = if *horizontal {
+                    let (track_x, track_y, track_w, track_h) = if horizontal {
                         (
                             *x + offset_x,
                             *y + offset_y + band_offset,
@@ -491,10 +488,10 @@ impl WgpuRenderer {
                         track_color,
                     );
                     // Thumb (rounded) inside the visible trough.
-                    let (tx, ty, tw, th) = if *horizontal {
-                        (*x + offset_x + *thumb_start, track_y, *thumb_size, track_h)
+                    let (tx, ty, tw, th) = if horizontal {
+                        (*x + offset_x + thumb.start, track_y, thumb.size, track_h)
                     } else {
-                        (track_x, *y + offset_y + *thumb_start, track_w, *thumb_size)
+                        (track_x, *y + offset_y + thumb.start, track_w, thumb.size)
                     };
                     let radius = tw.min(th) * self.effects.scroll_bar.thumb_radius;
                     scroll_bar_thumbs.push((tx, ty, tw, th, radius, *thumb_color));

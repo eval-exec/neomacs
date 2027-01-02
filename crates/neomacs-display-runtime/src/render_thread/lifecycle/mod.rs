@@ -910,6 +910,10 @@ impl RenderApp {
             deadline = Some(deadline.map_or(image_poll, |d| d.min(image_poll)));
         }
 
+        if let Some(page) = self.repeat_held_scroll_bar(now) {
+            let page = page.into_instant();
+            deadline = Some(deadline.map_or(page, |d| d.min(page)));
+        }
         if let Some(tooltip_deadline) = self.tooltips.deadline() {
             deadline = Some(deadline.map_or(tooltip_deadline, |d| d.min(tooltip_deadline)));
         }

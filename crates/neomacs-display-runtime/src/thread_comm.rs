@@ -192,6 +192,14 @@ pub enum InputEvent {
         path: String,
     },
     PositionedPointer(PositionedPointerInput),
+    /// The user used a scroll bar. The bar takes the pointer, so no
+    /// [`Self::PositionedPointer`] reports the same press or motion.
+    ScrollBar {
+        event: neomacs_display_protocol::ScrollBarEvent,
+        modifiers: u32,
+        emacs_frame_id: u64,
+        time: neomacs_display_protocol::frame_time::EventTime,
+    },
     WindowResize {
         width: u32,
         height: u32,
@@ -1789,6 +1797,16 @@ impl RenderComms {
             })
         ) || matches!(
             event,
+            // A drag sends the place of the thumb again with the next motion.
+            InputEvent::ScrollBar {
+                event: neomacs_display_protocol::ScrollBarEvent {
+                    action: neomacs_display_protocol::ScrollBarAction::MoveThumb,
+                    ..
+                },
+                ..
+            }
+        ) || matches!(
+            event,
             InputEvent::WebView(neomacs_webview::WebViewEvent::LoadProgressChanged { .. })
         )
     }
@@ -1836,6 +1854,7 @@ impl RenderComms {
                 PointerAction::Pinch { .. } => "positioned-pointer-pinch",
                 PointerAction::TouchEnd => "positioned-pointer-touch-end",
             },
+            InputEvent::ScrollBar { .. } => "scroll-bar",
             InputEvent::WindowResize { .. } => "window-resize",
             InputEvent::WindowResizeRequestCompleted { .. } => "window-resize-request-completed",
             InputEvent::WindowMoved { .. } => "window-moved",
