@@ -29,6 +29,10 @@ pub const TELEGA_PIN: (&str, &str) = ("telega", "20261002.1709");
 /// The pinned EXWM window manager the EXWM GUI suite mounts.
 pub const EXWM_PIN: (&str, &str) = ("exwm", "0.35");
 
+/// The pinned EWM Wayland compositor the EWM GUI suite builds. MELPA does not
+/// carry it; the suite takes the whole checkout, not an installed package.
+pub const EWM_PIN: (&str, &str) = ("ewm", "26.12");
+
 /// The pinned XELB X protocol library EXWM builds on.
 pub const XELB_PIN: (&str, &str) = ("xelb", "0.23");
 
@@ -913,22 +917,53 @@ fn prepare_tool_checkout(
         .join("source-build-tools")
         .join(label)
         .join(revision);
-    fs::create_dir_all(&root).map_err(|error| {
+    prepare_cached_checkout(&root, &format!("{repository}\t{revision}\n"), |checkout| {
+        prepare_git_checkout(checkout, repository, revision, timeout).map(drop)
+    })
+}
+
+/// The whole source tree of a locked package at its pinned revision, for a
+/// suite that builds the package with its own recipe. Cached and shared: a
+/// caller that changes files works on a copy.
+pub fn prepare_cached_locked_checkout(
+    package: (&str, &str),
+    timeout: std::time::Duration,
+) -> Result<PathBuf, String> {
+    let source = locked_melpa_source(package)?;
+    let root = crate::melpa_cache_root()
+        .join("source-checkouts")
+        .join(source.name)
+        .join(source.revision);
+    prepare_cached_checkout(&root, &source.identity(), |checkout| {
+        prepare_source_checkout(source, checkout, timeout)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    })
+}
+
+/// The checkout below ROOT that FETCH makes, once for every process. EXPECTED
+/// names its content; a checkout recorded under another name is made again.
+fn prepare_cached_checkout(
+    root: &Path,
+    expected: &str,
+    fetch: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(root).map_err(|error| {
         format!(
-            "failed to create source-build tool cache {}: {error}",
+            "failed to create source checkout cache {}: {error}",
             root.display()
         )
     })?;
     let lock =
         neomacs_atomic_publish::open_lock_file(&root.join("prepare.lock")).map_err(|error| {
             format!(
-                "failed to open source-build tool cache lock {}: {error}",
+                "failed to open source checkout cache lock {}: {error}",
                 root.display()
             )
         })?;
     fs4::FileExt::lock(lock.file()).map_err(|error| {
         format!(
-            "failed to lock source-build tool cache {}: {error}",
+            "failed to lock source checkout cache {}: {error}",
             root.display()
         )
     })?;
@@ -936,7 +971,6 @@ fn prepare_tool_checkout(
     let checkout = root.join("source");
     let ready = root.join("ready");
     let failed = root.join("failed");
-    let expected = format!("{repository}\t{revision}\n");
     if checkout.join(".git").is_dir()
         && fs::read_to_string(&ready).is_ok_and(|contents| contents == expected)
     {
@@ -954,7 +988,7 @@ fn prepare_tool_checkout(
     if checkout.exists() {
         fs::remove_dir_all(&checkout).map_err(|error| {
             format!(
-                "failed to remove incomplete source-build tool checkout {}: {error}",
+                "failed to remove incomplete source checkout {}: {error}",
                 checkout.display()
             )
         })?;
@@ -963,13 +997,13 @@ fn prepare_tool_checkout(
         if marker.exists() {
             fs::remove_file(marker).map_err(|error| {
                 format!(
-                    "failed to remove stale source-build tool marker {}: {error}",
+                    "failed to remove stale source checkout marker {}: {error}",
                     marker.display()
                 )
             })?;
         }
     }
-    if let Err(error) = prepare_git_checkout(&checkout, repository, revision, timeout) {
+    if let Err(error) = fetch(&checkout) {
         return Err(publish_package_preparation_failure(
             &failed,
             &failure_prefix,
@@ -978,7 +1012,7 @@ fn prepare_tool_checkout(
     }
     neomacs_atomic_publish::write_atomically(&ready, expected.as_bytes()).map_err(|error| {
         format!(
-            "failed to publish source-build tool marker {}: {error}",
+            "failed to publish source checkout marker {}: {error}",
             ready.display()
         )
     })?;

@@ -5,7 +5,8 @@
 //! editor, on virtual outputs, with its own runtime directory, home and
 //! Wayland socket. Nothing here needs a GPU, a seat, a login session or D-Bus.
 //!
-//! EWM is pinned to one commit, with the patch beside the fixtures, and built
+//! EWM is pinned in `neomacs-infra`'s source lock, like EXWM. The suite applies
+//! the patch beside its fixtures to a copy of that checkout, which is then built
 //! by EWM's own Nix recipe against the nixpkgs Neomacs pins. The editor loads
 //! that module, so it must come from the same Nix development shell. A host
 //! without such an editor, without Nix or git, or that cannot download EWM,
@@ -23,15 +24,14 @@
 
 use crate::neomacsclient_frames::{DaemonStartup, DisplaySelection, Fixture};
 use neomacs_infra::display::DisplaySession;
+use neomacs_infra::packages::{self, EWM_PIN};
 use neomacs_test_env::TestScratchDir;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::Duration;
 
-const REPOSITORY: &str = "https://codeberg.org/ezemtsov/ewm.git";
-/// The EWM commit under test. `neomacs-headless.patch` applies to it.
-const REVISION: &str = "cdc46d5a642a413cb6966c66f01965701c08c71f";
 const FIXTURES: &str = "crates/neomacs-gui-tests/fixtures/ewm";
 const PATCH: &str = "neomacs-headless.patch";
 /// Two outputs of different size, so a frame on the wrong one is visible.
@@ -56,7 +56,7 @@ impl Ewm {
     fn provision() -> Option<Self> {
         let root = neomacs_infra::workspace_root();
         let provisioned = editor_shares_nix_libc(&root)
-            .and_then(|()| checkout(&root.join(FIXTURES).join(PATCH)))
+            .and_then(|()| patched_checkout(&root.join(FIXTURES).join(PATCH)))
             .and_then(|source| {
                 let module_dir = build_module(&root, &source)?;
                 Ok(Self { source, module_dir })
@@ -98,31 +98,29 @@ fn editor_shares_nix_libc(root: &Path) -> Result<(), Unprovisioned> {
     )))
 }
 
-/// The pinned commit with PATCH applied, kept under a name made of both.
-fn checkout(patch: &Path) -> Result<PathBuf, Unprovisioned> {
-    let patch_id = text(&succeed(
-        git(Path::new(".")).arg("hash-object").arg(patch),
+/// A copy of the pinned checkout with PATCH applied, kept under a name made of
+/// both.
+fn patched_checkout(patch: &Path) -> Result<PathBuf, Unprovisioned> {
+    let pinned = packages::prepare_cached_locked_checkout(EWM_PIN, Duration::from_secs(300))
+        .map_err(Unprovisioned::Unavailable)?;
+    let revision = text(&succeed(
+        git(&pinned).args(["rev-parse", "HEAD"]),
         Unprovisioned::Broken,
     )?);
-    let parent = neomacs_infra::melpa_cache_root().join("ewm");
-    let published = parent.join(format!("{}-{}", &REVISION[..12], &patch_id[..12]));
+    let patch_id = text(&succeed(
+        git(&pinned).arg("hash-object").arg(patch),
+        Unprovisioned::Broken,
+    )?);
+    let parent = neomacs_infra::melpa_cache_root().join("ewm-patched");
+    let published = parent.join(format!("{}-{}", &revision[..12], &patch_id[..12]));
     if published.is_dir() {
         return Ok(published);
     }
     // Prepared aside and renamed, so no test sees a half-made checkout.
     let scratch = TestScratchDir::new("ewm-checkout").expect("create EWM checkout scratch");
     let source = scratch.join("source");
-    std::fs::create_dir(&source).expect("create EWM checkout");
     succeed(
-        git(&source).args(["init", "--quiet"]),
-        Unprovisioned::Broken,
-    )?;
-    succeed(
-        git(&source).args(["fetch", "--quiet", "--depth=1", REPOSITORY, REVISION]),
-        Unprovisioned::Unavailable,
-    )?;
-    succeed(
-        git(&source).args(["checkout", "--quiet", "--detach", REVISION]),
+        git(&pinned).args(["clone", "--quiet", "."]).arg(&source),
         Unprovisioned::Broken,
     )?;
     // EWM's recipe builds the files git tracks, hence the index.
