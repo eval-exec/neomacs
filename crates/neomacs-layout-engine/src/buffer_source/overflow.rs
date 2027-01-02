@@ -375,11 +375,6 @@ impl<'a> BufferSourceOverflowRenderRequest<'a> {
                     context.row_visibility_limit,
                     row_carryover.render_state(context.has_prefix),
                 );
-                // GNU `maybe_produce_line_number`: each wrapped continuation row
-                // reserves a blank (no-number) line-number gutter so its text
-                // aligns with the first row's text column. Re-arm the loop's
-                // `row_carryover.line_numbers` so the next `render_row_prelude` emits it.
-                row_carryover.line_numbers.mark_continuation_row();
                 source_walk
                     .source_position_update(source_position)
                     .apply_to_progress(&mut progress);
@@ -448,11 +443,6 @@ impl<'a> BufferSourceOverflowRenderRequest<'a> {
                         invisible_text_checkpoint,
                     );
                 }
-                // GNU `maybe_produce_line_number`: each wrapped continuation row
-                // reserves a blank (no-number) line-number gutter so its text
-                // aligns with the first row's text column. Re-arm the loop's
-                // `row_carryover.line_numbers` so the next `render_row_prelude` emits it.
-                row_carryover.line_numbers.mark_continuation_row();
                 source_walk
                     .source_position_update(source_position)
                     .apply_to_progress(&mut progress);
@@ -1088,6 +1078,13 @@ impl BufferSourceSpecialOverflowRenderOutcome {
         matches!(
             self,
             Self::ContinueBufferWalk(DisplayRowTransitionContinuation::Continue)
+        )
+    }
+
+    pub(crate) fn did_wrap(self) -> bool {
+        matches!(
+            self,
+            Self::AppendPrepared(DisplayRowTransitionContinuation::Continue)
         )
     }
 }

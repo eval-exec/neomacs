@@ -119,7 +119,6 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     )
                     .place_deferred_ellipsis(buffer, deferred, self.reborrow())
                 {
-                    self.row_carryover.line_numbers.mark_continuation_row();
                     if emit_nested_source_visual_wrap_with_break(
                         loop_context,
                         self.reborrow(),
@@ -163,7 +162,6 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     BufferSourceInvisibleTextRenderOutcome::EllipsisContinuesOnNextRow(
                         wrap_break,
                     ) => {
-                        self.row_carryover.line_numbers.mark_continuation_row();
                         if emit_nested_source_visual_wrap_with_break(
                             loop_context,
                             self.reborrow(),

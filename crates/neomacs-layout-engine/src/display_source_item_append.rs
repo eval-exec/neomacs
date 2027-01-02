@@ -590,6 +590,11 @@ impl DisplaySourceSpecialCharPreparedAppend {
         }
     }
 
+    pub(crate) fn with_position(mut self, position: DisplayRowPosition) -> Self {
+        self.append_plan = self.append_plan.with_position(position);
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn kind(&self) -> DisplaySourceSpecialDisplayKind {
         self.kind
@@ -798,6 +803,11 @@ impl DisplaySourceSpecialCharAppendPlan {
             position,
             display_item,
         }
+    }
+
+    pub(crate) fn with_position(mut self, position: DisplayRowPosition) -> Self {
+        self.position = position;
+        self
     }
 
     #[cfg(test)]

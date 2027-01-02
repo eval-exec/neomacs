@@ -17883,6 +17883,326 @@ fn layout_frame_rust_wraps_a_mid_row_image_onto_the_next_row() {
     );
 }
 
+#[test]
+fn text_row_transition_state_policy_visual_wraps_arm_continuation_line_number() {
+    let field = crate::display_row::walk_state::LineNumberFieldLayout::new(4, 9.0);
+    for (name, policy) in [
+        ("visual_wrap", TextRowTransitionStatePolicy::visual_wrap()),
+        (
+            "special_visual_wrap",
+            TextRowTransitionStatePolicy::special_visual_wrap(),
+        ),
+        (
+            "character_wrap",
+            TextRowTransitionStatePolicy::character_wrap(),
+        ),
+    ] {
+        let mut line_numbers = LineNumberRenderState::new(true, 3, 5);
+        assert!(
+            line_numbers
+                .take_text_prefix(DisplayLineNumbersMode::Absolute, false, 0, 0, field)
+                .is_some(),
+            "{name}: initial numbered prefix must be consumed before testing wrap"
+        );
+        assert!(!line_numbers.should_render());
+
+        let mut hscroll = LineHscroll::new(LineWrapMode::Wrap, 0);
+        let mut word_wrap = WordWrapRenderState::new(true);
+        let mut trailing = TrailingWhitespaceRenderState::new(false, 0);
+
+        let prefix = policy.apply(
+            &mut line_numbers,
+            &mut hscroll,
+            &mut word_wrap,
+            &mut trailing,
+        );
+        assert_eq!(
+            prefix,
+            crate::display_row::walk_state::TextRowTransitionPrefixAction::Wrap,
+            "{name}: visual wrap must request wrap-prefix"
+        );
+        assert_eq!(
+            line_numbers.current_line(),
+            3,
+            "{name}: visual wrap stays on the same logical line"
+        );
+        assert!(
+            line_numbers.should_render(),
+            "{name}: visual wrap must re-arm a pending continuation line-number gutter"
+        );
+        let continuation_prefix = line_numbers
+            .take_text_prefix(DisplayLineNumbersMode::Absolute, false, 0, 0, field)
+            .expect("continuation row must emit a reserved blank gutter");
+        assert!(
+            continuation_prefix
+                .padded_text()
+                .chars()
+                .all(|ch| ch == ' '),
+            "{name}: continuation gutter must be blank spaces, got {:?}",
+            continuation_prefix.padded_text()
+        );
+    }
+}
+
+/// GNU `maybe_produce_line_number` (`src/xdisp.c:25680-25730`) reserves a blank
+/// width-matched line-number gutter at the start of every wrapped continuation
+/// row, including when a mid-row image moves whole to the next visual row
+/// (`display_line`, `src/xdisp.c:26433-26467`).
+#[test]
+fn layout_frame_rust_wraps_a_mid_row_image_onto_continuation_row_with_line_number_gutter() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.set_display_host(Box::new(MidRowImageHost));
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("layout-wrap-mid-image-lnum", 640, 400, buf_id);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+        buf.set_buffer_local("display-line-numbers", Value::T);
+        buf.set_buffer_local("truncate-lines", Value::NIL);
+        buf.set_buffer_local("word-wrap", Value::T);
+    }
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let probe = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("probe display state");
+    let entry = widest_text_body_window_matrix(probe);
+    let text_width = entry.text_pixel_bounds.width;
+    let char_width = probe.char_width;
+    let filler = (text_width / char_width).floor() as usize - 10;
+    assert!(filler > 8, "probe row holds enough columns: {filler}");
+
+    {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+        buf.insert(&format!("{}i\n", "x".repeat(filler)));
+        buf.put_text_property(
+            filler,
+            filler + 1,
+            Value::symbol("display"),
+            Value::list(vec![
+                Value::symbol("image"),
+                Value::keyword("type"),
+                Value::symbol("png"),
+                Value::keyword("file"),
+                Value::string("./tmp/wrap-mid/mid-row.png"),
+            ]),
+        );
+    }
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let state = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("display state");
+    let entry = widest_text_body_window_matrix(state);
+    let text_rows: Vec<&neomacs_display_protocol::glyph_matrix::MatrixRow> = entry
+        .matrix
+        .rows
+        .iter()
+        .filter(|row| row.enabled && row.role == GlyphRowRole::Text)
+        .collect();
+    assert!(
+        text_rows.len() >= 2,
+        "expected wrapped continuation row, got {} text rows",
+        text_rows.len()
+    );
+
+    let row0 = &text_rows[0].glyphs[GlyphArea::Text.index()];
+    let row0_first_x = row0
+        .iter()
+        .position(|g| matches!(g.glyph_type, GlyphType::Char { ch: 'x' }))
+        .expect("row 0 has buffer text after line-number gutter");
+    assert!(row0_first_x > 0, "row 0 must start with line-number gutter");
+    let row0_gutter_px: f32 = row0[..row0_first_x].iter().map(|g| g.pixel_width).sum();
+    assert!(row0_gutter_px > 0.0);
+
+    let row1 = &text_rows[1].glyphs[GlyphArea::Text.index()];
+    let image_idx = row1
+        .iter()
+        .position(|g| matches!(g.glyph_type, GlyphType::Image { .. }))
+        .expect("row 1 holds the wrapped image");
+    assert_eq!(
+        image_idx, row0_first_x,
+        "continuation row must reserve the same line-number gutter glyphs before the wrapped image: row1={row1:?}"
+    );
+    assert!(
+        row1[..image_idx]
+            .iter()
+            .all(|g| matches!(g.glyph_type, GlyphType::Char { ch: ' ' })),
+        "continuation line-number gutter glyphs must be spaces: {:?}",
+        &row1[..image_idx]
+    );
+    let row1_gutter_px: f32 = row1[..image_idx].iter().map(|g| g.pixel_width).sum();
+    assert!(
+        (row1_gutter_px - row0_gutter_px).abs() < 0.5,
+        "wrapped image continuation row gutter width ({row1_gutter_px}) must match row 0 ({row0_gutter_px})"
+    );
+}
+
+/// Visual wraps inside a `'display` replacement string and on a special
+/// control character (`^A`) must also reserve the blank continuation
+/// line-number gutter.
+#[test]
+fn layout_frame_rust_wraps_display_string_and_special_char_with_line_number_gutter() {
+    // 1. Display-property replacement string wrapping across rows.
+    {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buf_id = eval
+            .buffer_manager()
+            .current_buffer()
+            .expect("current buffer")
+            .id();
+        let frame_id =
+            eval.frame_manager_mut()
+                .create_frame("layout-wrap-dispstr-lnum", 320, 300, buf_id);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        {
+            let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+            buf.set_buffer_local("display-line-numbers", Value::T);
+            buf.set_buffer_local("truncate-lines", Value::NIL);
+            buf.insert("a\n");
+            buf.put_text_property(
+                0,
+                1,
+                Value::symbol("display"),
+                Value::string("Z".repeat(80)),
+            );
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let state = engine.last_frame_display_state.as_ref().expect("state");
+        let entry = widest_text_body_window_matrix(state);
+        let text_rows: Vec<&neomacs_display_protocol::glyph_matrix::MatrixRow> = entry
+            .matrix
+            .rows
+            .iter()
+            .filter(|row| row.enabled && row.role == GlyphRowRole::Text)
+            .collect();
+        assert!(text_rows.len() >= 2, "display string must wrap");
+        let row0 = &text_rows[0].glyphs[GlyphArea::Text.index()];
+        let row1 = &text_rows[1].glyphs[GlyphArea::Text.index()];
+        let row0_first_z = row0
+            .iter()
+            .position(|g| matches!(g.glyph_type, GlyphType::Char { ch: 'Z' }))
+            .expect("row 0 has Z");
+        let row1_first_z = row1
+            .iter()
+            .position(|g| matches!(g.glyph_type, GlyphType::Char { ch: 'Z' }))
+            .expect("row 1 has wrapped Z");
+        assert!(row0_first_z > 0);
+        assert_eq!(
+            row1_first_z, row0_first_z,
+            "wrapped display-string continuation row must reserve line-number gutter"
+        );
+        let row0_gutter_px: f32 = row0[..row0_first_z].iter().map(|g| g.pixel_width).sum();
+        assert!(
+            row1[..row1_first_z]
+                .iter()
+                .all(|g| matches!(g.glyph_type, GlyphType::Char { ch: ' ' })),
+            "display-string continuation gutter must be blank: {:?}",
+            &row1[..row1_first_z]
+        );
+        let row1_gutter_px: f32 = row1[..row1_first_z].iter().map(|g| g.pixel_width).sum();
+        assert!(
+            (row1_gutter_px - row0_gutter_px).abs() < 0.5,
+            "display-string continuation gutter {row1_gutter_px} != {row0_gutter_px}"
+        );
+    }
+
+    // 2. Special control character (`^A`) overflowing onto a continuation row.
+    {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buf_id = eval
+            .buffer_manager()
+            .current_buffer()
+            .expect("current buffer")
+            .id();
+        let frame_id =
+            eval.frame_manager_mut()
+                .create_frame("layout-wrap-special-lnum", 320, 300, buf_id);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        {
+            let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+            buf.set_buffer_local("display-line-numbers", Value::T);
+            buf.set_buffer_local("truncate-lines", Value::NIL);
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let probe = engine.last_frame_display_state.as_ref().expect("probe");
+        let entry = widest_text_body_window_matrix(probe);
+        // Leave room for 1 char at the end of row 0 so 2-cell `^A` overflows.
+        let probe_row0 = &entry.matrix.rows[0].glyphs[GlyphArea::Text.index()];
+        let gutter_px: f32 = probe_row0.iter().map(|g| g.pixel_width).sum();
+        let avail_cols =
+            ((entry.text_pixel_bounds.width - gutter_px) / probe.char_width).floor() as usize;
+        assert!(avail_cols > 4);
+        let filler = avail_cols - 1;
+        {
+            let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+            buf.insert(&format!("{}\x01b\n", "x".repeat(filler)));
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let state = engine.last_frame_display_state.as_ref().expect("state");
+        let entry = widest_text_body_window_matrix(state);
+        let text_rows: Vec<&neomacs_display_protocol::glyph_matrix::MatrixRow> = entry
+            .matrix
+            .rows
+            .iter()
+            .filter(|row| row.enabled && row.role == GlyphRowRole::Text)
+            .collect();
+        assert!(text_rows.len() >= 2, "control char must wrap onto row 1");
+        let row0 = &text_rows[0].glyphs[GlyphArea::Text.index()];
+        let row1 = &text_rows[1].glyphs[GlyphArea::Text.index()];
+        let row0_first_x = row0
+            .iter()
+            .position(|g| matches!(g.glyph_type, GlyphType::Char { ch: 'x' }))
+            .expect("row 0 has x");
+        let row1_caret = row1
+            .iter()
+            .position(|g| matches!(g.glyph_type, GlyphType::Char { ch: '^' }))
+            .expect("row 1 has wrapped ^A");
+        assert!(row0_first_x > 0);
+        assert_eq!(
+            row1_caret, row0_first_x,
+            "wrapped special-char continuation row must reserve line-number gutter: row1={row1:?}"
+        );
+        let row0_gutter_px: f32 = row0[..row0_first_x].iter().map(|g| g.pixel_width).sum();
+        assert!(
+            row1[..row1_caret]
+                .iter()
+                .all(|g| matches!(g.glyph_type, GlyphType::Char { ch: ' ' })),
+            "special-char continuation gutter must be blank: {:?}",
+            &row1[..row1_caret]
+        );
+        let row1_gutter_px: f32 = row1[..row1_caret].iter().map(|g| g.pixel_width).sum();
+        assert!(
+            (row1_gutter_px - row0_gutter_px).abs() < 0.5,
+            "special-char continuation gutter {row1_gutter_px} != {row0_gutter_px}"
+        );
+    }
+}
+
 /// A mid-row image on a WINDOW-WRAPPING row is cropped to the row edge.
 ///
 /// Same content and geometry as the WORD_WRAP test above, with `word-wrap`
