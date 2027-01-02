@@ -7992,7 +7992,7 @@ fn buffer_text_window_terminal_right_border_request_installs_face_and_border() {
     builder.set_face_attempt(face_ids.clone());
     let effective_default_face = crate::display_face_policy::EffectiveWindowDefaultFace::resolve(
         &face_resolver,
-        face_resolver.default_face(),
+        &crate::neovm_bridge::DisplayRealizedFace::for_test(face_resolver.default_face().clone()),
         &mut face_ids,
     );
     let mut font_metrics = None;
@@ -8042,7 +8042,7 @@ fn terminal_right_border_decoration_preserves_the_rows_semantic_role() {
     builder.set_face_attempt(face_ids.clone());
     let effective_default_face = crate::display_face_policy::EffectiveWindowDefaultFace::resolve(
         &face_resolver,
-        face_resolver.default_face(),
+        &crate::neovm_bridge::DisplayRealizedFace::for_test(face_resolver.default_face().clone()),
         &mut face_ids,
     );
     let mut font_metrics = None;
@@ -8098,7 +8098,7 @@ fn terminal_right_border_face_id_comes_from_the_shared_frame_allocator() {
     builder.set_face_attempt(face_ids.clone());
     let effective_default_face = crate::display_face_policy::EffectiveWindowDefaultFace::resolve(
         &face_resolver,
-        face_resolver.default_face(),
+        &crate::neovm_bridge::DisplayRealizedFace::for_test(face_resolver.default_face().clone()),
         &mut face_ids,
     );
     // A dynamic (non-basic) content face takes the first id from the frame
@@ -8159,7 +8159,7 @@ fn buffer_text_window_terminal_right_border_request_pads_blank_rows_and_preserve
     builder.set_face_attempt(face_ids.clone());
     let effective_default_face = crate::display_face_policy::EffectiveWindowDefaultFace::resolve(
         &face_resolver,
-        face_resolver.default_face(),
+        &crate::neovm_bridge::DisplayRealizedFace::for_test(face_resolver.default_face().clone()),
         &mut face_ids,
     );
     let mut font_metrics = None;
@@ -8264,7 +8264,7 @@ fn terminal_right_border_padding_uses_the_effective_window_default_face() {
     builder.set_face_attempt(face_ids.clone());
     let effective_default_face = crate::display_face_policy::EffectiveWindowDefaultFace::resolve(
         &face_resolver,
-        &padding_face,
+        &crate::neovm_bridge::DisplayRealizedFace::for_test(padding_face.clone()),
         &mut face_ids,
     );
     let expected_padding_face_id = effective_default_face.face_id();

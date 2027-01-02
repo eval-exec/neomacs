@@ -676,12 +676,16 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
         &mut self.output
     }
 
-    pub(crate) fn realize_face_for_display(
+    pub(crate) fn realized_face_for_display(
         &mut self,
-        face: &mut crate::neovm_bridge::ResolvedFace,
-    ) {
+        face: crate::neovm_bridge::ResolvedFace,
+    ) -> crate::neovm_bridge::DisplayRealizedFace {
         self.face_resolver
-            .realize_for_display(face, self.output.evaluator());
+            .realized_for_display(face, self.output.evaluator())
+    }
+
+    pub(crate) fn face_services(&self) -> &FS {
+        self.face_resolver
     }
 
     pub(crate) fn with_face_services<R>(&mut self, f: impl FnOnce(&FS, FrameFonts<'_>) -> R) -> R {

@@ -6157,9 +6157,47 @@ impl std::hash::Hash for GuiDistantFaceKey {
 /// one `FaceEpoch` (`FrameFaceArena`).
 pub(crate) type GuiDistantPaintCache = rustc_hash::FxHashMap<GuiDistantFaceKey, bool>;
 
+/// The color that fills a cell without a character.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BlankPaint {
+    DefaultBackground,
+    /// An inverse face on the terminal's own colors.
+    DefaultForeground,
+    Color {
+        pixel: u32,
+        /// What a terminal is told: two of its colors may have one RGB value.
+        terminal: Option<TerminalColor>,
+    },
+}
+
 impl ResolvedFace {
     pub fn is_italic(&self) -> bool {
         self.font_slant.is_italic()
+    }
+
+    /// What a blank cell in this face shows: GNU's `face->background`.
+    ///
+    /// `realize_tty_face` (src/xfaces.c) swaps the colors of an inverse face.
+    /// Here `terminal_inverse_video` stands for a swap of a terminal's default
+    /// color, and the colors stay where they were.
+    pub(crate) fn blank_paint(&self) -> BlankPaint {
+        if self.terminal_inverse_video {
+            if self.use_default_foreground {
+                BlankPaint::DefaultForeground
+            } else {
+                BlankPaint::Color {
+                    pixel: self.fg,
+                    terminal: self.terminal_fg,
+                }
+            }
+        } else if self.use_default_background {
+            BlankPaint::DefaultBackground
+        } else {
+            BlankPaint::Color {
+                pixel: self.bg,
+                terminal: self.terminal_bg,
+            }
+        }
     }
 
     /// Derive GNU `realize_tty_face` + `turn_on_face` terminal cell attributes
@@ -6818,6 +6856,42 @@ enum FaceRealizationSource {
 pub(crate) trait FaceServices {
     fn resolver(&self) -> &FaceResolver;
     fn realize_for_display(&self, face: &mut ResolvedFace, evaluator: &mut Context);
+
+    /// Compute the colors FACE has on the display that shows it.
+    fn realized_for_display(
+        &self,
+        mut face: ResolvedFace,
+        evaluator: &mut Context,
+    ) -> DisplayRealizedFace {
+        self.realize_for_display(&mut face, evaluator);
+        DisplayRealizedFace(face)
+    }
+}
+
+/// A face whose colors were computed for the display that shows it.
+///
+/// On a terminal a [`ResolvedFace`] with a color of its own has no terminal
+/// color until `tty-color-desc` was asked for it; drawn before that, it loses
+/// the color. GNU has no such state: `lookup_basic_face` (src/xfaces.c) always
+/// returns a realized face. Only [`FaceServices::realized_for_display`] makes
+/// this type, so a face that needs it cannot be drawn unrealized.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DisplayRealizedFace(ResolvedFace);
+
+impl DisplayRealizedFace {
+    /// A face of a test without an evaluator to realize it.
+    #[cfg(test)]
+    pub(crate) fn for_test(face: ResolvedFace) -> Self {
+        Self(face)
+    }
+}
+
+impl std::ops::Deref for DisplayRealizedFace {
+    type Target = ResolvedFace;
+
+    fn deref(&self) -> &ResolvedFace {
+        &self.0
+    }
 }
 
 trait ColdFaceEntryObserver {

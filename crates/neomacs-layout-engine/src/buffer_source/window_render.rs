@@ -558,16 +558,19 @@ where
         let window_metrics = DisplayRowFallbackMetrics::from_window_defaults(params);
         let local_display_policy = BufferWindowLocalDisplayPolicy::from_window(buffer, params);
 
-        let mut default_face = state.with_face_services(|face_resolver, font_metrics| {
+        let default_face = state
+            .face_services()
+            .resolver()
+            .resolve_buffer_default_face(buffer);
+        let default_face = state.realized_face_for_display(default_face);
+        let default_face = state.with_face_services(|_, font_metrics| {
             BufferSourceDefaultFacePlan::new(
-                face_resolver.resolver(),
-                buffer,
+                default_face,
                 font_metrics,
                 DisplayRowMeasurementMode::from_frame_window_system(frame_params.window_system),
                 window_metrics,
             )
         });
-        state.realize_face_for_display(default_face.face_mut());
         let default_resolved = default_face.face();
 
         // GNU derives `lnum_pixel_width` from glyphs produced with the

@@ -18,7 +18,9 @@ use crate::display_cursor::{
     CursorGlyphFaceColors, CursorVisualColumnResolutionRequest, ResolvedBoxCursorPaint,
     ResolvedCursorCoordinatePair, cursor_style_for_window,
 };
-use crate::display_face_policy::{EffectiveWindowDefaultFace, WindowBlankFaces};
+use crate::display_face_policy::{
+    EffectiveWindowDefaultFace, WindowBlankFaces, WindowMarginFaceSource,
+};
 use crate::display_row::append_context::DisplayRowAppendSurface;
 use crate::display_row::face_environment::FrameFaces;
 use crate::display_row::face_state::{
@@ -41,7 +43,9 @@ use crate::frame_face_arena::FrameFaceAttempt;
 use crate::incremental_layout::{
     CursorOnlyReplay, RetainedChrome, RetainedTextWindowCursor, ScrollReplay,
 };
-use crate::neovm_bridge::{FaceResolver, LayoutBufferView, ResolvedFace, RustBufferAccess};
+use crate::neovm_bridge::{
+    DisplayRealizedFace, FaceResolver, LayoutBufferView, ResolvedFace, RustBufferAccess,
+};
 use crate::types::WindowParams;
 use crate::viewport_resolution::ForwardViewportMeasurement;
 use crate::window_layout::{WindowChromeMetrics, WindowLayoutBox};
@@ -207,7 +211,7 @@ pub(crate) struct BufferSourceOutputSetup {
 mod tests;
 
 pub(crate) struct BufferSourceDefaultFacePlan {
-    face: ResolvedFace,
+    face: DisplayRealizedFace,
     metrics: DisplayRowFallbackMetrics,
     measurement_policy: DisplayRowMeasurementPolicy,
 }
@@ -808,13 +812,11 @@ impl BufferSourceOutputSetup {
 
 impl BufferSourceDefaultFacePlan {
     pub(crate) fn new(
-        face_resolver: &FaceResolver,
-        buffer: &impl LayoutBufferView,
+        face: DisplayRealizedFace,
         mut font_metrics: FrameFonts<'_>,
         measurement_mode: DisplayRowMeasurementMode,
         fallback_metrics: DisplayRowFallbackMetrics,
     ) -> Self {
-        let face = face_resolver.resolve_buffer_default_face(buffer);
         let metrics = if measurement_mode.uses_concrete_font_geometry()
             && let Some(service) = font_metrics.as_mut()
         {
@@ -833,10 +835,6 @@ impl BufferSourceDefaultFacePlan {
 
     pub(crate) fn face(&self) -> &ResolvedFace {
         &self.face
-    }
-
-    pub(crate) fn face_mut(&mut self) -> &mut ResolvedFace {
-        &mut self.face
     }
 
     /// Reserve the effective display identity of this buffer's default face.
@@ -961,11 +959,11 @@ impl BufferSourceOutputSetup {
             geometry,
             layout_box,
         );
-        let blank_faces = WindowBlankFaces::resolve(
+        let blank_faces = WindowBlankFaces::realize(
             effective_default_face,
-            face_resolver.resolver(),
-            buffer,
-            params,
+            WindowMarginFaceSource::of_window(face_resolver.resolver(), buffer, params),
+            face_resolver,
+            output.evaluator(),
             &mut face_ids,
         );
         blank_faces

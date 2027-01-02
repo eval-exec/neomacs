@@ -40,6 +40,7 @@ mod pixel_measurement;
 mod posn_grid_tui_oracle;
 mod process_plist_isolation;
 mod process_send_encoding;
+mod remapped_default_blanks_oracle;
 mod stalled_tls;
 mod tty_deferred_bar_resize_oracle;
 mod tty_emergency_escape;

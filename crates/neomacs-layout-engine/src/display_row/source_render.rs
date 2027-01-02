@@ -1559,14 +1559,14 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
     }
 
     pub(crate) fn effective_default_face(
-        &self,
+        &mut self,
         face_ids: &mut FrameFaceAttempt,
     ) -> EffectiveWindowDefaultFace {
-        EffectiveWindowDefaultFace::resolve(
-            self.faces.pipeline_resolver(),
-            &self.faces.default_face(),
-            face_ids,
-        )
+        let face = self
+            .faces
+            .pipeline_services()
+            .realized_for_display(self.faces.default_face(), self.output_render.evaluator);
+        EffectiveWindowDefaultFace::resolve(self.faces.pipeline_resolver(), &face, face_ids)
     }
 
     pub(crate) fn display_string_base_face<B: LayoutBufferView>(
