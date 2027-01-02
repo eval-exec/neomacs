@@ -8,12 +8,12 @@
 #![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use neomacs_gui_tests::{
-    DisplayHarness, GuiArtifactSet, GuiBackend, GuiScenario, GuiTestPlan, HangCap,
+    DisplayHarness, GuiArtifactSet, GuiBackend, GuiScenario, GuiTestPlan, HangCap, run_input_tool,
 };
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, Output, Stdio},
     thread,
     time::Duration,
 };
@@ -141,13 +141,18 @@ impl Editor {
         }
     }
 
+    fn run_tool(&self, mut tool: Command) -> Output {
+        tool.envs(self.display.iter().cloned());
+        let name = format!("{tool:?}");
+        let output = run_input_tool(tool, Duration::from_secs(15));
+        assert!(output.status.success(), "{name}: {output:?}");
+        output
+    }
+
     fn xdotool(&self, args: &[&str]) -> String {
-        let output = Command::new("xdotool")
-            .args(args)
-            .envs(self.display.iter().cloned())
-            .output()
-            .expect("run xdotool");
-        assert!(output.status.success(), "xdotool {args:?}: {output:?}");
+        let mut xdotool = Command::new("xdotool");
+        xdotool.args(args);
+        let output = self.run_tool(xdotool);
         String::from_utf8(output.stdout).expect("xdotool prints text")
     }
 
@@ -161,13 +166,9 @@ impl Editor {
     }
 
     fn highlighted_pixels(&self, window: &str) -> usize {
-        let capture = Command::new("import")
-            .args(["-window", window])
-            .arg(&self.png)
-            .envs(self.display.iter().cloned())
-            .output()
-            .expect("run import");
-        assert!(capture.status.success(), "{capture:?}");
+        let mut import = Command::new("import");
+        import.args(["-window", window]).arg(&self.png);
+        self.run_tool(import);
         image::open(&self.png)
             .expect("read the capture")
             .to_rgb8()
