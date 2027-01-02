@@ -1437,19 +1437,13 @@ fn collect_live_window_layout_inputs(
 }
 
 fn max_mini_window_lines_for_window(
-    evaluator: &mut neovm_core::emacs_core::Context,
+    evaluator: &neovm_core::emacs_core::Context,
     params: &WindowParams,
     frame_rows: f32,
 ) -> f32 {
-    let window_id = neovm_core::window::WindowId(params.window_id as u64);
-    let buf_id = if params.is_minibuffer() && !evaluator.minibuffer_window_is_active(window_id) {
-        evaluator.ensure_echo_area_buffers();
-        evaluator
-            .echo_area_display_buffer()
-            .unwrap_or(neovm_core::buffer::BufferId(params.buffer_id))
-    } else {
-        neovm_core::buffer::BufferId(params.buffer_id)
-    };
+    // GNU reads the limit in the buffer the mini-window shows
+    // (`resize_mini_window`, src/xdisp.c). The caller resolved that buffer.
+    let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
     let raw = crate::neovm_bridge::visible_display_value(
         evaluator,
         buf_id,
