@@ -340,6 +340,35 @@ fn divergence_scroll_bar() {
     );
 }
 
+/// The events a toolkit scroll bar sends. The first two are what GNU 31.1
+/// with GTK sent for a click on the trough in issue 1762.
+#[test]
+fn divergence_scroll_bar_events_scroll_the_window() {
+    let expect = expect_test::expect![[
+        r#""OK ((handle 818 1) (end-scroll 1 1) (handle 1 1) (handle 161 1) (handle 1001 1) (below-handle 22 22) (above-handle 425 447))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(with-temp-buffer
+  (save-window-excursion
+    (switch-to-buffer (current-buffer))
+    (dotimes (i 1000) (insert (format "line %d\n" (1+ i))))
+    (mapcar
+     (lambda (place)
+       (let ((from (if (eq (cadr place) 'above-handle) 4000 1)))
+         (goto-char from)
+         (set-window-start nil from)
+         (scroll-bar-toolkit-scroll
+          (list 'mouse-1 (list (selected-window) 'vertical-scroll-bar
+                               (car place) 0 (cadr place))))
+         (list (cadr place) (line-number-at-pos (window-start))
+               (line-number-at-pos))))
+     '(((7522085 . 9221992) handle) ((0 . 0) end-scroll)
+       ((0 . 9221992) handle) ((3 . 20) handle) ((500 . 480) handle)
+       ((0 . 0) below-handle) ((0 . 0) above-handle)))))"#,
+        expect,
+    );
+}
+
 #[test]
 fn divergence_tooltip() {
     let expect = expect_test::expect![[r#""OK (t t t)""#]];

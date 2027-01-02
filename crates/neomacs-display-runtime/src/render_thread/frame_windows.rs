@@ -2167,7 +2167,7 @@ impl GuiFrameRenderState {
         target_frame_id: u64,
         x: f32,
         y: f32,
-    ) -> Result<Option<super::scroll_bar_grab::ScrollBarTrack>, PresentedHitError> {
+    ) -> Result<Option<super::scroll_bar_grab::PressedTrack>, PresentedHitError> {
         use neomacs_display_protocol::PresentedRegionKind;
         let Some((_, Some(hit))) = self.presented_region_observation(target_frame_id, x, y)? else {
             return Ok(None);

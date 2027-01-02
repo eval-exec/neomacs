@@ -2822,7 +2822,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_resolver(
     let scroll_bar_thumb_length =
         if effective_buffer_bool_id(buffer, vars, &SCROLL_BAR_ADJUST_THUMB_PORTION) {
             // `WINDOW_TOTAL_LINES` (src/gtkutil.c:5018).
-            ScrollBarThumbLength::WindowLines((bounds.height / char_height.max(1.0)) as i64)
+            ScrollBarThumbLength::WindowLines(window.total_lines(char_height))
         } else {
             ScrollBarThumbLength::Portion
         };

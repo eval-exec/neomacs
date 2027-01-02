@@ -3,7 +3,7 @@
 use super::RenderApp;
 use super::frame_windows::{ChromePress, GuiFrameWindowState};
 use super::input::{MenuBarHit, frame_chrome_hit, frame_chrome_owns_pointer};
-use super::scroll_bar_grab::{ScrollBarGrab, WindowScrollBarGrab};
+use super::scroll_bar_grab::{PressedTrack, ScrollBarGrab, WindowScrollBarGrab};
 use super::state::PointerCursorIntent;
 use super::state::PresentedInteractionKey;
 #[cfg(feature = "webview")]
@@ -1025,22 +1025,16 @@ impl RenderApp {
             ) {
                 // Another button during the drag belongs to the bar as well.
                 (true, false, _) => return true,
-                (true, true, ElementState::Released) => {
-                    self.scroll_bar_grab = None;
-                    if let Some(event) = held.grab.release() {
-                        self.comms.send_input(Self::scroll_bar_input(
-                            event,
-                            held.frame_id,
-                            modifiers,
-                        ));
-                    }
+                // The release belongs to the bar also when another window
+                // gets it.
+                (_, true, ElementState::Released) => {
+                    self.end_scroll_bar_grab();
                     return true;
                 }
-                // The release of the held button was lost, or went to another
-                // window.
-                (true, true, ElementState::Pressed) | (false, _, _) => {
-                    self.scroll_bar_grab = None;
-                }
+                // The release of the held button was lost.
+                (true, true, ElementState::Pressed)
+                | (false, _, ElementState::Pressed)
+                | (false, false, ElementState::Released) => self.end_scroll_bar_grab(),
             }
         }
         if state == ElementState::Released {
@@ -1069,26 +1063,27 @@ impl RenderApp {
         else {
             return false;
         };
-        let track = match window_state.render.scroll_bar_pressed_at(frame_id, x, y) {
-            Ok(Some(track)) => track,
-            Ok(None) => return false,
-            Err(error) => {
-                tracing::error!(?error, "rejecting incoherent scroll-bar press");
-                return false;
-            }
-        };
+        let PressedTrack { track, point } =
+            match window_state.render.scroll_bar_pressed_at(frame_id, x, y) {
+                Ok(Some(pressed)) => pressed,
+                Ok(None) => return false,
+                Err(error) => {
+                    tracing::error!(?error, "rejecting incoherent scroll-bar press");
+                    return false;
+                }
+            };
         let (grab, event) = ScrollBarGrab::press(
             toolkit,
             button,
             modifiers & NEOMACS_SHIFT_MASK != 0,
             track,
-            track.along(x, y),
+            track.along(point.0, point.1),
             observe_platform_now(),
         );
         self.scroll_bar_grab = Some(WindowScrollBarGrab {
             window_id,
             frame_id,
-            origin: (surface_x - x, surface_y - y),
+            origin: (surface_x - point.0, surface_y - point.1),
             grab,
         });
         if let Some(transition) = window_state.focus_from_pointer_press(frame_id) {
@@ -1112,7 +1107,7 @@ impl RenderApp {
             .get_by_winit(held.window_id)
             .and_then(|window| window.render.glyphs_for_target(held.frame_id))
         else {
-            self.scroll_bar_grab = None;
+            self.end_scroll_bar_grab();
             return None;
         };
         let event = held.grab.repeat(now, glyphs);
@@ -1126,8 +1121,23 @@ impl RenderApp {
 
     /// Let go of the bar when its window can no longer see the release.
     pub(super) fn drop_scroll_bar_grab(&mut self, window_id: WindowId) {
-        self.scroll_bar_grab
-            .take_if(|held| held.window_id == window_id);
+        if self
+            .scroll_bar_grab
+            .is_some_and(|held| held.window_id == window_id)
+        {
+            self.end_scroll_bar_grab();
+        }
+    }
+
+    /// Let go of the held bar, and tell Lisp where the toolkit's bar does.
+    pub(super) fn end_scroll_bar_grab(&mut self) {
+        let Some(held) = self.scroll_bar_grab.take() else {
+            return;
+        };
+        if let Some(event) = held.grab.release() {
+            self.comms
+                .send_input(Self::scroll_bar_input(event, held.frame_id, self.modifiers));
+        }
     }
 
     pub(super) fn handle_mouse_input(

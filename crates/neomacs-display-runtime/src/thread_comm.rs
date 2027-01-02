@@ -1789,6 +1789,16 @@ impl RenderComms {
             })
         ) || matches!(
             event,
+            // A drag sends the place of the thumb again with the next motion.
+            InputEvent::ScrollBar {
+                event: neomacs_display_protocol::ScrollBarEvent {
+                    action: neomacs_display_protocol::ScrollBarAction::MoveThumb,
+                    ..
+                },
+                ..
+            }
+        ) || matches!(
+            event,
             InputEvent::WebView(neomacs_webview::WebViewEvent::LoadProgressChanged { .. })
         )
     }

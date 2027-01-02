@@ -259,7 +259,12 @@ impl ScrollBarThumb {
 
     fn proportional(content: ScrollBarContent, track: f32, scale: ScrollBarScale) -> Self {
         let whole = content.whole.max(content.portion).max(1) as f64;
-        let size = thumb_size(content.portion as f64 / whole, track);
+        let share = if content.portion >= content.whole {
+            1.0
+        } else {
+            content.portion as f64 / whole
+        };
+        let size = thumb_size(share, track);
         let start = (content.position as f64 / whole * f64::from(track)) as f32;
         Self {
             start: start.clamp(0.0, (track - size).max(0.0)),

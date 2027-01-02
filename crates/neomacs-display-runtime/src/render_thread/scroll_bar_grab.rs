@@ -55,7 +55,7 @@ impl ScrollBarTrack {
     }
 
     /// The bar drawn on top at `point`.
-    pub(super) fn at(glyphs: &[FrameGlyph], point: PresentationFramePoint) -> Option<Self> {
+    pub(super) fn at(glyphs: &[FrameGlyph], point: PresentationFramePoint) -> Option<PressedTrack> {
         let point = point.in_frame_space();
         glyphs
             .iter()
@@ -68,6 +68,10 @@ impl ScrollBarTrack {
                         && point.y() < *y + *height)
             })
             .find_map(Self::of)
+            .map(|track| PressedTrack {
+                track,
+                point: (point.x(), point.y()),
+            })
     }
 
     /// The same bar in a later presentation.
@@ -92,6 +96,14 @@ impl ScrollBarTrack {
             TrackPart::Trough(ScrollBarDirection::Forward)
         }
     }
+}
+
+/// A track, and the place of the press in the frame as it was laid out. A pane
+/// that is moving on the screen is drawn somewhere else.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PressedTrack {
+    pub(super) track: ScrollBarTrack,
+    pub(super) point: (f32, f32),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -182,6 +194,8 @@ enum Hold {
     /// The trough: a page more at `due`.
     Trough {
         direction: ScrollBarDirection,
+        /// Where the pointer is in the frame, along the axis. Redisplay can
+        /// move the track under it.
         pointer: f32,
         due: EventTime,
     },
@@ -238,7 +252,7 @@ impl ScrollBarGrab {
             PressMeaning::Page(direction) => {
                 grab.hold = Hold::Trough {
                     direction,
-                    pointer: place,
+                    pointer: along,
                     due: now.plus(repeat_rate(toolkit).initial),
                 };
                 Some(grab.page_event(direction))
@@ -265,7 +279,7 @@ impl ScrollBarGrab {
                 Some(self.thumb_event(start))
             }
             Hold::Trough { pointer, .. } => {
-                *pointer = place;
+                *pointer = along;
                 None
             }
             Hold::Nothing => None,
@@ -303,7 +317,7 @@ impl ScrollBarGrab {
             return None;
         };
         self.track = track;
-        let part = track.part_at(pointer);
+        let part = track.part_at(pointer - track.start);
         let scroll = match self.toolkit {
             // GTK pages until the button goes up.
             ScrollBarToolkit::Gtk => true,

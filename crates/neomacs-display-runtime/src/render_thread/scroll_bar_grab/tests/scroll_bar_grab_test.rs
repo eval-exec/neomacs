@@ -10,6 +10,10 @@ const WHOLE: i64 = 24_000;
 
 /// The bar of a 36-line window on 1000 lines of 24 characters.
 fn bar(toolkit: ScrollBarToolkit, position: i64) -> FrameGlyphBuffer {
+    bar_at(toolkit, position, TRACK_TOP)
+}
+
+fn bar_at(toolkit: ScrollBarToolkit, position: i64, top: f32) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::new();
     let thumb = ScrollBarThumb::place(
         toolkit,
@@ -25,7 +29,7 @@ fn bar(toolkit: ScrollBarToolkit, position: i64) -> FrameGlyphBuffer {
     frame.add_scroll_bar(
         ScrollBarAxis::Vertical,
         640.0,
-        TRACK_TOP,
+        top,
         16.0,
         TRACK,
         thumb,
@@ -190,4 +194,28 @@ fn a_repeat_ends_with_the_bar() {
     let due = grab.repeat_due().expect("it repeats");
     assert_eq!(grab.repeat(due, &[]), None);
     assert_eq!(grab.repeat_due(), None);
+}
+
+/// Redisplay can move the window under a pointer that stays where it is.
+#[test]
+fn a_held_pointer_keeps_its_place_in_the_frame_when_the_bar_moves() {
+    let toolkit = ScrollBarToolkit::Cocoa;
+    let (mut grab, event) = ScrollBarGrab::press(
+        toolkit,
+        MouseButton::Left,
+        false,
+        track(&bar(toolkit, 0)),
+        TRACK_TOP + 400.0,
+        observe_platform_now(),
+    );
+    assert_eq!(
+        event.map(|event| event.part()),
+        Some(ScrollBarPart::BelowHandle)
+    );
+    // The bar starts 300 pixels lower now, so the pointer is 100 pixels into
+    // the track, on the thumb.
+    let moved = bar_at(toolkit, WHOLE * 95 / 720, TRACK_TOP + 300.0);
+    let due = grab.repeat_due().expect("it repeats");
+    assert_eq!(grab.repeat(due, &moved.glyphs), None);
+    assert_eq!(grab.repeat_due(), None, "Cocoa stops at the thumb");
 }

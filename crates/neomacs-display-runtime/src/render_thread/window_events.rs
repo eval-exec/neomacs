@@ -432,6 +432,13 @@ impl RenderApp {
             window_state.render.note_input_for_bell();
         }
         if self.handle_pre_lifecycle_window_event(window_id, &event) {
+            // A popup that takes the pointer also takes the release.
+            if matches!(
+                &event,
+                WindowEvent::PointerButton { .. } | WindowEvent::PointerMoved { .. }
+            ) {
+                self.end_scroll_bar_grab();
+            }
             return;
         }
         // Ignore late events from destroyed native popups or frame windows.

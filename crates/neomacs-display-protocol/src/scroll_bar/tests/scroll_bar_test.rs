@@ -130,15 +130,24 @@ fn a_bar_that_shows_everything_has_a_thumb_of_the_whole_track() {
         portion: 0,
         whole: 0,
     };
-    let thumb = ScrollBarThumb::place(
+    let place = |toolkit| {
+        ScrollBarThumb::place(
+            toolkit,
+            ScrollBarAxis::Vertical,
+            empty,
+            ScrollBarThumbLength::Portion,
+            300.0,
+        )
+    };
+    for toolkit in [
         ScrollBarToolkit::Gtk,
-        ScrollBarAxis::Vertical,
-        empty,
-        ScrollBarThumbLength::Portion,
-        300.0,
-    );
-    assert_eq!((thumb.start, thumb.size), (0.0, 300.0));
-    let ratio = thumb.ratio_at(0.0, 300.0);
+        ScrollBarToolkit::Cocoa,
+        ScrollBarToolkit::Win32,
+    ] {
+        let thumb = place(toolkit);
+        assert_eq!((thumb.start, thumb.size), (0.0, 300.0), "{toolkit:?}");
+    }
+    let ratio = place(ScrollBarToolkit::Gtk).ratio_at(0.0, 300.0);
     assert_eq!(ratio.portion, ratio.whole);
 }
 

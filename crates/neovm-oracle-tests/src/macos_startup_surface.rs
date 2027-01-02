@@ -38,6 +38,23 @@ fn oracle_macos_ns_key_bindings() {
     );
 }
 
+/// A Cocoa scroll bar sends its events when the button goes down
+/// (`src/nsterm.m:10821`), and `lisp/term/ns-win.el:719-724` binds those.
+#[test]
+fn oracle_macos_scroll_bar_bindings() {
+    assert_oracle_parity_expect(
+        r#"(mapcar (lambda (key) (cons key (lookup-key global-map key)))
+                   '([vertical-scroll-bar down-mouse-1] [vertical-scroll-bar mouse-1]
+                     [vertical-scroll-bar drag-mouse-1]
+                     [horizontal-scroll-bar down-mouse-1]
+                     [horizontal-scroll-bar mouse-1]
+                     [horizontal-scroll-bar drag-mouse-1]))"#,
+        expect![[
+            r#""OK (([vertical-scroll-bar down-mouse-1] . scroll-bar-toolkit-scroll) ([vertical-scroll-bar mouse-1]) ([vertical-scroll-bar drag-mouse-1]) ([horizontal-scroll-bar down-mouse-1] . scroll-bar-toolkit-horizontal-scroll) ([horizontal-scroll-bar mouse-1]) ([horizontal-scroll-bar drag-mouse-1]))""#
+        ]],
+    );
+}
+
 /// macOS gives a new frame the keyboard, so Lisp selects it at once
 /// (`lisp/term/ns-win.el:605`).
 #[test]
