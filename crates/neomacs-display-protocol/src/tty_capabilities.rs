@@ -746,7 +746,12 @@ impl TtyAttributeCapabilities {
         if !self.supports_color() || !appearance.non_default_color {
             return None;
         }
-        self.colors.entry().map(TtyColorCapabilities::orig_pair)
+        match &self.colors {
+            TtyColorSource::Entry(colors) => Some(colors.orig_pair()),
+            TtyColorSource::Absent => None,
+            // The ANSI rule that switches a color on has to switch it off.
+            TtyColorSource::NoDatabase { .. } => Some(b"\x1b[39;49m"),
+        }
     }
 
     /// GNU's presence question — `if (tty->TS_enter_bold_mode)` and its six
