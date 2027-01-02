@@ -120,6 +120,23 @@ fn each_wrapped_source_keeps_the_gutter_blank_on_its_continuation_row() {
                  (setq buffer-display-table (make-display-table))
                  (aset buffer-display-table ?X (vconcat (make-string 20 ?V))))"#,
         ),
+        (
+            "control character cut by the edge",
+            r#"(insert (make-string 74 ?a) (make-string 4 1) "b\nnext\n")"#,
+        ),
+        (
+            "raw byte cut by the edge",
+            r#"(insert (make-string 74 ?a) (string (unibyte-char-to-multibyte 128)) "b\nnext\n")"#,
+        ),
+        (
+            "word before a raw byte cut by the edge",
+            r#"(insert (make-string 68 ?a) " word" (string (unibyte-char-to-multibyte 128)) "b\nnext\n")"#,
+        ),
+        (
+            "escaped no-break space cut by the edge",
+            r#"(progn (setq-local nobreak-char-display 'escape)
+                 (insert (make-string 74 ?a) (string 160) "b\nnext\n"))"#,
+        ),
         // The text fills the row, so these two start on the continuation row.
         (
             "control character",
@@ -158,7 +175,15 @@ fn each_wrapped_source_keeps_the_gutter_blank_on_its_continuation_row() {
             );
             read_both(&mut gnu, &mut neo, Duration::from_secs(2));
             // Four screen lines hold both buffer lines and the empty last one.
-            let rows = |grid: Vec<String>| grid.into_iter().skip(1).take(4).collect::<Vec<_>>();
+            // Blanks that end a line look the same written or erased, and the
+            // editors choose differently. The gutter's own blanks must stay.
+            let rows = |grid: Vec<String>| {
+                grid.into_iter()
+                    .skip(1)
+                    .take(4)
+                    .map(|row| format!("{:<4}", row.trim_end()))
+                    .collect::<Vec<_>>()
+            };
             let (gnu_rows, neo_rows) = (rows(gnu.text_grid()), rows(neo.text_grid()));
             assert!(
                 gnu_rows[0].trim_start().starts_with("1 ")

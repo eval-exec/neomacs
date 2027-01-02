@@ -722,6 +722,15 @@ impl WordWrapRenderState {
         self.enabled && self.candidate.is_available()
     }
 
+    /// The break point before X on this row, GNU `wrap_row_used > 0`.
+    ///
+    /// Strictly before: going back to a point the row has not passed would
+    /// undo nothing, and the walk would not advance.
+    pub(crate) fn break_before(&self, x_px: f32) -> Option<WordWrapBreakCandidate> {
+        self.checkpoint()
+            .filter(|candidate| candidate.row_position().x_px() < x_px)
+    }
+
     pub(crate) fn checkpoint(&self) -> Option<WordWrapBreakCandidate> {
         self.has_candidate().then_some(self.candidate)
     }

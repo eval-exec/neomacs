@@ -18126,7 +18126,8 @@ fn layout_frame_rust_wraps_display_string_and_special_char_with_line_number_gutt
         );
     }
 
-    // 2. Special control character (`^A`) overflowing onto a continuation row.
+    // 2. A control character (`^A`) cut by the edge: GNU walks it as a display
+    // vector, so `^` ends row 0 and `A` starts row 1.
     {
         let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
         let buf_id = eval
@@ -18150,7 +18151,7 @@ fn layout_frame_rust_wraps_display_string_and_special_char_with_line_number_gutt
         engine.layout_frame_rust(&mut eval, frame_id);
         let probe = engine.last_frame_display_state.as_ref().expect("probe");
         let entry = widest_text_body_window_matrix(probe);
-        // Leave room for 1 char at the end of row 0 so 2-cell `^A` overflows.
+        // Leave room for one cell at the end of row 0, which `^` takes.
         let probe_row0 = &entry.matrix.rows[0].glyphs[GlyphArea::Text.index()];
         let gutter_px: f32 = probe_row0.iter().map(|g| g.pixel_width).sum();
         let avail_cols =
@@ -18178,24 +18179,29 @@ fn layout_frame_rust_wraps_display_string_and_special_char_with_line_number_gutt
             .iter()
             .position(|g| matches!(g.glyph_type, GlyphType::Char { ch: 'x' }))
             .expect("row 0 has x");
-        let row1_caret = row1
+        assert!(
+            row0.iter()
+                .any(|g| matches!(g.glyph_type, GlyphType::Char { ch: '^' })),
+            "row 0 ends with the caret: {row0:?}"
+        );
+        let row1_letter = row1
             .iter()
-            .position(|g| matches!(g.glyph_type, GlyphType::Char { ch: '^' }))
-            .expect("row 1 has wrapped ^A");
+            .position(|g| matches!(g.glyph_type, GlyphType::Char { ch: 'A' }))
+            .expect("row 1 starts with the letter of ^A");
         assert!(row0_first_x > 0);
         assert_eq!(
-            row1_caret, row0_first_x,
+            row1_letter, row0_first_x,
             "wrapped special-char continuation row must reserve line-number gutter: row1={row1:?}"
         );
         let row0_gutter_px: f32 = row0[..row0_first_x].iter().map(|g| g.pixel_width).sum();
         assert!(
-            row1[..row1_caret]
+            row1[..row1_letter]
                 .iter()
                 .all(|g| matches!(g.glyph_type, GlyphType::Char { ch: ' ' })),
             "special-char continuation gutter must be blank: {:?}",
-            &row1[..row1_caret]
+            &row1[..row1_letter]
         );
-        let row1_gutter_px: f32 = row1[..row1_caret].iter().map(|g| g.pixel_width).sum();
+        let row1_gutter_px: f32 = row1[..row1_letter].iter().map(|g| g.pixel_width).sum();
         assert!(
             (row1_gutter_px - row0_gutter_px).abs() < 0.5,
             "special-char continuation gutter {row1_gutter_px} != {row0_gutter_px}"

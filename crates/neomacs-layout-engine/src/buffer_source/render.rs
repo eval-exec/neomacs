@@ -753,10 +753,10 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
         if !self.state.surface.append_surface.line_wrap().is_word_wrap() {
             return None;
         }
-        let candidate = self.state.row_carryover.word_wrap.candidate();
-        (self.state.row_carryover.word_wrap.has_candidate()
-            && candidate.row_position().x_px() < self.state.progress.row_progress().x())
-        .then_some(candidate)
+        self.state
+            .row_carryover
+            .word_wrap
+            .break_before(self.state.progress.row_progress().x())
     }
 
     /// End the current row for a replacement that has to move down, and start

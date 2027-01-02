@@ -28,7 +28,7 @@ impl ResolvedMappedTextInput {
         let DisplayItemKind::SourceMappedText(mapped) = item.kind else {
             return Err(item);
         };
-        if mapped.is_display_table_vector() || mapped.semantic_face_overlay().is_some() {
+        if mapped.is_display_vector() || mapped.semantic_face_overlay().is_some() {
             return Err(DisplayItem {
                 kind: DisplayItemKind::SourceMappedText(mapped),
                 ..item
