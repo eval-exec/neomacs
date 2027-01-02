@@ -9,6 +9,65 @@ use neovm_value::intern::WellKnown;
 static INHIBIT_REDISPLAY: WellKnown = WellKnown::InhibitRedisplay;
 
 impl Context {
+    /// Fit the mini-window of the selected frame to its own buffer, before
+    /// Lisp selects another frame. The echo area leaves that window, so the
+    /// height it took for a message goes back (`do_switch_frame`,
+    /// src/frame.c:1982).
+    #[doc(hidden)]
+    pub fn fit_mini_window_before_frame_switch(&mut self) -> Result<(), Flow> {
+        if self.gnu_redisplay_hooks.active.is_active()
+            || self
+                .special_variable_value_by_id(INHIBIT_REDISPLAY.id())
+                .is_some_and(|value| value.is_truthy())
+            || self.frontend_prepare_lent_elsewhere()
+            || self.world_redisplay_held_by_other()
+        {
+            return Ok(());
+        }
+        let Some(request) = self.own_mini_window_request() else {
+            return Ok(());
+        };
+        let callback = self.redisplay_prepare_fn.take();
+        if callback.is_none() {
+            return Ok(());
+        }
+        let mut preparation = MessageEchoPreparation {
+            eval: self,
+            callback,
+        };
+        preparation.eval.with_mini_display_source(request, |eval| {
+            match preparation.callback.as_mut() {
+                Some(prepare) => prepare(eval, request),
+                None => Ok(Value::NIL),
+            }
+        })?;
+        Ok(())
+    }
+
+    /// The exact fit of the selected frame's own mini-window, or `None` when
+    /// it has none or already has the one line that an empty buffer needs.
+    fn own_mini_window_request(&self) -> Option<RedisplayMiniGeometryRequest> {
+        let frame = self
+            .frames
+            .selected_frame()
+            .filter(|frame| !frame.initial)?;
+        let window = frame.minibuffer_window?;
+        // A frame without a minibuffer names the one of another frame.
+        let mini = frame.find_window(window)?;
+        let buffer = mini.buffer_id()?;
+        let one_line = mini.bounds().height <= frame.char_height.max(1.0);
+        let empty = self.edit.buffers.get(buffer).is_none_or(|buffer| {
+            buffer.accessible_emacs_byte_range().is_empty() && buffer.overlays().is_empty()
+        });
+        (!(one_line && empty)).then_some(RedisplayMiniGeometryRequest {
+            frame: frame.id,
+            window,
+            buffer,
+            source: RedisplayMiniGeometrySource::ActiveMinibuffer,
+            exact: true,
+        })
+    }
+
     /// GNU message3_frame_nolog -> echo_area_display(true). A height change
     /// requires a complete immediate redisplay and re-arms the frame afterward
     /// (xdisp.c:13768-13779,13817). Same-height messages need no complete pass.

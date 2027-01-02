@@ -1950,10 +1950,24 @@ impl Context {
         mode_line.or(layout)
     }
 
+    /// The mini-window that the echo area shows through: that of the selected
+    /// frame, which can be on another frame (`echo_area_display`,
+    /// src/xdisp.c:13734). Every other mini-window shows its own buffer.
+    pub fn echo_area_window(&self) -> Option<WindowId> {
+        self.frames.selected_frame()?.minibuffer_window
+    }
+
+    /// Whether redisplay may fit WINDOW to what it shows. GNU calls
+    /// `resize_mini_window` for the echo area and the selected mini-window
+    /// (src/xdisp.c:13220, 17550), which are both on the selected frame, and
+    /// for the others only while a minibuffer is read (src/xdisp.c:20545).
+    pub fn redisplay_resizes_mini_window(&self, window: WindowId) -> bool {
+        self.minibuffer_is_active() || self.echo_area_window() == Some(window)
+    }
+
     #[doc(hidden)]
     pub fn gnu_mini_geometry_request(&mut self) -> Option<RedisplayMiniGeometryRequest> {
-        let selected = self.frames.selected_frame()?;
-        let mini = selected.minibuffer_window?;
+        let mini = self.echo_area_window()?;
         let selected_window = self.gnu_selected_window();
         // GNU xdisp.c:17525 permits a cleared echo source only at reader
         // depth zero when the selected window is not a mini window. A live

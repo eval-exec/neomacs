@@ -617,6 +617,31 @@ pub(super) enum SurfaceConfigSync {
     NeedsConfigure,
 }
 
+impl SurfaceConfigSync {
+    /// The size to configure a surface for before WINDOW's next frame, or
+    /// nothing when the surface has that size.
+    ///
+    /// A frame is drawn at the size the window has now. What changed it may
+    /// have recorded the size only, as the request for a tool bar does, whose
+    /// resize event comes later.
+    fn size_before_draw(
+        self,
+        configured: PhysicalSize<u32>,
+        window: PhysicalSize<u32>,
+    ) -> Option<PhysicalSize<u32>> {
+        // A window without an area draws nothing, and wgpu rejects its size.
+        let size = if window.width == 0 || window.height == 0 {
+            configured
+        } else {
+            window
+        };
+        match self {
+            Self::NeedsConfigure => Some(size),
+            Self::Configured => (size != configured).then_some(size),
+        }
+    }
+}
+
 /// Native window/surface state for a top-level GUI frame.
 /// FIFO queue of in-flight programmatic outer-position targets `(x, y)` in
 /// Emacs pixels.
@@ -1036,17 +1061,21 @@ impl GuiFrameNativeWindowState {
     }
 
     /// Reconfigure or rebuild the native surface once before acquiring a
-    /// swapchain texture if `surface_config` or exposure state changed.
+    /// swapchain texture if the size of the window or its exposure changed.
     pub(super) fn ensure_surface_configured(
         &mut self,
         device: &wgpu::Device,
         instance: &wgpu::Instance,
     ) {
-        match self.surface_config_sync {
-            SurfaceConfigSync::Configured => {}
-            SurfaceConfigSync::NeedsConfigure => {
-                self.surface_configure_or_rebuild(device, instance);
-            }
+        let configured = PhysicalSize::new(self.surface_config.width, self.surface_config.height);
+        let window = PhysicalSize::new(self.width, self.height);
+        if let Some(size) = self
+            .surface_config_sync
+            .size_before_draw(configured, window)
+        {
+            self.surface_config.width = size.width;
+            self.surface_config.height = size.height;
+            self.surface_configure_or_rebuild(device, instance);
         }
     }
 

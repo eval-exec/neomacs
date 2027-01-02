@@ -73,14 +73,22 @@ fn switch_frame(
     norecord: Value,
     focus_tracking: FrameFocusTracking,
 ) -> EvalResult {
-    let Some(frame) = eval.frame_manager().get(id) else {
+    if eval.frame_manager().get(id).is_none() {
         return Ok(Value::NIL);
-    };
+    }
     let previous = eval.frame_manager().selected_frame().map(|frame| frame.id);
     if previous == Some(id) {
         return Ok(Value::make_frame(id.0));
     }
-    let window = frame.selected_window;
+    eval.fit_mini_window_before_frame_switch()?;
+    // The fit can run Lisp, which may select another window or delete the frame.
+    let Some(window) = eval
+        .frame_manager()
+        .get(id)
+        .map(|frame| frame.selected_window)
+    else {
+        return Ok(Value::NIL);
+    };
     crate::emacs_core::window_cmds::select_window(eval, window, norecord, focus_tracking)?;
     Ok(Value::make_frame(id.0))
 }
