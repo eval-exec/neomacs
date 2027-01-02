@@ -2058,18 +2058,15 @@ fn default_image_path_environment() -> ImagePathEnvironment {
 }
 
 fn home_directory_from_environment() -> Option<String> {
-    std::env::var_os("HOME")
-        .or({
-            #[cfg(windows)]
-            {
-                std::env::var_os("APPDATA").or_else(|| std::env::var_os("USERPROFILE"))
-            }
-            #[cfg(not(windows))]
-            {
-                None
-            }
-        })
-        .map(|home| home.to_string_lossy().into_owned())
+    #[cfg(windows)]
+    {
+        let home = neovm_value::system_vocab::w32_env::resolve_windows_home();
+        Some(home.path.to_string_lossy().into_owned())
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME").map(|home| home.to_string_lossy().into_owned())
+    }
 }
 
 #[cfg(test)]

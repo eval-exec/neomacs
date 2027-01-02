@@ -129,6 +129,7 @@ objc2 = { workspace = true }
 objc2-foundation = { workspace = true, features = ["NSLocale", "NSString"] }
 
 [target.'cfg(windows)'.dependencies]
+neovm-value.workspace = true
 crossterm_winapi = "0.9.1"
 windows-version = "0.1.7"
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Environment", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

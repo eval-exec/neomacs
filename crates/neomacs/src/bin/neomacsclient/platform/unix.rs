@@ -141,6 +141,10 @@ pub(crate) fn tcp_config_ipv4_address(host: &CStr) -> io::Result<Ipv4Addr> {
     Ok(Ipv4Addr::from(address.to_ne_bytes()))
 }
 
+pub(crate) fn env_var(name: &str) -> Option<OsString> {
+    env::var_os(name)
+}
+
 pub(crate) fn fallback_tcp_server_file(
     _xdg: Option<&OsStr>,
     _server_file: &str,

@@ -675,16 +675,14 @@ fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() 
     }
 
     // When HOME is absent from Lisp `process-environment` on Windows,
-    // `expand-file-name` must follow the same GNU `getenv_internal` fallback
-    // order as `load` (OS HOME -> APPDATA -> USERPROFILE -> "C:/").
+    // `expand-file-name` must follow GNU `w32.c init_environment` /
+    // `init_user_info` (OS HOME -> HKCU/HKLM SOFTWARE\GNU\Emacs\HOME ->
+    // C:\.emacs -> CSIDL_APPDATA -> "C:/").
     ev.set_variable("process-environment", Value::NIL);
-    let expected_os_home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("APPDATA"))
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(|raw| {
-            neovm_value::system_vocab::file_names::dostounix_filename_str(&raw.to_string_lossy())
-        })
-        .unwrap_or_else(|| "c:/".to_string());
+    let resolved_os_home = neovm_value::system_vocab::w32_env::resolve_windows_home();
+    let expected_os_home = neovm_value::system_vocab::file_names::dostounix_filename_str(
+        &resolved_os_home.path.to_string_lossy(),
+    );
     let expected_os_home = expected_os_home.trim_end_matches('/');
     let expected_os_home = if expected_os_home.len() == 2 && expected_os_home.ends_with(':') {
         format!("{expected_os_home}/")

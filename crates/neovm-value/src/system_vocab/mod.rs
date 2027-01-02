@@ -18,6 +18,7 @@ pub mod platform_facts;
 pub mod posix_lookup;
 pub mod privilege_window;
 pub mod time;
+pub mod w32_env;
 #[cfg(windows)]
 pub mod w32_security;
 

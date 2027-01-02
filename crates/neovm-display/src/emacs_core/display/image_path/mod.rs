@@ -195,9 +195,8 @@ fn home_lisp_from_process_environment_no_nss(
         // environment without falling back to `getpwuid`.
         #[cfg(windows)]
         {
-            return std::env::var_os("APPDATA")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(|val| ForeignBytes::from_os_str(&val).into_string_by_content());
+            let home = neovm_value::system_vocab::w32_env::resolve_windows_home();
+            return Some(ForeignBytes::from_os_str(&home.path).into_string_by_content());
         }
         #[cfg(not(windows))]
         {
@@ -211,12 +210,14 @@ fn home_lisp_from_process_environment_no_nss(
         use std::os::unix::ffi::OsStrExt;
         std::env::var_os("HOME").map(|val| LispString::from_unibyte(val.as_bytes().to_vec()))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("APPDATA"))
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(|val| ForeignBytes::from_os_str(&val).into_string_by_content())
+        let home = neovm_value::system_vocab::w32_env::resolve_windows_home();
+        Some(ForeignBytes::from_os_str(&home.path).into_string_by_content())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        std::env::var_os("HOME").map(|val| ForeignBytes::from_os_str(&val).into_string_by_content())
     }
 }
 

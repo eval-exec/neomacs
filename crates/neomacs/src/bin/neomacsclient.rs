@@ -694,8 +694,8 @@ fn open_tcp_server_file(server_file: &str) -> Option<fs::File> {
     if path.is_absolute() {
         return fs::File::open(path).ok();
     }
-    let home = env::var_os("HOME");
-    let xdg = env::var_os("XDG_CONFIG_HOME");
+    let home = platform::env_var("HOME");
+    let xdg = platform::env_var("XDG_CONFIG_HOME");
     open_tcp_server_file_in(home.as_deref(), xdg.as_deref(), server_file)
         .or_else(|| platform::fallback_tcp_server_file(xdg.as_deref(), server_file))
 }

@@ -102,13 +102,11 @@ fn expand_file_name_with_home_inner(
 ///
 /// Unix: the `HOME` environment variable (byte-exact), or None if unset.
 ///
-/// Windows: GNU `w32.c init_environment` guarantees HOME is set -- it keeps an
-/// existing HOME, else (when `C:/.emacs` is absent) defaults it to the roaming
-/// AppData folder via `SHGetFolderPath(CSIDL_APPDATA)` (the path the `APPDATA`
-/// env var holds), else `"C:/"`. (GNU also consults an Emacs-specific registry
-/// key, which we do not replicate.) Mirror that so `~` expands to a real
-/// directory: a Windows session that sets APPDATA/USERPROFILE but not HOME would
-/// otherwise leave `~` literal and `directory-files "~"` would fail at startup.
+/// Windows: GNU `w32.c init_environment` (`src/w32.c:2923-3152`) guarantees
+/// HOME is set -- keeping an existing `HOME`, else `HKCU`/`HKLM\SOFTWARE\GNU\Emacs\HOME`
+/// (`REG_SZ` or expanded `REG_EXPAND_SZ`), else `"C:/"` if `C:\.emacs` exists,
+/// else `SHGetFolderPathW(CSIDL_APPDATA)` (`%APPDATA%` / `%USERPROFILE%`),
+/// else `"C:/"`. Mirror that via [`neovm_value::system_vocab::w32_env::resolve_windows_home`].
 pub(crate) fn home_env_bytes() -> Option<Vec<u8>> {
     platform::home_env_bytes()
 }

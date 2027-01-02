@@ -45,7 +45,13 @@ impl HostVariable {
     }
 }
 
-fn host_process_environment() -> Value {
+struct HostEnvironmentSnapshot {
+    process_environment: Value,
+    #[cfg(windows)]
+    warn_legacy_c_dot_emacs: bool,
+}
+
+fn host_process_environment() -> HostEnvironmentSnapshot {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut variables: Vec<HostVariable> = std::env::vars_os()
         .map(|(name, value)| HostVariable {
@@ -53,48 +59,73 @@ fn host_process_environment() -> Value {
             value: ForeignBytes::from_os_str(&value),
         })
         .collect();
-    // Mirror GNU `w32.c init_environment`: guarantee HOME is set on Windows,
-    // where the OS environment provides APPDATA/USERPROFILE but typically not
-    // HOME. Without it `getenv "HOME"` is nil and `~` never expands, so e.g.
-    // `directory-files "~"` fails fatally during startup. GNU defaults HOME to
-    // the roaming AppData folder (CSIDL_APPDATA == %APPDATA%), else "C:/".
+    // Mirror GNU `w32.c init_environment` (`src/w32.c:2923-3152`): guarantee
+    // HOME is set on Windows, checking:
+    //   1. outside HOME env var
+    //   2. HKCU\SOFTWARE\GNU\Emacs\HOME (REG_SZ or expanded REG_EXPAND_SZ)
+    //   3. HKLM\SOFTWARE\GNU\Emacs\HOME
+    //   4. "C:/" if C:\.emacs exists (emitting GNU's deprecation warning)
+    //   5. SHGetFolderPathW(CSIDL_APPDATA) / %APPDATA% / %USERPROFILE%
+    //   6. "C:/" fallback
     #[cfg(windows)]
-    if !variables.iter().any(|variable| variable.is_named("HOME")) {
-        let value = std::env::var_os("APPDATA")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map_or_else(
-                || ForeignBytes::from("C:/"),
-                |home| ForeignBytes::from_os_str(&home),
-            );
+    let warn_legacy_c_dot_emacs = if !variables.iter().any(|variable| variable.is_named("HOME")) {
+        let resolved = neovm_value::system_vocab::w32_env::resolve_windows_home();
+        let warn = resolved.should_warn_legacy_c_dot_emacs();
         variables.push(HostVariable {
             name: ForeignBytes::from("HOME"),
-            value,
+            value: ForeignBytes::from_os_str(&resolved.path),
         });
+        warn
+    } else {
+        false
+    };
+    // Mirror GNU `w32.c init_environment` (`src/w32.c:2923-2944, 3065-3152`):
+    // populate optional `dflt_envvars[]` entries from `SOFTWARE\GNU\Emacs`
+    // when absent from the outside environment.
+    #[cfg(windows)]
+    for var in neovm_value::system_vocab::w32_env::RegistryOverrideVar::iter_all() {
+        let name = var.as_str();
+        if !variables.iter().any(|variable| variable.is_named(name))
+            && let Some(value) = neovm_value::system_vocab::w32_env::resolve_registry_env_var(name)
+        {
+            variables.push(HostVariable {
+                name: ForeignBytes::from(name),
+                value: ForeignBytes::from_os_str(&value),
+            });
+        }
     }
     // GNU w32.c init_environment also guarantees SHELL before Lisp snapshots
-    // the process environment. Keep `(getenv "SHELL")` and
-    // `shell-file-name` on the same private cmdproxy path.
+    // the process environment: check `SOFTWARE\GNU\Emacs\SHELL` before falling
+    // back to the private cmdproxy path.
     #[cfg(windows)]
     if !variables
         .iter()
         .any(|variable| variable.is_named("SHELL") && !variable.value.as_bytes().is_empty())
     {
         variables.retain(|variable| !variable.is_named("SHELL"));
+        let shell_value = neovm_value::system_vocab::w32_env::resolve_registry_env_var("SHELL")
+            .map(|value| ForeignBytes::from_os_str(&value))
+            .unwrap_or_else(|| super::shell_file_name::resolve_current().into_lisp_name());
         variables.push(HostVariable {
             name: ForeignBytes::from("SHELL"),
-            value: super::shell_file_name::resolve_current().into_lisp_name(),
+            value: shell_value,
         });
     }
 
     // GNU `set_initial_environment` (src/callproc.c) puts each variable in
     // front of the ones before it, so the list runs backwards.
-    Value::list(
+    let process_environment = Value::list(
         variables
             .into_iter()
             .rev()
             .map(HostVariable::into_lisp_entry)
             .collect::<Vec<_>>(),
-    )
+    );
+    HostEnvironmentSnapshot {
+        process_environment,
+        #[cfg(windows)]
+        warn_legacy_c_dot_emacs,
+    }
 }
 
 /// Install the environment inherited by this Neomacs process as the Lisp
@@ -108,17 +139,26 @@ fn host_process_environment() -> Value {
 /// the process that created the cache rather than the current process.
 #[doc(hidden)]
 pub fn install_host_environment_snapshot(eval: &mut Context) {
-    let process_environment = host_process_environment();
+    let snapshot = host_process_environment();
     {
         let mut obarray = eval.obarray_mut();
         obarray.make_special("initial-environment");
         obarray.make_special("process-environment");
     }
     let initial_environment =
-        neovm_eval::emacs_core::builtins::builtin_copy_sequence(&[process_environment])
+        neovm_eval::emacs_core::builtins::builtin_copy_sequence(&[snapshot.process_environment])
             .expect("copy the startup environment snapshot");
     eval.set_variable("initial-environment", initial_environment);
-    eval.set_variable("process-environment", process_environment);
+    eval.set_variable("process-environment", snapshot.process_environment);
+    #[cfg(windows)]
+    if snapshot.warn_legacy_c_dot_emacs {
+        let existing = eval.visible_variable_value_or_nil("delayed-warnings-list");
+        let warning = Value::list(vec![
+            Value::symbol("initialization"),
+            Value::string(neovm_value::system_vocab::w32_env::LEGACY_C_DOT_EMACS_WARNING),
+        ]);
+        eval.set_variable("delayed-warnings-list", Value::cons(warning, existing));
+    }
 }
 
 #[derive(Clone, Debug)]

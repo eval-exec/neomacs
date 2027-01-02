@@ -1,6 +1,5 @@
 use std::convert::Infallible;
-use std::env;
-use std::ffi::{CStr, OsStr};
+use std::ffi::{CStr, OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::net::Ipv4Addr;
@@ -56,8 +55,14 @@ pub(crate) fn tcp_config_ipv4_address(host: &CStr) -> io::Result<Ipv4Addr> {
     Ok(Ipv4Addr::from(address.to_ne_bytes()))
 }
 
+/// GNU `w32_getenv` (`lib-src/emacsclient.c:348-394`): check the inherited
+/// environment first, then `HKCU`/`HKLM\SOFTWARE\GNU\Emacs`.
+pub(crate) fn env_var(name: &str) -> Option<OsString> {
+    neovm_value::system_vocab::w32_env::w32_getenv(name)
+}
+
 pub(crate) fn fallback_tcp_server_file(xdg: Option<&OsStr>, server_file: &str) -> Option<fs::File> {
-    let appdata = env::var_os("APPDATA");
+    let appdata = env_var("APPDATA");
     open_tcp_server_file_in(appdata.as_deref(), xdg, server_file)
 }
 

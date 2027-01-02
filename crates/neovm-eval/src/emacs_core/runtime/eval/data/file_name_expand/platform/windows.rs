@@ -155,10 +155,8 @@ pub(in super::super) fn default_home_when_unset_in_process_env() -> Option<Vec<u
 }
 
 pub(in super::super) fn home_env_bytes() -> Option<Vec<u8>> {
-    if let Some(home) = std::env::var_os("HOME") {
-        return Some(ForeignBytes::from_os_str(&home).into_bytes());
-    }
-    current_user_home_bytes()
+    let home = neovm_value::system_vocab::w32_env::resolve_windows_home();
+    Some(ForeignBytes::from_os_str(&home.path).into_bytes())
 }
 
 #[inline]
@@ -172,13 +170,11 @@ pub(in super::super) fn user_homedir(_user: &str) -> Option<String> {
 }
 
 pub(in super::super) fn current_user_home_bytes() -> Option<Vec<u8>> {
-    let home = std::env::var_os("APPDATA")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map_or_else(
-            || ForeignBytes::from("C:/"),
-            |home| ForeignBytes::from_os_str(&home),
-        );
-    Some(home.into_bytes())
+    // GNU `w32.c init_user_info` (`src/w32.c:2360-2384`) initializes
+    // `dflt_passwd.pw_dir` from the `init_environment`-resolved `HOME`, so
+    // `getpwuid(getuid())->pw_dir` yields the same HOME even when Lisp removes
+    // or negatively shadows `HOME` in `process-environment`.
+    home_env_bytes()
 }
 
 pub(in super::super) fn current_dir_string() -> String {
