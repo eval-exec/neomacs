@@ -1549,6 +1549,12 @@ pub(super) struct RenderApp {
     /// and the surface-acquire path; drained at the top of
     /// `handle_about_to_wait`, which runs `recover_from_device_loss`.
     pub(super) device_lost: super::device_loss::DeviceLossDetector,
+    /// The window whose shader surface has the button pressed in it.
+    pub(super) shader_press_window: Option<winit::window::WindowId>,
+    /// What a lost renderer drew in, until the next one is installed.
+    pub(super) lost_surface_format: Option<super::gpu_startup::LostSurfaceFormat>,
+    /// A window that the renderer cannot draw on, for building the next one.
+    pub(super) recovery_window: Option<Arc<dyn winit::window::Window>>,
     /// Adapter choice for the next `init_wgpu`. `SkipFailed` lists every
     /// adapter that failed before the first present. A later failure is
     /// appended so an earlier exclusion is not retried.
@@ -1791,6 +1797,7 @@ impl RenderApp {
                 },
                 geometry_hints: None,
                 pending_position: None,
+                absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
             },
             render: GuiFrameRenderState::new_without_device(
                 0,
@@ -1844,6 +1851,9 @@ impl RenderApp {
             render_policy,
             device_lost: super::device_loss::DeviceLossDetector::new(),
             startup_adapter_choice: super::gpu_startup::StartupAdapterChoice::Ranked,
+            shader_press_window: None,
+            lost_surface_format: None,
+            recovery_window: None,
             startup_adapter_exhausted: false,
             faces: rustc_hash::FxHashMap::default(),
             faces_signature: Vec::new(),

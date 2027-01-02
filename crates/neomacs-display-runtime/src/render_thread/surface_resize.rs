@@ -208,6 +208,13 @@ pub(super) enum ResizeRequestOutcome {
         window: WindowId,
         resize_request_id: Option<GuiResizeRequestId>,
     },
+    /// A hidden frame without a window took the size at once.
+    AppliedWithoutWindow {
+        emacs_frame_id: u64,
+        emacs_size: (u32, u32),
+        scale_factor: f64,
+        resize_request_id: Option<GuiResizeRequestId>,
+    },
     AwaitingConfigure,
     PendingRealization,
 }
@@ -333,6 +340,19 @@ impl RenderApp {
                     .unwrap_or(0);
                 publish_resize_request_completion(&self.comms, emacs_fid, resize_request_id);
             }
+            ResizeRequestOutcome::AppliedWithoutWindow {
+                emacs_frame_id,
+                emacs_size: (width, height),
+                scale_factor,
+                resize_request_id,
+            } => publish_native_resize(
+                &self.comms,
+                width,
+                height,
+                scale_factor,
+                emacs_frame_id,
+                resize_request_id,
+            ),
             ResizeRequestOutcome::AwaitingConfigure | ResizeRequestOutcome::PendingRealization => {}
         }
     }

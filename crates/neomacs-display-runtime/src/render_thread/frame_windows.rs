@@ -1634,6 +1634,15 @@ pub(super) struct CreatedFrameWindow {
     pub os_focused: bool,
 }
 
+/// What one pass of [`GuiFrameWindowManager::process_creates`] made.
+#[derive(Default)]
+pub(super) struct CreatedWindows {
+    pub frames: Vec<CreatedFrameWindow>,
+    /// The only window there is, when the renderer cannot draw on it. The GPU
+    /// has to be set up again for this window.
+    pub unsupported: Option<Arc<dyn Window>>,
+}
+
 /// Per-window state for a top-level GUI frame.
 ///
 /// The frame window lifecycle is modeled as an explicit state machine.
@@ -1769,6 +1778,129 @@ impl PendingWindowPlacement {
     }
 }
 
+/// Why a frame has no native window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WindowAbsence {
+    /// The event loop cannot make windows yet, or is making this one.
+    Startup,
+    /// The frame is hidden, or was shown and waits for its window.
+    Hidden {
+        /// When it was shown last, among the other frames without a window.
+        shown: ShowOrder,
+        /// Activation requested while there is no window to activate.
+        focus: Option<DeferredWindowFocus>,
+        /// The fullscreen state the next window gets.
+        fullscreen: Option<WantedFullscreen>,
+    },
+}
+
+/// A fullscreen state to apply to a window that does not exist yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WantedFullscreen {
+    mode: WindowFullscreenMode,
+    style: FullscreenStyle,
+}
+
+impl WantedFullscreen {
+    fn new(mode: WindowFullscreenMode, style: FullscreenStyle) -> Option<Self> {
+        (mode != WindowFullscreenMode::None).then_some(Self { mode, style })
+    }
+}
+
+/// How often a window that cannot be made is tried again. The frames shown
+/// after it wait so long, because their windows open in order.
+const WINDOW_OPEN_ATTEMPTS: u8 = 3;
+
+/// The frame whose window could not be made, and how often that was tried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FailedOpen {
+    emacs_frame_id: u64,
+    attempts: u8,
+}
+
+/// Why a surface cannot show what the renderer draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(super) enum SurfaceMismatch {
+    #[error("the adapter cannot present to the window")]
+    NotPresentable,
+    #[error("the window does not support the renderer's format {0:?}")]
+    Format(wgpu::TextureFormat),
+}
+
+/// The configuration of a window's surface for a renderer that draws in
+/// FORMAT.
+pub(super) fn surface_configuration(
+    caps: &wgpu::SurfaceCapabilities,
+    format: wgpu::TextureFormat,
+    size: PhysicalSize<u32>,
+) -> Result<wgpu::SurfaceConfiguration, SurfaceMismatch> {
+    let Some(&first_alpha_mode) = caps.alpha_modes.first() else {
+        return Err(SurfaceMismatch::NotPresentable);
+    };
+    if caps.formats.is_empty() {
+        return Err(SurfaceMismatch::NotPresentable);
+    }
+    if !caps.formats.contains(&format) {
+        return Err(SurfaceMismatch::Format(format));
+    }
+    let alpha_mode = if caps
+        .alpha_modes
+        .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+    {
+        wgpu::CompositeAlphaMode::PreMultiplied
+    } else {
+        first_alpha_mode
+    };
+    Ok(wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
+        width: size.width,
+        height: size.height,
+        present_mode: crate::presentation::pacing::present_mode(&caps.present_modes),
+        alpha_mode,
+        view_formats: vec![],
+        desired_maximum_frame_latency: crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
+    })
+}
+
+/// The order in which frames became visible. Windows are made in this order,
+/// as GNU makes them: EWM pairs its frames with their surfaces by it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ShowOrder(u64);
+
+impl ShowOrder {
+    fn next(&mut self) -> Self {
+        self.0 += 1;
+        *self
+    }
+}
+
+/// What the window system keeps of a window that is hidden.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum HiddenWindowPolicy {
+    /// The window stays and is not on the screen.
+    #[default]
+    Unmapped,
+    /// Nothing. A Wayland toplevel is on the screen as long as it exists, so
+    /// GTK destroys it and GNU's pgtk frames get another one when shown.
+    Closed,
+}
+
+impl HiddenWindowPolicy {
+    pub(super) fn of(event_loop: &dyn ActiveEventLoop) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            use winit::platform::wayland::ActiveEventLoopExtWayland;
+            if event_loop.is_wayland() {
+                return Self::Closed;
+            }
+        }
+        let _ = event_loop;
+        Self::Unmapped
+    }
+}
+
 /// Window lifecycle state machine.
 ///
 /// Mirrors GNU Emacs's frame lifecycle: created, mapped (active),
@@ -1787,6 +1919,7 @@ pub(super) enum FrameLifecycle {
         geometry_hints: Option<GuiFrameGeometryHints>,
         /// Outer position requested before the native window went active.
         pending_position: Option<PendingWindowPlacement>,
+        absence: WindowAbsence,
     },
     /// Window with a live winit native window and wgpu surface.
     Active {
@@ -3058,6 +3191,18 @@ impl FrameLifecycle {
         matches!(self, Self::Active { .. })
     }
 
+    /// The window that startup makes does not exist yet. A hidden frame does
+    /// not wait for one.
+    pub(super) fn awaits_startup_window(&self) -> bool {
+        matches!(
+            self,
+            Self::Pending {
+                absence: WindowAbsence::Startup,
+                ..
+            }
+        )
+    }
+
     pub fn window(&self) -> Option<&Arc<dyn Window>> {
         self.native().map(|n| &n.window)
     }
@@ -3245,6 +3390,143 @@ pub(super) fn apply_window_visibility(window: &dyn Window, visibility: WindowVis
 }
 
 impl GuiFrameWindowState {
+    /// Where an activation waits while the frame is hidden without a window.
+    fn hidden_focus_mut(&mut self) -> Option<&mut Option<DeferredWindowFocus>> {
+        match &mut self.lifecycle {
+            FrameLifecycle::Pending {
+                absence: WindowAbsence::Hidden { focus, .. },
+                ..
+            } => Some(focus),
+            FrameLifecycle::Pending {
+                absence: WindowAbsence::Startup,
+                ..
+            }
+            | FrameLifecycle::Active { .. } => None,
+        }
+    }
+
+    /// The state of a frame that is created hidden where that means that it
+    /// has no window.
+    fn hidden(req: PendingWindow, chrome: WindowChrome, render: GuiFrameRenderState) -> Self {
+        // No window tells the scale yet. The window that shows the frame
+        // reports it, and the size is in logical pixels until then.
+        let scale_factor = 1.0;
+        let size =
+            window_size_from_emacs_pixels(req.width, req.height).to_physical::<u32>(scale_factor);
+        Self {
+            visibility: NativeWindowVisibility::Invisible,
+            pending_scale_factor: None,
+            input_focus: req.input_focus,
+            os_focused: false,
+            lifecycle: FrameLifecycle::Pending {
+                width: size.width,
+                height: size.height,
+                scale_factor,
+                mouse_hidden_for_typing: req.mouse_hidden_for_typing,
+                ime: ImeSessionState::Disabled,
+                chrome,
+                geometry_hints: req.geometry_hints,
+                pending_position: req.position.map(PendingWindowPlacement::Unapplied),
+                absence: WindowAbsence::Hidden {
+                    shown: req.shown,
+                    focus: req.pending_focus,
+                    fullscreen: req.fullscreen,
+                },
+            },
+            render,
+        }
+    }
+
+    /// Close the native window of a hidden frame. What the frame shows stays,
+    /// and its next window starts from it.
+    fn close_native_window(&mut self, shown: ShowOrder) -> Option<WindowId> {
+        let FrameLifecycle::Active {
+            native,
+            mouse_hidden_for_typing,
+            applied_geometry_hints,
+            ..
+        } = &self.lifecycle
+        else {
+            return None;
+        };
+        let closed = native.window.id();
+        let (width, height) = native.content_size();
+        // Closed windows are Wayland's, which has the native style only.
+        let fullscreen =
+            WantedFullscreen::new(native.observed_fullscreen_mode(), FullscreenStyle::Native);
+        let pending = FrameLifecycle::Pending {
+            width,
+            height,
+            scale_factor: native.scale_factor,
+            mouse_hidden_for_typing: *mouse_hidden_for_typing,
+            ime: ImeSessionState::Disabled,
+            chrome: native.chrome.clone(),
+            geometry_hints: *applied_geometry_hints,
+            pending_position: None,
+            absence: WindowAbsence::Hidden {
+                shown,
+                focus: None,
+                fullscreen,
+            },
+        };
+        self.lifecycle = pending;
+        self.pending_scale_factor = None;
+        self.os_focused = false;
+        self.render.set_surface_state(SurfaceState::Suspended);
+        Some(closed)
+    }
+
+    /// What the next window of a frame is made from, when the frame was hidden
+    /// without one and is shown again.
+    fn window_to_reopen(&self) -> Option<PendingWindow> {
+        let FrameLifecycle::Pending {
+            width,
+            height,
+            scale_factor,
+            chrome,
+            geometry_hints,
+            pending_position,
+            mouse_hidden_for_typing,
+            absence:
+                WindowAbsence::Hidden {
+                    shown,
+                    focus,
+                    fullscreen,
+                },
+            ..
+        } = &self.lifecycle
+        else {
+            return None;
+        };
+        let visibility = match self.visibility {
+            NativeWindowVisibility::Visible => WindowVisibility::Visible,
+            NativeWindowVisibility::Iconified(_) => WindowVisibility::Iconified,
+            NativeWindowVisibility::Invisible => return None,
+        };
+        let (width, height) =
+            super::state::emacs_pixels_from_window_size(*width, *height, *scale_factor);
+        Some(PendingWindow {
+            emacs_frame_id: self.render.emacs_frame_id,
+            width,
+            height,
+            title: chrome.title.clone(),
+            geometry_hints: *geometry_hints,
+            // Only X11 has such windows, and it keeps a hidden one.
+            override_redirect: false,
+            visibility,
+            position: pending_position.map(PendingWindowPlacement::placement),
+            pending_focus: *focus,
+            input_focus: self.input_focus,
+            appearance: chrome.appearance,
+            transparent_titlebar: chrome.transparent_titlebar,
+            background: chrome.initial_background,
+            decorated: chrome.decorations_enabled,
+            shown: *shown,
+            mouse_hidden_for_typing: *mouse_hidden_for_typing,
+            fullscreen: *fullscreen,
+        })
+    }
+
     pub(super) fn set_visibility(
         &mut self,
         visibility: WindowVisibility,
@@ -3744,8 +4026,19 @@ impl GuiFrameWindowState {
         style: FullscreenStyle,
         #[cfg(target_os = "macos")] tool_bar_host: &mut super::macos_tool_bar::MacosToolBarHost,
     ) {
-        let FrameLifecycle::Active { native, .. } = &mut self.lifecycle else {
-            return;
+        let native = match &mut self.lifecycle {
+            FrameLifecycle::Active { native, .. } => native,
+            FrameLifecycle::Pending {
+                absence: WindowAbsence::Hidden { fullscreen, .. },
+                ..
+            } => {
+                *fullscreen = WantedFullscreen::new(mode, style);
+                return;
+            }
+            FrameLifecycle::Pending {
+                absence: WindowAbsence::Startup,
+                ..
+            } => return,
         };
         let current_observed = native.observed_fullscreen_mode();
         native
@@ -3973,11 +4266,32 @@ impl GuiFrameWindowState {
             FrameLifecycle::Pending {
                 width: pw,
                 height: ph,
+                scale_factor,
+                absence,
                 ..
             } => {
-                *pw = width;
-                *ph = height;
-                ResizeRequestOutcome::PendingRealization
+                match absence {
+                    WindowAbsence::Startup => {
+                        *pw = width;
+                        *ph = height;
+                        ResizeRequestOutcome::PendingRealization
+                    }
+                    // No window system has a say. "For unmapped windows, we
+                    // can set rows/cols" (GNU `xg_frame_set_char_size`,
+                    // src/gtkutil.c:1260).
+                    WindowAbsence::Hidden { .. } => {
+                        // In the pixels of the window it had.
+                        (*pw, *ph) = window_size_from_emacs_pixels(width, height)
+                            .to_physical::<u32>(*scale_factor)
+                            .into();
+                        ResizeRequestOutcome::AppliedWithoutWindow {
+                            emacs_frame_id: self.render.emacs_frame_id,
+                            emacs_size: (width, height),
+                            scale_factor: *scale_factor,
+                            resize_request_id,
+                        }
+                    }
+                }
             }
         }
     }
@@ -4539,6 +4853,10 @@ pub(crate) struct GuiFrameWindowManager {
     pub pending_creates: Vec<PendingWindow>,
     /// Pending window destruction requests
     pub pending_destroys: Vec<u64>,
+    pub(super) hidden_windows: HiddenWindowPolicy,
+    /// The order given to the last frame that became visible.
+    last_shown: ShowOrder,
+    failed_open: Option<FailedOpen>,
     /// Activation requested for the primary window before native realization.
     /// The primary window lives in `windows` under a pending lifecycle, not in
     /// `pending_creates`.
@@ -4565,7 +4883,7 @@ pub(crate) struct PendingWindow {
     pub width: u32,
     pub height: u32,
     pub title: String,
-    pub geometry_hints: GuiFrameGeometryHints,
+    pub geometry_hints: Option<GuiFrameGeometryHints>,
     /// Create the window override-redirect (GNU's `x-no-window-manager`).
     pub override_redirect: bool,
     pub visibility: WindowVisibility,
@@ -4583,6 +4901,12 @@ pub(crate) struct PendingWindow {
     pub background: Option<neomacs_display_protocol::Color>,
     /// Whether the window gets the platform's title bar and border.
     pub decorated: bool,
+    /// When the frame was shown last.
+    pub shown: ShowOrder,
+    /// The pointer is hidden until the mouse moves (GNU `make-pointer-invisible`).
+    pub mouse_hidden_for_typing: bool,
+    /// Fullscreen state requested before the window exists.
+    pub fullscreen: Option<WantedFullscreen>,
 }
 
 impl GuiFrameWindowManager {
@@ -4595,6 +4919,9 @@ impl GuiFrameWindowManager {
             primary_winit_id: None,
             pending_creates: Vec::new(),
             pending_destroys: Vec::new(),
+            hidden_windows: HiddenWindowPolicy::default(),
+            last_shown: ShowOrder::default(),
+            failed_open: None,
             pending_primary_focus: None,
             primary_override_redirect: false,
             chrome_defaults: WindowChrome::default(),
@@ -4970,12 +5297,13 @@ impl GuiFrameWindowManager {
         background: Option<neomacs_display_protocol::Color>,
     ) -> bool {
         let retired_existing = self.retire_pending_destroy_for_recreate(emacs_frame_id);
+        let shown = self.last_shown.next();
         self.pending_creates.push(PendingWindow {
             emacs_frame_id,
             width,
             height,
             title,
-            geometry_hints,
+            geometry_hints: Some(geometry_hints),
             override_redirect,
             visibility,
             position: None,
@@ -4985,6 +5313,9 @@ impl GuiFrameWindowManager {
             transparent_titlebar: self.chrome_defaults.transparent_titlebar,
             background,
             decorated: self.chrome_defaults.decorations_enabled && decorated,
+            shown,
+            mouse_hidden_for_typing: false,
+            fullscreen: None,
         });
         retired_existing
     }
@@ -5024,8 +5355,17 @@ impl GuiFrameWindowManager {
         } else {
             emacs_frame_id
         };
+        let shown = self.last_shown.next();
         if let Some(window) = self.get_mut(emacs_frame_id) {
             let target_fid = window.render.emacs_frame_id;
+            if window.visibility == NativeWindowVisibility::Invisible
+                && let FrameLifecycle::Pending {
+                    absence: WindowAbsence::Hidden { shown: order, .. },
+                    ..
+                } = &mut window.lifecycle
+            {
+                *order = shown;
+            }
             let effects = window.set_visibility(visibility);
             return SetVisibilityOutcome::Applied {
                 target_fid,
@@ -5039,6 +5379,9 @@ impl GuiFrameWindowManager {
             .iter_mut()
             .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
         {
+            if pending.visibility == WindowVisibility::Invisible {
+                pending.shown = shown;
+            }
             pending.visibility = visibility;
             found = true;
         }
@@ -5217,9 +5560,16 @@ impl GuiFrameWindowManager {
                         self.clear_deferred_focus();
                     }
                     None => {
-                        // The primary frame before `populate_primary_native`.
-                        self.pending_primary_focus = Some(focus);
-                        self.clear_pending_create_focus();
+                        self.clear_deferred_focus();
+                        let hidden = self
+                            .windows
+                            .get_mut(&key)
+                            .and_then(GuiFrameWindowState::hidden_focus_mut);
+                        match hidden {
+                            Some(slot) => *slot = Some(focus),
+                            // The primary frame before `populate_primary_native`.
+                            None => self.pending_primary_focus = Some(focus),
+                        }
                     }
                 }
             }
@@ -5234,7 +5584,7 @@ impl GuiFrameWindowManager {
             return FocusWindowOutcome::Unknown;
         }
         if deferred_focus.is_some() {
-            self.pending_primary_focus = None;
+            self.clear_deferred_focus();
         }
         for pending in self.pending_creates.iter_mut() {
             if pending.emacs_frame_id == pending_root_id {
@@ -5242,8 +5592,6 @@ impl GuiFrameWindowManager {
                 if let Some(focus) = deferred_focus {
                     pending.pending_focus = Some(focus);
                 }
-            } else if deferred_focus.is_some() {
-                pending.pending_focus = None;
             }
         }
         FocusWindowOutcome::Applied { transition: None }
@@ -5282,6 +5630,13 @@ impl GuiFrameWindowManager {
 
     fn clear_deferred_focus(&mut self) {
         self.pending_primary_focus = None;
+        for slot in self
+            .windows
+            .values_mut()
+            .filter_map(GuiFrameWindowState::hidden_focus_mut)
+        {
+            *slot = None;
+        }
         self.clear_pending_create_focus();
     }
 
@@ -5338,9 +5693,15 @@ impl GuiFrameWindowManager {
     /// Schedule a window for destruction.  A creation still queued for the
     /// frame is dropped: `process_creates` can run after `process_destroys`,
     /// and would otherwise make a window for a frame that no longer exists.
+    ///
+    /// On Wayland it is made all the same, and destroyed right after. GNU's
+    /// pgtk build has made the toplevel of a visible frame when `make-frame`
+    /// returns, and a compositor that is driven from Lisp counts on it.
     pub fn request_destroy(&mut self, emacs_frame_id: u64) {
-        self.pending_creates
-            .retain(|pending| pending.emacs_frame_id != emacs_frame_id);
+        if self.hidden_windows == HiddenWindowPolicy::Unmapped {
+            self.pending_creates
+                .retain(|pending| pending.emacs_frame_id != emacs_frame_id);
+        }
         self.pending_destroys.push(emacs_frame_id);
     }
 
@@ -5358,6 +5719,161 @@ impl GuiFrameWindowManager {
         self.pending_destroys.contains(&emacs_frame_id)
     }
 
+    /// Whether the native window of the frame is about to go away, because the
+    /// frame is deleted or because it is hidden.
+    pub(super) fn native_window_closing(&self, emacs_frame_id: u64) -> bool {
+        self.destroy_pending(emacs_frame_id)
+            || self
+                .get(emacs_frame_id)
+                .is_some_and(|state| self.hides_by_closing(state))
+    }
+
+    fn hides_by_closing(&self, state: &GuiFrameWindowState) -> bool {
+        self.hidden_windows == HiddenWindowPolicy::Closed
+            && state.visibility == NativeWindowVisibility::Invisible
+            && state.lifecycle.is_active()
+    }
+
+    /// The native windows that [`Self::close_hidden_windows`] is going to close.
+    pub(super) fn windows_to_hide(&self) -> Vec<WindowId> {
+        self.windows
+            .values()
+            .filter(|state| self.hides_by_closing(state))
+            .filter_map(|state| state.window().map(|window| window.id()))
+            .collect()
+    }
+
+    /// Close the native windows of hidden frames where the window system shows
+    /// every window it has. Returns the frames.
+    pub(super) fn close_hidden_windows(&mut self) -> Vec<u64> {
+        let hidden: Vec<FrameKey> = self
+            .windows
+            .iter()
+            .filter(|(_, state)| self.hides_by_closing(state))
+            .map(|(key, _)| *key)
+            .collect();
+        let mut frames = Vec::new();
+        for key in hidden {
+            let shown = self.last_shown;
+            let Some(state) = self.windows.get_mut(&key) else {
+                continue;
+            };
+            let Some(closed) = state.close_native_window(shown) else {
+                continue;
+            };
+            self.winit_to_emacs.remove(&closed);
+            self.primary_winit_id.take_if(|primary| *primary == closed);
+            tracing::info!(
+                "Closed the window of hidden frame {}",
+                state.render.emacs_frame_id
+            );
+            frames.push(state.render.emacs_frame_id);
+        }
+        frames
+    }
+
+    /// The windows to make now, in the order in which their frames were shown.
+    fn take_windows_to_open(&mut self) -> Vec<PendingWindow> {
+        let mut open = std::mem::take(&mut self.pending_creates);
+        open.extend(
+            self.windows
+                .values()
+                .filter_map(GuiFrameWindowState::window_to_reopen),
+        );
+        open.sort_by_key(|pending| pending.shown);
+        open
+    }
+
+    /// The window of REQ could not be made. Keep it and the windows AFTER it
+    /// for the next try, so that none overtakes it. After the last try it
+    /// loses its turn. Lisp still counts the frame as visible, so it has to
+    /// hide the frame and show it again to get a window.
+    fn keep_for_next_try(
+        &mut self,
+        req: PendingWindow,
+        after: impl Iterator<Item = PendingWindow>,
+    ) {
+        let emacs_frame_id = req.emacs_frame_id;
+        let attempts = self
+            .failed_open
+            .filter(|failed| failed.emacs_frame_id == emacs_frame_id)
+            .map_or(1, |failed| failed.attempts + 1);
+        let retried = if attempts < WINDOW_OPEN_ATTEMPTS {
+            self.failed_open = Some(FailedOpen {
+                emacs_frame_id,
+                attempts,
+            });
+            Some(req)
+        } else {
+            self.failed_open = None;
+            tracing::error!(
+                "Giving up on the window of frame {emacs_frame_id} after {attempts} attempts"
+            );
+            if let Some(state) = self.get_mut(emacs_frame_id) {
+                state.visibility = NativeWindowVisibility::Invisible;
+            }
+            None
+        };
+        for waiting in retried.into_iter().chain(after) {
+            // A frame that had a window asks for the next one by itself.
+            if self.get(waiting.emacs_frame_id).is_none() {
+                self.pending_creates.push(waiting);
+            }
+        }
+    }
+
+    /// The frames to delete now. Where windows are counted, one that waits for
+    /// its window behind a failed one gets it first.
+    fn take_due_destroys(&mut self) -> Vec<u64> {
+        let requested = std::mem::take(&mut self.pending_destroys);
+        if self.hidden_windows == HiddenWindowPolicy::Unmapped || self.failed_open.is_none() {
+            return requested;
+        }
+        let (waiting, due) = requested.into_iter().partition(|frame| {
+            self.pending_creates
+                .iter()
+                .any(|pending| pending.emacs_frame_id == *frame)
+        });
+        self.pending_destroys = waiting;
+        due
+    }
+
+    /// A window that exists, for the questions only a window can answer.
+    pub(super) fn any_native_window(&self) -> Option<Arc<dyn Window>> {
+        self.windows
+            .values()
+            .find_map(|state| state.window().cloned())
+    }
+
+    fn chrome_for(&self, req: &PendingWindow) -> WindowChrome {
+        WindowChrome {
+            title: req.title.clone(),
+            appearance: req.appearance,
+            transparent_titlebar: req.transparent_titlebar,
+            resize_edge: None,
+            initial_background: req.background,
+            decorations_enabled: req.decorated,
+            ..self.chrome_defaults.clone()
+        }
+    }
+
+    fn new_render_state(
+        &self,
+        emacs_frame_id: u64,
+        device: &wgpu::Device,
+        scale_factor: f64,
+    ) -> GuiFrameRenderState {
+        let mut render = GuiFrameRenderState::new(
+            emacs_frame_id,
+            device,
+            scale_factor,
+            self.fps_enabled,
+            neomacs_display_protocol::frame_time::observe_platform_now(),
+        );
+        render.set_font_raster_options(self.font_raster_options);
+        render
+    }
+
     /// Process pending window creations. Must be called from the event loop
     /// (requires ActiveEventLoop for window creation).
     ///
@@ -5371,9 +5887,10 @@ impl GuiFrameWindowManager {
         instance: &wgpu::Instance,
         device: &wgpu::Device,
         adapter: &wgpu::Adapter,
-    ) -> Vec<CreatedFrameWindow> {
-        let pending = std::mem::take(&mut self.pending_creates);
-        let mut created = Vec::new();
+        format: wgpu::TextureFormat,
+    ) -> CreatedWindows {
+        let pending = self.take_windows_to_open();
+        let mut created = CreatedWindows::default();
         #[cfg(target_os = "macos")]
         let refresh_views = !pending.is_empty();
         #[cfg(target_os = "macos")]
@@ -5382,12 +5899,24 @@ impl GuiFrameWindowManager {
                 crate::platform::macos::app_presence::AppPresence::Visible,
             );
         }
-        for req in pending {
+        let mut pending = pending.into_iter();
+        while let Some(req) = pending.next() {
+            let key = FrameKey::Adopted(req.emacs_frame_id);
             if self
                 .windows
-                .contains_key(&FrameKey::Adopted(req.emacs_frame_id))
+                .get(&key)
+                .is_some_and(|state| state.window_to_reopen().is_none())
             {
                 tracing::warn!("Window for frame {} already exists", req.emacs_frame_id);
+                continue;
+            }
+            if self.hidden_windows == HiddenWindowPolicy::Closed
+                && req.visibility == WindowVisibility::Invisible
+            {
+                let chrome = self.chrome_for(&req);
+                let render = self.new_render_state(req.emacs_frame_id, device, 1.0);
+                self.windows
+                    .insert(key, GuiFrameWindowState::hidden(req, chrome, render));
                 continue;
             }
 
@@ -5452,39 +5981,31 @@ impl GuiFrameWindowManager {
                                 req.emacs_frame_id,
                                 e
                             );
-                            continue;
+                            self.keep_for_next_try(req, pending);
+                            event_loop.create_proxy().wake_up();
+                            break;
                         }
                     };
 
                     // Configure surface
                     let caps = surface.get_capabilities(adapter);
-                    let format = caps
-                        .formats
-                        .iter()
-                        .copied()
-                        .find(|f| f.has_srgb_suffix())
-                        .unwrap_or(caps.formats[0]);
-                    let alpha_mode = if caps
-                        .alpha_modes
-                        .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
-                    {
-                        wgpu::CompositeAlphaMode::PreMultiplied
-                    } else {
-                        caps.alpha_modes[0]
-                    };
-                    let config = wgpu::SurfaceConfiguration {
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                        format,
-                        color_space: wgpu::SurfaceColorSpace::Auto,
-                        width: phys.width,
-                        height: phys.height,
-                        present_mode: crate::presentation::pacing::present_mode(
-                            &caps.present_modes,
-                        ),
-                        alpha_mode,
-                        view_formats: vec![],
-                        desired_maximum_frame_latency:
-                            crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
+                    let config = match surface_configuration(&caps, format, phys) {
+                        Ok(config) => config,
+                        Err(error) => {
+                            tracing::error!(
+                                %error,
+                                "Cannot draw on the window of frame {}",
+                                req.emacs_frame_id
+                            );
+                            // The renderer was built without a window. Build
+                            // it for this one, unless it serves others.
+                            if self.any_native_window().is_none() {
+                                created.unsupported = Some(window);
+                            }
+                            self.keep_for_next_try(req, pending);
+                            event_loop.create_proxy().wake_up();
+                            break;
+                        }
                     };
                     // SAFETY: this surface and device share the renderer instance; configure follows immediately.
                     unsafe {
@@ -5496,7 +6017,13 @@ impl GuiFrameWindowManager {
 
                     NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
                     apply_option_key_policy(window.as_ref(), self.option_as_alt);
-                    apply_window_geometry_hints(window.as_ref(), req.geometry_hints);
+                    if let Some(geometry_hints) = req.geometry_hints {
+                        apply_window_geometry_hints(window.as_ref(), geometry_hints);
+                    }
+
+                    if req.mouse_hidden_for_typing {
+                        window.set_cursor_visible(false);
+                    }
 
                     let winit_id = window.id();
                     // Publish this frame's X11 window ids (if any) before the
@@ -5516,24 +6043,25 @@ impl GuiFrameWindowManager {
                         scale_factor
                     );
 
+                    self.failed_open
+                        .take_if(|failed| failed.emacs_frame_id == req.emacs_frame_id);
                     self.winit_to_emacs.insert(winit_id, req.emacs_frame_id);
-                    let chrome = WindowChrome {
-                        title: req.title.clone(),
-                        appearance: req.appearance,
-                        transparent_titlebar: req.transparent_titlebar,
-                        resize_edge: None,
-                        initial_background: req.background,
-                        decorations_enabled: req.decorated,
-                        ..self.chrome_defaults.clone()
+                    if self.primary_emacs_frame_id == Some(req.emacs_frame_id) {
+                        self.primary_winit_id = Some(winit_id);
+                    }
+                    let chrome = self.chrome_for(&req);
+                    let mut render = match self.windows.remove(&key) {
+                        Some(mut reopened) => {
+                            if let Some(atlas) = reopened.render.compositor.glyph_atlas.as_mut() {
+                                atlas.set_scale_factor(scale_factor as f32);
+                            }
+                            // A device lost while the frame was hidden took the atlas.
+                            reopened.render.populate_glyph_atlas(device, scale_factor);
+                            reopened.render.mark_dirty();
+                            reopened.render
+                        }
+                        None => self.new_render_state(req.emacs_frame_id, device, scale_factor),
                     };
-                    let mut render = GuiFrameRenderState::new(
-                        req.emacs_frame_id,
-                        device,
-                        scale_factor,
-                        self.fps_enabled,
-                        neomacs_display_protocol::frame_time::observe_platform_now(),
-                    );
-                    render.set_font_raster_options(self.font_raster_options);
                     if let Some(phase) = super::native_size_move::install(window.as_ref()) {
                         render.bind_native_size_move(phase);
                     }
@@ -5548,7 +6076,7 @@ impl GuiFrameWindowManager {
                     );
                     let os_focused = window.has_focus();
                     self.windows.insert(
-                        FrameKey::Adopted(req.emacs_frame_id),
+                        key,
                         GuiFrameWindowState {
                             visibility: NativeWindowVisibility::from_requested(req.visibility),
                             pending_scale_factor: None,
@@ -5586,15 +6114,17 @@ impl GuiFrameWindowManager {
                                     #[cfg(target_os = "macos")]
                                     placement_before_tool_bar: None,
                                 },
-                                mouse_hidden_for_typing: false,
+                                mouse_hidden_for_typing: req.mouse_hidden_for_typing,
                                 ime: ImeSessionState::Disabled,
-                                applied_geometry_hints: Some(req.geometry_hints),
+                                applied_geometry_hints: req.geometry_hints,
                             },
                             render,
                         },
                     );
-                    if let Some(state) =
-                        self.windows.get_mut(&FrameKey::Adopted(req.emacs_frame_id))
+                    if let Some(WantedFullscreen { mode, style }) = req.fullscreen {
+                        self.set_fullscreen_mode(req.emacs_frame_id, mode, style);
+                    }
+                    if let Some(state) = self.windows.get_mut(&key)
                         && let FrameLifecycle::Active { native, .. } = &mut state.lifecycle
                     {
                         #[cfg(target_os = "macos")]
@@ -5681,7 +6211,7 @@ impl GuiFrameWindowManager {
                         }
                         native.seed_or_publish_initial_fullscreen(comms, req.emacs_frame_id);
                         native.observe_and_publish_frame_insets(comms, req.emacs_frame_id);
-                        created.push(CreatedFrameWindow {
+                        created.frames.push(CreatedFrameWindow {
                             emacs_frame_id: req.emacs_frame_id,
                             visibility: state.visibility,
                             os_focused: state.os_focused,
@@ -5694,6 +6224,9 @@ impl GuiFrameWindowManager {
                         req.emacs_frame_id,
                         e
                     );
+                    self.keep_for_next_try(req, pending);
+                    event_loop.create_proxy().wake_up();
+                    break;
                 }
             }
         }
@@ -5709,7 +6242,7 @@ impl GuiFrameWindowManager {
     /// Process pending window destructions, reporting the frames that went
     /// away so their GPU accounting can be retired with them.
     pub fn process_destroys(&mut self) -> Vec<u64> {
-        let pending = std::mem::take(&mut self.pending_destroys);
+        let pending = self.take_due_destroys();
         #[cfg(target_os = "macos")]
         let requested = !pending.is_empty();
         let mut destroyed = Vec::new();
@@ -5830,6 +6363,11 @@ impl GuiFrameWindowManager {
         } else {
             FrameKey::Adopted(emacs_frame_id)
         };
+        for pending in &mut self.pending_creates {
+            if pending.emacs_frame_id == emacs_frame_id {
+                pending.fullscreen = WantedFullscreen::new(mode, style);
+            }
+        }
         let window = self.windows.get_mut(&key)?;
         window.set_fullscreen_mode(
             mode,
@@ -6203,6 +6741,7 @@ impl GuiFrameWindowManager {
         instance: &wgpu::Instance,
         device: &wgpu::Device,
         adapter: &wgpu::Adapter,
+        format: wgpu::TextureFormat,
     ) {
         let primary_key = self.primary_frame_key();
         for (key, window_state) in self.windows.iter_mut() {
@@ -6224,30 +6763,17 @@ impl GuiFrameWindowManager {
                 }
             };
             let caps = surface.get_capabilities(adapter);
-            let format = caps
-                .formats
-                .iter()
-                .copied()
-                .find(|f| f.has_srgb_suffix())
-                .unwrap_or(caps.formats[0]);
-            let alpha_mode = if caps
-                .alpha_modes
-                .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
-            {
-                wgpu::CompositeAlphaMode::PreMultiplied
-            } else {
-                caps.alpha_modes[0]
-            };
-            let config = wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format,
-                color_space: wgpu::SurfaceColorSpace::Auto,
-                width: native.width,
-                height: native.height,
-                present_mode: crate::presentation::pacing::present_mode(&caps.present_modes),
-                alpha_mode,
-                view_formats: vec![],
-                desired_maximum_frame_latency: crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
+            let size = PhysicalSize::new(native.width, native.height);
+            let config = match surface_configuration(&caps, format, size) {
+                Ok(config) => config,
+                Err(error) => {
+                    tracing::error!(
+                        ?key,
+                        %error,
+                        "device-loss recovery: cannot draw on the window"
+                    );
+                    continue;
+                }
             };
             // SAFETY: this surface and device share the renderer instance; configure follows immediately.
             unsafe {

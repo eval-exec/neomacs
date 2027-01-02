@@ -247,6 +247,7 @@ fn recreated_device_has_no_old_pane_bindings_and_keeps_cpu_scene() {
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render,
     });

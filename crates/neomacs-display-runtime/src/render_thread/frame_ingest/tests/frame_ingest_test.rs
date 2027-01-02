@@ -216,6 +216,7 @@ fn native_chrome_moves_webviews_and_invalidates_the_scene_cache() {
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render,
     };

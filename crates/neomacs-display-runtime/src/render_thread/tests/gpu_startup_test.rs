@@ -3156,3 +3156,23 @@ fn default_linux_plan_names_every_loader_when_both_are_missing() {
     let text = failure.error.user_message();
     assert!(text.contains("Tried libvulkan.so.1, libEGL.so.1"), "{text}");
 }
+
+#[test]
+fn a_renderer_built_without_a_window_draws_in_the_format_the_windows_had() {
+    use wgpu::{Backend, TextureFormat};
+    let lost = LostSurfaceFormat {
+        backend: Backend::Vulkan,
+        format: TextureFormat::Rgba8UnormSrgb,
+    };
+    assert_eq!(
+        windowless_surface_format(Some(lost), Backend::Vulkan),
+        TextureFormat::Rgba8UnormSrgb
+    );
+    // Another backend lists other formats, and so does an unknown one.
+    for lost in [Some(lost), None] {
+        assert_eq!(
+            windowless_surface_format(lost, Backend::Dx12),
+            TextureFormat::Bgra8UnormSrgb
+        );
+    }
+}
