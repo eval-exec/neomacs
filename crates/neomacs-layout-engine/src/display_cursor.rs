@@ -13,7 +13,7 @@ use crate::window_output::{
 use neomacs_display_protocol::frame_glyphs::{CursorStyle, DisplaySlotId};
 use neomacs_display_protocol::glyph_matrix::{
     CursorAnchor, CursorDisplayCol, CursorOutputCol, Glyph, GlyphArea, GlyphProvenance, GlyphRow,
-    RowIndex, RowSlotPlan, VisualCol,
+    GlyphStringSourceId, RowIndex, RowSlotPlan, VisualCol,
 };
 use neomacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 use neovm_core::buffer::CharPos0;
@@ -238,6 +238,12 @@ pub(crate) struct EligibleDisplayStringCursor {
     info: CapturedCursorInfo,
 }
 
+impl EligibleDisplayStringCursor {
+    pub(crate) fn is_fallback(self) -> bool {
+        self.kind == DisplayStringCursorCandidateKind::FallbackAtAttachment
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BufferCursorCandidateKind {
     ExactVisibleGlyph,
@@ -365,17 +371,19 @@ pub(crate) struct CursorVisualColumnResolutionRequest {
     window_id: i64,
     row: usize,
     charpos: usize,
+    slot_state: CursorSlotResolutionState,
 }
 
-/// Whether a cursor's materialized glyph slot still needs semantic resolution.
-///
-/// This replaces the former `glyph_row_resolved` flag so callers must name the
-/// coordinate state they are supplying. Full redisplay starts unresolved;
-/// explicit display-string candidates carry an already-resolved slot. Retained
-/// fast paths preserve their richer output/display pair separately.
+/// A full walk captures point or a particular occurrence of an overlay
+/// string. Both need the final row order. A synthetic slot with no string
+/// glyph keeps its captured placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CursorSlotResolutionState {
     Unresolved,
+    DisplayStringGlyph {
+        source: GlyphStringSourceId,
+        index: usize,
+    },
     Resolved,
 }
 
@@ -601,7 +609,13 @@ impl CursorVisualColumnResolutionRequest {
             window_id,
             row,
             charpos,
+            slot_state: CursorSlotResolutionState::Unresolved,
         }
+    }
+
+    pub(crate) fn with_slot_state(mut self, state: CursorSlotResolutionState) -> Self {
+        self.slot_state = state;
+        self
     }
 
     pub(crate) fn from_cursor(cursor: &neomacs_display_protocol::frame_glyphs::PhysCursor) -> Self {
@@ -640,6 +654,27 @@ impl CursorVisualColumnResolutionRequest {
     ) -> Option<ResolvedCursorSlot> {
         let plan = row_slot_plan(row, window_id, row_index);
         Self::resolve_row_slot_with_plan(&plan, row, point)
+    }
+
+    fn requested_slot(self, plan: &RowSlotPlan<'_>, row: &GlyphRow) -> Option<ResolvedCursorSlot> {
+        match self.slot_state {
+            CursorSlotResolutionState::Unresolved => {
+                Self::resolve_row_slot_with_plan(plan, row, self.charpos)
+            }
+            CursorSlotResolutionState::DisplayStringGlyph { source, index } => {
+                // GNU set_cursor_from_row takes hpos from the selected string
+                // glyph in TEXT_AREA. Its attachment can also have a buffer
+                // glyph, so resolving by point would lose the override.
+                let cell = plan
+                    .text_cells()
+                    .find(|cell| cell.glyph().provenance.string_index() == Some((source, index)))?;
+                Some(ResolvedCursorSlot::ReplacementString {
+                    col: cell.render_cell().col().get(),
+                    text_glyph: cell.glyph_index(),
+                })
+            }
+            CursorSlotResolutionState::Resolved => None,
+        }
     }
 
     fn resolve_row_slot_with_plan(
@@ -1010,7 +1045,7 @@ impl CursorVisualColumnResolutionRequest {
         let row = context.rows?.row(self.row)?;
         let row_index = RowIndex::from_usize(self.row)?;
         let plan = row_slot_plan(row, DisplayWindowId::new(self.window_id), row_index);
-        Some(Self::resolve_row_slot_with_plan(&plan, row, self.charpos)?.col())
+        Some(self.requested_slot(&plan, row)?.col())
     }
 
     /// Resolve both GNU's output-space column and the renderer's materialized
@@ -1025,7 +1060,7 @@ impl CursorVisualColumnResolutionRequest {
         let row = context.rows?.row(self.row)?;
         let row_index = RowIndex::from_usize(self.row)?;
         let plan = row_slot_plan(row, DisplayWindowId::new(self.window_id), row_index);
-        let slot = Self::resolve_row_slot_with_plan(&plan, row, self.charpos)?;
+        let slot = self.requested_slot(&plan, row)?;
         Self::coordinates_for_slot_with_plan(self.window_id, self.row, slot, &plan)
     }
 
@@ -1069,7 +1104,7 @@ impl CursorVisualColumnResolutionRequest {
         let row = context.rows?.row(self.row)?;
         let row_index = RowIndex::from_usize(self.row)?;
         let plan = row_slot_plan(row, DisplayWindowId::new(self.window_id), row_index);
-        let slot = Self::resolve_row_slot_with_plan(&plan, row, self.charpos)?;
+        let slot = self.requested_slot(&plan, row)?;
         let coordinates =
             Self::coordinates_for_slot_with_plan(self.window_id, self.row, slot, &plan)?;
         let logical_dimensions = slot.glyph(row).and_then(|glyph| {
@@ -1495,10 +1530,9 @@ impl CursorCaptureState {
     }
 
     pub(crate) fn capture_display_string_cursor(&mut self, candidate: EligibleDisplayStringCursor) {
-        let EligibleDisplayStringCursor { kind, mut info } = candidate;
+        let EligibleDisplayStringCursor { kind, info } = candidate;
         match kind {
             DisplayStringCursorCandidateKind::IntegerCoverageOverride => {
-                info.slot_state = CursorSlotResolutionState::Resolved;
                 if !self
                     .integer_string_overrides
                     .iter()
@@ -1508,7 +1542,6 @@ impl CursorCaptureState {
                 }
             }
             DisplayStringCursorCandidateKind::FallbackAtAttachment => {
-                info.slot_state = CursorSlotResolutionState::Resolved;
                 // Keep earlier candidates until the row is finalized: a word
                 // wrap can remove the last one and reveal its predecessor.
                 self.string_fallbacks.push(info);
@@ -1935,9 +1968,8 @@ impl<'a> CapturedTextWindowCursorPublishContext<'a> {
         );
         // Logical anchors and physical publication must accept the same
         // integer override only when bidi did not move the selected slot.
-        // Explicit string-cursor candidates already have resolved placement.
         let (finalized_x, finalized_col, logical_dimensions) =
-            if cursor.slot_state == CursorSlotResolutionState::Unresolved {
+            if cursor.slot_state != CursorSlotResolutionState::Resolved {
                 output
                     .builder()
                     .resolve_finalized_cursor_placement(
@@ -1945,16 +1977,20 @@ impl<'a> CapturedTextWindowCursorPublishContext<'a> {
                             self.params.window_id,
                             row_metric.row(),
                             self.point_charpos.max(0) as usize,
-                        ),
+                        )
+                        .with_slot_state(cursor.slot_state),
                         self.char_w,
                     )
-                    .map_or((cursor.x, logical_cursor.col, None), |placement| {
-                        (
-                            placement.x(),
-                            i64::from(placement.coordinates().output_col()),
-                            placement.logical_dimensions(),
-                        )
-                    })
+                    .map_or(
+                        (cursor.x, logical_cursor.col, cursor.logical_dimensions),
+                        |placement| {
+                            (
+                                placement.x(),
+                                i64::from(placement.coordinates().output_col()),
+                                placement.logical_dimensions(),
+                            )
+                        },
+                    )
             } else {
                 (cursor.x, logical_cursor.col, cursor.logical_dimensions)
             };

@@ -1281,6 +1281,44 @@ fn resolve_cursor_visual_col_is_the_single_resolution_authority() {
 }
 
 #[test]
+fn overlay_cursor_uses_final_string_order_and_separate_margin_coordinates() {
+    use crate::display_cursor::CursorSlotResolutionState;
+    use neomacs_display_protocol::glyph_matrix::{GlyphStringId, GlyphStringSource};
+
+    let mut builder = DisplayOutputBuilder::new();
+    builder.begin_window(1, 1, 80, Rect::new(0.0, 0.0, 640.0, 16.0), true);
+    builder.begin_row(0, GlyphRowRole::Text);
+    write_left_margin_char_to_current_row(&mut builder, '|', FaceId::new(1));
+    for ch in ['1', 'B', 'A', 'x'] {
+        write_char_to_current_row(&mut builder, ch, FaceId::new(0), 5);
+    }
+    let source = builder
+        .edit_current_row_for_test(|row| {
+            let source = row
+                .push_string_source(GlyphStringSource::new(GlyphStringId::new(8)))
+                .unwrap();
+            let text = &mut row.glyphs[GlyphArea::Text.index()];
+            text[0].provenance = GlyphProvenance::mark();
+            // Logical AB has been reordered to BA before cursor resolution.
+            text[1].provenance = GlyphProvenance::string(source, 1);
+            text[2].provenance = GlyphProvenance::string(source, 0);
+            source
+        })
+        .unwrap();
+    builder.end_row();
+
+    let request = CursorVisualColumnResolutionRequest::new(1, 0, 5)
+        .with_slot_state(CursorSlotResolutionState::DisplayStringGlyph { source, index: 0 });
+    let placement = builder
+        .resolve_finalized_cursor_placement(request, 8.0)
+        .unwrap();
+    assert_eq!(placement.coordinates().output_col(), 2);
+    assert_eq!(placement.coordinates().display_col(), 3);
+    assert_eq!(placement.x(), 16.0);
+    builder.end_window();
+}
+
+#[test]
 fn resolved_cursor_coordinates_include_text_area_mark_prefix_in_output_col() {
     let mut builder = DisplayOutputBuilder::new();
     builder.begin_window(1, 1, 80, Rect::new(0.0, 0.0, 640.0, 16.0), true);

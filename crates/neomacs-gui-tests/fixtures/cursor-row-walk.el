@@ -87,6 +87,7 @@
     (mid-empty-plain empty nil middle)
     (mid-empty-hl-line empty (hl-line-mode) middle)
     (mid-empty-numbers empty (display-line-numbers-mode) middle)
+    (mid-preedit-numbers empty (display-line-numbers-mode) middle)
     (mid-empty-tall-mode-line empty (neo-row-walk-tall-mode-line) middle)
     (mid-empty-doom empty (display-line-numbers-mode hl-line-mode
                                                      neo-row-walk-tall-mode-line)
@@ -233,8 +234,14 @@ so the first C-n scrolls.")
                      :frame (frame-pixel-height) :text (frame-text-height)
                      :mini (window-pixel-height (minibuffer-window))))))))
 
+(defvar-local neo-preedit-start-x nil)
+
 (defun neo-row-walk-record (name step)
   "Emit one settled observation for case NAME at STEP."
+  (when (and (eq name 'mid-preedit-numbers) (eq step 'down-1))
+    (neo-row-walk-emit
+     (format "CURSOR-ROW-WALK-PREEDIT-DX %d"
+             (- (aref (window-cursor-info) 1) neo-preedit-start-x))))
   (when (getenv "NEOMACS_CURSOR_ROW_WALK_FOCUSED")
     (unless (eq (frame-focus-state) t)
       (error "Frame lost focus at %s %s" name step))
@@ -366,6 +373,13 @@ frame that populated `window-cursor-info'."
            (pcase-let* ((`(,label . ,action) (car steps))
                         (_ (neo-row-walk-note-buffer name label 'act)))
              (when action (funcall action))
+             ;; Install the preedit *after* motion, as a native IME would.
+             ;; Its first glyph should occupy the old insertion position.
+             (when (and (eq name 'mid-preedit-numbers) (eq label 'down-1))
+               (redisplay t)
+               (setq-local neo-preedit-start-x (aref (window-cursor-info) 1))
+               (overlay-put (make-overlay (point) (point)) 'before-string
+                            (propertize "WX" 'cursor t)))
              (neo-row-walk-after-redisplay
               (lambda ()
                 (neo-row-walk-note-buffer name label 'record)

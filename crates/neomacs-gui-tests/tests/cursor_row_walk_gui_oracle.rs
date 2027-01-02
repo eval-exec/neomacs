@@ -214,7 +214,7 @@ fn layout_y(line: &str) -> Option<f32> {
 
 /// Cases in the fixture's `neo-row-walk-cases`.
 fn case_count(focused: bool) -> usize {
-    if focused { 6 } else { 28 }
+    if focused { 6 } else { 29 }
 }
 
 /// The cursor's buffer position and its row's `chars=START..END` range.
@@ -435,6 +435,21 @@ fn walk_matches_gnu(neo_backend: GuiBackend, focused: bool) {
 
     let draws = parse_draws(&neo_output);
     assert_eq!(draws.len(), gnu.len(), "one Neomacs draw line per step");
+    if !focused {
+        for output in [&gnu_output, &neo_output] {
+            let delta = output
+                .lines()
+                .find_map(|line| line.strip_prefix("CURSOR-ROW-WALK-PREEDIT-DX "));
+            assert_eq!(delta, Some("0"), "preedit moved the insertion point");
+        }
+        // A correct window-cursor-info X can hide a renderer slot in the
+        // line-number gutter. Inspect the glyph at the actual draw, too.
+        let preedit = draws
+            .iter()
+            .find(|draw| draw.case == "mid-preedit-numbers" && draw.step == "down-1")
+            .expect("preedit draw");
+        assert!(preedit.line.contains("glyph=char('W' "), "{}", preedit.line);
+    }
     if focused {
         for draw in &draws {
             let expected_style = if draw.case.ends_with("-box") {
