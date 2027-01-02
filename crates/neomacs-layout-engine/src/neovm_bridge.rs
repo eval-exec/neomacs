@@ -6157,21 +6157,37 @@ impl std::hash::Hash for GuiDistantFaceKey {
 /// one `FaceEpoch` (`FrameFaceArena`).
 pub(crate) type GuiDistantPaintCache = rustc_hash::FxHashMap<GuiDistantFaceKey, bool>;
 
+/// The color that fills a cell without a character.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BlankPaint {
+    DefaultBackground,
+    /// An inverse face on the terminal's own colors.
+    DefaultForeground,
+    Color(u32),
+}
+
 impl ResolvedFace {
     pub fn is_italic(&self) -> bool {
         self.font_slant.is_italic()
     }
 
-    /// Whether a blank cell looks the same in this face and in OTHER.
+    /// What a blank cell in this face shows: GNU's `face->background`.
     ///
-    /// This is GNU's comparison of two `face->background`. `realize_tty_face`
-    /// (src/xfaces.c) swaps the colors of an inverse face first. Here a swap
-    /// of a terminal's default color is `terminal_inverse_video`, and the
-    /// colors stay where they were.
-    pub(crate) fn paints_background_of(&self, other: &Self) -> bool {
-        self.bg == other.bg
-            && self.use_default_background == other.use_default_background
-            && self.terminal_inverse_video == other.terminal_inverse_video
+    /// `realize_tty_face` (src/xfaces.c) swaps the colors of an inverse face.
+    /// Here `terminal_inverse_video` stands for a swap of a terminal's default
+    /// color, and the colors stay where they were.
+    pub(crate) fn blank_paint(&self) -> BlankPaint {
+        if self.terminal_inverse_video {
+            if self.use_default_foreground {
+                BlankPaint::DefaultForeground
+            } else {
+                BlankPaint::Color(self.fg)
+            }
+        } else if self.use_default_background {
+            BlankPaint::DefaultBackground
+        } else {
+            BlankPaint::Color(self.bg)
+        }
     }
 
     /// Derive GNU `realize_tty_face` + `turn_on_face` terminal cell attributes

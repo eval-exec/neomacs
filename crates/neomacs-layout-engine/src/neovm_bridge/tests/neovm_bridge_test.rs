@@ -5790,3 +5790,29 @@ fn line_overlay_window_next_check_boundary_clamps_to_window_end_inside_window() 
         LineOverlayBoundary::AtOrPastWindowEnd
     );
 }
+
+#[test]
+fn an_inverse_face_paints_blanks_in_its_foreground() {
+    let paint = |inverse: bool, foreground: Option<u32>, background: Option<u32>| {
+        ResolvedFace {
+            terminal_inverse_video: inverse,
+            fg: foreground.unwrap_or(0xffffff),
+            use_default_foreground: foreground.is_none(),
+            bg: background.unwrap_or(0),
+            use_default_background: background.is_none(),
+            ..ResolvedFace::default()
+        }
+        .blank_paint()
+    };
+    assert_eq!(paint(false, None, None), BlankPaint::DefaultBackground);
+    assert_eq!(
+        paint(false, None, Some(0x00005f)),
+        BlankPaint::Color(0x00005f)
+    );
+    assert_eq!(paint(true, None, None), BlankPaint::DefaultForeground);
+    // Two inverse faces on the same background still look different.
+    assert_eq!(
+        paint(true, Some(0x00af00), None),
+        BlankPaint::Color(0x00af00)
+    );
+}

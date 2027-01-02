@@ -28,7 +28,7 @@
 
 (defvar remapped-blanks-cases
   (list
-   ;; These two come first: no face has a color yet.
+   ;; The first cases run while `default' has no color yet.
    (cons "inverse margins on a terminal without colors"
          (lambda ()
            (remapped-blanks-buffer "plain")
