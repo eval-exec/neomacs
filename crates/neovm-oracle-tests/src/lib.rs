@@ -137,6 +137,7 @@ mod divergence_hunt_round14;
 mod divergence_hunt_round15;
 mod divergence_hunt_round16;
 mod divergence_hunt_round17;
+mod divergence_hunt_round18;
 mod dlet_semantics;
 mod docstring_format_semantics;
 mod documentation_dynamic_reload;
