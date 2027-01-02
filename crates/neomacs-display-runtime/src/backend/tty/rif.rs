@@ -614,9 +614,7 @@ impl Default for TermCaps {
             right_margin: RightMarginBehavior::MagicWrap,
             scroll_region: Some(RegionScrollMethod::DeleteInsertLines),
             insert_delete_char: true,
-            blank_tail: BlankTailMethod::EraseToEol {
-                back_color_erase: true,
-            },
+            blank_tail: BlankTailMethod::EraseToEol,
             synchronized_output: true,
         }
     }
@@ -667,18 +665,15 @@ pub enum BlankTailMethod {
     /// The terminal requires real space glyphs, or Neomacs cannot encode its
     /// clear-to-EOL capability.
     WriteSpaces,
-    /// ANSI EL (`ESC[K`) may replace a uniform blank tail.  BCE records
-    /// whether EL uses the active SGR background for colored blank tails.
-    EraseToEol { back_color_erase: bool },
-}
-
-impl BlankTailMethod {
-    fn can_erase(self, background: Option<TerminalColor>) -> bool {
-        match self {
-            Self::WriteSpaces => false,
-            Self::EraseToEol { back_color_erase } => background.is_none() || back_color_erase,
-        }
-    }
+    /// ANSI EL (`ESC[K`) may replace the blanks that end a row, when they have
+    /// the terminal's own background.
+    ///
+    /// GNU turns the face off before every erase (`tty_background_highlight`
+    /// in `tty_clear_end_of_line`, src/term.c:505) and writes colored blanks
+    /// as spaces (`colored_spaces_p`, src/dispnew.c:5946-5950). It never asks
+    /// the terminal to fill with a color, because terminals that claim to do
+    /// that (terminfo `bce`) do not all do it.
+    EraseToEol,
 }
 
 /// GNU's effective `glyph_row::used[TEXT_AREA]` after `write_row` trims the
@@ -692,11 +687,7 @@ struct LogicalRowLength(usize);
 
 impl LogicalRowLength {
     fn from_cells(cells: &[TtyCell], blank_tail: BlankTailMethod) -> Self {
-        let length = match uniform_erasable_tail(cells, 0) {
-            Some((split, bg)) if blank_tail.can_erase(bg) => split,
-            _ => cells.len(),
-        };
-        Self(length)
+        Self(erasable_tail(cells, 0, blank_tail).unwrap_or(cells.len()))
     }
 
     fn tail_update_to(self, desired: Self) -> LogicalTailUpdate {
@@ -780,15 +771,11 @@ enum TermOp {
     },
     /// Move the cursor and rewrite desired cells `start..end` of `row`.
     WriteRun { row: u16, start: u16, end: u16 },
-    /// Erase from `from` to the physical end of `row` (ESC[K), filling with
-    /// `bg` via back-color-erase. Plannable only when every desired cell of
-    /// that tail is an erasable blank of that background — see
-    /// `erasable_blank` for what "erasable" excludes and why.
-    EraseToEol {
-        row: u16,
-        from: u16,
-        bg: Option<TerminalColor>,
-    },
+    /// Erase from `from` to the physical end of `row` (ESC[K) with the
+    /// terminal's own background. Plannable only when every desired cell of
+    /// that tail is an erasable blank: see `erasable_blank` for what that
+    /// excludes and why.
+    EraseToEol { row: u16, from: u16 },
     /// Shift the tail of `row` right by `count` from column `at` (ICH,
     /// ESC[n@): the typing-echo case. The planner replays the shift on the
     /// screen model and poisons the opened gap, so the ordinary span diff
@@ -1622,10 +1609,7 @@ impl TtyRif {
     /// content GNU writes.  Returning a single column keeps that one decision
     /// in one place for every caller that needs it.
     fn desired_row_content_end(&self, row: &[TtyCell], search_start: usize) -> usize {
-        match uniform_erasable_tail(row, search_start) {
-            Some((split, bg)) if self.caps.blank_tail.can_erase(bg) => split,
-            _ => row.len(),
-        }
+        erasable_tail(row, search_start, self.caps.blank_tail).unwrap_or(row.len())
     }
 
     /// Install one logical glyph cell while preserving the real terminal's
@@ -1980,9 +1964,7 @@ impl TtyRif {
             // when termcap `in` is absent, writes the meaningful prefix,
             // then clears the rest with `ce`.  The erased-vs-written
             // distinction is observable in a raw terminal snapshot.
-            if let Some((split, bg)) = uniform_erasable_tail(desired_row, 0)
-                && self.caps.blank_tail.can_erase(bg)
-            {
+            if let Some(split) = erasable_tail(desired_row, 0, self.caps.blank_tail) {
                 if split > 0 {
                     ops.push(TermOp::WriteRun {
                         row: row as u16,
@@ -1993,7 +1975,6 @@ impl TtyRif {
                 ops.push(TermOp::EraseToEol {
                     row: row as u16,
                     from: split as u16,
-                    bg,
                 });
             } else {
                 ops.push(TermOp::WriteRun {
@@ -2038,9 +2019,7 @@ impl TtyRif {
         if terminal_resolves_advance {
             let erase_tail =
                 logical_tail_erase(desired_row, logical_tail_update, self.caps.blank_tail);
-            let write_limit = erase_tail
-                .map(|(from, _)| from)
-                .unwrap_or_else(|| desired_logical_length.as_usize());
+            let write_limit = erase_tail.unwrap_or_else(|| desired_logical_length.as_usize());
             let write_end = (last_changed + 1).min(write_limit);
             if first_changed < write_end {
                 ops.push(TermOp::WriteRun {
@@ -2049,11 +2028,10 @@ impl TtyRif {
                     end: write_end as u16,
                 });
             }
-            if let Some((from, bg)) = erase_tail {
+            if let Some(from) = erase_tail {
                 ops.push(TermOp::EraseToEol {
                     row: row as u16,
                     from: from as u16,
-                    bg,
                 });
             }
             return;
@@ -2116,11 +2094,11 @@ impl TtyRif {
         // `clear_end_of_line` only when trimmed `olen > nlen`
         // (`src/dispnew.c:6234-6238`). Equal-length and growing rows must
         // preserve their physical tail. A shrinking row may use EL only
-        // when the desired tail is uniformly erasable with this
-        // terminal's BCE behavior.
+        // when the desired tail is blank in the terminal's own
+        // background.
         let mut erase_from: Option<usize> = None;
         {
-            if let Some((split, bg)) =
+            if let Some(split) =
                 logical_tail_erase(desired_row, logical_tail_update, self.caps.blank_tail)
                 && split <= last_changed + 1
             {
@@ -2131,7 +2109,6 @@ impl TtyRif {
                     ops.push(TermOp::EraseToEol {
                         row: row as u16,
                         from: split as u16,
-                        bg,
                     });
                     return;
                 }
@@ -2188,11 +2165,9 @@ impl TtyRif {
             }
         }
         if let Some(from) = erase_from {
-            let bg = desired_row[from].attrs().bg;
             ops.push(TermOp::EraseToEol {
                 row: row as u16,
                 from: from as u16,
-                bg,
             });
         }
     }
@@ -2328,26 +2303,21 @@ impl TtyRif {
                     self.encode_write_run(row, start, end, &mut last_attrs, &mut cursor);
                 }
                 TermOp::InsertCells { row, at, count } => {
+                    write_face_off(&mut self.output, &mut last_attrs);
                     cursor.move_to(&mut self.output, row, at);
                     self.output
                         .extend_from_slice(format!("\x1b[{count}@").as_bytes());
                 }
                 TermOp::DeleteCells { row, at, count } => {
+                    write_face_off(&mut self.output, &mut last_attrs);
                     cursor.move_to(&mut self.output, row, at);
                     self.output
                         .extend_from_slice(format!("\x1b[{count}P").as_bytes());
                 }
-                TermOp::EraseToEol { row, from, bg } => {
+                TermOp::EraseToEol { row, from } => {
                     self.frame_stats.erase_ops += 1;
                     cursor.move_to(&mut self.output, row, from);
-                    // Establish the BCE fill color: the transition turns the
-                    // previous face off and this one on, so the erase paints
-                    // exactly the tail's background and nothing else.
-                    let attrs = CellAttrs {
-                        bg,
-                        ..CellAttrs::default()
-                    };
-                    write_face_transition(&mut self.output, &mut last_attrs, &attrs);
+                    write_face_off(&mut self.output, &mut last_attrs);
                     self.output.extend_from_slice(b"\x1b[K");
                 }
             }
@@ -3389,18 +3359,16 @@ fn detect_row_shift(
 
 /// A desired cell that erase-to-EOL may paint instead of writing.
 ///
-/// The erased cell a terminal produces is "space in the current background":
-/// Exact terminal parity preserves more than visible pixels: EL creates an
-/// unwritten cell in the active background, so it cannot replace a space whose
-/// foreground or attributes were explicitly written even when those settings
-/// are visually inert on a blank. The background must match the erase's BCE
-/// fill, which the caller guarantees by grouping the tail by one uniform bg.
+/// An erase leaves an unwritten cell with the terminal's own background, so it
+/// cannot replace a space whose colors or attributes were explicitly written,
+/// even when those settings are visually inert on a blank.
 fn erasable_blank(cell: &TtyCell) -> bool {
     cell.ch() == ' '
         && cell.blank_erase() == BlankErase::DefaultFace
         && !cell.padding()
         && cell.extenders().is_none()
         && cell.attrs().fg.is_none()
+        && cell.attrs().bg.is_none()
         && !cell.attrs().bold
         && !cell.attrs().italic
         && cell.attrs().underline == 0
@@ -3421,42 +3389,36 @@ fn erasable_blank(cell: &TtyCell) -> bool {
 /// unwritten. A space that carries a background is real content and still
 /// shifts, matching GNU's `colored_spaces_p`.
 fn carries_shiftable_content(run: &[TtyCell]) -> bool {
-    run.iter()
-        .any(|cell| !erasable_blank(cell) || cell.attrs().bg.is_some())
+    run.iter().any(|cell| !erasable_blank(cell))
 }
 
-/// Return the start and background of the physical row's uniform erasable
-/// blank tail, without scanning before `search_start`.
-fn uniform_erasable_tail(
+/// The start of the blanks that end the row and that this terminal may erase,
+/// without scanning before `search_start`.
+fn erasable_tail(
     row: &[TtyCell],
     search_start: usize,
-) -> Option<(usize, Option<TerminalColor>)> {
-    let mut cells = row.get(search_start..)?.iter().enumerate().rev();
-    let (last_offset, last) = cells.next()?;
-    if !erasable_blank(last) {
-        return None;
-    }
-
-    let background = last.attrs().bg;
-    let mut split = search_start + last_offset;
-    for (offset, cell) in cells {
-        if !erasable_blank(cell) || cell.attrs().bg != background {
-            break;
+    blank_tail: BlankTailMethod,
+) -> Option<usize> {
+    match blank_tail {
+        BlankTailMethod::WriteSpaces => None,
+        BlankTailMethod::EraseToEol => {
+            let tail = row.get(search_start..)?;
+            let blanks = tail
+                .iter()
+                .rev()
+                .take_while(|cell| erasable_blank(cell))
+                .count();
+            (blanks > 0).then(|| row.len() - blanks)
         }
-        split = search_start + offset;
     }
-    Some((split, background))
 }
 
 /// Mark one desired row's uniform erasable blank tail erased (see
 /// [`TtyRif::normalize_desired_blank_tails`]).
 fn normalize_row_blank_tail(row: &mut [TtyCell], blank_tail: BlankTailMethod) {
-    let Some((split, bg)) = uniform_erasable_tail(row, 0) else {
+    let Some(split) = erasable_tail(row, 0, blank_tail) else {
         return;
     };
-    if !blank_tail.can_erase(bg) {
-        return;
-    }
     for cell in &mut row[split..] {
         cell.set_materialization(CellMaterialization::Erased);
     }
@@ -3468,12 +3430,11 @@ fn logical_tail_erase(
     desired_row: &[TtyCell],
     update: LogicalTailUpdate,
     blank_tail: BlankTailMethod,
-) -> Option<(usize, Option<TerminalColor>)> {
+) -> Option<usize> {
     let LogicalTailUpdate::EraseFrom(from) = update else {
         return None;
     };
-    let (split, background) = uniform_erasable_tail(desired_row, 0)?;
-    (split == from.as_usize() && blank_tail.can_erase(background)).then_some((split, background))
+    erasable_tail(desired_row, 0, blank_tail).filter(|split| *split == from.as_usize())
 }
 
 fn row_has_terminal_resolved_advance(row: &[TtyCell]) -> bool {

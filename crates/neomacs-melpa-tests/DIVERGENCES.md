@@ -4299,8 +4299,8 @@ The fix makes both independent cell dimensions closed and explicit:
 `CellMaterialization::{Erased, Written}` records the physical terminal state.
 Every terminal operation is exhaustively replayed into materialization before
 the desired grid becomes current.  `BlankTailMethod::{WriteSpaces,
-EraseToEol { back_color_erase }}` combines termcap `in`, the exact encodable
-`ce`, and BCE policy so contradictory capability booleans are unrepresentable.
+EraseToEol}` combines termcap `in` and the exact encodable `ce` so contradictory
+capability booleans are unrepresentable.
 Rasterization now materializes GNU's line-end filler, canonicalizes stable
 presentation face IDs at the TTY-attribute boundary, preserves published face
 fills, and anchors a synthetic right-border area at the last matrix cell.
@@ -4989,7 +4989,7 @@ and `nlen` is physically written.  `nlen` loses only the trailing
 no such tail, so its interior gap is content GNU writes.
 
 Neomacs decided both cases by logical cell equality instead.  Its
-wholly-erased fast path required `uniform_erasable_tail` to find a trimmable
+wholly-erased fast path required `erasable_tail` to find a trimmable
 tail and refused the whole GNU branch when there was none; its multi-span
 emitter split `[first_changed, last_changed]` into changed runs and skipped
 gaps up to `GOTO_COST_CELLS`, whose comment claimed the byte-cost rule
