@@ -1049,8 +1049,11 @@ fn render_window_decorations_installs_cursor_window_face_when_use_default_backgr
 
     let table = FrameFaceArena::default().begin_table_attempt();
     let mut face_attempt = table.handle();
-    let effective =
-        EffectiveWindowDefaultFace::resolve(&face_resolver, &remapped, &mut face_attempt);
+    let effective = EffectiveWindowDefaultFace::resolve(
+        &face_resolver,
+        &crate::neovm_bridge::DisplayRealizedFace::for_test(remapped),
+        &mut face_attempt,
+    );
     let remapped_id = effective.face_id();
     assert_ne!(remapped_id, FaceId::new(0));
     assert!(!effective.face().use_default_background);

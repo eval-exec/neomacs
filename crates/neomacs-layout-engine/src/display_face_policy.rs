@@ -3,7 +3,9 @@ use crate::display_row::face_environment::FrameFaces;
 use crate::display_row::face_state::stable_face_id_for_resolved;
 use crate::display_source_resolver::same_resolved_face;
 use crate::frame_face_arena::FrameFaceAttempt;
-use crate::neovm_bridge::{FaceResolver, LayoutBufferView, ResolvedFace};
+use crate::neovm_bridge::{
+    DisplayRealizedFace, FaceResolver, FaceServices, LayoutBufferView, ResolvedFace,
+};
 use crate::types::WindowParams;
 use crate::window_layout::WindowLayoutBox;
 use crate::window_output::TextWindowOutputTarget;
@@ -11,6 +13,7 @@ use neomacs_display_protocol::face::BasicFaceId;
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::glyph_matrix::FaceFillItem;
 use neomacs_display_protocol::types::{DisplayWindowId, FaceId};
+use neovm_core::emacs_core::Context;
 use neovm_core::window::MarginBlanks;
 
 /// The realized default face owned by one buffer window.
@@ -27,14 +30,19 @@ pub(crate) struct EffectiveWindowDefaultFace {
 
 #[derive(Clone, Debug, PartialEq)]
 enum EffectiveWindowDefaultFaceKind {
-    FrameDefault { face: ResolvedFace },
-    BufferRemapped { face_id: FaceId, face: ResolvedFace },
+    FrameDefault {
+        face: DisplayRealizedFace,
+    },
+    BufferRemapped {
+        face_id: FaceId,
+        face: DisplayRealizedFace,
+    },
 }
 
 impl EffectiveWindowDefaultFace {
     pub(crate) fn resolve(
         face_resolver: &FaceResolver,
-        resolved: &ResolvedFace,
+        resolved: &DisplayRealizedFace,
         face_ids: &mut FrameFaceAttempt,
     ) -> Self {
         let kind = if same_resolved_face(resolved, face_resolver.default_face()) {
@@ -78,23 +86,40 @@ pub(crate) enum WindowMarginFill {
     FrameBackground,
     MarginFace {
         face_id: FaceId,
-        face: ResolvedFace,
+        face: DisplayRealizedFace,
     },
 }
 
-impl WindowMarginFill {
-    fn resolve(
+/// The `margin` face of a window that has margins, as its buffer gives it.
+pub(crate) struct WindowMarginFaceSource(Option<ResolvedFace>);
+
+impl WindowMarginFaceSource {
+    pub(crate) fn of_window(
         face_resolver: &FaceResolver,
         buffer: &impl LayoutBufferView,
         params: &WindowParams,
+    ) -> Self {
+        let has_margins = params.left_margin_columns > 0 || params.right_margin_columns > 0;
+        Self(has_margins.then(|| {
+            FrameFaces::new(face_resolver)
+                .for_window(buffer)
+                .resolve_fixed_face(neovm_core::emacs_core::intern::WellKnown::Margin)
+        }))
+    }
+}
+
+impl WindowMarginFill {
+    fn realize(
+        source: WindowMarginFaceSource,
+        services: &impl FaceServices,
+        evaluator: &mut Context,
         face_ids: &mut FrameFaceAttempt,
     ) -> Self {
-        if params.left_margin_columns <= 0 && params.right_margin_columns <= 0 {
+        let WindowMarginFaceSource(Some(face)) = source else {
             return Self::FrameBackground;
-        }
-        let face = FrameFaces::new(face_resolver)
-            .for_window(buffer)
-            .resolve_fixed_face(neovm_core::emacs_core::intern::WellKnown::Margin);
+        };
+        let face_resolver = services.resolver();
+        let face = services.realized_for_display(face, evaluator);
         let frame = face_resolver.default_face();
         if face.bg == frame.bg && face.use_default_background == frame.use_default_background {
             return Self::FrameBackground;
@@ -149,16 +174,16 @@ pub(crate) struct WindowBlankFaces {
 }
 
 impl WindowBlankFaces {
-    pub(crate) fn resolve(
+    pub(crate) fn realize(
         text: EffectiveWindowDefaultFace,
-        face_resolver: &FaceResolver,
-        buffer: &impl LayoutBufferView,
-        params: &WindowParams,
+        margin: WindowMarginFaceSource,
+        services: &impl FaceServices,
+        evaluator: &mut Context,
         face_ids: &mut FrameFaceAttempt,
     ) -> Self {
         Self {
             text,
-            margin: WindowMarginFill::resolve(face_resolver, buffer, params, face_ids),
+            margin: WindowMarginFill::realize(margin, services, evaluator, face_ids),
         }
     }
 

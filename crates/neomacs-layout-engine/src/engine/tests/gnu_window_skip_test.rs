@@ -1023,3 +1023,76 @@ fn idle_frame_takes_gnu_no_redisplay_skip_with_accepted_chrome() {
         );
     }
 }
+
+/// The background a window's blank cells have on the terminal: the color of
+/// the last fill that covers its text area.
+fn blank_cell_terminal_background(
+    engine: &LayoutEngine,
+    window: DisplayWindowId,
+) -> Option<neomacs_display_protocol::TerminalColor> {
+    let state = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("frame display state");
+    let fill = state
+        .face_fills
+        .iter()
+        .rev()
+        .find(|fill| fill.window_id == window)
+        .expect("a remapped default face fills its window");
+    state
+        .faces
+        .get(&fill.face_id)
+        .expect("the face of a fill is published")
+        .terminal_background
+}
+
+/// Issue 1770: a window that redisplay keeps as it is must paint its blank
+/// cells as the redisplay before did. GNU `lookup_basic_face` (src/xfaces.c)
+/// returns a realized face, so its color exists on the terminal either way.
+#[test]
+fn a_reused_window_keeps_the_terminal_background_of_its_remapped_default() {
+    let (mut eval, frame_id, _w1, w2, _b1, _b2) = split_two_window_eval();
+    let w2_disp = DisplayWindowId::new(w2.0 as i64);
+    use neovm_core::emacs_core::terminal::pure;
+    pure::configure_terminal_runtime(pure::TerminalRuntimeConfig::interactive(
+        Some("xterm-256color".to_string()),
+        neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::full_with_color_cells(
+            256,
+        ),
+    ));
+    install_window_fill_test_tty_palette(&mut eval);
+    eval.eval_str(
+        r##"(save-current-buffer
+             (set-buffer "*f4-b2*")
+             (make-local-variable 'face-remapping-alist)
+             (setq face-remapping-alist
+                   '((default (:background "#000000") default))))"##,
+    )
+    .expect("remap the default face of the second buffer");
+    let engine = Rc::new(RefCell::new(
+        crate::font::metrics::test_catalog::layout_engine(),
+    ));
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+    let laid_out = blank_cell_terminal_background(&engine.borrow(), w2_disp);
+    assert!(
+        laid_out.is_some(),
+        "the remapped background is a terminal color"
+    );
+
+    eval.eval_str(
+        r#"(save-current-buffer
+             (set-buffer "*f4-b1*")
+             (set-default 'header-line-format " HL "))"#,
+    )
+    .expect("change the other window only");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert!(
+        engine.borrow().gnu_skipped_window_ids.contains(&w2_disp),
+        "the second window must be reused"
+    );
+    assert_eq!(
+        blank_cell_terminal_background(&engine.borrow(), w2_disp),
+        laid_out
+    );
+}

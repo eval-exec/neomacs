@@ -6078,7 +6078,7 @@ impl LayoutEngine {
                         let _window_face_scope =
                             face_resolver.enter_window_scope(Vec::new(), Some(window_id.0));
                         let (blank_faces, line_number_field) = {
-                            let blank_faces =
+                            let sources =
                                 evaluator.buffer_manager().get(live_buf_id).map(|buffer| {
                                     let view =
                                         crate::neovm_bridge::BorrowedLayoutBuffer::for_window_with_symbols(
@@ -6096,7 +6096,7 @@ impl LayoutEngine {
                                         .with_window_display_table(
                                             evaluator.frame_manager().window_display_table(window_id),
                                         );
-                                    let resolved_default =
+                                    let text =
                                         crate::display_row::face_environment::FrameFaces::new(
                                             &face_resolver,
                                         )
@@ -6104,19 +6104,31 @@ impl LayoutEngine {
                                         .resolve_fixed_face(
                                             neovm_core::emacs_core::intern::WellKnown::Default,
                                         );
-                                    let text = crate::display_face_policy::EffectiveWindowDefaultFace::resolve(
+                                    let margin =
+                                        crate::display_face_policy::WindowMarginFaceSource::of_window(
+                                            &face_resolver,
+                                            &view,
+                                            &retained_params,
+                                        );
+                                    (text, margin)
+                                });
+                            let blank_faces = sources.map(|(text, margin)| {
+                                use crate::neovm_bridge::FaceServices as _;
+                                let text = face_resolver.realized_for_display(text, evaluator);
+                                let text =
+                                    crate::display_face_policy::EffectiveWindowDefaultFace::resolve(
                                         &face_resolver,
-                                        &resolved_default,
+                                        &text,
                                         &mut face_attempt,
                                     );
-                                    crate::display_face_policy::WindowBlankFaces::resolve(
-                                        text,
-                                        &face_resolver,
-                                        &view,
-                                        &retained_params,
-                                        &mut face_attempt,
-                                    )
-                                });
+                                crate::display_face_policy::WindowBlankFaces::realize(
+                                    text,
+                                    margin,
+                                    &face_resolver,
+                                    evaluator,
+                                    &mut face_attempt,
+                                )
+                            });
                             let line_number_field = (skip.display_snapshot.line_number_cols > 0)
                                 .then(|| {
                                     LineNumberFieldWidth::measured(

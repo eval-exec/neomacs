@@ -26,8 +26,9 @@ fn default_face_plan_uses_buffer_default_face_remap() {
     );
 
     let plan = BufferSourceDefaultFacePlan::new(
-        &resolver,
-        &buffer,
+        crate::neovm_bridge::DisplayRealizedFace::for_test(
+            resolver.resolve_buffer_default_face(&buffer),
+        ),
         FrameFonts::cells(),
         DisplayRowMeasurementMode::LogicalCells,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),

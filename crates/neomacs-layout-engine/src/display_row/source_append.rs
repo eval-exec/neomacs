@@ -495,7 +495,7 @@ impl<'a> BufferSyntheticTextRenderContext<'a> {
 
     pub(crate) fn hscroll_truncation_request<FS: crate::neovm_bridge::FaceServices>(
         &self,
-        source: &TextRowSourceRenderState<'_, FS>,
+        source: &mut TextRowSourceRenderState<'_, FS>,
         content_x: f32,
     ) -> SyntheticTextAppendRequest {
         // GNU produce_special_glyphs resolves the buffer-remapped default,

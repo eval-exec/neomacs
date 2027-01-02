@@ -130,8 +130,9 @@ fn mini_setup(measurement: WindowSourceExtent) -> (BufferWindowGeometry, BufferS
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00ff_ffff, 0, 14.0, None);
     let face = BufferSourceDefaultFacePlan::new(
-        &resolver,
-        &buffer,
+        crate::neovm_bridge::DisplayRealizedFace::for_test(
+            resolver.resolve_buffer_default_face(&buffer),
+        ),
         FrameFonts::cells(),
         DisplayRowMeasurementMode::LogicalCells,
         DisplayRowFallbackMetrics::from_default_face_extents(1.0, 1.0, 1.0),
