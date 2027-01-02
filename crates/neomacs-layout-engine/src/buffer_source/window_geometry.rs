@@ -1,5 +1,5 @@
 use crate::buffer_source::row_prelude::BufferSourceRowPreludeRequestContext;
-use crate::display_row::lisp_string::DisplayRowPrefixValues;
+use crate::display_row::lisp_string::DisplayRowPrefixRequest;
 use crate::display_row::walk_state::{LineNumberFieldLayout, LineNumberRenderState};
 use crate::display_row::width::DisplayRowCharWidthPolicy;
 use crate::neovm_bridge::LayoutVar;
@@ -238,7 +238,9 @@ pub(crate) struct BufferWindowLocalDisplayPolicy {
     line_number_current_absolute: bool,
     line_number_widen: bool,
     line_number_min_width: Option<i64>,
-    prefix_values: DisplayRowPrefixValues,
+    /// Whether `line-prefix` or `wrap-prefix` held a prefix when the layout of
+    /// the window started. Rows read the variables themselves.
+    has_default_prefix: bool,
 }
 
 impl BufferWindowGeometryRequest {
@@ -593,10 +595,8 @@ impl BufferWindowLocalDisplayPolicy {
             line_number_min_width: buffer_local_value(buffer, LayoutVar::DisplayLineNumbersWidth)
                 .and_then(|value| value.as_fixnum())
                 .filter(|width| *width >= 0),
-            prefix_values: DisplayRowPrefixValues::default_values(
-                buffer_local_value(buffer, LayoutVar::LinePrefix),
-                buffer_local_value(buffer, LayoutVar::WrapPrefix),
-            ),
+            has_default_prefix: DisplayRowPrefixRequest::Line.has_default_source(buffer)
+                || DisplayRowPrefixRequest::Wrap.has_default_source(buffer),
         }
     }
 
@@ -697,17 +697,12 @@ impl BufferWindowLocalDisplayPolicy {
             self.line_number_offset,
             self.line_number_major_tick,
             line_number_field,
-            self.prefix_values,
             fallback_metrics,
         )
     }
 
     pub(crate) fn has_prefix(self) -> bool {
-        self.prefix_values.has_default_prefix()
-    }
-
-    pub(crate) fn has_line_default_prefix(self) -> bool {
-        self.prefix_values.has_line_default_prefix()
+        self.has_default_prefix
     }
 
     fn line_numbers_enabled(self) -> bool {
@@ -719,7 +714,7 @@ impl BufferWindowLocalDisplayPolicy {
         line_number_mode: DisplayLineNumbersMode,
         line_number_widen: bool,
         line_number_min_width: i32,
-        prefix_values: DisplayRowPrefixValues,
+        has_default_prefix: bool,
     ) -> Self {
         Self {
             line_number_mode,
@@ -729,7 +724,7 @@ impl BufferWindowLocalDisplayPolicy {
             line_number_widen,
             line_number_min_width: (line_number_min_width >= 0)
                 .then_some(i64::from(line_number_min_width)),
-            prefix_values,
+            has_default_prefix,
         }
     }
 }

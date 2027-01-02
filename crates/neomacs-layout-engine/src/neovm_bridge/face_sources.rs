@@ -2,9 +2,10 @@
 
 use super::ResolvedFace;
 use super::face_colors::{TtyPaint, TtyPaintKey, TtyPaintMemo};
+use neovm_core::emacs_core::Context;
 use neovm_core::emacs_core::Value;
+use neovm_core::emacs_core::xfaces::realization::XfacesRealizationContextExt as _;
 use neovm_core::face::Face;
-#[cfg(test)]
 use neovm_core::face::FaceTable;
 use neovm_core::gc_trace::GcTrace;
 use neovm_core::tagged::transport::{SharedRoot, SharedRootError};
@@ -49,7 +50,7 @@ static_assertions::assert_not_impl_any!(RootedFace: Send, Sync, Copy);
 /// Production binding shares the frame cache's lease, so warm redisplay need
 /// not trace/root every definition again. Existing clones survive invalidation.
 /// Handles may retire on any thread; definition access remains mutator-local.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct FaceTableRoots {
     _leases: Arc<[SharedRoot]>,
 }
@@ -59,6 +60,78 @@ static_assertions::assert_impl_all!(FaceTableRoots: Send, Sync);
 impl From<Arc<[SharedRoot]>> for FaceTableRoots {
     fn from(leases: Arc<[SharedRoot]>) -> Self {
         Self { _leases: leases }
+    }
+}
+
+/// A face-table snapshot together with the lease that keeps its Lisp values.
+///
+/// The snapshot shares its storage with the live table only until the next
+/// definition change. Lisp run by redisplay can make that change and collect,
+/// so the live table alone does not keep the snapshot's strings (issue #1763).
+#[derive(Clone)]
+pub(crate) struct RootedFaceTable {
+    table: FaceTable,
+    _roots: FaceTableRoots,
+}
+
+impl RootedFaceTable {
+    /// Snapshot and root the live definitions. Nothing runs Lisp or collects
+    /// between the two steps, so the live table keeps the values until the
+    /// lease holds them.
+    pub(crate) fn of_live_table(
+        context: &mut Context,
+        frame: FrameId,
+    ) -> Result<Self, SharedRootError> {
+        let table = context.face_table().clone();
+        let roots = context.display_face_table_root_lease(frame, &table)?;
+        Ok(Self {
+            table,
+            _roots: roots.into(),
+        })
+    }
+
+    pub(crate) fn same_snapshot(&self, table: &FaceTable) -> bool {
+        self.table.same_snapshot(table)
+    }
+}
+
+/// The face definitions a resolver reads, and what keeps them alive.
+pub(crate) enum FaceDefinitions {
+    /// No Lisp runs while the resolver lives, so the live table keeps the
+    /// definitions. A resolver used across redisplay callbacks must not take
+    /// this variant.
+    CallbackFree(FaceTable),
+    /// The resolver keeps its own definitions, whatever Lisp does meanwhile.
+    Rooted(RootedFaceTable),
+}
+
+impl std::ops::Deref for FaceDefinitions {
+    type Target = FaceTable;
+
+    fn deref(&self) -> &FaceTable {
+        match self {
+            Self::CallbackFree(table) => table,
+            Self::Rooted(rooted) => &rooted.table,
+        }
+    }
+}
+
+impl FaceDefinitions {
+    /// Take a lease for a snapshot that does not have one. The caller has run
+    /// no Lisp since it took the snapshot.
+    pub(super) fn ensure_rooted(
+        &mut self,
+        context: &mut Context,
+        frame: FrameId,
+    ) -> Result<(), SharedRootError> {
+        if let Self::CallbackFree(table) = self {
+            let roots = context.display_face_table_root_lease(frame, table)?;
+            *self = Self::Rooted(RootedFaceTable {
+                table: table.clone(),
+                _roots: roots.into(),
+            });
+        }
+        Ok(())
     }
 }
 

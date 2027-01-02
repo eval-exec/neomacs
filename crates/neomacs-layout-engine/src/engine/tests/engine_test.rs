@@ -972,110 +972,41 @@ fn gnu_box_cursor_uses_frame_cursor_foreground_as_last_contrast_fallback() {
 
 #[test]
 fn display_row_prefix_request_tracks_pending_prefix_mode() {
-    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
-    let mut request = DisplayRowPrefixRequest::initial(true, true);
-
-    assert!(request.is_requested());
-    let line_source = request
-        .source_from_values(
-            DisplayRowPrefixValues::new(
-                Some(Value::string("line-property")),
-                Some(Value::string("wrap-property")),
-                Some(Value::string("line-default")),
-                Some(Value::string("wrap-default")),
-            ),
-            CharPos0::new(3),
-        )
-        .expect("line prefix source");
-    assert_eq!(
-        line_source.origin(),
-        DisplayOrigin::LinePrefix {
-            anchor_charpos: CharPos0::new(3),
-        }
-    );
-    assert_eq!(
-        line_source.value().as_runtime_string_owned(),
-        Some("line-property".to_string())
-    );
-    let line_fallback_source = request
-        .source_from_values(
-            DisplayRowPrefixValues::new(
-                Some(Value::fixnum(1)),
-                None,
-                Some(Value::string("line-default")),
-                None,
-            ),
-            CharPos0::new(4),
-        )
-        .expect("line default source");
-    assert_eq!(
-        line_fallback_source.value().as_runtime_string_owned(),
-        Some("line-default".to_string())
-    );
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.eval_str(r#"(setq line-prefix "line-default" wrap-prefix "wrap-default")"#)
+        .unwrap();
+    let buffer = eval.buffer_manager().current_buffer().unwrap();
+    let default = |request: DisplayRowPrefixRequest| {
+        request
+            .default_value(buffer)
+            .and_then(|value| value.as_runtime_string_owned())
+    };
+    // The line prefix is requested at every row start, so that the row's
+    // `line-prefix` text property is read also when the variable is nil.
+    let mut request = DisplayRowPrefixRequest::initial();
+    assert_eq!(request, DisplayRowPrefixRequest::Line);
+    assert_eq!(default(request), Some("line-default".to_string()));
 
     request.clear();
-
     assert!(!request.is_requested());
+    assert_eq!(default(request), None);
 
     request.request_wrap();
-
     assert!(request.is_requested());
-    let wrap_source = request
-        .source_from_values(
-            DisplayRowPrefixValues::new(
-                Some(Value::string("line-property")),
-                None,
-                Some(Value::string("line-default")),
-                Some(Value::string("wrap-default")),
-            ),
-            CharPos0::new(5),
-        )
-        .expect("wrap prefix source");
-    assert_eq!(
-        wrap_source.origin(),
-        DisplayOrigin::WrapPrefix {
-            anchor_charpos: CharPos0::new(5),
-        }
-    );
-    assert_eq!(
-        wrap_source.value().as_runtime_string_owned(),
-        Some("wrap-default".to_string())
-    );
-
-    // The line prefix is now requested unconditionally so the per-row
-    // `line-prefix` TEXT PROPERTY is always consulted (the variable default is
-    // only a fallback); the no-prefix case is gated downstream by
-    // `source_from_values` returning None, not by skipping the request.
-    assert_eq!(
-        DisplayRowPrefixRequest::initial(false, true),
-        DisplayRowPrefixRequest::Line
-    );
+    assert_eq!(default(request), Some("wrap-default".to_string()));
 
     request.clear();
     request.apply_transition_prefix_action(
         true,
         crate::display_row::walk_state::TextRowTransitionPrefixAction::Wrap,
     );
-    let transition_wrap_source = request
-        .source_from_values(
-            DisplayRowPrefixValues::new(None, Some(Value::string("transition-wrap")), None, None),
-            CharPos0::new(6),
-        )
-        .expect("transition wrap prefix source");
-    assert_eq!(
-        transition_wrap_source.value().as_runtime_string_owned(),
-        Some("transition-wrap".to_string())
-    );
+    assert_eq!(request, DisplayRowPrefixRequest::Wrap);
 
     request.clear();
-    // A transition requests the prefix regardless of the variable default so the
-    // per-row text property is consulted; the no-prefix case is handled by
-    // `source_from_values` returning None, not by skipping the request.
     request.apply_transition_prefix_action(
         false,
         crate::display_row::walk_state::TextRowTransitionPrefixAction::Line,
     );
-    assert!(request.is_requested());
     assert_eq!(request, DisplayRowPrefixRequest::Line);
 }
 

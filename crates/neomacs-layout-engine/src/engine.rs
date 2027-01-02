@@ -99,8 +99,6 @@ use crate::display_row::face_state::{DisplayRowFaceRealizer, DisplayRowMeasureme
 use crate::display_row::geometry::{DisplayRowMarker, DisplayRowStartMarker};
 #[cfg(test)]
 use crate::display_row::lisp_string::DisplayRowPrefixRequest;
-#[cfg(test)]
-use crate::display_row::lisp_string::DisplayRowPrefixValues;
 use crate::display_row::metrics::DisplayRowFallbackMetrics;
 #[cfg(test)]
 use crate::display_row::overlay_string::OverlayStringRenderSource;
@@ -1260,14 +1258,15 @@ struct PreparedGuiFrameFontsParkSlot {
 /// analogue, `src/xfaces.c:3098-3105, 5950`).
 ///
 /// GC safety invariant:
-/// - Always GUI-only (`resolver.is_parkable_gui_resolver()` holds: no TTY
-///   `FaceTableRoots` or `BoundTtyFaceSource`).
+/// - Always GUI-only (`resolver.is_parkable_gui_resolver()` holds: no
+///   `BoundTtyFaceSource`).
+/// - The resolver roots its own face definitions, so Lisp that changes a face
+///   during the pass and collects cannot free what the resolver reads.
 /// - Transient window parameters (`Vec<(Value, Value)>`), `current_window_id`,
 ///   and `invalid_face_references` are cleared before parking.
 /// - `resolver` is only ever taken on hit when `resolver.same_face_table(live)`
-///   is true (so `live` in `Context` actively roots the identical `Rc`
-///   `FaceStorage`); on mismatch the parked entry is dropped without reading
-///   any Lisp `Value` inside it.
+///   is true; on mismatch the parked entry is dropped without reading any Lisp
+///   `Value` inside it.
 struct ParkedGuiFrameFonts {
     key: PreparedGuiFrameFontsKey,
     resolver: super::neovm_bridge::FaceResolver,
@@ -1615,6 +1614,10 @@ pub struct LayoutEngine {
     /// a face definition changes (`face_change`, src/xfaces.c:349 and
     /// src/xfaces.c:3098-3105) — the pinned snapshot plays that role here.
     face_composed_sources: Option<super::neovm_bridge::ComposedSourcePin>,
+    /// The live face definitions with the lease that roots them, kept while
+    /// the live table is the same snapshot. A redisplay that changes no face
+    /// then roots nothing again.
+    rooted_face_table: Option<super::neovm_bridge::RootedFaceTable>,
     /// The previous frame layout's realized terminal faces, valid while the
     /// binding stamp and table snapshot recorded with them still hold. This is
     /// GNU's per-frame realized-face reuse (src/xfaces.c:3098-3105) carried
@@ -2959,6 +2962,22 @@ impl LayoutEngine {
             .unwrap_or_default()
     }
 
+    /// The live face definitions for a resolver that stays in use while
+    /// redisplay runs Lisp.
+    fn rooted_face_definitions(
+        &mut self,
+        evaluator: &mut neovm_core::emacs_core::Context,
+        frame_id: neovm_core::window::FrameId,
+    ) -> super::neovm_bridge::FaceDefinitions {
+        let rooted = match self.rooted_face_table.take() {
+            Some(rooted) if rooted.same_snapshot(evaluator.face_table()) => rooted,
+            _ => super::neovm_bridge::RootedFaceTable::of_live_table(evaluator, frame_id)
+                .expect("layout runs on the thread whose heap holds the evaluator's faces"),
+        };
+        self.rooted_face_table = Some(rooted.clone());
+        super::neovm_bridge::FaceDefinitions::Rooted(rooted)
+    }
+
     /// Attach the previous transaction's composed-source cache to this
     /// transaction's resolver when the face table snapshot still matches, and
     /// re-pin the result for the next transaction.
@@ -3517,6 +3536,7 @@ impl LayoutEngine {
             auxiliary_base: None,
             frame_face_arenas: rustc_hash::FxHashMap::default(),
             face_composed_sources: None,
+            rooted_face_table: None,
             face_tty_realization: None,
             cached_prepared_gui_fonts: None,
             prepared_gui_fonts_epoch: 0,
@@ -3630,6 +3650,7 @@ impl LayoutEngine {
             auxiliary_base: None,
             frame_face_arenas: rustc_hash::FxHashMap::default(),
             face_composed_sources: None,
+            rooted_face_table: None,
             face_tty_realization: None,
             cached_prepared_gui_fonts: None,
             prepared_gui_fonts_epoch: 0,
@@ -3896,8 +3917,9 @@ impl LayoutEngine {
             (bootstrap, window_system)
         };
         let font_sizing = self.font_sizing;
-        let mut resolver = crate::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
-            evaluator.face_table(),
+        let definitions = self.rooted_face_definitions(evaluator, frame_id);
+        let mut resolver = crate::neovm_bridge::FaceResolver::with_definitions(
+            definitions,
             0x00FFFFFF,
             bootstrap.background,
             bootstrap.font_pixel_size,
@@ -4164,16 +4186,16 @@ impl LayoutEngine {
 
         // Realize the default face before collecting window params so frame and
         // window geometry use the same default metrics GNU Emacs redisplay does.
-        let mut face_resolver =
-            super::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
-                evaluator.face_table(),
-                0x00FFFFFF,
-                inputs.bootstrap.background,
-                inputs.bootstrap.font_pixel_size,
-                inputs.window_system.clone(),
-                self.font_sizing,
-                inputs.bootstrap.face_near_same_color_threshold,
-            );
+        let definitions = self.rooted_face_definitions(evaluator, frame_id);
+        let mut face_resolver = super::neovm_bridge::FaceResolver::with_definitions(
+            definitions,
+            0x00FFFFFF,
+            inputs.bootstrap.background,
+            inputs.bootstrap.font_pixel_size,
+            inputs.window_system.clone(),
+            self.font_sizing,
+            inputs.bootstrap.face_near_same_color_threshold,
+        );
         face_resolver.attach_gui_distant_cache(committed_distant);
         face_resolver.set_font_encoding_charset_alist_from_vars(evaluator.variables());
         self.bind_face_composed_sources(&mut face_resolver);
@@ -4723,16 +4745,17 @@ impl LayoutEngine {
                         evaluator.face_table(),
                         evaluator.variables(),
                     );
-                    face_resolver =
-                        super::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
-                            evaluator.face_table(),
-                            0x00FFFFFF,
-                            bootstrap.background,
-                            frame.font_pixel_size,
-                            None,
-                            self.font_sizing,
-                            bootstrap.face_near_same_color_threshold,
-                        );
+                    let font_pixel_size = frame.font_pixel_size;
+                    let definitions = self.rooted_face_definitions(evaluator, frame_id);
+                    face_resolver = super::neovm_bridge::FaceResolver::with_definitions(
+                        definitions,
+                        0x00FFFFFF,
+                        bootstrap.background,
+                        font_pixel_size,
+                        None,
+                        self.font_sizing,
+                        bootstrap.face_near_same_color_threshold,
+                    );
                     face_resolver_park_slot = None;
                     face_resolver.set_font_encoding_charset_alist_from_vars(evaluator.variables());
                     self.bind_face_composed_sources(&mut face_resolver);
@@ -13959,6 +13982,10 @@ mod tests;
 #[cfg(test)]
 #[path = "engine/tests/header_line_svg_redisplay_test.rs"]
 mod header_line_svg_redisplay_test;
+
+#[cfg(test)]
+#[path = "engine/tests/callback_lifetime_test.rs"]
+mod callback_lifetime_test;
 
 #[cfg(test)]
 #[path = "engine/tests/mode_line_flow_test.rs"]

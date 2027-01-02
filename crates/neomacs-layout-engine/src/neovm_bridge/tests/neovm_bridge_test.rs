@@ -5329,7 +5329,7 @@ fn layout_engine_respects_customized_face_near_same_color_threshold() {
     assert_eq!(sample_colors(&mut engine, &mut eval), (distant, distant));
 }
 
-/// #879: Unit coverage of `FaceResolver::new_with_font_sizing_and_threshold`
+/// #879: Unit coverage of `FaceResolver::with_definitions`
 /// across strict `<` boundaries, zero/negative thresholds, identical colors
 /// (`color_distance == 0`), large thresholds, and `:inverse-video t`.
 #[test]
@@ -5367,8 +5367,8 @@ fn face_resolver_respects_customized_near_same_color_threshold() {
     table.define("inverse-near-distant", inverse);
 
     let resolver_for = |threshold: i64| {
-        FaceResolver::new_with_font_sizing_and_threshold(
-            &table,
+        FaceResolver::with_definitions(
+            FaceDefinitions::CallbackFree(table.clone()),
             0x00FFFFFF,
             0x00000000,
             14.0,

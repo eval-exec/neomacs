@@ -122,7 +122,6 @@ fn setup_request() -> BufferSourceWalkSetupRequest {
         true,
         true,
         true,
-        true,
         false,
         4,
         true,
@@ -456,33 +455,27 @@ fn loop_request_context_carries_buffer_and_window_policy() {
 }
 
 #[test]
-fn row_prelude_request_context_carries_margin_and_prefix_policy() {
-    let prefix_values =
-        crate::display_row::lisp_string::DisplayRowPrefixValues::default_values(None, None);
+fn row_prelude_request_context_carries_line_number_and_margin_policy() {
     let context = BufferSourceRowPreludeRequestContext::new(
         DisplayLineNumbersMode::Relative,
         true,
         3,
         4,
         crate::display_row::walk_state::LineNumberFieldLayout::new(5, 8.0),
-        prefix_values,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
     );
 
     assert_eq!(context.line_number_mode(), DisplayLineNumbersMode::Relative);
-    assert_eq!(context.prefix_values(), prefix_values);
     assert_eq!(context.char_width(), 8.0);
 }
 
 #[test]
 fn local_display_policy_builds_row_prelude_context() {
-    let prefix_values =
-        crate::display_row::lisp_string::DisplayRowPrefixValues::default_values(None, None);
     let policy = BufferWindowLocalDisplayPolicy::from_parts(
         DisplayLineNumbersMode::Relative,
         false,
         3,
-        prefix_values,
+        false,
     );
     let context = policy.row_prelude_context(
         crate::display_row::walk_state::LineNumberFieldLayout::new(6, 8.0),
@@ -490,9 +483,7 @@ fn local_display_policy_builds_row_prelude_context() {
     );
 
     assert!(!policy.has_prefix());
-    assert!(!policy.has_line_default_prefix());
     assert_eq!(context.line_number_mode(), DisplayLineNumbersMode::Relative);
-    assert_eq!(context.prefix_values(), prefix_values);
     assert_eq!(context.char_width(), 8.0);
 }
 

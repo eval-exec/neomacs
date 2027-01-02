@@ -63,7 +63,8 @@ use fixed_faces::FixedFace;
 mod face_colors;
 use face_colors::{FaceColorAttributes, FaceColorState, TtyPaint, TtyPaintKey};
 mod face_sources;
-use face_sources::{FaceTableRoots, RootedFace};
+use face_sources::RootedFace;
+pub(crate) use face_sources::{FaceDefinitions, RootedFaceTable};
 
 use neovm_core::buffer::{
     Buffer, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, EmacsByteRange, LispCharPos1,
@@ -2764,8 +2765,9 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_resolver(
     let build_fresh_resolver =
         |distant_cache: Option<&std::sync::Arc<GuiDistantPaintCache>>| -> ActiveFaceResolver<'_> {
             let (default_fg, default_bg) = face_table.default_face_colors();
-            let mut fresh = FaceResolver::new_with_font_sizing_and_threshold(
-                face_table,
+            let mut fresh = FaceResolver::with_definitions(
+                // Window parameters are read in one step that runs no Lisp.
+                FaceDefinitions::CallbackFree(face_table.clone()),
                 default_fg,
                 default_bg,
                 frame.font_pixel_size,
@@ -6878,10 +6880,7 @@ impl FaceServices for FaceResolver {
 /// Replaces the C FFI `face_at_buffer_position()` path for the pure-Rust
 /// backend.
 pub struct FaceResolver {
-    face_table: FaceTable,
-    /// The bound TTY snapshot may inspect any definition after a color callback
-    /// replaces the live table and collects. Root the whole snapshot once.
-    face_table_roots: Option<FaceTableRoots>,
+    face_table: FaceDefinitions,
     /// The frame's realized default face. Shared with [`TtyRealizationPin`] so
     /// a redisplay that re-adopts the previous realization bumps a refcount
     /// instead of copying the face (GNU keeps realized faces on the frame and
@@ -7454,12 +7453,11 @@ impl FaceResolver {
         }
     }
 
-    /// Create a new `FaceResolver`.
+    /// Create a resolver for work that runs no Lisp while the resolver lives.
     ///
-    /// Clones the `FaceTable` so the resolver owns its data and does not
-    /// borrow from the `Context`.  This allows `layout_window_rust` to
-    /// take `&mut Context` for `format-mode-line` evaluation while
-    /// still using the `FaceResolver`.
+    /// It clones the `FaceTable`, so it does not borrow from the `Context`, but
+    /// only the live table keeps the cloned values. Redisplay runs Lisp and
+    /// uses [`Self::with_definitions`] with rooted definitions.
     pub fn new(
         face_table: &FaceTable,
         default_fg: u32,
@@ -7489,8 +7487,8 @@ impl FaceResolver {
         window_system: Option<String>,
         font_sizing: FontSizing,
     ) -> Self {
-        Self::new_with_font_sizing_and_threshold(
-            face_table,
+        Self::with_definitions(
+            FaceDefinitions::CallbackFree(face_table.clone()),
             default_fg,
             default_bg,
             default_font_size,
@@ -7500,8 +7498,8 @@ impl FaceResolver {
         )
     }
 
-    pub fn new_with_font_sizing_and_threshold(
-        face_table: &FaceTable,
+    pub(crate) fn with_definitions(
+        definitions: FaceDefinitions,
         default_fg: u32,
         default_bg: u32,
         default_font_size: f32,
@@ -7511,7 +7509,7 @@ impl FaceResolver {
     ) -> Self {
         let frame_font_domain =
             FrameFontDomain::for_frame(window_system.is_some(), default_font_size);
-        let neo_default = FixedFace::Default.resolve(face_table);
+        let neo_default = FixedFace::Default.resolve(&definitions);
         let has_explicit_default_colors =
             neo_default.foreground.is_some() && neo_default.background.is_some();
         let mut df = ResolvedFace::default();
@@ -7578,8 +7576,7 @@ impl FaceResolver {
         apply_box_border(&mut df, &neo_default.box_border);
 
         Self {
-            face_table: face_table.clone(),
-            face_table_roots: None,
+            face_table: definitions,
             default_face: std::sync::Arc::new(df),
             tty_face_source: None,
             realized_basic_faces: None,
@@ -7627,12 +7624,11 @@ impl FaceResolver {
         }
     }
 
-    /// True when this resolver is a pure GUI resolver with no TTY root leases
-    /// or TTY realization state, so it may safely be parked across frames once
+    /// True when this resolver is a pure GUI resolver with no TTY realization
+    /// state, so it may safely be parked across frames once
     /// [`Self::reset_transient_window_state`] clears transient window values.
     pub(crate) fn is_parkable_gui_resolver(&self) -> bool {
         self.is_window_system()
-            && self.face_table_roots.is_none()
             && self.tty_face_source.is_none()
             && self.realized_basic_faces.is_none()
     }
@@ -7761,17 +7757,12 @@ impl FaceResolver {
         {
             return;
         }
-        if self.face_table_roots.is_none() {
-            match evaluator.display_face_table_root_lease(frame_id, &self.face_table) {
-                Ok(roots) => self.face_table_roots = Some(FaceTableRoots::from(roots)),
-                Err(error) => {
-                    tracing::error!(
-                        ?error,
-                        "terminal face definitions require an installed mutator heap"
-                    );
-                    return;
-                }
-            }
+        if let Err(error) = self.face_table.ensure_rooted(evaluator, frame_id) {
+            tracing::error!(
+                ?error,
+                "terminal face definitions require an installed mutator heap"
+            );
+            return;
         }
         if let Some(pin) = previous
             && pin.frame_id == frame_id
@@ -7882,7 +7873,7 @@ impl FaceResolver {
         Some(TtyRealizationPin {
             frame_id: bound.frame_id,
             generation: bound.generation,
-            table: self.face_table.clone(),
+            table: FaceTable::clone(&self.face_table),
             default_face: std::sync::Arc::clone(&self.default_face),
             basic_faces: std::sync::Arc::clone(basic_faces),
         })
@@ -7893,7 +7884,7 @@ impl FaceResolver {
     /// resolver (see [`ComposedSourcePin`]).
     pub(crate) fn composed_source_pin(&self) -> ComposedSourcePin {
         ComposedSourcePin {
-            table: self.face_table.clone(),
+            table: FaceTable::clone(&self.face_table),
             cache: std::rc::Rc::clone(&self.composed_sources),
         }
     }

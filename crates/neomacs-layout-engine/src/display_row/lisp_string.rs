@@ -27,7 +27,9 @@ use crate::display_spec::is_display_space_spec;
 #[cfg(test)]
 use crate::display_text_output_install::install_output_resolved_face;
 use crate::frame_face_arena::FrameFaceAttempt;
-use crate::neovm_bridge::{LayoutBufferView, ResolvedFace, RustTextPropAccess};
+use crate::neovm_bridge::{
+    LayoutBufferView, LayoutVar, ResolvedFace, RustTextPropAccess, buffer_local_value,
+};
 #[cfg(test)]
 use crate::output::builder::DisplayOutputBuilder;
 use neomacs_display_protocol::types::FaceId;
@@ -453,14 +455,6 @@ pub(crate) enum DisplayRowPrefixRequest {
     Wrap,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct DisplayRowPrefixValues {
-    line_property: Option<DisplayRowPrefixValue>,
-    wrap_property: Option<DisplayRowPrefixValue>,
-    line_default: Option<DisplayRowPrefixValue>,
-    wrap_default: Option<DisplayRowPrefixValue>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DisplayRowPrefixKind {
     Line,
@@ -484,7 +478,7 @@ pub(crate) struct DisplayRowPrefixSource {
 }
 
 impl DisplayRowPrefixRequest {
-    pub(crate) fn initial(_has_prefix: bool, _has_line_prefix: bool) -> Self {
+    pub(crate) fn initial() -> Self {
         // The first visible row is a line start: request the line prefix so its
         // per-row `line-prefix` TEXT PROPERTY is consulted even when the buffer
         // sets no `line-prefix` variable (e.g. org-indent virtual indentation).
@@ -522,7 +516,7 @@ impl DisplayRowPrefixRequest {
         // per line). The variable (`_has_prefix`) is only a default; properties
         // like org-indent's virtual indentation set the property without setting
         // the variable. The text-property read returns None for unprefixed lines
-        // (cheap) and `source_from_values` falls back to the variable default.
+        // (cheap) and the row then reads the variable.
         match action {
             TextRowTransitionPrefixAction::Line => self.request_line(),
             TextRowTransitionPrefixAction::Wrap => self.request_wrap(),
@@ -547,26 +541,22 @@ impl DisplayRowPrefixRequest {
         })
     }
 
-    pub(crate) fn source_from_values(
-        self,
-        values: DisplayRowPrefixValues,
-        anchor_charpos: CharPos0,
-    ) -> Option<DisplayRowPrefixSource> {
-        let value = match self {
-            Self::Line => values.line_property.or(values.line_default),
-            Self::Wrap => values.wrap_property.or(values.wrap_default),
-            Self::None => None,
-        }?;
-        let kind = match self {
-            Self::Line => DisplayRowPrefixKind::Line,
-            Self::Wrap => DisplayRowPrefixKind::Wrap,
+    /// The value of the `line-prefix` or `wrap-prefix` variable, as the request
+    /// asks.
+    pub(crate) fn default_value<B: LayoutBufferView>(self, buffer: &B) -> Option<Value> {
+        let var = match self {
+            Self::Line => LayoutVar::LinePrefix,
+            Self::Wrap => LayoutVar::WrapPrefix,
             Self::None => return None,
         };
-        Some(DisplayRowPrefixSource {
-            value,
-            anchor_charpos,
-            kind,
-        })
+        buffer_local_value(buffer, var)
+    }
+
+    /// Whether the variable holds a prefix that a row can show.
+    pub(crate) fn has_default_source<B: LayoutBufferView>(self, buffer: &B) -> bool {
+        self.default_value(buffer)
+            .and_then(DisplayRowPrefixValue::classify)
+            .is_some()
     }
 }
 
@@ -588,46 +578,6 @@ impl DisplayRowPrefixValue {
         match self {
             Self::LispString(value) | Self::Stretch(value) => value,
         }
-    }
-}
-
-impl DisplayRowPrefixValues {
-    pub(crate) fn new(
-        line_property: Option<Value>,
-        wrap_property: Option<Value>,
-        line_default: Option<Value>,
-        wrap_default: Option<Value>,
-    ) -> Self {
-        Self {
-            line_property: line_property.and_then(DisplayRowPrefixValue::classify),
-            wrap_property: wrap_property.and_then(DisplayRowPrefixValue::classify),
-            line_default: line_default.and_then(DisplayRowPrefixValue::classify),
-            wrap_default: wrap_default.and_then(DisplayRowPrefixValue::classify),
-        }
-    }
-
-    pub(crate) fn default_values(line_default: Option<Value>, wrap_default: Option<Value>) -> Self {
-        Self::new(None, None, line_default, wrap_default)
-    }
-
-    pub(crate) fn with_properties(
-        self,
-        line_property: Option<Value>,
-        wrap_property: Option<Value>,
-    ) -> Self {
-        Self {
-            line_property: line_property.and_then(DisplayRowPrefixValue::classify),
-            wrap_property: wrap_property.and_then(DisplayRowPrefixValue::classify),
-            ..self
-        }
-    }
-
-    pub(crate) fn has_default_prefix(self) -> bool {
-        self.line_default.is_some() || self.wrap_default.is_some()
-    }
-
-    pub(crate) fn has_line_default_prefix(self) -> bool {
-        self.line_default.is_some()
     }
 }
 
@@ -670,7 +620,6 @@ impl DisplayRowPrefixSource {
 }
 
 pub(crate) struct BufferLinePrefixRenderRequest<'a> {
-    values: DisplayRowPrefixValues,
     append_surface: &'a DisplayRowAppendSurface,
     row_geometry: &'a DisplayRowGeometryState,
     active_face_state: &'a DisplayRowActiveFaceState,
@@ -684,7 +633,6 @@ pub(crate) struct BufferLinePrefixRenderRequest<'a> {
 impl<'a> BufferLinePrefixRenderRequest<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
-        values: DisplayRowPrefixValues,
         append_surface: &'a DisplayRowAppendSurface,
         row_geometry: &'a DisplayRowGeometryState,
         active_face_state: &'a DisplayRowActiveFaceState,
@@ -694,7 +642,6 @@ impl<'a> BufferLinePrefixRenderRequest<'a> {
         params: &'a WindowParams,
     ) -> Self {
         Self {
-            values,
             append_surface,
             row_geometry,
             active_face_state,
@@ -753,11 +700,13 @@ impl<'a> BufferLinePrefixRenderRequest<'a> {
             DisplayRowPrefixRequest::None => None,
         };
         let anchor = CharPos0::new(anchor_charpos as usize);
-        let source = if let Some(property) = property {
-            request.source_for_value(property, anchor)
-        } else {
-            request.source_from_values(self.values.with_properties(None, None), anchor)
-        };
+        // GNU `handle_line_prefix` reads `Vline_prefix`/`Vwrap_prefix` at the
+        // row (src/xdisp.c:25189-25201). A value kept from the start of the
+        // window could be one that Lisp run by redisplay replaced since, and
+        // that a garbage collection freed.
+        let source = property
+            .or_else(|| request.default_value(buffer))
+            .and_then(|value| request.source_for_value(value, anchor));
         request.clear();
 
         let Some(prefix_source) = source else {
