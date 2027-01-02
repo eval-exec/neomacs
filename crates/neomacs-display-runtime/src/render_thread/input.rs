@@ -54,7 +54,25 @@ pub(super) struct MenuBarHit {
     pub(super) anchor: PopupAnchorRect,
 }
 
+/// The key of a synthesized Unicode character (`SendInput` with
+/// `KEYEVENTF_UNICODE`): voice typing, on-screen keyboards, text expanders.
+/// It carries text and has no identity, so GNU names no function key for it
+/// (`lispy_function_keys[0xe7]` is 0 in `src/keyboard.c`).
+pub(super) const VK_PACKET: u16 = 0xe7;
+
 impl RenderApp {
+    /// A key the toolkit cannot name is the text it types.
+    ///
+    /// GNU's Windows backend does the same: a key press that generates
+    /// characters is those characters, and its virtual-key code counts only
+    /// when there are none (`deliver_wm_chars` in `src/w32fns.c`).
+    pub(super) fn name_by_text(logical_key: Key, text: Option<&str>) -> Key {
+        match (logical_key, text) {
+            (Key::Unidentified(_), Some(text)) if !text.is_empty() => Key::Character(text.into()),
+            (key, _) => key,
+        }
+    }
+
     /// Preserve the toolkit's distinction between text and key identities.
     pub(super) fn translate_key_input(key: &Key) -> Option<FrontendKey> {
         match key {
@@ -283,6 +301,8 @@ impl RenderApp {
             Key::Unidentified(native) => match native {
                 NativeKey::Xkb(keysym) => *keysym,
                 NativeKey::MacOS(scancode) => neovm_core::keyboard::native_key_macos(*scancode),
+                // No text came with it, for example half of a surrogate pair.
+                NativeKey::Windows(VK_PACKET) => 0,
                 NativeKey::Windows(virtual_key) => {
                     neovm_core::keyboard::native_key_windows(*virtual_key)
                 }
