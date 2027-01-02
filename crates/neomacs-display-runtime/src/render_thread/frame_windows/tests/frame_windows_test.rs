@@ -2946,9 +2946,39 @@ fn a_window_that_cannot_be_made_keeps_its_turn_for_some_tries() {
         assert_eq!(fail_first(&mut mgr), [2, 3]);
     }
     assert_eq!(fail_first(&mut mgr), [3]);
-    // Lisp can show the frame again.
+    // Lisp can hide the frame and show it again.
+    mgr.set_visibility(1, WindowVisibility::Invisible);
     mgr.set_visibility(1, WindowVisibility::Visible);
     assert_eq!(fail_first(&mut mgr), [3, 1]);
+}
+
+/// A frame that is deleted at once is counted by its surface all the same,
+/// also when it waits behind a window that could not be made.
+#[test]
+fn a_deleted_frame_waits_for_its_turn_behind_a_failed_window() {
+    for (policy, deleted_now) in [
+        (HiddenWindowPolicy::Closed, false),
+        (HiddenWindowPolicy::Unmapped, true),
+    ] {
+        let mut mgr = GuiFrameWindowManager::new();
+        mgr.hidden_windows = policy;
+        for frame in [1, 2] {
+            request_plain_create(&mut mgr, frame, WindowVisibility::Visible);
+        }
+        mgr.request_destroy(2);
+        let mut open = mgr.take_windows_to_open().into_iter();
+        let first = open.next().expect("a window to open");
+        mgr.keep_for_next_try(first, open);
+        assert_eq!(mgr.take_due_destroys() == [2], deleted_now, "{policy:?}");
+        assert_eq!(mgr.destroy_pending(2), !deleted_now, "{policy:?}");
+        let waiting = mgr.take_windows_to_open();
+        let left = if deleted_now { 1 } else { 2 };
+        assert_eq!(waiting.len(), left, "{policy:?}");
+        // With the failed window made, nothing holds the deletion back.
+        mgr.failed_open = None;
+        mgr.process_destroys();
+        assert!(!mgr.destroy_pending(2), "{policy:?}");
+    }
 }
 
 #[test]

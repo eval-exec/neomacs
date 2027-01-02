@@ -5786,7 +5786,8 @@ impl GuiFrameWindowManager {
 
     /// The window of REQ could not be made. Keep it and the windows AFTER it
     /// for the next try, so that none overtakes it. After the last try it
-    /// loses its turn, and its frame is hidden until Lisp shows it again.
+    /// loses its turn. Lisp still counts the frame as visible, so it has to
+    /// hide the frame and show it again to get a window.
     fn keep_for_next_try(
         &mut self,
         req: PendingWindow,
@@ -5819,6 +5820,22 @@ impl GuiFrameWindowManager {
                 self.pending_creates.push(waiting);
             }
         }
+    }
+
+    /// The frames to delete now. Where windows are counted, one that waits for
+    /// its window behind a failed one gets it first.
+    fn take_due_destroys(&mut self) -> Vec<u64> {
+        let requested = std::mem::take(&mut self.pending_destroys);
+        if self.hidden_windows == HiddenWindowPolicy::Unmapped || self.failed_open.is_none() {
+            return requested;
+        }
+        let (waiting, due) = requested.into_iter().partition(|frame| {
+            self.pending_creates
+                .iter()
+                .any(|pending| pending.emacs_frame_id == *frame)
+        });
+        self.pending_destroys = waiting;
+        due
     }
 
     /// A window that exists, for the questions only a window can answer.
@@ -6225,7 +6242,7 @@ impl GuiFrameWindowManager {
     /// Process pending window destructions, reporting the frames that went
     /// away so their GPU accounting can be retired with them.
     pub fn process_destroys(&mut self) -> Vec<u64> {
-        let pending = std::mem::take(&mut self.pending_destroys);
+        let pending = self.take_due_destroys();
         #[cfg(target_os = "macos")]
         let requested = !pending.is_empty();
         let mut destroyed = Vec::new();
