@@ -122,6 +122,7 @@ mod directory;
 mod display_tty_parity;
 mod divergence_hunt_parity;
 mod divergence_hunt_round1;
+mod divergence_hunt_round2;
 mod dlet_semantics;
 mod docstring_format_semantics;
 mod documentation_dynamic_reload;
