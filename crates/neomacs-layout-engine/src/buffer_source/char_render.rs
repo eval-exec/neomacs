@@ -8,13 +8,15 @@ use crate::buffer_source::overflow::{
     BufferSourceOverflowRenderContext, BufferSourceOverflowRenderRequest,
     BufferSourceSpecialOverflowRenderContext, BufferSourceSpecialOverflowRenderRequest,
 };
+use crate::buffer_source::render::{emit_nested_source_visual_wrap, emit_word_wrap_rewind};
 use crate::buffer_source::row_prelude::BufferSourceRowPreludeRequestContext;
 use crate::buffer_source::walk::BufferSourceWalk;
 use crate::display_cursor::{
     capture_cursor_approximation, capture_cursor_info, update_cursor_info_for_main_char,
 };
 use crate::display_item::{
-    DisplayItem, DisplayItemKind, DisplaySourcePosition, DisplayTextComposition,
+    DisplayItem, DisplayItemFaceOverlay, DisplayItemKind, DisplaySourcePosition,
+    DisplayTextComposition, control_char_caret_char,
 };
 use crate::display_row::builder::DisplayRowAppendStatus;
 use crate::display_row::face_state::{DisplayRowActiveFaceState, DisplayRowExtendFace};
@@ -27,8 +29,8 @@ use crate::display_row::transition::{
     DisplayRowTextWindowEmitContext,
 };
 use crate::display_source::{
-    DisplayItemSegmentSource, DisplaySourceStepChar, DisplaySourceStepItem,
-    DisplayVectorTruncateSkip,
+    DisplayItemSegmentSource, DisplaySourceAppendItem, DisplaySourceSpecialDisplay,
+    DisplaySourceStepChar, DisplaySourceStepItem, DisplaySourceTextChar, DisplayVectorTruncateSkip,
 };
 use crate::display_source_item_append::{
     DisplaySourcePreparedCharAppend, DisplaySourceTextCharPreparedAppend,
@@ -113,8 +115,10 @@ pub(crate) fn render_source_char_and_apply<
     // call used to implement by probing every character.
     let append_position = state.progress.row_position();
     let append_geometry = *state.row_build.row_geometry;
-    let display_table_vector = source_item.is_display_table_vector();
-    let empty_display_vector = display_table_vector
+    let buffer_source_char = source_step_char.source_char(params.nobreak_char_display);
+    let source_item = escape_notation_as_display_vector(&buffer_source_char, source_item);
+    let display_vector = source_item.is_display_vector();
+    let empty_display_vector = display_vector
         && matches!(&source_item.kind, DisplayItemKind::SourceMappedText(mapped) if mapped.text.is_empty());
     // GNU get_next_display_element skips an empty vector before display_line
     // can save a word-wrap candidate for it (xdisp.c:8491-8517).
@@ -128,8 +132,7 @@ pub(crate) fn render_source_char_and_apply<
     }
 
     let typed_text = crate::unicode::EmacsTextSlice::new(text, buffer.layout_text_storage());
-    let buffer_source_char = source_step_char.source_char(params.nobreak_char_display);
-    let prepared_append = if display_table_vector {
+    let prepared_append = if display_vector {
         DisplaySourcePreparedCharAppend::Text(
             append_context.prepare_display_vector_for_current_text_row(
                 append_geometry,
@@ -229,8 +232,8 @@ pub(crate) fn render_source_char_and_apply<
         DisplaySourcePreparedCharAppend::Text(prepared_append) => prepared_append,
     };
 
-    if display_table_vector {
-        return render_display_table_vector_and_apply(
+    if display_vector {
+        return render_display_vector_and_apply(
             loop_context,
             params,
             source_step_char,
@@ -441,6 +444,38 @@ pub(crate) fn render_source_char_and_apply<
     BufferSourceItemRenderOutcome::Rendered
 }
 
+/// The character written as `^C`, `\003`, or a `nobreak-char-display` form,
+/// as the display vector GNU makes of it (`display_control`,
+/// src/xdisp.c:8684-8695). Other items come back as they are.
+fn escape_notation_as_display_vector(
+    source_char: &DisplaySourceTextChar,
+    item: DisplayItem,
+) -> DisplayItem {
+    let text: Box<str> = match &item.kind {
+        DisplayItemKind::ControlChar { ch } => match control_char_caret_char(*ch) {
+            Some(caret) => ['^', caret].iter().collect::<String>().into(),
+            None => return item,
+        },
+        DisplayItemKind::SourceMappedText(mapped)
+            if mapped.semantic_face_overlay() == Some(DisplayItemFaceOverlay::EscapeGlyph) =>
+        {
+            mapped.text.clone()
+        }
+        DisplayItemKind::TextRun(_) => match source_char.precluster_special_display() {
+            Some(DisplaySourceSpecialDisplay::Nobreak(
+                DisplaySourceAppendItem::SourceMappedText { text },
+            )) => text.clone(),
+            _ => return item,
+        },
+        DisplayItemKind::SourceMappedText(_)
+        | DisplayItemKind::Glyphless(_)
+        | DisplayItemKind::Stretch(_)
+        | DisplayItemKind::MediaReplacement(_)
+        | DisplayItemKind::RowBreak(_) => return item,
+    };
+    item.into_escape_vector(text)
+}
+
 struct DisplayVectorRenderPolicy {
     fallback_metrics: DisplayRowMeasuredFaceMetrics,
     produced_row_break: Option<DisplayReplacementStringLineBreak>,
@@ -596,10 +631,7 @@ impl PendingDisplayVectorCursor {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_display_table_vector_and_apply<
-    B: LayoutBufferView,
-    FS: crate::neovm_bridge::FaceServices,
->(
+fn render_display_vector_and_apply<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServices>(
     loop_context: &BufferSourceLoopRequestContext,
     params: &WindowParams,
     source_step_char: crate::display_source::DisplaySourceStepChar,
@@ -933,15 +965,32 @@ fn render_display_table_vector_and_apply<
                     debug_assert!(overflow_outcome.should_break());
                     return BufferSourceItemRenderOutcome::Stop;
                 }
+                // GNU `back_to_wrap` (src/xdisp.c:26379-26406): a break point
+                // earlier on this row wins over cutting the vector, and the
+                // text after that point moves down with it.
+                if let Some(break_candidate) = state
+                    .row_carryover
+                    .word_wrap
+                    .break_before(append_progress.end().x_px())
+                {
+                    let continuation = emit_word_wrap_rewind(
+                        *loop_context,
+                        state.reborrow(),
+                        source_walk,
+                        break_candidate,
+                    );
+                    return if continuation.should_break() {
+                        BufferSourceItemRenderOutcome::Stop
+                    } else {
+                        BufferSourceItemRenderOutcome::ContinueBufferWalk
+                    };
+                }
                 if let Some(cursor) = pending_row_cursor.take() {
                     // Wrapped row (`continued_p == true`) retains the cursor
                     // even when ending mid-vector (GNU `row_for_charpos_p`).
                     cursor.capture(state.cursor_info);
                 }
-                let continuation = crate::buffer_source::render::emit_nested_source_visual_wrap(
-                    *loop_context,
-                    state.reborrow(),
-                );
+                let continuation = emit_nested_source_visual_wrap(*loop_context, state.reborrow());
                 if continuation.should_break() {
                     return BufferSourceItemRenderOutcome::Stop;
                 }
@@ -955,7 +1004,7 @@ fn render_display_table_vector_and_apply<
                 }
             }
             DisplayRowAppendStatus::RowBreak => {
-                unreachable!("display-table vector RowBreak items are handled via stop_before_item")
+                unreachable!("display vector RowBreak items are handled via stop_before_item")
             }
         }
     }

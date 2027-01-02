@@ -394,11 +394,28 @@ impl DisplayItem {
         self
     }
 
-    pub(crate) fn is_display_table_vector(&self) -> bool {
+    /// GNU `it->dpvec != NULL`: one source character shown as a vector of
+    /// glyphs, which a row may cut between any two of them.
+    pub(crate) fn is_display_vector(&self) -> bool {
         matches!(
             &self.kind,
-            DisplayItemKind::SourceMappedText(mapped) if mapped.is_display_table_vector()
+            DisplayItemKind::SourceMappedText(mapped) if mapped.is_display_vector()
         )
+    }
+
+    /// Show the character as the glyphs of TEXT, in the face the item has.
+    ///
+    /// GNU `display_control` (src/xdisp.c:8684-8695) puts `^C`, `\003` and the
+    /// `nobreak-char-display` forms in `it->ctl_chars` and then walks them as a
+    /// display vector. `next_element_from_display_vector`
+    /// (src/xdisp.c:9270-9337) gives such a vector neither vertical box line.
+    pub(crate) fn into_escape_vector(mut self, text: impl Into<Box<str>>) -> Self {
+        self.kind = DisplayItemKind::SourceMappedText(
+            DisplaySourceMappedText::new(text).with_dpvec_start_index(0),
+        );
+        self.box_vertical_edges =
+            BoxVerticalEdges::Neither.with_membership(self.box_run_membership);
+        self
     }
 
     #[cfg(test)]
@@ -955,9 +972,10 @@ struct DisplaySourceMappedTextExtra {
     /// mapped text; `Some([])` is an empty display vector; a run whose face is
     /// `None` explicitly resets those glyphs to the saved face.
     lisp_face_runs: Option<Box<[DisplaySourceMappedFaceRun]>>,
-    /// Starting glyph index within the source character's display-table vector
-    /// (GNU `it->current.dpvec_index`). `Some(idx)` for display-table vector
-    /// items and their face segments; `None` for non-display-table mapped text.
+    /// Starting glyph index within the source character's display vector (GNU
+    /// `it->current.dpvec_index`). `Some(idx)` for a vector from a display
+    /// table, for an escape notation such as `^C`, and for their face segments;
+    /// `None` for other mapped text.
     dpvec_start_index: Option<usize>,
 }
 
@@ -1084,10 +1102,10 @@ impl DisplaySourceMappedText {
         }
     }
 
-    pub(crate) fn is_display_table_vector(&self) -> bool {
+    pub(crate) fn is_display_vector(&self) -> bool {
         self.extra
             .as_deref()
-            .is_some_and(|e| e.lisp_face_runs.is_some())
+            .is_some_and(|e| e.dpvec_start_index.is_some())
     }
 
     /// True when this mapped text should emit per-glyph hit slots rather than

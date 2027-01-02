@@ -1485,7 +1485,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         // table. Emit the vector (sliced from `dpvec_index`, GNU
         // `it->current.dpvec_index`) as a `SourceMappedText` over
         // `[start, start+1)`. `DisplayItemSegmentSource` and
-        // `render_display_table_vector_and_apply` iterate its glyphs and split
+        // `render_display_vector_and_apply` iterate its glyphs and split
         // rows at any `?\n` element (leading, embedded, or trailing), resuming
         // remaining suffix glyphs on subsequent rows at the same buffer charpos.
         if let Some(glyphs) = self.display_table_glyphs(character) {
