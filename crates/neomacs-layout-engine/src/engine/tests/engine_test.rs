@@ -18048,6 +18048,13 @@ fn layout_frame_rust_wraps_display_string_and_special_char_with_line_number_gutt
             "wrapped display-string continuation row must reserve line-number gutter"
         );
         let row0_gutter_px: f32 = row0[..row0_first_z].iter().map(|g| g.pixel_width).sum();
+        assert!(
+            row1[..row1_first_z]
+                .iter()
+                .all(|g| matches!(g.glyph_type, GlyphType::Char { ch: ' ' })),
+            "display-string continuation gutter must be blank: {:?}",
+            &row1[..row1_first_z]
+        );
         let row1_gutter_px: f32 = row1[..row1_first_z].iter().map(|g| g.pixel_width).sum();
         assert!(
             (row1_gutter_px - row0_gutter_px).abs() < 0.5,
@@ -18117,6 +18124,13 @@ fn layout_frame_rust_wraps_display_string_and_special_char_with_line_number_gutt
             "wrapped special-char continuation row must reserve line-number gutter: row1={row1:?}"
         );
         let row0_gutter_px: f32 = row0[..row0_first_x].iter().map(|g| g.pixel_width).sum();
+        assert!(
+            row1[..row1_caret]
+                .iter()
+                .all(|g| matches!(g.glyph_type, GlyphType::Char { ch: ' ' })),
+            "special-char continuation gutter must be blank: {:?}",
+            &row1[..row1_caret]
+        );
         let row1_gutter_px: f32 = row1[..row1_caret].iter().map(|g| g.pixel_width).sum();
         assert!(
             (row1_gutter_px - row0_gutter_px).abs() < 0.5,

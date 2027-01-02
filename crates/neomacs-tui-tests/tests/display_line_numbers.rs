@@ -102,6 +102,80 @@ fn display_string_newlines_do_not_number_synthetic_rows_or_shift_buffer_lines() 
     );
 }
 
+/// Every source that can wrap leaves the line-number column blank on its
+/// continuation row (GNU `maybe_produce_line_number`, src/xdisp.c:25680-25730).
+#[test]
+fn each_wrapped_source_keeps_the_gutter_blank_on_its_continuation_row() {
+    let (mut gnu, mut neo) = boot_pair("");
+    support::resize_both(&mut gnu, &mut neo, 24, 80);
+    let cases = [
+        (
+            "display string",
+            r#"(progn (insert "aXb\nnext\n")
+                 (put-text-property 2 3 'display (make-string 100 ?Z)))"#,
+        ),
+        (
+            "display table vector",
+            r#"(progn (insert (make-string 70 ?a) "Xb\nnext\n")
+                 (setq buffer-display-table (make-display-table))
+                 (aset buffer-display-table ?X (vconcat (make-string 20 ?V))))"#,
+        ),
+        // The text fills the row, so these two start on the continuation row.
+        (
+            "control character",
+            r#"(insert (make-string 75 ?a) (make-string 4 1) "b\nnext\n")"#,
+        ),
+        (
+            "raw byte",
+            r#"(insert (make-string 75 ?a) (string (unibyte-char-to-multibyte 128)) "b\nnext\n")"#,
+        ),
+        (
+            "overlay string",
+            r#"(progn (insert (make-string 70 ?a) "b\nnext\n")
+                 (overlay-put (make-overlay 71 71) 'before-string (make-string 20 ?O)))"#,
+        ),
+        (
+            "stretch",
+            r#"(progn (insert (make-string 70 ?a) "Xb\nnext\n")
+                 (put-text-property 71 72 'display '(space :width 20)))"#,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (case, body) in cases {
+        for word_wrap in ["nil", "t"] {
+            support::eval_expression(
+                &mut gnu,
+                &mut neo,
+                &format!(
+                    r#"(progn
+                  (switch-to-buffer (generate-new-buffer "wrapped"))
+                  (setq-local truncate-lines nil word-wrap {word_wrap} mode-line-format nil)
+                  {body}
+                  (display-line-numbers-mode 1)
+                  (goto-char (point-max))
+                  nil)"#
+                ),
+            );
+            read_both(&mut gnu, &mut neo, Duration::from_secs(2));
+            // Four screen lines hold both buffer lines and the empty last one.
+            let rows = |grid: Vec<String>| grid.into_iter().skip(1).take(4).collect::<Vec<_>>();
+            let (gnu_rows, neo_rows) = (rows(gnu.text_grid()), rows(neo.text_grid()));
+            assert!(
+                gnu_rows[0].trim_start().starts_with("1 ")
+                    && gnu_rows[1].starts_with("    ")
+                    && gnu_rows[2].trim_start().starts_with("2 next"),
+                "{case}, word-wrap {word_wrap}: the fixture must wrap once in GNU: {gnu_rows:#?}"
+            );
+            if neo_rows != gnu_rows {
+                failures.push(format!(
+                    "{case}, word-wrap {word_wrap}:\nGNU {gnu_rows:#?}\nNeomacs {neo_rows:#?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 #[test]
 fn display_replacement_counts_the_buffer_newlines_it_hides() {
     let (mut gnu, mut neo) = boot_pair("");
