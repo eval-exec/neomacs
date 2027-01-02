@@ -58,7 +58,7 @@ test-threads = 24
 slow-timeout = { period = "600s", terminate-after = 1, grace-period = "0s" }
 
 # Apply memory limit to all tests EXCEPT the real GUI smoke, GUI clients,
-# child-frame animation, presentation-pacing receipt, kiosk size-oracle and EWM
+# child-frame animation, presentation-pacing receipt and kiosk size-oracle
 # cases: those spawn a full GUI neomacs (wgpu + Vulkan software rasterizer). llvmpipe's virtual address-space reservations depend on
 # the ambient driver closure (nextest's LD_LIBRARY_PATH can select a mesa whose
 # per-thread VA reservations blow an 8GB RLIMIT_AS, failing pthread_create
@@ -76,7 +76,7 @@ slow-timeout = { period = "600s", terminate-after = 1, grace-period = "0s" }
 # environment a shipped editor has, so the soak runs outside this guardrail;
 # its own per-scenario SANDBOX_MEM_GB budget bounds RSS instead.
 [[profile.default.scripts]]
-filter = 'not test(/compile_contracts$/) and not (package(neomacs-gui-tests) and (test(~real_gui_smoke::) or test(~neomacsclient_frames::) or test(~compositor_chosen_size_oracle::) or test(~child_frame_animation::) or test(~presentation_pacing_receipts::) or test(~ewm_headless::))) and not (package(neovm-core) and test(=thread_soak::soak))'
+filter = 'not test(/compile_contracts$/) and not (package(neomacs-gui-tests) and (test(~real_gui_smoke::) or test(~neomacsclient_frames::) or test(~compositor_chosen_size_oracle::) or test(~child_frame_animation::) or test(~presentation_pacing_receipts::))) and not (package(neovm-core) and test(=thread_soak::soak))'
 # `prlimit` is a Linux util-linux executable, not a generic Unix interface.
 # macOS is cfg(unix) too, but has no `prlimit`; selecting by the actual host OS
 # keeps hosted native tests executable instead of failing before test startup.
@@ -119,12 +119,6 @@ setup = 'oracle-zygote-owner'
 [[profile.default.overrides]]
 filter = 'test(/compile_contracts$/)'
 slow-timeout = { period = "900s", terminate-after = 2, grace-period = "0s" }
-
-# The first EWM test on a host builds the pinned EWM compositor (a Rust crate
-# with Smithay) through Nix; the other rows wait for that one build.
-[[profile.default.overrides]]
-filter = 'package(neomacs-gui-tests) and test(~ewm_headless::)'
-slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "0s" }
 
 # Minimax oracle cases intentionally evaluate game trees in both Neomacs
 # and GNU Emacs.  The exhaustive tic-tac-toe forms can legitimately exceed
