@@ -1,0 +1,177 @@
+Changes the EWM tests make to the pinned EWM (crates/neomacs-gui-tests/tests/ewm_headless.rs).
+
+1. lisp/ewm-frame.el: EWM accepts Neomacs, whose window system is `neo'.
+   Drop this part once EWM accepts `neo' itself.
+2. compositor/: `ewm-start' runs on EWM's own headless backend, until now used
+   only by EWM's unit tests, when EWM_HEADLESS lists output sizes.
+
+diff --git a/compositor/src/backend/headless.rs b/compositor/src/backend/headless.rs
+index f4e6c1c..26d19bd 100644
+--- a/compositor/src/backend/headless.rs
++++ b/compositor/src/backend/headless.rs
+@@ -200,3 +200,100 @@ impl HeadlessBackend {
+         }
+     }
+ }
++
++/// Makes `ewm-start` run headless, and lists its outputs: "1280x800,1920x1080".
++pub const HEADLESS_ENV: &str = "EWM_HEADLESS";
++
++/// The output sizes `EWM_HEADLESS` asks for; `None` without the variable.
++pub fn requested_outputs() -> anyhow::Result<Option<Vec<(i32, i32)>>> {
++    let Some(value) = std::env::var_os(HEADLESS_ENV) else {
++        return Ok(None);
++    };
++    let size = |size: &str| {
++        let (width, height) = size.split_once('x')?;
++        let (width, height) = (width.parse().ok()?, height.parse().ok()?);
++        (width > 0 && height > 0).then_some((width, height))
++    };
++    value
++        .to_str()
++        .and_then(|value| value.split(',').map(size).collect())
++        .map(Some)
++        .ok_or_else(|| anyhow::anyhow!("{HEADLESS_ENV} must be WxH[,WxH...], got {value:?}"))
++}
++
++/// Run EWM in this process on virtual outputs, with no GPU, seat or login
++/// session, and nothing exported to the user's D-Bus or systemd.
++pub fn run_headless(cursor: crate::config::Cursor, outputs: &[(i32, i32)]) -> anyhow::Result<()> {
++    use anyhow::Context;
++    use smithay::reexports::calloop::EventLoop;
++    use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
++    use smithay::reexports::wayland_server::Display;
++
++    use crate::State;
++    use crate::backend::Backend;
++
++    info!("Starting EWM with the headless backend");
++    let cursor_config = cursor.resolve();
++    cursor_config.apply_env();
++
++    let mut event_loop: EventLoop<State> = EventLoop::try_new()?;
++    let display: Display<State> = Display::new()?;
++    let display_handle = display.handle();
++    display_handle.set_default_max_buffer_size(1024 * 1024);
++    let socket_name = Ewm::init_wayland_listener(display, &event_loop.handle())?;
++    info!("Wayland socket: {socket_name}");
++
++    let ewm = Ewm::new(display_handle, event_loop.handle(), true, cursor);
++    let mut state = State {
++        backend: Backend::Headless(HeadlessBackend::new()),
++        ewm,
++    };
++
++    let mut env_vars = HashMap::<String, String>::from([
++        ("WAYLAND_DISPLAY".into(), socket_name),
++        ("XDG_CURRENT_DESKTOP".into(), "ewm".into()),
++        ("XDG_SESSION_TYPE".into(), "wayland".into()),
++    ]);
++    env_vars.extend(cursor_config.env_vars());
++    // SAFETY: as `run_drm` does, before Emacs opens its first frame.
++    unsafe {
++        std::env::remove_var("DISPLAY");
++        for (k, v) in &env_vars {
++            std::env::set_var(k, v);
++        }
++    }
++    state.ewm.queue_event(Event::Environment { vars: env_vars });
++
++    event_loop
++        .handle()
++        .insert_source(
++            Timer::from_duration(Duration::from_secs(1)),
++            |_, _, state| {
++                state.ewm.send_frame_callbacks_on_fallback_timer();
++                TimeoutAction::ToDuration(Duration::from_secs(1))
++            },
++        )
++        .map_err(|err| err.error)?;
++
++    let loop_signal = event_loop.get_signal();
++    state.ewm.set_stop_signal(loop_signal.clone());
++    let _ = crate::module::LOOP_SIGNAL.set(loop_signal);
++
++    let State { backend, ewm } = &mut state;
++    if let Backend::Headless(headless) = backend {
++        for (n, &(width, height)) in outputs.iter().enumerate() {
++            headless.add_output(&format!("HEADLESS-{}", n + 1), width, height, ewm);
++        }
++    }
++    ewm.queue_event(Event::OutputsComplete);
++    ewm.queue_event(Event::Ready);
++    ewm.set_emacs_pid(std::process::id());
++    info!("Compositor ready");
++
++    state.refresh_and_flush_clients();
++    event_loop
++        .run(None, &mut state, |state| state.refresh_and_flush_clients())
++        .context("Event loop error")?;
++    info!("EWM headless backend shutting down");
++    Ok(())
++}
+diff --git a/compositor/src/module.rs b/compositor/src/module.rs
+index 79dce36..0879ed6 100644
+--- a/compositor/src/module.rs
++++ b/compositor/src/module.rs
+@@ -1033,8 +1033,10 @@ fn cursor_config(theme: Option<String>, size: i64) -> Result<config::Cursor> {
+ #[defun]
+ fn start(cursor_theme: Option<String>, cursor_size: i64) -> Result<bool> {
+     use crate::backend::drm::run_drm;
++    use crate::backend::headless::{requested_outputs, run_headless};
+ 
+     init_logging();
++    let headless = requested_outputs()?;
+     let cursor = cursor_config(cursor_theme, cursor_size)?;
+ 
+     let mut state = compositor_state().lock().unwrap();
+@@ -1057,7 +1059,10 @@ fn start(cursor_theme: Option<String>, cursor_size: i64) -> Result<bool> {
+             tracing::info!("Compositor thread starting");
+ 
+             // Catch panics so they don't crash Emacs
+-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_drm(cursor)));
++            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match headless {
++                Some(outputs) => run_headless(cursor, &outputs),
++                None => run_drm(cursor),
++            }));
+ 
+             match result {
+                 Ok(Ok(())) => {
+diff --git a/lisp/ewm-frame.el b/lisp/ewm-frame.el
+index 2b186f8..20f8e1f 100644
+--- a/lisp/ewm-frame.el
++++ b/lisp/ewm-frame.el
+@@ -108,14 +108,18 @@ An unmatched name passes through so the compositor keeps it for hot-plug."
+ 
+ ;;; Frames
+ 
+-(defconst ewm--managed-window-systems '(pgtk pwayl)
++(defconst ewm--managed-window-systems '(pgtk pwayl neo)
+   "GUI window systems whose frames EWM binds to outputs.
+-EWM can host either a pgtk or a native-Wayland (+ Skia) Emacs build.")
++EWM can host a pgtk or a native-Wayland (+ Skia) Emacs build, or Neomacs.")
+ 
+ (defun ewm--gtk-backed-p ()
+   "Non-nil when the host Emacs frames are GTK widgets."
+   (featurep 'pgtk))
+ 
++(defun ewm--hidden-frames-lack-surface-p ()
++  "Non-nil when the host Emacs makes the surface of a frame at its first show."
++  (or (ewm--gtk-backed-p) (featurep 'neo)))
++
+ (defun ewm--window-system ()
+   "The GUI backend this Emacs was built with."
+   (or (seq-find #'featurep ewm--managed-window-systems)
+@@ -268,10 +272,10 @@ A frame made by plain `make-frame' goes to the end of the focused strip."
+         (setq ewm--frames-in-flight (nconc ewm--frames-in-flight (list frame)))))))
+ 
+ (defun ewm--on-make-frame (frame)
+-  "Queue a toplevel FRAME for its surface, pgtk makes none while it is hidden."
++  "Queue a toplevel FRAME for its surface, pgtk and neo make none while it is hidden."
+   (when (and (ewm--output-managed-p frame) (null (frame-parent frame)))
+     (ewm--queue-shown-frames)
+-    (if (and (ewm--gtk-backed-p) (not (frame-visible-p frame)))
++    (if (and (ewm--hidden-frames-lack-surface-p) (not (frame-visible-p frame)))
+         (ewm--park-frame frame)
+       (setq ewm--frames-in-flight (nconc ewm--frames-in-flight (list frame))))))
+ 

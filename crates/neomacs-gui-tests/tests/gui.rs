@@ -621,6 +621,10 @@ mod issue_963_overlay_string_click_gui_oracle;
 mod exwm_support;
 
 #[cfg(target_os = "linux")]
+#[path = "ewm_headless.rs"]
+mod ewm_headless;
+
+#[cfg(target_os = "linux")]
 #[path = "backdrop_blur_gui.rs"]
 mod backdrop_blur_gui;
 

@@ -116,6 +116,15 @@ impl DisplaySession {
             _held_directory: None,
         }
     }
+
+    /// The session of an editor that is its own compositor: no display, only
+    /// the software Vulkan driver that clients of an owned Xvfb get.
+    #[cfg(target_os = "linux")]
+    pub fn software_rendering_only() -> Self {
+        let mut session = Self::current_desktop();
+        session.env = xvfb_vulkan_environment();
+        session
+    }
 }
 
 impl Drop for DisplaySession {
