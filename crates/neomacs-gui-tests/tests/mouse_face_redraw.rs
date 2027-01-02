@@ -5,6 +5,7 @@
 //! hook notes the mouse highlight again at the last pointer position, so the
 //! highlight does not wait for the next motion event.
 #![cfg(target_os = "linux")]
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use neomacs_gui_tests::{
     DisplayHarness, GuiArtifactSet, GuiBackend, GuiScenario, GuiTestPlan, HangCap,
@@ -74,7 +75,8 @@ fn assert_highlight_survives(editor: &str, binary: &Path) {
     let mut editor = Editor {
         child,
         redraws: files.gui_state,
-        png: files.png,
+        // Not `files.png`: the editor may write its own readback there.
+        png: scratch.join("window.png"),
         display: display.env().to_vec(),
         cap: HangCap::from_secs(50),
     };

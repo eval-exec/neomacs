@@ -90,6 +90,7 @@ impl RenderApp {
                             request_id,
                             token,
                             frame_id: emacs_frame_id,
+                            hover_pause: owner.render.pointer.pause_hover(),
                             parent: parent.clone(),
                             placement,
                             session,

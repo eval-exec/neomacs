@@ -21,11 +21,12 @@ pub(crate) use super::frame_compositor::{FrameCompositor, RetainedCursorCell, Re
 use super::frame_sched::RenderWork;
 use super::geometry_hints::apply_window_geometry_hints;
 use super::pointer_events::PointerOwner;
+use super::resting_pointer::RestingPointer;
 use super::state::{
     EmacsPosition, EmacsSize, FpsCounter, GuiChromeInteractionState, IdleDimState, ImeCursorArea,
-    PendingPointerDamage, PointerAppearanceState, PointerPresence, PresentedInteractionKey,
-    PresentedPointerHit, PresentedPressCapture, TypingSpeedState, WindowChrome,
-    effective_window_scale_factor, window_size_from_emacs_pixels,
+    PendingPointerDamage, PointerAppearanceState, PresentedInteractionKey, PresentedPointerHit,
+    PresentedPressCapture, TypingSpeedState, WindowChrome, effective_window_scale_factor,
+    window_size_from_emacs_pixels,
 };
 #[cfg(feature = "neo-term")]
 use super::terminal_expansion::TerminalExpansion;
@@ -1344,7 +1345,7 @@ pub(crate) struct GuiFrameRenderState {
     /// Whether the native window currently owns the pointer. The last position
     /// remains useful for input coordinates after leave, but must not reactivate
     /// a visual range on a captured release.
-    pub(super) pointer: PointerPresence,
+    pub(super) pointer: RestingPointer,
     /// The extent a native size report asked the evaluator for, while the
     /// retained presentation still describes a different one.
     ///
@@ -2016,7 +2017,7 @@ impl GuiFrameRenderState {
             mouse_pos: (0.0, 0.0),
             scroll_input: super::scroll_input::ScrollInput::default(),
             pinch_input: super::pinch_input::PinchInput::default(),
-            pointer: PointerPresence::default(),
+            pointer: RestingPointer::default(),
             native_resize_awaiting: None,
             native_size_move: super::native_size_move::NativeSizeMoveWatch::default(),
         }
@@ -3004,11 +3005,11 @@ impl GuiFrameRenderState {
 
     pub(super) fn set_mouse_pos(&mut self, pos: (f32, f32)) {
         self.mouse_pos = pos;
-        self.pointer = PointerPresence::Inside;
+        self.pointer.enter();
     }
 
     pub(super) fn clear_pointer_hover(&mut self) -> bool {
-        self.pointer = PointerPresence::Outside;
+        self.pointer.leave();
         let before = self.active_pointer_damage();
         let changed = self.pointer_appearance.hover(None);
         if changed {
@@ -3041,7 +3042,7 @@ impl GuiFrameRenderState {
         let previous_chrome = self.chrome.interaction;
         let before = self.active_pointer_damage();
         let visual_changed = self.pointer_appearance.cancel();
-        self.pointer = PointerPresence::Outside;
+        self.pointer.leave();
         self.scroll_input.reset();
         self.pinch_input.reset();
         self.chrome.interaction.clear_menu_bar();
@@ -4548,11 +4549,7 @@ impl GuiFrameWindowState {
             native.window.set_cursor_visible(!hidden);
         }
         self.lifecycle.set_mouse_hidden_for_typing(hidden);
-        if hidden {
-            self.render.pointer.suspend_hover();
-        } else {
-            self.render.pointer.resume_hover();
-        }
+        self.render.pointer.set_hidden_for_typing(hidden);
     }
 
     fn apply_ime_cursor_area_action(window: &dyn Window, action: ImeCursorAreaAction) {

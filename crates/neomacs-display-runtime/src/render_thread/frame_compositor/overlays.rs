@@ -11,7 +11,6 @@ use neomacs_display_protocol::effect_config::{EffectsConfig, IdleDimConfig};
 
 impl GuiFrameRenderState {
     pub(in crate::render_thread) fn menu_opened(&mut self) {
-        self.pointer.suspend_hover();
         self.update_presented_pointer_motion(None);
         self.mark_dirty();
     }

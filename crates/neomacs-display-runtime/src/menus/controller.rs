@@ -2,6 +2,7 @@
 
 use super::session::MenuSession;
 use crate::presentation::{PopupCommit, PopupHost};
+use crate::render_thread::resting_pointer::HoverPause;
 use neomacs_display_protocol::{
     Point, PopupConstraintPolicy, PopupPlacement, PopupPreferredSide, Rect, menu::MenuPanelPaint,
 };
@@ -17,6 +18,8 @@ pub(crate) struct MenuRequest {
     pub request_id: Option<neomacs_display_protocol::menu::MenuBarRequestId>,
     pub token: neomacs_display_protocol::menu::MenuToken,
     pub frame_id: u64,
+    /// The frame highlights nothing under its pointer while the menu is open.
+    pub hover_pause: HoverPause,
     pub parent: Arc<dyn Window>,
     pub placement: PopupPlacement,
     pub session: MenuSession,

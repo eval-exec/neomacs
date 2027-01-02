@@ -7,7 +7,7 @@ use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameRenderState};
 use crate::render_thread::pointer_events::PointerOwner;
 use crate::render_thread::state::{
     ActivePointerAppearance, PointerAppearancePhase, PointerAppearanceState, PointerCursorIntent,
-    PointerPresence, PresentedAppearanceKey, PresentedInteractionKey, PresentedPressCapture,
+    PresentedAppearanceKey, PresentedInteractionKey, PresentedPressCapture,
 };
 use neomacs_display_protocol::frame_chrome::InteractionId;
 use neomacs_display_protocol::frame_chrome::PresentationId;
@@ -1427,13 +1427,19 @@ fn a_redraw_highlights_nothing_without_a_pointer_that_may_hover() {
     assert_eq!(highlighted(&render), None, "the pointer left the frame");
 
     let mut render = frame_with_resting_pointer((20.0, 10.0));
+    let menu = render.pointer.pause_hover();
     render.menu_opened();
     show_integration_frame(&mut render, 71);
     assert_eq!(highlighted(&render), None, "a menu is open");
 
-    render.pointer.resume_hover();
+    render.pointer.set_hidden_for_typing(true);
+    drop(menu);
     show_integration_frame(&mut render, 72);
-    assert_eq!(highlighted(&render), Some((72, 0)));
+    assert_eq!(highlighted(&render), None, "the pointer is hidden");
+
+    render.pointer.set_hidden_for_typing(false);
+    show_integration_frame(&mut render, 73);
+    assert_eq!(highlighted(&render), Some((73, 0)));
 }
 
 #[test]
@@ -2135,7 +2141,7 @@ fn focus_cancellation_dirties_toolbar_and_compact_only_state() {
         false,
         neomacs_display_protocol::frame_time::observe_platform_now(),
     );
-    render.pointer = PointerPresence::Inside;
+    render.pointer.enter();
     render.chrome.interaction.toolbar_hovered = Some(1);
     render.chrome.interaction.toolbar_pressed = Some(1);
     render.chrome.interaction.toolbar_press_captured = true;
