@@ -249,10 +249,6 @@ pub(crate) fn emit_word_wrap_rewind<B: LayoutBufferView, FS: crate::neovm_bridge
         loop_context.row_visibility_limit(),
         row_carryover.render_state(loop_context.has_prefix()),
     );
-    // GNU `maybe_produce_line_number`: a wrapped continuation row reserves a
-    // blank (no-number) line-number gutter so its text aligns with the first
-    // row's text column.
-    row_carryover.line_numbers.mark_continuation_row();
     source_walk
         .source_position_update(source_position)
         .apply_to_progress(&mut progress);

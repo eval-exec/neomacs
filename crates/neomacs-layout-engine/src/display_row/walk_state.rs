@@ -354,6 +354,7 @@ pub(crate) struct TextRowTransitionStatePolicy {
 enum TextRowLineNumberTransition {
     BufferNewline,
     DisplayStringNewline,
+    ContinuationRow,
     Keep,
 }
 
@@ -571,7 +572,7 @@ impl TextRowTransitionStatePolicy {
 
     pub(crate) fn visual_wrap() -> Self {
         Self::new(
-            TextRowLineNumberTransition::Keep,
+            TextRowLineNumberTransition::ContinuationRow,
             TextRowTransitionWordWrapAction::Reset,
             true,
             TextRowTransitionPrefixAction::Wrap,
@@ -580,7 +581,7 @@ impl TextRowTransitionStatePolicy {
 
     pub(crate) fn special_visual_wrap() -> Self {
         Self::new(
-            TextRowLineNumberTransition::Keep,
+            TextRowLineNumberTransition::ContinuationRow,
             TextRowTransitionWordWrapAction::Keep,
             true,
             TextRowTransitionPrefixAction::Wrap,
@@ -589,7 +590,7 @@ impl TextRowTransitionStatePolicy {
 
     pub(crate) fn character_wrap() -> Self {
         Self::new(
-            TextRowLineNumberTransition::Keep,
+            TextRowLineNumberTransition::ContinuationRow,
             TextRowTransitionWordWrapAction::Disallow,
             true,
             TextRowTransitionPrefixAction::Wrap,
@@ -608,6 +609,7 @@ impl TextRowTransitionStatePolicy {
             TextRowLineNumberTransition::DisplayStringNewline => {
                 line_numbers.mark_display_string_break()
             }
+            TextRowLineNumberTransition::ContinuationRow => line_numbers.mark_continuation_row(),
             TextRowLineNumberTransition::Keep => {}
         }
         if self.resets_hscroll() {

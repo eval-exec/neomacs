@@ -156,7 +156,7 @@ pub(crate) fn render_source_char_and_apply<
     };
 
     let prepared_append = match prepared_append {
-        DisplaySourcePreparedCharAppend::Special(special_prepared_append) => {
+        DisplaySourcePreparedCharAppend::Special(mut special_prepared_append) => {
             let special_overflow_outcome = BufferSourceSpecialOverflowRenderRequest::new(
                 &special_prepared_append,
                 BufferSourceSpecialOverflowRenderContext::new(
@@ -180,6 +180,18 @@ pub(crate) fn render_source_char_and_apply<
             }
             if special_overflow_outcome.should_continue_buffer_walk() {
                 return BufferSourceItemRenderOutcome::ContinueBufferWalk;
+            }
+            if special_overflow_outcome.did_wrap() {
+                if let Some(&row_prelude_context) = row_prelude_context {
+                    state.render_row_prelude(
+                        row_prelude_context,
+                        params,
+                        active_face_state,
+                        buffer,
+                    );
+                }
+                special_prepared_append =
+                    special_prepared_append.with_position(state.progress.row_position());
             }
 
             let Some(special_outcome) = special_prepared_append.append_to_text_row(
