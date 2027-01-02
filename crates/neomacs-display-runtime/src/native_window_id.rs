@@ -60,3 +60,27 @@ pub fn x11_window_ids(window: &dyn Window) -> Option<(u64, u64)> {
 pub fn x11_window_ids(_window: &dyn Window) -> Option<(u64, u64)> {
     None
 }
+
+/// The monitor the compositor shows WINDOW on, when this is a Wayland window.
+/// Other window systems tell where the window is, and the position decides.
+#[cfg(target_os = "linux")]
+pub fn wayland_monitor(
+    window: &dyn Window,
+) -> Option<neomacs_display_protocol::monitor::MonitorId> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::Wayland(_) = window.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    let monitor = window.current_monitor()?;
+    Some(neomacs_display_protocol::monitor::MonitorId::new(
+        monitor.native_id(),
+    ))
+}
+
+/// Non-Linux builds have no Wayland window.
+#[cfg(not(target_os = "linux"))]
+pub fn wayland_monitor(
+    _window: &dyn Window,
+) -> Option<neomacs_display_protocol::monitor::MonitorId> {
+    None
+}

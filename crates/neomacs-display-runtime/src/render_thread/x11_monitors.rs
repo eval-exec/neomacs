@@ -667,6 +667,7 @@ mod tests {
 
     fn make_monitor(x: i32, y: i32, w: i32, h: i32, name: &str) -> NeomacsMonitorInfo {
         NeomacsMonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::default(),
             x,
             y,
             width: w,
@@ -731,6 +732,7 @@ mod tests {
     #[test]
     fn monitor_topology_changed_ignores_workarea_only_updates() {
         let base = vec![MonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::default(),
             x: 0,
             y: 0,
             width: 1280,

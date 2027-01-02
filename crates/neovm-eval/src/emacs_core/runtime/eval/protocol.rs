@@ -1167,9 +1167,8 @@ pub trait DisplayHost {
     /// startup resize's `x-wait-for-event-timeout` measures only the native
     /// ConfigureNotify roundtrip rather than one-time device initialization.
     ///
-    /// `map_timeout` bounds how long to wait for an unmapped primary window to
-    /// be configured by the compositor (matching GNU's
-    /// `pgtk-wait-for-event-timeout` / `x-wait-for-event-timeout`).
+    /// `map_timeout` bounds how long to wait for the primary window to exist
+    /// (matching GNU's `pgtk-wait-for-event-timeout` / `x-wait-for-event-timeout`).
     fn wait_for_initial_window_ready(
         &self,
         _map_timeout: std::time::Duration,
@@ -1182,6 +1181,15 @@ pub trait DisplayHost {
     /// Only the X11 GUI host knows these; every other host answers `None`, so
     /// the `window-id` / `outer-window-id` frame parameters stay nil.
     fn native_x11_window_ids(&self, _frame_id: FrameId) -> Option<(u64, u64)> {
+        None
+    }
+
+    /// The monitor that shows the window of `frame_id`, where the window
+    /// system reports it. `None` means that the frame's position decides.
+    fn gui_frame_monitor(
+        &self,
+        _frame_id: FrameId,
+    ) -> Option<neomacs_display_protocol::monitor::MonitorId> {
         None
     }
     fn destroy_gui_frame(&mut self, _frame_id: FrameId) -> Result<(), String> {

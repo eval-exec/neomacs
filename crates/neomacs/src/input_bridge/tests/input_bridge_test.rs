@@ -629,6 +629,7 @@ fn physical_super_q_remains_distinct_from_application_quit() {
 fn monitor_changes_convert_to_core_monitor_snapshot() {
     let display_event = DisplayEvent::MonitorsChanged {
         monitors: vec![DisplayMonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::default(),
             x: 10,
             y: 20,
             width: 1920,

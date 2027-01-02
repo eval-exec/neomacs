@@ -515,6 +515,10 @@ pub enum FrameHostRequest {
     NativeWindowIds {
         frame: u64,
     },
+    /// The monitor that shows a frame's window, where the window system says so.
+    FrameMonitor {
+        frame: u64,
+    },
     /// Whether the host's opening GUI frame is still to be adopted.
     OpeningFramePending,
     /// Wait until the initial native window / renderer startup has finished
@@ -574,7 +578,8 @@ impl FrameHostRequest {
             | Self::SetTitle { frame, .. }
             | Self::SetIcon { frame, .. }
             | Self::GeometryHints { frame, .. }
-            | Self::NativeWindowIds { frame } => Some(*frame),
+            | Self::NativeWindowIds { frame }
+            | Self::FrameMonitor { frame } => Some(*frame),
             Self::Focus { target, .. } => Some(target.frame_id()),
             Self::Resize(resize) | Self::FinishGuiFrameCreation(resize) => Some(resize.frame),
             Self::Realize(_)
@@ -773,6 +778,8 @@ pub enum FrameHostReply {
     InitialGuiFramePrepared(PrepareInitialGuiFrameReply),
     /// The answer to `NativeWindowIds`.
     NativeWindowIds(Option<(u64, u64)>),
+    /// The answer to `FrameMonitor`.
+    FrameMonitor(Option<neomacs_display_protocol::monitor::MonitorId>),
     /// The answer to `OpeningFramePending`.
     Pending(bool),
     /// The answer to `PrimaryWindowSize`: (width, height).

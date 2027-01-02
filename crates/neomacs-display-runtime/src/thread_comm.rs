@@ -45,6 +45,8 @@ pub use neomacs_display_protocol::SelectionName as ClipboardSelection;
 /// Monitor information transported from the frontend to the evaluator.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MonitorInfo {
+    /// Unique within one snapshot.
+    pub id: neomacs_display_protocol::monitor::MonitorId,
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -1588,6 +1590,7 @@ pub struct ThreadComms {
     pub tooltip_context: Arc<neomacs_display_protocol::tooltip::TooltipContext>,
     pub frame_opacity: Arc<Mutex<FrameOpacityState>>,
     pub native_window_ids: SharedNativeWindowIds,
+    pub frame_monitors: neomacs_display_protocol::monitor::FrameMonitors,
     /// Latest complete auxiliary snapshot per logical frame. An occupied
     /// slot has exactly one queued PublishScrollCoverage wake.
     pub auxiliary_scroll_coverage: Arc<
@@ -1619,6 +1622,7 @@ impl ThreadComms {
             tooltip_context: Arc::default(),
             frame_opacity: Arc::default(),
             native_window_ids: Arc::default(),
+            frame_monitors: Default::default(),
             auxiliary_scroll_coverage: Arc::default(),
             image_decoder: None,
         }
@@ -1642,6 +1646,7 @@ impl ThreadComms {
             input_rx: self.input_rx,
             capabilities: Arc::clone(&self.capabilities),
             native_window_ids: Arc::clone(&self.native_window_ids),
+            frame_monitors: self.frame_monitors.clone(),
         };
 
         let render = RenderComms {
@@ -1655,6 +1660,7 @@ impl ThreadComms {
             input_tx: self.input_tx,
             capabilities: self.capabilities,
             native_window_ids: self.native_window_ids,
+            frame_monitors: self.frame_monitors,
         };
 
         (emacs, render)
@@ -1676,6 +1682,7 @@ pub struct EmacsComms {
     pub tooltip_context: Arc<neomacs_display_protocol::tooltip::TooltipContext>,
     pub frame_opacity: Arc<Mutex<FrameOpacityState>>,
     pub native_window_ids: SharedNativeWindowIds,
+    pub frame_monitors: neomacs_display_protocol::monitor::FrameMonitors,
     /// Latest complete auxiliary snapshot per logical frame. An occupied
     /// slot has exactly one queued PublishScrollCoverage wake.
     pub auxiliary_scroll_coverage: Arc<
@@ -1699,6 +1706,7 @@ pub struct RenderComms {
     pub tooltip_context: Arc<neomacs_display_protocol::tooltip::TooltipContext>,
     pub frame_opacity: Arc<Mutex<FrameOpacityState>>,
     pub native_window_ids: SharedNativeWindowIds,
+    pub frame_monitors: neomacs_display_protocol::monitor::FrameMonitors,
     /// Latest complete auxiliary snapshot per logical frame. An occupied
     /// slot has exactly one queued PublishScrollCoverage wake.
     pub auxiliary_scroll_coverage: Arc<

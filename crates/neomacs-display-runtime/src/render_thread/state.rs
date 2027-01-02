@@ -317,16 +317,18 @@ pub struct ImageRenderState {
 ///
 /// Waiters inspect this to decide whether an image read can block on the
 /// renderer (before `Ready`, a synchronous cache-size publish would deadlock
-/// early init against first-frame readiness), whether the compositor has
-/// configured the primary window (`PrimaryWindowMapped`), and whether the
-/// renderer has exited (`Exited`, so no further acknowledgement can arrive).
+/// early init against first-frame readiness), whether the primary window
+/// exists (`PrimaryWindowMapped`), and whether the renderer has exited
+/// (`Exited`, so no further acknowledgement can arrive).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum RendererPhase {
     /// No primary window is mapped and no GPU is installed yet.
     NotStarted = 0,
-    /// The compositor has configured the primary native window (`create_window`
-    /// returned), while GPU startup is still finishing.
+    /// The primary native window exists (`create_window` returned), while GPU
+    /// startup is still finishing. X11, Cocoa and Windows have mapped it by
+    /// then. A Wayland compositor may still owe the first configure, and the
+    /// GPU startup does not wait for that.
     PrimaryWindowMapped = 1,
     /// The renderer can process image commands and publish cache usage.
     Ready = 2,
@@ -351,8 +353,8 @@ impl RendererPhase {
         }
     }
 
-    /// True once the compositor has mapped the primary window (or the renderer
-    /// has already reached `Ready` / `Exited`).
+    /// True once the primary window exists (or the renderer has already reached
+    /// `Ready` / `Exited`).
     #[must_use]
     pub const fn is_mapped_or_past(self) -> bool {
         matches!(self, Self::PrimaryWindowMapped | Self::Ready | Self::Exited)
@@ -625,7 +627,7 @@ impl ImageRenderState {
         self.renderer_phase()
     }
 
-    /// Record that the compositor configured the primary native window.
+    /// Record that the primary native window exists.
     /// Monotonic: never regresses from `Ready` or `Exited`.
     pub fn mark_primary_window_mapped(&self) {
         let _guard = self
@@ -642,13 +644,12 @@ impl ImageRenderState {
     }
 
     /// [`Self::wait_until_renderer_ready`] for a window that may not be mapped
-    /// yet: give up after `map_timeout` unless the compositor has configured
-    /// the primary native window by then.
+    /// yet: give up after `map_timeout` unless the primary native window
+    /// exists by then.
     ///
-    /// A compositor may configure a new window only after Emacs acts on it.
-    /// EWM sends the first configure once Lisp has placed the frame, and Lisp
-    /// cannot place it while it waits here, so an unbounded wait for the GPU
-    /// would stall until `ready_timeout`. GNU's pgtk build bounds the wait for
+    /// Creating a window can take a compositor that waits for Lisp, and Lisp
+    /// waits here, so an unbounded wait for the GPU would stall until
+    /// `ready_timeout`. GNU's pgtk build bounds the wait for
     /// a new frame's map by `pgtk-wait-for-event-timeout` the same way, and
     /// treats a frame that has not mapped by then as invisible.
     pub fn wait_until_renderer_ready_once_mapped(
@@ -1645,6 +1646,9 @@ pub(super) struct RenderApp {
 
     pub(super) shared_monitors: Option<SharedMonitorInfo>,
     pub(super) last_monitor_snapshot: Option<Vec<MonitorInfo>>,
+    /// What [`neomacs_display_protocol::monitor::FrameMonitors`] holds.
+    pub(super) last_frame_monitors:
+        std::collections::HashMap<u64, neomacs_display_protocol::monitor::MonitorId>,
     pub(super) monitor_refresh_gate: super::monitor_tracker::MonitorRefreshGate,
     pub(super) monitor_tracker: super::lifecycle::PlatformMonitorTracker,
     pub(super) debug_first_frame_readback_pending: bool,
@@ -1892,6 +1896,7 @@ impl RenderApp {
             extra_letter_spacing: 0.0,
             shared_monitors: Some(shared_monitors),
             last_monitor_snapshot: None,
+            last_frame_monitors: Default::default(),
             monitor_refresh_gate: super::monitor_tracker::MonitorRefreshGate::for_platform(),
             monitor_tracker: super::lifecycle::PlatformMonitorTracker::default(),
             debug_first_frame_readback_pending: std::env::var_os(

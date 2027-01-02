@@ -45,6 +45,8 @@ pub fn builtin_tty_frame_restack(args: &[Value]) -> EvalResult {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NeomacsMonitorInfo {
+    /// Unique within one snapshot.
+    pub id: neomacs_display_protocol::monitor::MonitorId,
     pub x: i32,
     pub y: i32,
     pub width: i32,
