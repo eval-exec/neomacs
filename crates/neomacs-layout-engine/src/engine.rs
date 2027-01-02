@@ -997,16 +997,20 @@ fn cursor_width_for_style(
 /// relies on that idle state: it writes status text into `" *Minibuf-0*"`
 /// and the mini-window must show it whenever no message is up.
 pub(crate) enum InactiveMiniWindowSource {
-    /// A message is up (`current_message` non-nil): render the transient
-    /// echo buffer the message text is mirrored into.
+    /// A message is up (`current_message` non-nil) and this is the mini-window
+    /// of the selected frame: render the transient echo buffer the message
+    /// text is mirrored into.
     EchoMessage,
-    /// No message: render the window's own buffer (`" *Minibuf-0*"`).
+    /// No message here: render the window's own buffer (`" *Minibuf-0*"`).
     OwnBuffer,
 }
 
 impl InactiveMiniWindowSource {
-    fn for_context(evaluator: &neovm_core::emacs_core::Context) -> Self {
-        if evaluator.has_current_message() {
+    fn for_window(
+        evaluator: &neovm_core::emacs_core::Context,
+        window: neovm_core::window::WindowId,
+    ) -> Self {
+        if evaluator.has_current_message() && evaluator.echo_area_window() == Some(window) {
             Self::EchoMessage
         } else {
             Self::OwnBuffer
@@ -7479,6 +7483,9 @@ impl LayoutEngine {
                 && !evaluator.gnu_redisplay_transaction_active()
                 && let Some(mini_params) = window_params_list.last()
                 && mini_params.is_minibuffer()
+                && evaluator.redisplay_resizes_mini_window(neovm_core::window::WindowId(
+                    mini_params.window_id as u64,
+                ))
                 && let Some(mini_content_height_px) = self.output_window_automatic_mini_height_px(
                     mini_params,
                     Px(frame_params.char_height.max(1.0)),

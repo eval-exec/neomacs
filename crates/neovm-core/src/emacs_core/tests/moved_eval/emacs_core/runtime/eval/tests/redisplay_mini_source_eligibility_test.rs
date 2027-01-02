@@ -5,7 +5,7 @@ use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::redisplay_hooks::{
     RedisplayMiniGeometryRequest, RedisplayMiniGeometrySource,
 };
-use crate::window::DisplayFrameManagerExt;
+use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
 use neovm_edit::buffer::BufferId;
 use neovm_edit::emacs_core::display_metrics::WindowId;
 use neovm_value::display_vocab::FrameId;
@@ -124,4 +124,67 @@ fn remembered_cleared_echo_still_prepares_inactive_nonselected_mini() {
         neovm_eval::test_support::authority::echo_geometry_window_for_test(&eval),
         None
     );
+}
+
+/// GNU `do_switch_frame` calls `resize_mini_window (w, 1)` for the mini-window
+/// of the frame it leaves (src/frame.c:1982), unless redisplay is inhibited.
+#[test]
+fn leaving_a_frame_fits_its_grown_mini_window_to_its_own_buffer() {
+    crate::test_utils::init_test_tracing();
+    let (mut eval, first, window, echo_buffer, requests) = context_with_remembered_echo();
+    requests.borrow_mut().clear();
+    let root_buffer = eval.edit.buffers.current_buffer_id().expect("root buffer");
+    let second = eval
+        .frame_manager_mut()
+        .create_frame("second", 80, 25, root_buffer);
+    for frame in [first, second] {
+        let frame = eval.frame_manager_mut().get_mut(frame).expect("frame");
+        frame.char_width = 1.0;
+        frame.char_height = 1.0;
+        frame.shrink_mini_window();
+    }
+    let select = |eval: &mut Context, frame: FrameId| {
+        eval.eval_form(Value::list(vec![
+            Value::symbol("select-frame"),
+            Value::make_frame(frame.0),
+        ]))
+        .expect("select-frame");
+        assert_eq!(
+            eval.frame_manager().selected_frame().map(|frame| frame.id),
+            Some(frame)
+        );
+    };
+    select(&mut eval, first);
+    requests.borrow_mut().clear();
+    eval.frame_manager_mut()
+        .get_mut(first)
+        .expect("first frame")
+        .grow_mini_window(2);
+    let height = eval
+        .frame_manager()
+        .get(first)
+        .and_then(|frame| frame.find_window(window))
+        .map(|mini| mini.bounds().height);
+    assert_eq!(height, Some(3.0));
+
+    eval.store_variable_by_name("inhibit-redisplay", Value::T);
+    select(&mut eval, second);
+    select(&mut eval, first);
+    assert_eq!(requests.borrow().as_slice(), &[]);
+
+    eval.store_variable_by_name("inhibit-redisplay", Value::NIL);
+    select(&mut eval, second);
+    let observed = std::mem::take(&mut *requests.borrow_mut());
+    assert_eq!(observed.len(), 1, "{observed:?}");
+    assert_eq!((observed[0].frame, observed[0].window), (first, window));
+    assert_eq!(
+        observed[0].source,
+        RedisplayMiniGeometrySource::ActiveMinibuffer
+    );
+    assert_ne!(observed[0].buffer, echo_buffer);
+    assert!(observed[0].exact);
+
+    // The second frame's mini-window has one line, so there is nothing to fit.
+    select(&mut eval, first);
+    assert_eq!(requests.borrow().as_slice(), &[]);
 }

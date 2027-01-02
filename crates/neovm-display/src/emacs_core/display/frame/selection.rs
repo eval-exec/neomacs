@@ -81,6 +81,7 @@ fn switch_frame(
         return Ok(Value::make_frame(id.0));
     }
     let window = frame.selected_window;
+    eval.fit_mini_window_before_frame_switch()?;
     crate::emacs_core::window_cmds::select_window(eval, window, norecord, focus_tracking)?;
     Ok(Value::make_frame(id.0))
 }

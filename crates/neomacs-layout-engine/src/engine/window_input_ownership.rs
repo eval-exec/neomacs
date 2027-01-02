@@ -201,7 +201,7 @@ pub(super) fn resolve_window_display_source_params_legacy(
     // buffer (`" *Minibuf-0*"`), which is what makes idle mini-window content
     // — `minibuffer-line' status text — visible.  The match is exhaustive on
     // purpose: a new source state must decide its buffer here.
-    match InactiveMiniWindowSource::for_context(evaluator) {
+    match InactiveMiniWindowSource::for_window(evaluator, window_id) {
         InactiveMiniWindowSource::OwnBuffer => {
             return ResolvedWindowDisplaySource {
                 params: params.clone(),
@@ -402,7 +402,7 @@ pub(super) fn resolve_window_display_source_params(
     // buffer (`" *Minibuf-0*"`), which is what makes idle mini-window content
     // — `minibuffer-line' status text — visible.  The match is exhaustive on
     // purpose: a new source state must decide its buffer here.
-    match InactiveMiniWindowSource::for_context(evaluator) {
+    match InactiveMiniWindowSource::for_window(evaluator, window_id) {
         InactiveMiniWindowSource::OwnBuffer => {
             return WindowDisplaySource::LiveWindow;
         }

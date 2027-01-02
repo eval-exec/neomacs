@@ -12070,6 +12070,70 @@ fn assert_multiline_echo_message_resizes_minibuffer_rows(use_gui_metrics: bool) 
     );
 }
 
+/// GNU shows a message in the mini-window of the selected frame and nowhere
+/// else (`echo_area_display`, src/xdisp.c:13734), and only that one grows.
+#[test]
+fn a_message_shows_and_grows_the_mini_window_of_the_selected_frame_only() {
+    // The height change goes through window.el.
+    let mut eval =
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
+    apply_runtime_startup_state(&mut eval).expect("runtime startup state");
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frames = ["selected", "other"].map(|name| {
+        eval.frame_manager_mut()
+            .create_frame(name, 640, 160, buf_id)
+    });
+    let mini_height = |eval: &neovm_core::emacs_core::Context, frame| {
+        let frame = eval.frame_manager().get(frame).expect("frame");
+        frame
+            .find_window(frame.minibuffer_window.expect("mini-window"))
+            .expect("mini-window")
+            .bounds()
+            .height
+    };
+    let idle = mini_height(&eval, frames[1]);
+    eval.set_current_message(Some(LispString::from_utf8("ALPHA\nBETA")));
+
+    for selected in frames {
+        assert!(eval.frame_manager_mut().select_frame(selected));
+        for frame in frames {
+            let before = mini_height(&eval, frame);
+            let mut engine = crate::font::metrics::test_catalog::layout_engine();
+            engine.layout_frame_rust(&mut eval, frame);
+            let state = engine
+                .last_frame_display_state
+                .as_ref()
+                .expect("display state");
+            let mini = state
+                .window_infos
+                .iter()
+                .find(|info| info.is_minibuffer)
+                .expect("mini-window info")
+                .window_id;
+            let rows = enabled_window_row_texts(
+                state
+                    .window_matrices
+                    .iter()
+                    .find(|entry| entry.window_id == mini)
+                    .expect("mini-window matrix"),
+            );
+            let shown = rows.iter().any(|row| row.trim_end() == "ALPHA");
+            assert_eq!(shown, frame == selected, "{rows:?}");
+            let after = mini_height(&eval, frame);
+            if frame == selected {
+                assert!(after > idle, "{after} > {idle}");
+            } else {
+                // Neither grown for the message nor shrunk without one.
+                assert_eq!(after, before);
+            }
+        }
+    }
+}
+
 #[test]
 fn layout_frame_rust_publishes_increasing_display_positions() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
