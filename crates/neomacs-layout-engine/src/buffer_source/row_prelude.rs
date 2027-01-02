@@ -8,7 +8,7 @@ use crate::display_row::builder::DisplayRowPosition;
 use crate::display_row::face_state::DisplayRowActiveFaceState;
 use crate::display_row::geometry::DisplayRowGeometryState;
 use crate::display_row::line_number_prefix::BufferLineNumberTextPrefixRenderRequest;
-use crate::display_row::lisp_string::{BufferLinePrefixRenderRequest, DisplayRowPrefixValues};
+use crate::display_row::lisp_string::BufferLinePrefixRenderRequest;
 use crate::display_row::metrics::DisplayRowFallbackMetrics;
 use crate::display_row::source_render::TextRowSourceRenderState;
 use crate::display_row::walk_state::{
@@ -39,7 +39,6 @@ pub(crate) struct BufferSourceRowPreludeRequestContext {
     line_number_offset: i64,
     line_number_major_tick: i32,
     line_number_field: LineNumberFieldLayout,
-    prefix_values: DisplayRowPrefixValues,
     fallback_metrics: DisplayRowFallbackMetrics,
 }
 
@@ -143,7 +142,6 @@ impl BufferSourceRowPreludeRequestContext {
         line_number_offset: i64,
         line_number_major_tick: i32,
         line_number_field: LineNumberFieldLayout,
-        prefix_values: DisplayRowPrefixValues,
         fallback_metrics: DisplayRowFallbackMetrics,
     ) -> Self {
         Self {
@@ -152,7 +150,6 @@ impl BufferSourceRowPreludeRequestContext {
             line_number_offset,
             line_number_major_tick,
             line_number_field,
-            prefix_values,
             fallback_metrics,
         }
     }
@@ -181,7 +178,6 @@ impl BufferSourceRowPreludeRequestContext {
         params: &'a WindowParams,
     ) -> BufferLinePrefixRenderRequest<'a> {
         BufferLinePrefixRenderRequest::new(
-            self.prefix_values,
             append_surface,
             row_geometry,
             active_face_state,
@@ -206,10 +202,5 @@ impl BufferSourceRowPreludeRequestContext {
     #[cfg(test)]
     pub(crate) fn line_number_mode(self) -> DisplayLineNumbersMode {
         self.line_number_mode
-    }
-
-    #[cfg(test)]
-    pub(crate) fn prefix_values(self) -> DisplayRowPrefixValues {
-        self.prefix_values
     }
 }

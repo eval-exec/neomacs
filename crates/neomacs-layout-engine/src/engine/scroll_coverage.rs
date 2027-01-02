@@ -1415,8 +1415,9 @@ impl LayoutEngine {
             .get(&frame)
             .map(|arena| arena.face_epoch().get())
             .unwrap_or_else(|| evaluator.face_change_count());
-        let mut resolver = crate::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
-            evaluator.face_table(),
+        let mut resolver = crate::neovm_bridge::FaceResolver::with_definitions(
+            // This capture borrows the evaluator, so it runs no Lisp.
+            crate::neovm_bridge::FaceDefinitions::CallbackFree(evaluator.face_table().clone()),
             0xffffff,
             bootstrap.background,
             key.font_pixel_size,

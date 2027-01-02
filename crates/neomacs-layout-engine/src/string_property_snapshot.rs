@@ -51,6 +51,21 @@ pub(crate) struct StringPropertySnapshot {
 }
 
 impl StringSourceRootScope {
+    /// Keep VALUE alive until the returned roots drop. A caller that selected
+    /// a value and may run Lisp before it captures the value needs this.
+    pub(crate) fn hold(
+        &self,
+        value: Value,
+    ) -> Result<Option<OwnedRoots>, RetiredStringSourceRoots> {
+        match self {
+            Self::Rooted(retainer) => retainer
+                .retain([value])
+                .map(Some)
+                .ok_or(RetiredStringSourceRoots),
+            Self::CallbackFree => Ok(None),
+        }
+    }
+
     pub(crate) fn capture(
         &self,
         value: Value,
@@ -112,6 +127,22 @@ mod tests {
 
     fn allocated() -> usize {
         unsafe { neovm_core::tagged::gc::with_tagged_heap(|heap| heap.allocated_count()) }
+    }
+
+    #[test]
+    fn held_value_survives_exact_gc_until_its_roots_drop() {
+        let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
+        context.gc_collect_exact();
+        let baseline = allocated();
+        let source = Value::string("a prefix that Lisp replaced");
+        let scope = StringSourceRootScope::Rooted(context.owned_root_retainer());
+        let held = scope.hold(source).unwrap();
+        context.gc_collect_exact();
+        assert_eq!(allocated(), baseline + 1);
+        assert_eq!(source.as_utf8_str(), Some("a prefix that Lisp replaced"));
+        drop(held);
+        context.gc_collect_exact();
+        assert_eq!(allocated(), baseline);
     }
 
     #[test]

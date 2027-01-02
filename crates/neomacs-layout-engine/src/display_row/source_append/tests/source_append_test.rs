@@ -62,11 +62,10 @@ use crate::display_row::geometry::{
 };
 use crate::display_row::line_number_prefix::BufferLineNumberTextPrefixRenderRequest;
 use crate::display_row::lisp_string::{
-    BufferLinePrefixRenderRequest, DisplayRowPrefixRequest, DisplayRowPrefixValues,
-    LispStringRowAppendContext, LispStringSourceAppendRequest,
-    LispStringSourceAppendSessionRequest, LispStringSourceId, LispStringSourceRowAppendSession,
-    LispStringSourceRowAppendSessionRequest, append_lisp_string_to_text_row,
-    apply_pending_display_source_faces,
+    BufferLinePrefixRenderRequest, DisplayRowPrefixRequest, LispStringRowAppendContext,
+    LispStringSourceAppendRequest, LispStringSourceAppendSessionRequest, LispStringSourceId,
+    LispStringSourceRowAppendSession, LispStringSourceRowAppendSessionRequest,
+    append_lisp_string_to_text_row, apply_pending_display_source_faces,
 };
 use crate::display_row::overlay_string::{
     BufferOverlayStringTextRowRenderContext, OverlayStringRenderPositions,
@@ -4567,6 +4566,7 @@ fn buffer_line_prefix_render_context_renders_default_prefix_and_clears_request()
     {
         let buffer = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
         buffer.insert("abc");
+        buffer.set_buffer_local("line-prefix", Value::string("=>"));
     }
     let frame_id =
         eval.frame_manager_mut()
@@ -4597,12 +4597,10 @@ fn buffer_line_prefix_render_context_renders_default_prefix_and_clears_request()
         DisplayRowLineWrap::Truncate,
     );
     let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
-    let values = DisplayRowPrefixValues::default_values(Some(Value::string("=>")), None);
     let mut prefix_request = DisplayRowPrefixRequest::Line;
     let params = test_display_space_window_params();
 
     let end = BufferLinePrefixRenderRequest::new(
-        values,
         &surface,
         &geometry,
         &active_face,
@@ -4647,9 +4645,19 @@ fn buffer_line_prefix_render_context_appends_gnu_space_align_to_prefix() {
         .current_buffer()
         .expect("current buffer")
         .id();
+    let prefix = Value::list(vec![
+        Value::symbol("space"),
+        Value::keyword(":align-to"),
+        Value::list(vec![
+            Value::symbol("-"),
+            Value::symbol("center"),
+            Value::fixnum(9),
+        ]),
+    ]);
     {
         let buffer = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
         buffer.insert("ISSUE-170-CENTERED");
+        buffer.set_buffer_local("line-prefix", prefix);
     }
     let frame_id =
         eval.frame_manager_mut()
@@ -4680,16 +4688,6 @@ fn buffer_line_prefix_render_context_appends_gnu_space_align_to_prefix() {
         DisplayRowLineWrap::Truncate,
     );
     let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 1.0, 1.0);
-    let prefix = Value::list(vec![
-        Value::symbol("space"),
-        Value::keyword(":align-to"),
-        Value::list(vec![
-            Value::symbol("-"),
-            Value::symbol("center"),
-            Value::fixnum(9),
-        ]),
-    ]);
-    let values = DisplayRowPrefixValues::default_values(Some(prefix), None);
     let mut prefix_request = DisplayRowPrefixRequest::Line;
     let mut params = test_display_space_window_params();
     params.bounds = Rect::new(0.0, 0.0, 248.0, 34.0);
@@ -4700,7 +4698,6 @@ fn buffer_line_prefix_render_context_appends_gnu_space_align_to_prefix() {
     params.window_system = false;
 
     let end = BufferLinePrefixRenderRequest::new(
-        values,
         &surface,
         &geometry,
         &active_face,
@@ -4749,6 +4746,7 @@ fn buffer_line_prefix_render_request_applies_rendered_position() {
     {
         let buffer = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
         buffer.insert("abc");
+        buffer.set_buffer_local("line-prefix", Value::string("=>"));
     }
     let frame_id =
         eval.frame_manager_mut()
@@ -4779,7 +4777,6 @@ fn buffer_line_prefix_render_request_applies_rendered_position() {
         DisplayRowLineWrap::Truncate,
     );
     let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
-    let values = DisplayRowPrefixValues::default_values(Some(Value::string("=>")), None);
     let mut prefix_request = DisplayRowPrefixRequest::Line;
     let mut x = 0.0;
     let mut col = 0;
@@ -4794,7 +4791,6 @@ fn buffer_line_prefix_render_request_applies_rendered_position() {
             &face_resolver,
         );
         BufferLinePrefixRenderRequest::new(
-            values,
             &surface,
             &geometry,
             &active_face,
