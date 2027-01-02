@@ -693,6 +693,7 @@ impl RenderApp {
                     physical_key,
                     ..
                 } = event;
+                let logical_key = Self::name_by_text(logical_key, text.as_deref());
                 // Side facts first: the modifier keys' own events are the
                 // only place winit distinguishes left from right, and they
                 // must be recorded before anything consumes the aggregate.

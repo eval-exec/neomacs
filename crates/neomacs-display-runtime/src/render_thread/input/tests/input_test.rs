@@ -2696,6 +2696,38 @@ fn named_backspace_does_not_use_control_text_path() {
     )));
 }
 
+/// Windows voice typing sends every character as `VK_PACKET` (#1785).
+#[test]
+fn a_unicode_packet_is_the_character_it_carries() {
+    let packet = || Key::Unidentified(NativeKey::Windows(VK_PACKET));
+
+    for text in ["你", "x", "\u{1f600}"] {
+        let key = RenderApp::name_by_text(packet(), Some(text));
+        assert_eq!(key, Key::Character(text.into()));
+        assert!(RenderApp::should_use_committed_text(&key));
+        assert_eq!(
+            RenderApp::translate_key_input(&key),
+            text.chars().next().map(FrontendKey::Character)
+        );
+    }
+
+    // The release has no text and is no key of its own.
+    let release = RenderApp::name_by_text(packet(), None);
+    assert_eq!(RenderApp::translate_key_input(&release), None);
+}
+
+#[test]
+fn text_does_not_rename_a_named_key() {
+    let backspace = Key::Named(NamedKey::Backspace);
+    assert_eq!(
+        RenderApp::name_by_text(backspace.clone(), Some("\u{8}")),
+        backspace
+    );
+    // A key without text keeps its native number.
+    let menu = Key::Unidentified(NativeKey::Windows(0x5d));
+    assert_eq!(RenderApp::name_by_text(menu.clone(), None), menu);
+}
+
 #[test]
 fn translate_committed_text_skips_command_modified_input() {
     assert_eq!(
