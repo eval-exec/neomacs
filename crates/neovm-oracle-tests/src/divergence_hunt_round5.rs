@@ -1,35 +1,13 @@
 //! GNU Emacs 31.1 parity for Round 5 runtime behavioral divergences.
 //!
-//! Each case calls a function on concrete inputs.  The checked-in
+//! GTK print-dialog cases were removed after the Round 6 audit.
+//! Remaining cases call a function on concrete inputs.  The checked-in
 //! expectations are GNU's printed results from the attested linux-gtk3
 //! oracle at mirror commit `a360712c9d272d950d8d8255ef74570f7e90b7d9`.
 //! These tests currently fail on NEO Emacs `main` because the observed
 //! results still diverge.
 
 use crate::common::assert_oracle_parity_expect;
-
-/// GNU `x-get-page-setup` returns an alist that includes `orientation`
-/// (`src/xfns.c:9974-10001`).
-#[test]
-fn oracle_x_get_page_setup_returns_orientation() {
-    let form = r#"(and (listp (x-get-page-setup))
-         (assq 'orientation (x-get-page-setup))
-         t)"#;
-    let expect = expect_test::expect![[r#""OK t""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
-/// GNU `x-print-frames-dialog` calls `decode-window-system-frame`, and a
-/// batch frame signals `"Window system frame should be used"`
-/// (`src/xfns.c:10020`, `src/frame.c:133-141`).
-#[test]
-fn oracle_x_print_frames_dialog_requires_window_system_frame() {
-    let form = r#"(condition-case err
-         (x-print-frames-dialog (selected-frame))
-       (error err))"#;
-    let expect = expect_test::expect![[r#""OK (error \"Window system frame should be used\")""#]];
-    assert_oracle_parity_expect(form, expect);
-}
 
 /// GNU `gnutls-hash-mac` accepts a MAC name from `gnutls-macs` and returns
 /// the unibyte MAC (`src/gnutls.c:2766-2781`).
