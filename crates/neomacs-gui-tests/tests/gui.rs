@@ -389,6 +389,9 @@ mod mini_query_geometry_gui_oracle;
 #[path = "mouse_absolute_divider_drag_gui_oracle.rs"]
 mod mouse_absolute_divider_drag_gui_oracle;
 
+#[path = "mouse_face_redraw.rs"]
+mod mouse_face_redraw;
+
 #[path = "mouse_position_in_root_frame_gui_oracle.rs"]
 mod mouse_position_in_root_frame_gui_oracle;
 
