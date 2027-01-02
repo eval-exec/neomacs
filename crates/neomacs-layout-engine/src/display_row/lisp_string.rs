@@ -573,7 +573,6 @@ impl DisplayRowPrefixValue {
         }
     }
 
-    #[cfg(test)]
     fn value(self) -> Value {
         match self {
             Self::LispString(value) | Self::Stretch(value) => value,
@@ -582,7 +581,6 @@ impl DisplayRowPrefixValue {
 }
 
 impl DisplayRowPrefixSource {
-    #[cfg(test)]
     pub(crate) fn value(self) -> Value {
         self.value.value()
     }
@@ -710,6 +708,11 @@ impl<'a> BufferLinePrefixRenderRequest<'a> {
         request.clear();
 
         let Some(prefix_source) = source else {
+            return position;
+        };
+        // Face realization and image fonts can run Lisp before the row takes
+        // its own roots, and that Lisp can replace the variable.
+        let Ok(_held_prefix) = state.string_source_root_scope().hold(prefix_source.value()) else {
             return position;
         };
 
