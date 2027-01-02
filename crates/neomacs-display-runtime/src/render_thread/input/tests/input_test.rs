@@ -566,7 +566,7 @@ fn continuous_x11_scroll_reaches_pixel_delivery_at_fractional_and_whole_units() 
 }
 
 #[test]
-fn ns_scroll_policy_scales_pixel_deltas_and_emits_touch_end_for_suppressed_momentum() {
+fn ns_scroll_policy_leaves_pixel_deltas_unscaled_and_emits_touch_end_for_suppressed_momentum() {
     let (mut app, emacs) = make_test_app_with_input(200, 128, 2.0);
     let window_id = winit::window::WindowId::from_raw(1);
     app.frame_windows.primary_winit_id = Some(window_id);
@@ -669,7 +669,9 @@ fn ns_scroll_policy_scales_pixel_deltas_and_emits_touch_end_for_suppressed_momen
     );
     assert_eq!(recv_action(&emacs.input_rx), None);
 
-    // Finger events are forwarded and scaled: (-8.0 / scale 2.0) * 0.5 = -2.0.
+    // Finger events are forwarded in logical pixels: -8.0 / scale 2.0 = -4.0.
+    // The evaluator applies `ns-scroll-event-delta-factor` after it counted
+    // the lines (GNU src/nsterm.m:7856-7915).
     send_wheel(
         &mut app,
         winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(4.0, -8.0)),
@@ -679,7 +681,7 @@ fn ns_scroll_policy_scales_pixel_deltas_and_emits_touch_end_for_suppressed_momen
     assert_eq!(
         recv_action(&emacs.input_rx),
         Some(crate::thread_comm::PointerAction::Scroll {
-            delta: crate::thread_comm::ScrollDelta::Pixels { x: 1.0, y: -2.0 },
+            delta: crate::thread_comm::ScrollDelta::Pixels { x: 2.0, y: -4.0 },
             modifiers: 0,
         })
     );
@@ -714,7 +716,7 @@ fn ns_scroll_policy_scales_pixel_deltas_and_emits_touch_end_for_suppressed_momen
     assert_eq!(
         recv_action(&emacs.input_rx),
         Some(crate::thread_comm::PointerAction::Scroll {
-            delta: crate::thread_comm::ScrollDelta::Pixels { x: 0.0, y: -2.0 },
+            delta: crate::thread_comm::ScrollDelta::Pixels { x: 0.0, y: -4.0 },
             modifiers: 0,
         })
     );
@@ -741,7 +743,7 @@ fn ns_scroll_policy_scales_pixel_deltas_and_emits_touch_end_for_suppressed_momen
     assert_eq!(
         recv_action(&emacs.input_rx),
         Some(crate::thread_comm::PointerAction::Scroll {
-            delta: crate::thread_comm::ScrollDelta::Pixels { x: 2.0, y: -4.0 },
+            delta: crate::thread_comm::ScrollDelta::Pixels { x: 1.0, y: -2.0 },
             modifiers: 0,
         })
     );
