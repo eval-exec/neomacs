@@ -222,7 +222,9 @@ pub fn builtin_neomacs_display_monitor_attributes_list(
         MonitorScaleFactor::Omit
     };
     let monitor_rects: Vec<[i64; 4]> = monitor_values.iter().map(monitor_rect).collect();
-    let mut frames_by_monitor: Vec<Vec<Value>> = vec![Vec::new(); monitor_values.len()];
+    // Asking for a monitor can let another Lisp thread run, which can delete a
+    // frame, so no frame object is made until every monitor is known.
+    let mut monitor_indexes = Vec::with_capacity(frame_ids.len());
     for fid in &frame_ids {
         // Wayland reports the monitor of a window but not its position; GNU's
         // pgtk build asks for the monitor too (src/pgtkfns.c:2445-2451).
@@ -236,7 +238,13 @@ pub fn builtin_neomacs_display_monitor_attributes_list(
                     .and_then(|rect| dominating_monitor_index_for_frame(rect, &monitor_rects))
             })
             .unwrap_or(0);
-        frames_by_monitor[monitor_index].push(Value::make_frame(fid.0));
+        monitor_indexes.push(monitor_index);
+    }
+    let mut frames_by_monitor: Vec<Vec<Value>> = vec![Vec::new(); monitor_values.len()];
+    for (fid, monitor_index) in frame_ids.iter().zip(monitor_indexes) {
+        if eval.frame_manager().get(*fid).is_some() {
+            frames_by_monitor[monitor_index].push(Value::make_frame(fid.0));
+        }
     }
 
     let mut alists = Vec::with_capacity(monitor_values.len());

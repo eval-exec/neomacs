@@ -362,8 +362,8 @@ impl RenderApp {
                         .primary_window_mut()
                         .unwrap()
                         .take_pending_position();
-                    // The compositor has configured the window, so a wait for
-                    // the GPU now ends without Lisp having to act first.
+                    // The window exists, so a wait for the GPU now ends
+                    // without Lisp having to act first.
                     self.image_metadata.mark_primary_window_mapped();
                     let window: Arc<dyn winit::window::Window> = Arc::from(window);
                     // AppKit creates every window on the main screen, also when

@@ -1167,9 +1167,8 @@ pub trait DisplayHost {
     /// startup resize's `x-wait-for-event-timeout` measures only the native
     /// ConfigureNotify roundtrip rather than one-time device initialization.
     ///
-    /// `map_timeout` bounds how long to wait for an unmapped primary window to
-    /// be configured by the compositor (matching GNU's
-    /// `pgtk-wait-for-event-timeout` / `x-wait-for-event-timeout`).
+    /// `map_timeout` bounds how long to wait for the primary window to exist
+    /// (matching GNU's `pgtk-wait-for-event-timeout` / `x-wait-for-event-timeout`).
     fn wait_for_initial_window_ready(
         &self,
         _map_timeout: std::time::Duration,
