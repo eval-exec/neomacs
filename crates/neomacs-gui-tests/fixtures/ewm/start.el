@@ -35,20 +35,19 @@
           (equal (ewm-headless-focus home) (list home))
           (eq (selected-frame) home))))
 
-(defun ewm-headless-selections (text)
-  "Put TEXT on the clipboard and TEXT reversed in the primary selection, read both."
+(defun ewm-headless-own-selections (clipboard primary)
+  "Let the editor own both selections, with the texts CLIPBOARD and PRIMARY."
   (ewm-live-tests--focus)
-  (gui-set-selection 'CLIPBOARD text)
-  (gui-set-selection 'PRIMARY (reverse text))
-  (list (gui-get-selection 'CLIPBOARD 'UTF8_STRING)
-        (gui-get-selection 'PRIMARY 'UTF8_STRING)))
+  (gui-set-selection 'CLIPBOARD clipboard)
+  (gui-set-selection 'PRIMARY primary)
+  t)
 
 (defun ewm-headless-child-frame ()
   "A child frame: whether it shows, its place, and the toplevels EWM got for it."
   (ewm-live-tests--focus)
   (let* ((parent ewm-live-tests--frame)
-         (toplevels (lambda () (length (ewm-get-strip-frame-ids (ewm--frame-output parent)))))
-         (before (funcall toplevels))
+         (toplevels (lambda () (ewm-get-strip-frame-ids (ewm--frame-output parent))))
+         (before (length (funcall toplevels)))
          (child (make-frame `((parent-frame . ,parent) (left . 60) (top . 40)
                               (width . 20) (height . 4) (minibuffer . nil)))))
     (unwind-protect
@@ -56,9 +55,10 @@
           (redisplay t)
           ;; A toplevel would reach EWM with the events of the next frame it gets.
           (let ((next (make-frame)))
-            (ewm-live-tests--wait (lambda () (frame-parameter next 'ewm-surface-id)))
+            (ewm-live-tests--wait
+             (lambda () (memql (frame-parameter next 'ewm-surface-id) (funcall toplevels))))
             (prog1 (list (frame-visible-p child) (frame-position child)
-                         (- (funcall toplevels) before 1))
+                         (- (length (funcall toplevels)) before 1))
               (delete-frame next t))))
       (delete-frame child t))))
 

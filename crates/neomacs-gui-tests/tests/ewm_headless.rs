@@ -22,14 +22,14 @@
     reason = "test-support harness: runs git and nix to provision the pinned EWM"
 )]
 
-use crate::neomacsclient_frames::{DaemonStartup, DisplaySelection, Fixture};
+use crate::neomacsclient_frames::{DaemonStartup, DisplaySelection, Fixture, OwnedChild};
 use neomacs_infra::display::DisplaySession;
 use neomacs_infra::packages::{self, EWM_PIN};
 use neomacs_test_env::TestScratchDir;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 const FIXTURES: &str = "crates/neomacs-gui-tests/fixtures/ewm";
@@ -45,23 +45,19 @@ enum Unprovisioned {
     Broken(String),
 }
 
-/// The patched EWM checkout and the compositor module built from it.
+/// The patched EWM checkout and what is built with it.
 struct Ewm {
     source: PathBuf,
-    module_dir: PathBuf,
+    /// The compositor module and the clipboard client, see `ewm.nix`.
+    build: PathBuf,
+    display: DisplaySession,
 }
 
 impl Ewm {
     /// `None` when this host cannot provide EWM and may skip.
     fn provision() -> Option<Self> {
         let root = neomacs_infra::workspace_root();
-        let provisioned = editor_shares_nix_libc(&root)
-            .and_then(|()| patched_checkout(&root.join(FIXTURES).join(PATCH)))
-            .and_then(|source| {
-                let module_dir = build_module(&root, &source)?;
-                Ok(Self { source, module_dir })
-            });
-        match provisioned {
+        match Self::prepare(&root) {
             Ok(ewm) => Some(ewm),
             Err(Unprovisioned::Broken(reason)) => panic!("EWM tests: {reason}"),
             Err(Unprovisioned::Unavailable(reason)) => {
@@ -72,6 +68,26 @@ impl Ewm {
                 None
             }
         }
+    }
+
+    fn prepare(root: &Path) -> Result<Self, Unprovisioned> {
+        editor_shares_nix_libc(root)?;
+        let display = DisplaySession::software_rendering_only().ok_or_else(|| {
+            Unprovisioned::Unavailable(
+                "no Vulkan loader variable names Mesa's software driver".to_owned(),
+            )
+        })?;
+        let source = patched_checkout(&root.join(FIXTURES).join(PATCH))?;
+        let build = build(root, &source)?;
+        Ok(Self {
+            source,
+            build,
+            display,
+        })
+    }
+
+    fn module_dir(&self) -> PathBuf {
+        self.build.join("share/emacs/site-lisp")
     }
 }
 
@@ -116,8 +132,11 @@ fn patched_checkout(patch: &Path) -> Result<PathBuf, Unprovisioned> {
     if published.is_dir() {
         return Ok(published);
     }
-    // Prepared aside and renamed, so no test sees a half-made checkout.
-    let scratch = TestScratchDir::new("ewm-checkout").expect("create EWM checkout scratch");
+    // Prepared aside and renamed, so no test sees a half-made checkout. Aside
+    // is beside: a rename cannot cross file systems.
+    std::fs::create_dir_all(&parent).expect("create EWM cache directory");
+    let scratch =
+        TestScratchDir::new_in(&parent, "ewm-checkout").expect("create EWM checkout scratch");
     let source = scratch.join("source");
     succeed(
         git(&pinned).args(["clone", "--quiet", "."]).arg(&source),
@@ -128,7 +147,6 @@ fn patched_checkout(patch: &Path) -> Result<PathBuf, Unprovisioned> {
         git(&source).args(["apply", "--index"]).arg(patch),
         Unprovisioned::Broken,
     )?;
-    std::fs::create_dir_all(&parent).expect("create EWM cache directory");
     match std::fs::rename(&source, &published) {
         Ok(()) => Ok(published),
         // Another test process published the same content first.
@@ -140,11 +158,11 @@ fn patched_checkout(patch: &Path) -> Result<PathBuf, Unprovisioned> {
     }
 }
 
-/// Build the module, or find it built; concurrent builds wait for one another.
-fn build_module(root: &Path, source: &Path) -> Result<PathBuf, Unprovisioned> {
+/// Build `ewm.nix`, or find it built; concurrent builds wait for one another.
+fn build(root: &Path, source: &Path) -> Result<PathBuf, Unprovisioned> {
     let mut command = Command::new("nix-build");
     command
-        .arg(root.join(FIXTURES).join("core.nix"))
+        .arg(root.join(FIXTURES).join("ewm.nix"))
         .arg("--argstr")
         .arg("src")
         .arg(source)
@@ -152,15 +170,9 @@ fn build_module(root: &Path, source: &Path) -> Result<PathBuf, Unprovisioned> {
         .arg("lock")
         .arg(root.join("flake.lock"))
         .arg("--out-link")
-        .arg(source.with_extension("module"));
+        .arg(source.with_extension("build"));
     let output = succeed(&mut command, Unprovisioned::Broken)?;
-    let module_dir = PathBuf::from(text(&output)).join("share/emacs/site-lisp");
-    assert!(
-        module_dir.join("ewm-core.so").is_file(),
-        "no ewm-core.so in {}",
-        module_dir.display()
-    );
-    Ok(module_dir)
+    Ok(PathBuf::from(text(&output)))
 }
 
 /// git in DIRECTORY, without the user's or the host's configuration.
@@ -200,29 +212,28 @@ fn text(output: &Output) -> String {
 
 /// Run TEST in an EWM session of its own, then end the session by exiting
 /// Emacs, which must let go of the display before the compositor stops.
-fn in_ewm_session(label: &str, test: impl FnOnce(&Fixture<'_>)) {
+fn in_ewm_session(label: &str, test: impl FnOnce(&mut Fixture<'_>, &Ewm)) {
     let Some(ewm) = Ewm::provision() else {
         return;
     };
     let isolation = TestScratchDir::bounded("gui-ewm-").expect("create bounded isolation");
     let artifacts = TestScratchDir::new(label).expect("create EWM artifacts");
-    let session = DisplaySession::software_rendering_only();
     let start = neomacs_infra::workspace_root()
         .join(FIXTURES)
         .join("start.el");
     let path = |path: &Path| path.to_str().expect("UTF-8 path").to_owned();
     let mut fixture = Fixture::spawn(
-        &session,
+        &ewm.display,
         isolation.path(),
         artifacts,
-        session.env().to_vec(),
+        ewm.display.env().to_vec(),
         DisplaySelection::FromEnvironment,
         None,
         DaemonStartup {
             environment: &[
                 ("EWM_HEADLESS", OUTPUTS.to_owned()),
                 ("NEOMACS_EWM_SOURCE", path(&ewm.source)),
-                ("NEOMACS_EWM_MODULE_DIR", path(&ewm.module_dir)),
+                ("NEOMACS_EWM_MODULE_DIR", path(&ewm.module_dir())),
                 // Out of reach: the user's session bus.
                 ("DBUS_SESSION_BUS_ADDRESS", "disabled:".to_owned()),
             ],
@@ -234,7 +245,7 @@ fn in_ewm_session(label: &str, test: impl FnOnce(&Fixture<'_>)) {
         fixture.evaluate("(and (fboundp 'ewm-headless-child-frame) ewm--compositor-ready)") == "t"
     });
     check(&fixture, "(ewm-live-tests-setup)");
-    test(&fixture);
+    test(&mut fixture, &ewm);
     let status = fixture.kill_emacs();
     assert!(
         status.success(),
@@ -252,7 +263,7 @@ fn check(fixture: &Fixture<'_>, form: &str) {
 
 #[test]
 fn every_output_shows_a_neomacs_frame_of_its_size() {
-    in_ewm_session("gui-ewm-outputs", |fixture| {
+    in_ewm_session("gui-ewm-outputs", |fixture, _| {
         check(fixture, "(ewm-live-tests-outputs)");
         assert_eq!(
             fixture.evaluate(
@@ -270,14 +281,14 @@ fn every_output_shows_a_neomacs_frame_of_its_size() {
 /// owned a window would shift every later pair.
 #[test]
 fn hidden_shown_and_deleted_frames_pair_with_their_own_surfaces() {
-    in_ewm_session("gui-ewm-pairing", |fixture| {
+    in_ewm_session("gui-ewm-pairing", |fixture, _| {
         check(fixture, "(ewm-live-tests-frame-pairing)");
     });
 }
 
 #[test]
 fn a_frame_follows_its_output() {
-    in_ewm_session("gui-ewm-outputs-change", |fixture| {
+    in_ewm_session("gui-ewm-outputs-change", |fixture, _| {
         check(fixture, "(ewm-live-tests-move)");
         check(fixture, "(ewm-live-tests-rescale)");
         check(fixture, "(ewm-live-tests-reconfigure)");
@@ -286,27 +297,96 @@ fn a_frame_follows_its_output() {
 
 #[test]
 fn focus_moves_between_outputs() {
-    in_ewm_session("gui-ewm-focus", |fixture| {
+    in_ewm_session("gui-ewm-focus", |fixture, _| {
         assert_eq!(fixture.evaluate("(ewm-headless-focus-moves)"), "(t t t t)");
     });
 }
 
-/// The editor serves and reads selections through a compositor that runs in
-/// its own process, where waiting on the wrong side would hang both.
+/// wl-clipboard is another client of EWM, so both directions cross it. The
+/// editor alone would answer from its own copy.
 #[test]
-fn selections_make_the_round_trip_through_ewm() {
-    in_ewm_session("gui-ewm-selections", |fixture| {
-        assert_eq!(
-            fixture.evaluate("(ewm-headless-selections \"höhe 你\")"),
-            "(\"höhe 你\" \"你 ehöh\")"
-        );
+fn selections_cross_ewm_in_both_directions() {
+    in_ewm_session("gui-ewm-selections", |fixture, ewm| {
+        let environment: [(&str, String); 2] = ["XDG_RUNTIME_DIR", "WAYLAND_DISPLAY"].map(|name| {
+            let value = fixture.evaluate(&format!("(getenv \"{name}\")"));
+            (name, value.trim_matches('"').to_owned())
+        });
+        let client = |program: &str, selection: Selection| {
+            let mut command = Command::new(ewm.build.join("bin").join(program));
+            command
+                .envs(environment.clone())
+                .args(selection.option())
+                .stdin(Stdio::null());
+            command
+        };
+        let artifacts = fixture.artifacts.clone();
+        let paste = |selection| {
+            let output = artifacts.join("wl-paste.stdout");
+            let mut child = OwnedChild(
+                client("wl-paste", selection)
+                    .arg("--no-newline")
+                    .stdout(std::fs::File::create(&output).expect("create wl-paste output"))
+                    .spawn()
+                    .expect("start wl-paste"),
+            );
+            let status = child.wait("wl-paste", &artifacts);
+            assert!(status.success(), "wl-paste {selection:?}: {status}");
+            std::fs::read_to_string(output).expect("read wl-paste output")
+        };
+
+        fixture.evaluate("(ewm-headless-own-selections \"höhe 你\" \"erste 我\")");
+        assert_eq!(paste(Selection::Clipboard), "höhe 你");
+        assert_eq!(paste(Selection::Primary), "erste 我");
+
+        for (selection, text) in [
+            (Selection::Clipboard, "fremd 他"),
+            (Selection::Primary, "zweite 她"),
+        ] {
+            // In the foreground it serves the text until it is dropped.
+            let _owner = OwnedChild(
+                client("wl-copy", selection)
+                    .args(["--foreground", text])
+                    .stdout(Stdio::null())
+                    .spawn()
+                    .expect("start wl-copy"),
+            );
+            fixture.wait_for("the other client's selection", |fixture| {
+                fixture.evaluate(&format!(
+                    "(equal (gui-get-selection '{} 'UTF8_STRING) \"{text}\")",
+                    selection.symbol()
+                )) == "t"
+            });
+        }
     });
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Selection {
+    Clipboard,
+    Primary,
+}
+
+impl Selection {
+    /// The option that makes wl-clipboard use this selection.
+    fn option(self) -> Option<&'static str> {
+        match self {
+            Self::Clipboard => None,
+            Self::Primary => Some("--primary"),
+        }
+    }
+
+    fn symbol(self) -> &'static str {
+        match self {
+            Self::Clipboard => "CLIPBOARD",
+            Self::Primary => "PRIMARY",
+        }
+    }
 }
 
 /// EWM tiles toplevels; a child frame must stay inside its parent's window.
 #[test]
 fn a_child_frame_is_not_a_toplevel_of_ewm() {
-    in_ewm_session("gui-ewm-child-frame", |fixture| {
+    in_ewm_session("gui-ewm-child-frame", |fixture, _| {
         assert_eq!(
             fixture.evaluate("(ewm-headless-child-frame)"),
             "(t (60 . 40) 0)"

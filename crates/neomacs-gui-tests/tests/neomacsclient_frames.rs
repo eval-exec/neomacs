@@ -37,11 +37,11 @@ const FIND_VISIBLE_GUI: &str = r#"
   (and neomacsclient-test-frame t))
 "#;
 
-struct OwnedChild(Child);
+pub(crate) struct OwnedChild(pub(crate) Child);
 
 impl OwnedChild {
     /// Bound child completion while retaining ownership for panic cleanup.
-    fn wait(&mut self, description: &str, artifacts: &Path) -> ExitStatus {
+    pub(crate) fn wait(&mut self, description: &str, artifacts: &Path) -> ExitStatus {
         self.wait_until(
             description,
             artifacts,
@@ -774,13 +774,16 @@ impl<'a> Fixture<'a> {
     /// Ask the daemon to exit and wait for it. The client's own status says
     /// nothing, the server hangs up on it.
     pub(crate) fn kill_emacs(&mut self) -> ExitStatus {
-        let _ = self
-            .client_command()
-            .args(["-w", "5", "-e", "(kill-emacs)"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let mut client = OwnedChild(
+            self.client_command()
+                .args(["-w", "5", "-e", "(kill-emacs)"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("ask the daemon to exit"),
+        );
+        client.wait("client of kill-emacs", &self.artifacts);
         self.daemon.wait("daemon exit", &self.artifacts)
     }
 

@@ -1,4 +1,5 @@
-# EWM's compositor module, built from the checkout SRC with EWM's own recipe.
+# EWM's compositor module, built from the checkout SRC with EWM's own recipe,
+# and wl-clipboard, a Wayland client other than the editor.
 #
 # The module is loaded into the Neomacs process, so it is built against the
 # nixpkgs that LOCK, Neomacs's flake.lock, pins: one process, one glibc.
@@ -12,4 +13,10 @@ let
   };
   pkgs = import nixpkgs { overlays = [ (import (/. + src + "/nix/overlay.nix")) ]; };
 in
-builtins.head pkgs.ewm.packageRequires
+pkgs.symlinkJoin {
+  name = "ewm-test-session";
+  paths = [
+    (builtins.head pkgs.ewm.packageRequires)
+    pkgs.wl-clipboard
+  ];
+}
