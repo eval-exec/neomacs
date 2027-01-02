@@ -1164,6 +1164,7 @@ impl RenderApp {
             // hover — no-op when no surface is pressed, so it runs before any
             // chrome capture can swallow the release.
             renderer.surface_mouse_release();
+            self.shader_press_window = None;
         }
         if self.frame_windows.get_by_winit(window_id).is_some() {
             let mut event = None;
@@ -1439,6 +1440,7 @@ impl RenderApp {
                         && let Some(renderer) = self.renderer.as_mut()
                     {
                         renderer.surface_mouse_press(surface_id, u, v);
+                        self.shader_press_window = Some(window_id);
                     }
                     let position = PointerPosition {
                         x: ev_x,

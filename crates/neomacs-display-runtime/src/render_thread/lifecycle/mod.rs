@@ -199,6 +199,14 @@ impl RenderApp {
             self.comms
                 .send_input(InputEvent::PresentationRetired { presentation });
         }
+        if self
+            .shader_press_window
+            .take_if(|pressed| *pressed == window)
+            .is_some()
+            && let Some(renderer) = self.renderer.as_mut()
+        {
+            renderer.surface_mouse_release();
+        }
     }
 
     /// Tell the evaluator which monitor shows each frame, where the window
@@ -784,15 +792,26 @@ impl RenderApp {
                     self.menus.commit_retirements(&popup_commit);
                 }
             }
-            let created_windows = self.frame_windows.process_creates(
-                event_loop,
-                &self.comms,
-                &mut self.window_icon,
-                &gpu.instance,
-                &gpu.device,
-                &gpu.adapter,
-            );
-            for created in created_windows {
+            let format = self
+                .renderer
+                .as_ref()
+                .map(|renderer| renderer.surface_format());
+            let created_windows = format.map_or_else(Default::default, |format| {
+                self.frame_windows.process_creates(
+                    event_loop,
+                    &self.comms,
+                    &mut self.window_icon,
+                    &gpu.instance,
+                    &gpu.device,
+                    &gpu.adapter,
+                    format,
+                )
+            });
+            if let Some(window) = created_windows.unsupported {
+                self.recovery_window = Some(window);
+                self.device_lost.mark_lost_now();
+            }
+            for created in created_windows.frames {
                 if self.frame_windows.destroy_pending(created.emacs_frame_id) {
                     continue;
                 }

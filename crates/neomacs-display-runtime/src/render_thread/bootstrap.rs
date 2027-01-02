@@ -91,32 +91,55 @@ impl RenderApp {
         );
     }
 
-    /// Replace a lost device while no window can tell what it supports. The
-    /// next window that opens finds the renderer ready.
-    fn init_wgpu_without_window(
+    /// Replace a lost device while the primary frame has no window. The next
+    /// window that opens finds the renderer ready. PROBE is a window the
+    /// device has to serve, if there is one.
+    fn init_wgpu_without_primary(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
-        lost: Option<LostSurfaceFormat>,
+        probe: Option<Arc<dyn Window>>,
     ) {
-        tracing::info!("Initializing wgpu without a window");
+        tracing::info!(
+            other_window = probe.is_some(),
+            "Initializing wgpu without the primary window"
+        );
 
         let stages = PendingBackendStages::from_descriptor(
             crate::wgpu_instance_descriptor_with_display(event_loop.owned_display_handle()),
         );
-        let mut ops = super::gpu_startup::WindowlessStageOps::new(&stages);
-        let Some((active, device, queue)) = self.acquire_gpu(stages, &mut ops) else {
-            return;
+        let (instance, adapter, device, queue, format) = match probe {
+            Some(window) => {
+                let mut ops = super::gpu_startup::WgpuStageOps::new(window);
+                let Some((active, device, queue)) = self.acquire_gpu(stages, &mut ops) else {
+                    return;
+                };
+                let format = super::gpu_startup::surface_format(
+                    &active.surface.get_capabilities(&active.adapter),
+                );
+                // The window gets its own surface with the others.
+                drop(active.surface);
+                (active.instance, active.adapter, device, queue, format)
+            }
+            None => {
+                let mut ops = super::gpu_startup::WindowlessStageOps::new(&stages);
+                let Some((active, device, queue)) = self.acquire_gpu(stages, &mut ops) else {
+                    return;
+                };
+                let format = super::gpu_startup::windowless_surface_format(
+                    self.lost_surface_format,
+                    active.adapter.get_info().backend,
+                );
+                (active.instance, active.adapter, device, queue, format)
+            }
         };
-        let format =
-            super::gpu_startup::windowless_surface_format(lost, active.adapter.get_info().backend);
         let pipelines = super::gpu_startup::compile_pipeline_set(
             &device,
             format,
             neomacs_renderer_wgpu::CompileUrgency::Blocking,
         );
         let adopted = self.adopt_device(PreparedDevice {
-            instance: active.instance,
-            adapter: active.adapter,
+            instance,
+            adapter,
             device,
             queue,
         });
@@ -285,6 +308,7 @@ impl RenderApp {
             renderer.set_media_budget_limit(max_bytes);
         }
         self.renderer = Some(renderer);
+        self.lost_surface_format = None;
         self.publish_image_cache_usage();
         #[cfg(feature = "video")]
         if !self.pending_video_recovery.is_empty() {
@@ -586,14 +610,12 @@ impl RenderApp {
         if let Some(renderer) = self.renderer.as_ref() {
             self.pending_video_recovery = renderer.video_recovery_manifests();
         }
-        let lost_format = self
-            .gpu
-            .as_ref()
-            .zip(self.renderer.as_ref())
-            .map(|(gpu, renderer)| LostSurfaceFormat {
+        if let Some((gpu, renderer)) = self.gpu.as_ref().zip(self.renderer.as_ref()) {
+            self.lost_surface_format = Some(LostSurfaceFormat {
                 backend: gpu.adapter.get_info().backend,
                 format: renderer.surface_format(),
             });
+        }
         let disposition = super::device_loss::gpu_recovery_disposition();
         if let Some(renderer) = self.renderer.take() {
             // CPU decoding and pending pixels belong to the image pipeline,
@@ -653,7 +675,11 @@ impl RenderApp {
         self.startup_adapter_exhausted = false;
         match primary_window {
             Some(window) => self.init_wgpu(event_loop, window),
-            None => self.init_wgpu_without_window(event_loop, lost_format),
+            None => {
+                let refused = self.recovery_window.take();
+                let probe = self.frame_windows.any_native_window().or(refused);
+                self.init_wgpu_without_primary(event_loop, probe);
+            }
         }
 
         if self.gpu.is_none() {
@@ -676,11 +702,12 @@ impl RenderApp {
         // Secondary top-level windows: their surfaces belong to the dropped
         // instance and can never be configured against the new device;
         // recreate them on the new instance and rebuild their glyph atlases.
-        if let Some(gpu) = self.gpu.as_ref() {
+        if let Some((gpu, renderer)) = self.gpu.as_ref().zip(self.renderer.as_ref()) {
             self.frame_windows.recreate_secondary_native_surfaces(
                 &gpu.instance,
                 &gpu.device,
                 &gpu.adapter,
+                renderer.surface_format(),
             );
         }
 

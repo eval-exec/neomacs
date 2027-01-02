@@ -2765,6 +2765,7 @@ fn hidden_window_state(frame: u64) -> GuiFrameWindowState {
     *absence = WindowAbsence::Hidden {
         shown: ShowOrder::default(),
         focus: None,
+        fullscreen: None,
     };
     state
 }
@@ -2850,9 +2851,15 @@ fn a_hidden_frame_resized_at_scale_two_opens_at_the_size_lisp_asked_for() {
         .get_mut(7)
         .expect("the state of the frame")
         .request_inner_size(800, 600, None);
+    // Lisp hears of the new size at once, in its own pixels.
     assert!(matches!(
         outcome,
-        crate::render_thread::surface_resize::ResizeRequestOutcome::PendingRealization
+        crate::render_thread::surface_resize::ResizeRequestOutcome::AppliedWithoutWindow {
+            emacs_frame_id: 7,
+            emacs_size: (800, 600),
+            resize_request_id: None,
+            ..
+        }
     ));
     mgr.set_visibility(7, WindowVisibility::Visible);
     let open = mgr.take_windows_to_open();
@@ -2875,6 +2882,102 @@ fn a_pointer_hidden_by_typing_stays_hidden_in_the_next_window() {
             hidden
         );
     }
+}
+
+#[test]
+fn a_fullscreen_state_waits_for_the_window() {
+    let mut mgr = GuiFrameWindowManager::new();
+    mgr.hidden_windows = HiddenWindowPolicy::Closed;
+    mgr.windows
+        .insert(FrameKey::Adopted(7), hidden_window_state(7));
+    request_plain_create(&mut mgr, 8, WindowVisibility::Visible);
+    mgr.set_visibility(7, WindowVisibility::Visible);
+    for (mode, kept) in [
+        (WindowFullscreenMode::Maximized, true),
+        (WindowFullscreenMode::Fullboth, true),
+        (WindowFullscreenMode::None, false),
+    ] {
+        for frame in [7, 8] {
+            mgr.set_fullscreen_mode(frame, mode, FullscreenStyle::Native);
+        }
+        let open = mgr.take_windows_to_open();
+        assert_eq!(open.len(), 2);
+        for window in &open {
+            assert_eq!(
+                window.fullscreen.map(|wanted| wanted.mode),
+                kept.then_some(mode)
+            );
+        }
+        mgr.pending_creates = open
+            .into_iter()
+            .filter(|window| window.emacs_frame_id == 8)
+            .collect();
+    }
+}
+
+/// EWM pairs surfaces by order, so a later window must not overtake one that
+/// failed. It must not wait forever either.
+#[test]
+fn a_window_that_cannot_be_made_keeps_its_turn_for_some_tries() {
+    let mut mgr = GuiFrameWindowManager::new();
+    mgr.hidden_windows = HiddenWindowPolicy::Closed;
+    mgr.windows
+        .insert(FrameKey::Adopted(1), hidden_window_state(1));
+    mgr.set_visibility(1, WindowVisibility::Visible);
+    for frame in [2, 3] {
+        request_plain_create(&mut mgr, frame, WindowVisibility::Visible);
+    }
+    let fail_first = |mgr: &mut GuiFrameWindowManager| {
+        let mut open = mgr.take_windows_to_open().into_iter();
+        let order: Vec<u64> = open
+            .as_slice()
+            .iter()
+            .map(|window| window.emacs_frame_id)
+            .collect();
+        let first = open.next().expect("a window to open");
+        mgr.keep_for_next_try(first, open);
+        order
+    };
+    for _ in 0..WINDOW_OPEN_ATTEMPTS {
+        assert_eq!(fail_first(&mut mgr), [1, 2, 3]);
+    }
+    // The first frame lost its turn, and the next one has all its tries.
+    for _ in 0..WINDOW_OPEN_ATTEMPTS {
+        assert_eq!(fail_first(&mut mgr), [2, 3]);
+    }
+    assert_eq!(fail_first(&mut mgr), [3]);
+    // Lisp can show the frame again.
+    mgr.set_visibility(1, WindowVisibility::Visible);
+    assert_eq!(fail_first(&mut mgr), [3, 1]);
+}
+
+#[test]
+fn a_surface_the_renderer_cannot_draw_on_is_an_error_and_not_a_panic() {
+    use wgpu::{CompositeAlphaMode, TextureFormat};
+    let size = PhysicalSize::new(640, 480);
+    let caps = |formats: &[TextureFormat]| wgpu::SurfaceCapabilities {
+        formats: formats.to_vec(),
+        present_modes: vec![wgpu::PresentMode::Fifo],
+        alpha_modes: vec![CompositeAlphaMode::Opaque],
+        ..Default::default()
+    };
+    let wanted = TextureFormat::Bgra8UnormSrgb;
+    let config = surface_configuration(
+        &caps(&[TextureFormat::Rgba8UnormSrgb, wanted]),
+        wanted,
+        size,
+    )
+    .expect("the format is supported");
+    assert_eq!(config.format, wanted, "the renderer decides, not the order");
+    assert_eq!((config.width, config.height), (640, 480));
+    assert_eq!(
+        surface_configuration(&caps(&[TextureFormat::Rgba8UnormSrgb]), wanted, size).unwrap_err(),
+        SurfaceMismatch::Format(wanted)
+    );
+    assert_eq!(
+        surface_configuration(&wgpu::SurfaceCapabilities::default(), wanted, size).unwrap_err(),
+        SurfaceMismatch::NotPresentable
+    );
 }
 
 /// Startup holds commands for the window it makes. A hidden frame has none
@@ -2925,6 +3028,7 @@ fn pending_window_stores_all_fields() {
         background: None,
         shown: ShowOrder::default(),
         mouse_hidden_for_typing: false,
+        fullscreen: None,
     };
 
     assert_eq!(pw.emacs_frame_id, 123);
@@ -2952,6 +3056,7 @@ fn pending_window_unicode_title() {
         background: None,
         shown: ShowOrder::default(),
         mouse_hidden_for_typing: false,
+        fullscreen: None,
     };
 
     assert!(pw.title.contains('\u{2014}')); // em dash
