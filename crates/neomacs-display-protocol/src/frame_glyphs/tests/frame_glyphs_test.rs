@@ -2002,8 +2002,20 @@ fn add_scroll_bar_appends_scrollbar_glyph() {
     let mut buf = FrameGlyphBuffer::new();
     let track = Color::rgb(0.1, 0.1, 0.1);
     let thumb = Color::rgb(0.5, 0.5, 0.5);
+    let placed = crate::ScrollBarThumb {
+        start: 50.0,
+        size: 100.0,
+        scale: crate::ScrollBarScale::Content { whole: 100 },
+    };
     buf.add_scroll_bar(
-        false, 790.0, 0.0, 10.0, 600.0, 5, 20, 100, 50.0, 100.0, track, thumb,
+        crate::ScrollBarAxis::Vertical,
+        790.0,
+        0.0,
+        10.0,
+        600.0,
+        placed,
+        track,
+        thumb,
     );
 
     assert_eq!(buf.len(), 1);
@@ -2012,32 +2024,24 @@ fn add_scroll_bar_appends_scrollbar_glyph() {
             window_id,
             row_role,
             clip_rect,
-            horizontal,
+            axis,
             x,
             y,
             width,
             height,
-            position,
-            portion,
-            whole,
-            thumb_start,
-            thumb_size,
+            thumb: placed_thumb,
             track_color,
             thumb_color,
         } => {
             assert_eq!(window_id.get(), 0);
             assert_eq!(*row_role, GlyphRowRole::Text);
             assert_eq!(*clip_rect, None);
-            assert!(!*horizontal);
+            assert_eq!(*axis, crate::ScrollBarAxis::Vertical);
             assert_eq!(*x, 790.0);
             assert_eq!(*y, 0.0);
             assert_eq!(*width, 10.0);
             assert_eq!(*height, 600.0);
-            assert_eq!(*position, 5);
-            assert_eq!(*portion, 20);
-            assert_eq!(*whole, 100);
-            assert_eq!(*thumb_start, 50.0);
-            assert_eq!(*thumb_size, 100.0);
+            assert_eq!(*placed_thumb, placed);
             assert_color_eq(track_color, &track);
             assert_color_eq(thumb_color, &thumb);
         }

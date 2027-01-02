@@ -1869,6 +1869,7 @@ fn test_window_params() -> WindowParams {
         right_margin_width: 0.0,
         right_margin_columns: 0,
         vertical_scroll_bar_side: None,
+        scroll_bar_thumb_length: Default::default(),
         horizontal_scroll_bar: false,
         scroll_bar_pixel_width: 0.0,
         scroll_bar_pixel_height: 0.0,
@@ -24203,7 +24204,8 @@ fn tall_chrome_publishes_the_same_body_used_by_text_and_scrollbar_rendering() {
         .scroll_bars
         .iter()
         .find(|scroll_bar| {
-            scroll_bar.window_id.get() == selected.0 as i64 && !scroll_bar.horizontal
+            scroll_bar.window_id.get() == selected.0 as i64
+                && scroll_bar.axis == neomacs_display_protocol::ScrollBarAxis::Vertical
         })
         .expect("vertical scroll bar");
     let published_scroll_bar = snapshot

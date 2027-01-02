@@ -588,6 +588,8 @@ pub struct WindowParams {
     /// Effective vertical scroll bar side for this window.
     /// `None` when disabled, `Some("left")` or `Some("right")` when enabled.
     pub vertical_scroll_bar_side: Option<String>,
+    /// What the length of the vertical bar's thumb says.
+    pub scroll_bar_thumb_length: neomacs_display_protocol::ScrollBarThumbLength,
     /// Whether a horizontal scroll bar is shown below the text area.
     pub horizontal_scroll_bar: bool,
     /// Vertical scroll bar track width in pixels (0 when disabled).

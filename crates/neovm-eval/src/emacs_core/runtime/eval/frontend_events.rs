@@ -494,6 +494,7 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::NativeNonKey { .. }
         | InputEvent::MousePress { .. }
         | InputEvent::MouseRelease { .. }
+        | InputEvent::ScrollBar { .. }
         | InputEvent::MouseScroll { .. }
         | InputEvent::PixelScroll { .. }
         | InputEvent::Pinch { .. }

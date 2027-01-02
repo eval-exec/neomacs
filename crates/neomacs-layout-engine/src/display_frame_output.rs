@@ -26,6 +26,9 @@ use neomacs_display_protocol::glyph_matrix::{FrameDisplayState, ScrollBarItem};
 use neomacs_display_protocol::types::FaceId;
 use neomacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 use neomacs_display_protocol::{ContentTransitionIntent, TransitionDirection};
+use neomacs_display_protocol::{
+    ScrollBarAxis, ScrollBarContent, ScrollBarThumb, ScrollBarThumbLength, ScrollBarToolkit,
+};
 use neovm_core::emacs_core::eval::DisplayHost;
 use neovm_core::window::PresentedWindowRegions;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -1083,15 +1086,6 @@ impl<'a> WindowDividerRectsRenderRequest<'a> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct WindowScrollBarMetrics {
-    pub(crate) position: i64,
-    pub(crate) portion: i64,
-    pub(crate) whole: i64,
-    pub(crate) thumb_start: f32,
-    pub(crate) thumb_size: f32,
-}
-
 pub(crate) struct WindowScrollBarsRenderRequest<'a> {
     params: &'a WindowParams,
     info: &'a WindowInfo,
@@ -1121,30 +1115,28 @@ impl<'a> WindowScrollBarsRenderRequest<'a> {
                 regions.right_scroll_bar
             };
             if let Some(track) = track {
-                let accessible_start = self.params.accessible_start_charpos().get();
-                let accessible_end = self.params.accessible_end_charpos().get();
-                let metrics = WindowScrollBarMetrics::vertical(
+                let content = vertical_scroll_bar_content(
                     self.info.window_start,
                     self.info.window_end,
-                    accessible_start,
-                    accessible_end,
-                    track.height,
+                    self.params.accessible_start_charpos().get(),
+                    self.params.accessible_end_charpos().get(),
                 );
-
                 state.add_scroll_bar(ScrollBarItem {
                     window_id: DisplayWindowId::new(self.params.window_id),
                     row_role: GlyphRowRole::Text,
                     clip_rect: Some(self.params.bounds),
-                    horizontal: false,
+                    axis: ScrollBarAxis::Vertical,
                     x: track.x,
                     y: track.y,
                     width: track.width,
                     height: track.height,
-                    position: metrics.position,
-                    portion: metrics.portion,
-                    whole: metrics.whole,
-                    thumb_start: metrics.thumb_start,
-                    thumb_size: metrics.thumb_size,
+                    thumb: ScrollBarThumb::place(
+                        ScrollBarToolkit::NATIVE,
+                        ScrollBarAxis::Vertical,
+                        content,
+                        self.params.scroll_bar_thumb_length,
+                        track.height,
+                    ),
                     track_color,
                     thumb_color,
                 });
@@ -1155,36 +1147,32 @@ impl<'a> WindowScrollBarsRenderRequest<'a> {
             let Some(track) = regions.horizontal_scroll_bar else {
                 return;
             };
-            let track_width = track.width;
-
-            let hscroll_px = self.params.hscroll as f32 * self.params.char_width;
-            let visible_px = self.params.text_bounds.width.max(1.0);
-            let thumb_size = if track_width > 0.0 {
-                (visible_px / (visible_px + hscroll_px + track_width)) * track_width
-            } else {
-                track_width
-            }
-            .clamp(8.0, track_width);
-            let thumb_start = if track_width > 0.0 && hscroll_px + visible_px > 0.0 {
-                (hscroll_px / (hscroll_px + visible_px)) * (track_width - thumb_size)
-            } else {
-                0.0
-            };
-
+            let hscroll = (self.params.hscroll as f32 * self.params.char_width).round() as i64;
+            let visible = self.params.text_bounds.width.round().max(1.0) as i64;
             state.add_scroll_bar(ScrollBarItem {
                 window_id: DisplayWindowId::new(self.params.window_id),
                 row_role: GlyphRowRole::Text,
                 clip_rect: Some(self.params.bounds),
-                horizontal: true,
+                axis: ScrollBarAxis::Horizontal,
                 x: track.x,
                 y: track.y,
-                width: track_width,
+                width: track.width,
                 height: track.height,
-                position: self.params.hscroll as i64,
-                portion: visible_px.round().max(1.0) as i64,
-                whole: (visible_px + hscroll_px).round().max(1.0) as i64,
-                thumb_start,
-                thumb_size,
+                thumb: ScrollBarThumb::place(
+                    ScrollBarToolkit::NATIVE,
+                    ScrollBarAxis::Horizontal,
+                    ScrollBarContent {
+                        position: hscroll,
+                        portion: visible,
+                        // GNU measures the longest visible line here
+                        // (`set_horizontal_scroll_bar`, src/xdisp.c:20318).
+                        // The matrix holds only the part that is shown, so
+                        // leave room for one more window to the right.
+                        whole: hscroll + visible + track.width.round() as i64,
+                    },
+                    ScrollBarThumbLength::Portion,
+                    track.width,
+                ),
                 track_color,
                 thumb_color,
             });
@@ -1192,41 +1180,20 @@ impl<'a> WindowScrollBarsRenderRequest<'a> {
     }
 }
 
-impl WindowScrollBarMetrics {
-    /// Mirrors GNU `set_vertical_scroll_bar` (xdisp.c): whole = ZV - BEGV,
-    /// start = window_start - BEGV, end = Z - window_end_pos - BEGV.
-    pub(crate) fn vertical(
-        window_start: i64,
-        window_end: i64,
-        buffer_begv: i64,
-        buffer_size: i64,
-        track_height: f32,
-    ) -> Self {
-        let whole = (buffer_size - buffer_begv).max(1);
-        let position = (window_start - 1 - buffer_begv).max(0);
-        let end = if window_end > 0 {
-            (window_end - 1 - buffer_begv).max(position)
-        } else {
-            position
-        };
-        let portion = (end - position).max(1);
-        let effective_whole = whole.max(portion);
-
-        let thumb_start = (position as f32 / effective_whole as f32) * track_height;
-        let thumb_size = (portion as f32 / effective_whole as f32) * track_height;
-        let min_thumb = 20.0f32.min(track_height * 0.2);
-        let thumb_size = thumb_size.max(min_thumb).min(track_height);
-        let thumb_start = thumb_start
-            .max(0.0)
-            .min((track_height - thumb_size).max(0.0));
-
-        Self {
-            position,
-            portion,
-            whole: effective_whole,
-            thumb_start,
-            thumb_size,
-        }
+/// GNU `set_vertical_scroll_bar` (src/xdisp.c:20241): the whole is ZV - BEGV
+/// and the portion runs from the window's start to the window's end.
+pub(crate) fn vertical_scroll_bar_content(
+    window_start: i64,
+    window_end: i64,
+    buffer_begv: i64,
+    buffer_size: i64,
+) -> ScrollBarContent {
+    let position = (window_start - 1 - buffer_begv).max(0);
+    let portion = (window_end - 1 - buffer_begv - position).max(0);
+    ScrollBarContent {
+        position,
+        portion,
+        whole: (buffer_size - buffer_begv).max(portion),
     }
 }
 

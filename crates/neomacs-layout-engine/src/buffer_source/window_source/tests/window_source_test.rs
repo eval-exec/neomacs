@@ -95,6 +95,7 @@ fn window_params() -> WindowParams {
         right_margin_width: 0.0,
         right_margin_columns: 0,
         vertical_scroll_bar_side: None,
+        scroll_bar_thumb_length: Default::default(),
         horizontal_scroll_bar: false,
         scroll_bar_pixel_width: 0.0,
         scroll_bar_pixel_height: 0.0,

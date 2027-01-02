@@ -126,6 +126,7 @@ fn window_params() -> WindowParams {
         right_margin_width: 0.0,
         right_margin_columns: 0,
         vertical_scroll_bar_side: Some("right".to_string()),
+        scroll_bar_thumb_length: Default::default(),
         horizontal_scroll_bar: true,
         scroll_bar_pixel_width: 12.0,
         scroll_bar_pixel_height: 8.0,
@@ -717,14 +718,15 @@ fn window_divider_request_splits_wide_vertical_divider() {
 }
 
 #[test]
-fn vertical_scroll_bar_metrics_follow_visible_buffer_span() {
-    let metrics = WindowScrollBarMetrics::vertical(31, 101, 0, 210, 70.0);
-
-    assert_eq!(metrics.position, 30);
-    assert_eq!(metrics.portion, 70);
-    assert_eq!(metrics.whole, 210);
-    assert!((metrics.thumb_start - 10.0).abs() < f32::EPSILON);
-    assert!((metrics.thumb_size - 23.333334).abs() < 0.0001);
+fn vertical_scroll_bar_content_follows_visible_buffer_span() {
+    assert_eq!(
+        vertical_scroll_bar_content(31, 101, 0, 210),
+        ScrollBarContent {
+            position: 30,
+            portion: 70,
+            whole: 210
+        }
+    );
 }
 
 #[test]
@@ -742,27 +744,28 @@ fn window_scroll_bars_request_emits_vertical_and_horizontal_items() {
     let vertical = state
         .scroll_bars
         .iter()
-        .find(|bar| !bar.horizontal)
+        .find(|bar| bar.axis == ScrollBarAxis::Vertical)
         .expect("vertical scroll bar");
     assert_eq!(vertical.window_id.get(), 41);
     assert_eq!(vertical.x, 118.0);
     assert_eq!(vertical.y, 30.0);
     assert_eq!(vertical.width, 12.0);
     assert_eq!(vertical.height, 72.0);
-    assert_eq!(vertical.position, 30);
-    assert_eq!(vertical.portion, 70);
+    assert!(vertical.thumb.start > 0.0);
+    assert!(vertical.thumb.end() <= vertical.height);
 
     let horizontal = state
         .scroll_bars
         .iter()
-        .find(|bar| bar.horizontal)
+        .find(|bar| bar.axis == ScrollBarAxis::Horizontal)
         .expect("horizontal scroll bar");
     assert_eq!(horizontal.window_id.get(), 41);
     assert_eq!(horizontal.x, 10.0);
     assert_eq!(horizontal.y, 102.0);
     assert_eq!(horizontal.width, 120.0);
     assert_eq!(horizontal.height, 8.0);
-    assert_eq!(horizontal.position, 4);
+    assert!(horizontal.thumb.start > 0.0);
+    assert!(horizontal.thumb.end() < horizontal.width);
 }
 
 #[test]
@@ -822,7 +825,7 @@ fn missing_vertical_track_does_not_suppress_horizontal_scroll_bar() {
 
     let state = builder.finish(80, 24, 8.0, 16.0);
     assert_eq!(state.scroll_bars.len(), 1);
-    assert!(state.scroll_bars[0].horizontal);
+    assert_eq!(state.scroll_bars[0].axis, ScrollBarAxis::Horizontal);
 }
 
 #[test]

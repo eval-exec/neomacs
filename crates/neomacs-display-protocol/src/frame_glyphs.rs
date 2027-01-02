@@ -141,9 +141,7 @@ pub struct MaterializedFaceData {
 #[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
 pub struct ScrollBarIdentity {
     window: DisplayWindowId,
-    /// Matches `FrameGlyph::ScrollBar::horizontal`; a window's two bars differ
-    /// in nothing else.
-    horizontal: bool,
+    axis: crate::ScrollBarAxis,
 }
 
 impl ScrollBarIdentity {
@@ -152,8 +150,8 @@ impl ScrollBarIdentity {
     /// window and the axis would be a second way to describe a bar, which is
     /// how the two sides come to disagree.
     #[must_use]
-    pub const fn new(window: DisplayWindowId, horizontal: bool) -> Self {
-        Self { window, horizontal }
+    pub const fn new(window: DisplayWindowId, axis: crate::ScrollBarAxis) -> Self {
+        Self { window, axis }
     }
 }
 
@@ -434,23 +432,15 @@ pub enum FrameGlyph {
         row_role: GlyphRowRole,
         /// Authoritative clip rect in frame coordinates.
         clip_rect: Option<Rect>,
-        /// True for horizontal, false for vertical
-        horizontal: bool,
+        /// The direction the bar scrolls in.
+        axis: crate::ScrollBarAxis,
         /// Frame-absolute position and dimensions of the scroll bar track
         x: f32,
         y: f32,
         width: f32,
         height: f32,
-        /// GNU-compatible scroll-bar semantic position.
-        position: i64,
-        /// GNU-compatible visible portion size.
-        portion: i64,
-        /// GNU-compatible whole buffer/content size.
-        whole: i64,
-        /// Thumb start position (pixels from track start)
-        thumb_start: f32,
-        /// Thumb size (pixels)
-        thumb_size: f32,
+        /// The thumb on its track, and the units it reports in.
+        thumb: crate::ScrollBarThumb,
         /// Track background color
         track_color: Color,
         /// Thumb color
@@ -660,10 +650,8 @@ impl FrameGlyph {
     pub fn scroll_bar_identity(&self) -> Option<ScrollBarIdentity> {
         match self {
             FrameGlyph::ScrollBar {
-                window_id,
-                horizontal,
-                ..
-            } => Some(ScrollBarIdentity::new(*window_id, *horizontal)),
+                window_id, axis, ..
+            } => Some(ScrollBarIdentity::new(*window_id, *axis)),
             _ => None,
         }
     }
@@ -3024,16 +3012,12 @@ impl FrameGlyphBuffer {
     /// Add a scroll bar glyph (GPU-rendered)
     pub fn add_scroll_bar(
         &mut self,
-        horizontal: bool,
+        axis: crate::ScrollBarAxis,
         x: f32,
         y: f32,
         width: f32,
         height: f32,
-        position: i64,
-        portion: i64,
-        whole: i64,
-        thumb_start: f32,
-        thumb_size: f32,
+        thumb: crate::ScrollBarThumb,
         track_color: Color,
         thumb_color: Color,
     ) {
@@ -3041,16 +3025,12 @@ impl FrameGlyphBuffer {
             window_id: self.current_window_id,
             row_role: self.current_row_role,
             clip_rect: self.current_clip_rect,
-            horizontal,
+            axis,
             x,
             y,
             width,
             height,
-            position,
-            portion,
-            whole,
-            thumb_start,
-            thumb_size,
+            thumb,
             track_color,
             thumb_color,
         });

@@ -1771,6 +1771,13 @@ pub enum InputEvent {
         target_frame_id: u64,
         time: EventTime,
     },
+    /// The user used a scroll bar (GNU `SCROLL_BAR_CLICK_EVENT`).
+    ScrollBar {
+        event: neomacs_display_protocol::ScrollBarEvent,
+        modifiers: Modifiers,
+        target_frame_id: u64,
+        time: EventTime,
+    },
     /// Mouse movement.
     MouseMove {
         x: f32,
@@ -2635,6 +2642,7 @@ impl InputEvent {
             | Self::KeyPress { .. }
             | Self::MousePress { .. }
             | Self::MouseRelease { .. }
+            | Self::ScrollBar { .. }
             | Self::MouseMove { .. }
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
@@ -2746,6 +2754,9 @@ impl InputEvent {
                 target_frame_id, ..
             }
             | Self::MouseRelease {
+                target_frame_id, ..
+            }
+            | Self::ScrollBar {
                 target_frame_id, ..
             }
             | Self::MouseScroll {
@@ -2875,6 +2886,7 @@ impl InputEvent {
             Self::NativeNonKey { .. }
             | Self::MousePress { .. }
             | Self::MouseRelease { .. }
+            | Self::ScrollBar { .. }
             | Self::MouseMove { .. }
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
@@ -2969,6 +2981,9 @@ impl InputEvent {
                 target_frame_id, ..
             }
             | Self::MouseRelease {
+                target_frame_id, ..
+            }
+            | Self::ScrollBar {
                 target_frame_id, ..
             }
             | Self::MouseMove {
@@ -3112,6 +3127,7 @@ impl InputEvent {
             | Self::NativeNonKey { .. }
             | Self::MousePress { .. }
             | Self::MouseRelease { .. }
+            | Self::ScrollBar { .. }
             | Self::MouseMove { .. }
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
@@ -8305,6 +8321,25 @@ impl crate::emacs_core::eval::Context {
                 self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
+            InputEvent::ScrollBar {
+                event,
+                modifiers,
+                target_frame_id: _,
+                time,
+            } => {
+                let window = u64::try_from(event.window.get())
+                    .ok()
+                    .map(neovm_edit::emacs_core::display_metrics::WindowId)
+                    .filter(|window| self.frames.find_window_frame_id(*window).is_some());
+                // The window was deleted before the event was read.
+                let Some(window) = window else {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                };
+                self.clear_current_message_for_keyboard_input()?;
+                let event = self.scroll_bar_event(event, &modifiers, window, time);
+                self.store_kbd_macro_char(event);
+                Ok(ReadCharInputOutcome::Event(event))
+            }
             InputEvent::MouseScroll {
                 delta_x,
                 delta_y,
@@ -10675,6 +10710,34 @@ impl crate::emacs_core::eval::Context {
             }
             None => Self::make_mouse_position(x as f32, y as f32, frame_id.0, time, self),
         }))
+    }
+
+    /// The event for one use of a toolkit scroll bar.
+    fn scroll_bar_event(
+        &mut self,
+        event: neomacs_display_protocol::ScrollBarEvent,
+        modifiers: &Modifiers,
+        window: neovm_edit::emacs_core::display_metrics::WindowId,
+        time: EventTime,
+    ) -> Value {
+        use neomacs_display_protocol::ScrollBarButtonPhase;
+        // `make_scroll_bar_position` (src/keyboard.c:6114).
+        let position = Value::list(vec![
+            Value::make_window(window.0),
+            Value::symbol(event.axis.area_symbol()),
+            Value::cons(
+                Value::fixnum(event.ratio.portion),
+                Value::fixnum(event.ratio.whole),
+            ),
+            event_timestamp(time),
+            Value::symbol(<&'static str>::from(event.part())),
+        ]);
+        let gesture = match event.toolkit.button_phase() {
+            ScrollBarButtonPhase::Click => ButtonGesture::Click(position),
+            ScrollBarButtonPhase::Press => ButtonGesture::Down(position),
+        };
+        // The toolkit counts no clicks and names no button.
+        self.make_mouse_event(MouseButton::Left, modifiers, gesture, ClickCount::SINGLE)
     }
 
     /// GNU's three shapes of a button event: `(HEAD START END)` for a drag,

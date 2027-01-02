@@ -3154,16 +3154,16 @@ fn frame_with_two_scroll_bars(
     ] {
         frame.set_draw_context(DisplayWindowId::new(window), GlyphRowRole::Text, None);
         frame.add_scroll_bar(
-            false,
+            neomacs_display_protocol::ScrollBarAxis::Vertical,
             x,
             20.0,
             width,
             400.0,
-            0,
-            40,
-            400,
-            0.0,
-            40.0,
+            neomacs_display_protocol::ScrollBarThumb {
+                start: 0.0,
+                size: 40.0,
+                scale: neomacs_display_protocol::ScrollBarScale::Pixels { range: 380.0 },
+            },
             Color::BLACK,
             Color::WHITE,
         );
@@ -3228,7 +3228,7 @@ fn the_scroll_bar_a_pointer_highlights_is_the_one_drawn_under_it_while_its_pane_
         render.hovered_scroll_bar(&frame),
         Some(neomacs_display_protocol::ScrollBarIdentity::new(
             neomacs_display_protocol::types::DisplayWindowId::new(SCROLL_BAR_POINTED_AT),
-            false,
+            neomacs_display_protocol::ScrollBarAxis::Vertical,
         )),
         "surface x=250 is 50px into the destination, inside the first window's bar"
     );
@@ -3246,7 +3246,7 @@ fn a_settled_frame_highlights_the_scroll_bar_at_the_pointers_own_coordinates() {
         render.hovered_scroll_bar(&frame),
         Some(neomacs_display_protocol::ScrollBarIdentity::new(
             neomacs_display_protocol::types::DisplayWindowId::new(SCROLL_BAR_AT_RAW_COORDINATES),
-            false,
+            neomacs_display_protocol::ScrollBarAxis::Vertical,
         )),
         "with no pane in motion the pointer is over the bar its own coordinates name"
     );

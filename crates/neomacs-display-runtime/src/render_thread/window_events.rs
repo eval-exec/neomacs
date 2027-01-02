@@ -530,6 +530,9 @@ impl RenderApp {
                         is_minimized,
                     },
                 );
+                if !focused {
+                    self.drop_scroll_bar_grab(window_id);
+                }
                 if focused {
                     self.reconcile_window_scale(
                         window_id,

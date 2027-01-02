@@ -101,28 +101,25 @@ impl WgpuRenderer {
                     window_id: _,
                     row_role: _,
                     clip_rect: _,
-                    horizontal,
+                    axis,
                     x,
                     y,
                     width,
                     height,
-                    position: _,
-                    portion: _,
-                    whole: _,
-                    thumb_start,
-                    thumb_size,
+                    thumb,
                     track_color,
                     thumb_color,
                 } => {
+                    let horizontal = *axis == neomacs_display_protocol::ScrollBarAxis::Horizontal;
                     // The glyph rect keeps the full allocated band for
                     // layout and hit testing. GNU's GtkScrollbar allocates
                     // that band but paints a narrower trough/slider centered
                     // inside it, so paint only the visible band here.
                     let (band_offset, band_thickness) = scroll_bar_visible_band(
-                        if *horizontal { *height } else { *width },
+                        if horizontal { *height } else { *width },
                         self.effects.scroll_bar.width,
                     );
-                    let (track_x, track_y, track_w, track_h) = if *horizontal {
+                    let (track_x, track_y, track_w, track_h) = if horizontal {
                         (*x, *y + band_offset, *width, band_thickness)
                     } else {
                         (*x + band_offset, *y, band_thickness, *height)
@@ -144,10 +141,10 @@ impl WgpuRenderer {
                         &subtle_track,
                     );
 
-                    let (tx, ty, tw, th) = if *horizontal {
-                        (*x + *thumb_start, track_y, *thumb_size, track_h)
+                    let (tx, ty, tw, th) = if horizontal {
+                        (*x + thumb.start, track_y, thumb.size, track_h)
                     } else {
-                        (track_x, *y + *thumb_start, track_w, *thumb_size)
+                        (track_x, *y + thumb.start, track_w, thumb.size)
                     };
 
                     // Brighten the thumb of the bar the compositor says the

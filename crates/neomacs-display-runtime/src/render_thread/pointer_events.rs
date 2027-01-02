@@ -3,20 +3,22 @@
 use super::RenderApp;
 use super::frame_windows::{ChromePress, GuiFrameWindowState};
 use super::input::{MenuBarHit, frame_chrome_hit, frame_chrome_owns_pointer};
+use super::scroll_bar_grab::{ScrollBarGrab, WindowScrollBarGrab};
 use super::state::PointerCursorIntent;
 use super::state::PresentedInteractionKey;
 #[cfg(feature = "webview")]
 use super::state::WebViewPointerCapture;
-use crate::backend::wgpu::NEOMACS_SUPER_MASK;
 #[cfg(feature = "webview")]
-use crate::backend::wgpu::{NEOMACS_CTRL_MASK, NEOMACS_META_MASK, NEOMACS_SHIFT_MASK};
+use crate::backend::wgpu::NEOMACS_META_MASK;
+use crate::backend::wgpu::{NEOMACS_CTRL_MASK, NEOMACS_SHIFT_MASK, NEOMACS_SUPER_MASK};
 use crate::core::frame_glyphs::FrameGlyph;
 use crate::thread_comm::{
     InputEvent, PointerAction, PointerPosition, PointerTarget, PositionedPointerInput, ScrollDelta,
 };
 use neomacs_display_protocol::PresentationFramePoint;
+use neomacs_display_protocol::ScrollBarToolkit;
 use neomacs_display_protocol::frame_chrome::{ChromeAction, FrameChromeKind};
-use neomacs_display_protocol::frame_time::observe_platform_now;
+use neomacs_display_protocol::frame_time::{EventTime, observe_platform_now};
 #[cfg(any(test, feature = "webview"))]
 use neomacs_webview::WebViewScrollDelta;
 #[cfg(feature = "webview")]
@@ -989,6 +991,145 @@ impl RenderApp {
         }
     }
 
+    fn scroll_bar_input(
+        event: neomacs_display_protocol::ScrollBarEvent,
+        emacs_frame_id: u64,
+        modifiers: u32,
+    ) -> InputEvent {
+        InputEvent::ScrollBar {
+            event,
+            modifiers: if event.toolkit.reports_modifiers() {
+                modifiers
+            } else {
+                0
+            },
+            emacs_frame_id,
+            time: observe_platform_now(),
+        }
+    }
+
+    /// Give a button event to the scroll bar under it, or to the one that is
+    /// held. Returns whether a bar took it.
+    fn scroll_bar_takes_button(
+        &mut self,
+        window_id: WindowId,
+        state: ElementState,
+        button: MouseButton,
+    ) -> bool {
+        let modifiers = self.modifiers;
+        if let Some(held) = self.scroll_bar_grab {
+            match (
+                held.window_id == window_id,
+                held.grab.button() == button,
+                state,
+            ) {
+                // Another button during the drag belongs to the bar as well.
+                (true, false, _) => return true,
+                (true, true, ElementState::Released) => {
+                    self.scroll_bar_grab = None;
+                    if let Some(event) = held.grab.release() {
+                        self.comms.send_input(Self::scroll_bar_input(
+                            event,
+                            held.frame_id,
+                            modifiers,
+                        ));
+                    }
+                    return true;
+                }
+                // The release of the held button was lost, or went to another
+                // window.
+                (true, true, ElementState::Pressed) | (false, _, _) => {
+                    self.scroll_bar_grab = None;
+                }
+            }
+        }
+        if state == ElementState::Released {
+            return false;
+        }
+        let toolkit = ScrollBarToolkit::NATIVE;
+        // GNU keeps `C-mouse-2' on a toolkit scroll bar an ordinary click, so
+        // that it can split the window (src/xterm.c:22108).
+        if toolkit == ScrollBarToolkit::Gtk && modifiers & NEOMACS_CTRL_MASK != 0 {
+            return false;
+        }
+        let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) else {
+            return false;
+        };
+        // The frame's own edges come before what is drawn under them.
+        if button == MouseButton::Left
+            && (window_state.chrome().resize_edge.is_some()
+                || (!window_state.chrome().decorations_enabled
+                    && modifiers & NEOMACS_SUPER_MASK != 0))
+        {
+            return false;
+        }
+        let (surface_x, surface_y) = window_state.render.mouse_pos;
+        let Some((x, y, frame_id)) =
+            Self::pointer_owner(window_state, surface_x, surface_y).target()
+        else {
+            return false;
+        };
+        let track = match window_state.render.scroll_bar_pressed_at(frame_id, x, y) {
+            Ok(Some(track)) => track,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::error!(?error, "rejecting incoherent scroll-bar press");
+                return false;
+            }
+        };
+        let (grab, event) = ScrollBarGrab::press(
+            toolkit,
+            button,
+            modifiers & NEOMACS_SHIFT_MASK != 0,
+            track,
+            track.along(x, y),
+            observe_platform_now(),
+        );
+        self.scroll_bar_grab = Some(WindowScrollBarGrab {
+            window_id,
+            frame_id,
+            origin: (surface_x - x, surface_y - y),
+            grab,
+        });
+        if let Some(transition) = window_state.focus_from_pointer_press(frame_id) {
+            self.apply_intra_window_focus_transition(transition);
+        }
+        if let Some(event) = event {
+            self.comms
+                .send_input(Self::scroll_bar_input(event, frame_id, modifiers));
+        }
+        true
+    }
+
+    /// Scroll another page for a button held on a trough. Returns when to
+    /// look again.
+    pub(super) fn repeat_held_scroll_bar(&mut self, now: EventTime) -> Option<EventTime> {
+        let modifiers = self.modifiers;
+        let held = self.scroll_bar_grab.as_mut()?;
+        held.grab.repeat_due()?;
+        let Some(glyphs) = self
+            .frame_windows
+            .get_by_winit(held.window_id)
+            .and_then(|window| window.render.glyphs_for_target(held.frame_id))
+        else {
+            self.scroll_bar_grab = None;
+            return None;
+        };
+        let event = held.grab.repeat(now, glyphs);
+        let due = held.grab.repeat_due();
+        if let Some(event) = event {
+            self.comms
+                .send_input(Self::scroll_bar_input(event, held.frame_id, modifiers));
+        }
+        due
+    }
+
+    /// Let go of the bar when its window can no longer see the release.
+    pub(super) fn drop_scroll_bar_grab(&mut self, window_id: WindowId) {
+        self.scroll_bar_grab
+            .take_if(|held| held.window_id == window_id);
+    }
+
     pub(super) fn handle_mouse_input(
         &mut self,
         window_id: WindowId,
@@ -996,6 +1137,9 @@ impl RenderApp {
         button: MouseButton,
     ) {
         self.record_idle_dim_activity(window_id);
+        if self.scroll_bar_takes_button(window_id, state, button) {
+            return;
+        }
         #[cfg(feature = "webview")]
         let captured_release = if state == ElementState::Released {
             self.webview_pointer_capture.take()
@@ -1610,7 +1754,19 @@ impl RenderApp {
             if dirty {
                 window_state.render.mark_dirty();
             }
-            if report == PointerReport::Motion {
+            if let Some(held) = self
+                .scroll_bar_grab
+                .as_mut()
+                .filter(|held| held.window_id == window_id)
+            {
+                // The toolkit's bar holds the pointer: Lisp hears of the
+                // thumb, not of the mouse.
+                if report == PointerReport::Motion {
+                    event = held
+                        .motion((lx, ly))
+                        .map(|event| Self::scroll_bar_input(event, held.frame_id, modifiers));
+                }
+            } else if report == PointerReport::Motion {
                 let position = PointerPosition {
                     x: ev_x,
                     y: ev_y,
