@@ -29907,6 +29907,63 @@ fn layout_frame_rust_renders_overlay_string_glyphless_chars_as_glyphless() {
     );
 }
 
+/// A preedit string and an integer override both select a string glyph,
+/// even when the same Lisp string has already appeared on this row.
+#[test]
+fn overlay_cursor_uses_the_marked_occurrence_after_line_numbers() {
+    for (prefix, property, suffix) in [("", "t", ""), ("abcde", "t", ""), ("abcde", "0", "x")] {
+        let (mut eval, frame_id, buf_id, window) =
+            incr_editing_frame(&format!("{prefix}{suffix}"), 640, 160);
+        eval.buffer_manager_mut()
+            .get_mut(buf_id)
+            .unwrap()
+            .set_buffer_local("display-line-numbers", Value::T);
+        eval.eval_str(&format!(
+            r#"(let ((s (concat "A" (propertize "WX" 'cursor {property}))))
+                 (goto-char {})
+                 (if (> (point) 1)
+                   (overlay-put (make-overlay 1 1) 'before-string s))
+                 (overlay-put (make-overlay (point) (point)) 'before-string s))"#,
+            prefix.len() + 1
+        ))
+        .unwrap();
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let state = engine.last_frame_display_state.as_ref().unwrap();
+        let id = window.0 as i64;
+        let row = &state
+            .window_matrices
+            .iter()
+            .find(|entry| entry.window_id.get() == id)
+            .unwrap()
+            .matrix
+            .rows[0];
+        // All characters here occupy one cell. The selected W is the last
+        // one, irrespective of the number of line-number padding glyphs.
+        let text = &row.glyphs[GlyphArea::Text.index()];
+        let expected = text
+            .iter()
+            .rposition(|g| matches!(g.glyph_type, GlyphType::Char { ch: 'W' }))
+            .unwrap();
+        assert!(expected > prefix.len() + 1);
+        let cursor = state.phys_cursor.as_ref().expect("active cursor");
+        assert_eq!(
+            usize::from(cursor.slot_id.col),
+            expected,
+            "{prefix:?} cursor={property}"
+        );
+        assert_eq!(row.cursor_col, Some(cursor.slot_id.col));
+        let snapshot = eval
+            .frame_manager()
+            .get(frame_id)
+            .unwrap()
+            .redisplay_snapshot(window)
+            .unwrap();
+        assert_eq!(snapshot.phys_cursor.as_ref().unwrap().col, expected as i64);
+        assert_eq!(snapshot.logical_cursor.unwrap().col, expected as i64);
+    }
+}
+
 #[test]
 fn layout_frame_rust_places_cursor_inside_overlay_string_text_run() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();

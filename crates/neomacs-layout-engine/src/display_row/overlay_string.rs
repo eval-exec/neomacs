@@ -8,7 +8,8 @@ use crate::coords::layout_char_pos_from_i64;
 use crate::cursor_source_dependencies::string_properties as get_string_text_properties_table_for_value;
 use crate::display_cursor::{
     CapturedCursorInfo, CapturedCursorPlacement, CapturedCursorSlotWidth,
-    CapturedCursorVisualState, CursorCaptureState, DisplayStringCursorContext,
+    CapturedCursorVisualState, CursorCaptureState, CursorSlotResolutionState,
+    DisplayStringCursorContext, EligibleDisplayStringCursor,
 };
 #[cfg(test)]
 use crate::display_face_policy::BaseFacePolicy;
@@ -42,6 +43,7 @@ use crate::neovm_bridge::{
     LayoutBufferView, OverlayDisplayString, ResolvedFace, RustTextPropAccess,
 };
 use crate::types::{LayoutCharPos0, WindowParams};
+use neomacs_display_protocol::glyph_matrix::{GlyphStringId, GlyphStringSourceId};
 use neomacs_display_protocol::types::Px;
 use neovm_core::buffer::{CharPos0, DisplayColumn};
 use neovm_core::emacs_core::Value;
@@ -865,6 +867,7 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
     }
     let display_string_index = state.source_render.register_display_string(text_value);
     let cursor_context = source_request.cursor_context(point);
+    let mut fallback_row = None;
     let base_face = state.source_render.default_display_string_base_face(
         buffer,
         source_request.origin(),
@@ -901,6 +904,10 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
         // element may be a newline; clipped text uses the bounded discard
         // path below, which can also prove that the stream is exhausted.
         let start_pos = state.progress.row_position();
+        let mut first_glyph = state
+            .source_render
+            .capture_glyph_checkpoint()
+            .text_glyph_count();
         let Some(outcome) = source_context.render_to_text_row_and_emit(
             &mut state.source_render,
             state.face_ids,
@@ -914,15 +921,32 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
         outcome.include_vertical_metrics(state.geometry);
         let overlay_cursor_visual_state = row_context.cursor_visual_state(base_face.face());
         for slot in outcome.source_slots() {
-            capture_overlay_string_cursor_at_slot(
+            let candidate = overlay_string_cursor_at_slot(
                 text_props.as_ref(),
                 slot,
-                state.cursor_info,
                 state.geometry.y(),
                 state.geometry.row(),
                 overlay_cursor_visual_state,
                 cursor_context,
+                |index| {
+                    state.source_render.overlay_cursor_source(
+                        &mut first_glyph,
+                        GlyphStringId::new(LispStringSourceId::OVERLAY_STRING.raw()),
+                        index,
+                    )
+                },
             );
+            if let Some(candidate) = candidate {
+                // GNU set_cursor_from_row stops at the first marked glyph
+                // within one string. A later string can still win the row.
+                if candidate.is_fallback() {
+                    if fallback_row == Some(state.geometry.row()) {
+                        continue;
+                    }
+                    fallback_row = Some(state.geometry.row());
+                }
+                state.cursor_info.capture_display_string_cursor(candidate);
+            }
         }
         let end = outcome.end_position();
         let anchor_lisp_pos = neovm_core::buffer::LispCharPos1::new(anchor_charpos + 1);
@@ -1108,76 +1132,42 @@ fn root_lisp_position_char(source: &crate::display_item::DisplaySourcePosition) 
 
 /// Resolve cursor-property eligibility at the string's source slot and attach
 /// its measured extent before later bidi reordering changes visual placement.
-fn capture_overlay_string_cursor_at_slot(
+fn overlay_string_cursor_at_slot(
     text_props: Option<&neovm_core::buffer::text_props::TextPropertyReadView>,
     slot: &DisplayRowGlyphSlot,
-    cursor_info: &mut CursorCaptureState,
     y: f32,
     display_row_offset: usize,
     visual_state: CapturedCursorVisualState,
     cursor_context: DisplayStringCursorContext,
-) {
-    // Hidden source admission does not expose a hidden string cursor property.
+    source_at: impl FnOnce(usize) -> Option<GlyphStringSourceId>,
+) -> Option<EligibleDisplayStringCursor> {
     if slot.is_left_hscroll_hidden() {
-        return;
+        return None;
     }
-    let Some(char_idx) = root_lisp_position_char(&slot.source()) else {
-        return;
-    };
-    capture_overlay_string_cursor_with_dimensions(
-        text_props,
-        char_idx,
-        cursor_info,
-        slot.x_px(),
-        y,
-        slot.col(),
-        display_row_offset,
-        visual_state,
-        CapturedCursorSlotWidth::Explicit(slot.width_px()),
-        cursor_context,
-        slot.selected_primitive_dimensions(),
-    );
-}
-
-/// Keep explicit string-cursor identity and measured extent together; window
-/// row defaults are not evidence of the selected slot's glyph height.
-#[allow(clippy::too_many_arguments)]
-fn capture_overlay_string_cursor_with_dimensions(
-    text_props: Option<&neovm_core::buffer::text_props::TextPropertyReadView>,
-    char_idx: usize,
-    cursor_info: &mut CursorCaptureState,
-    x: f32,
-    y: f32,
-    col: usize,
-    display_row_offset: usize,
-    visual_state: CapturedCursorVisualState,
-    slot_width: CapturedCursorSlotWidth,
-    cursor_context: DisplayStringCursorContext,
-    logical_dimensions: Option<neovm_core::window::LogicalCursorDimensions>,
-) {
-    let Some(props) = text_props else {
-        return;
-    };
-    let Some(cursor_prop) = props.get_property_at_char_pos(
+    let char_idx = root_lisp_position_char(&slot.source())?;
+    let cursor_prop = text_props?.get_property_at_char_pos(
         CharPos0::new(char_idx),
         Value::symbol(&crate::fixed_symbols::CURSOR_PROPERTY),
-    ) else {
-        return;
-    };
+    )?;
     let mut info = CapturedCursorInfo::from_visual_state(
         visual_state,
         CapturedCursorPlacement {
-            x,
+            x: slot.x_px(),
             y,
             byte_idx: 0,
-            col,
+            col: slot.col(),
             display_row_offset,
-            slot_width,
+            slot_width: CapturedCursorSlotWidth::Explicit(slot.width_px()),
             stretch_like: false,
         },
     );
-    info.logical_dimensions = logical_dimensions;
-    if let Some(candidate) = cursor_context.resolve(cursor_prop, info) {
-        cursor_info.capture_display_string_cursor(candidate);
-    }
+    info.logical_dimensions = slot.selected_primitive_dimensions();
+    info.slot_state = match source_at(char_idx) {
+        Some(source) => CursorSlotResolutionState::DisplayStringGlyph {
+            source,
+            index: char_idx,
+        },
+        None => CursorSlotResolutionState::Resolved,
+    };
+    cursor_context.resolve(cursor_prop, info)
 }

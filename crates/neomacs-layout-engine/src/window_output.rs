@@ -934,6 +934,7 @@ pub(crate) enum TextWindowCursorSlots {
     Unresolved {
         output: DisplaySlotId,
         char_width: f32,
+        state: CursorSlotResolutionState,
     },
     Resolved(ResolvedCursorCoordinatePair),
 }
@@ -945,9 +946,11 @@ impl TextWindowCursorSlots {
         char_width: f32,
     ) -> Self {
         match state {
-            CursorSlotResolutionState::Unresolved => Self::Unresolved {
+            CursorSlotResolutionState::Unresolved
+            | CursorSlotResolutionState::DisplayStringGlyph { .. } => Self::Unresolved {
                 output: slot,
                 char_width,
+                state,
             },
             CursorSlotResolutionState::Resolved => {
                 Self::Resolved(ResolvedCursorCoordinatePair::same(slot))
@@ -1023,12 +1026,17 @@ impl TextWindowCursor {
         let mut display_x = self.x;
         let coordinates = match self.slots {
             TextWindowCursorSlots::Resolved(coordinates) => coordinates,
-            TextWindowCursorSlots::Unresolved { output, char_width } => {
+            TextWindowCursorSlots::Unresolved {
+                output,
+                char_width,
+                state,
+            } => {
                 let request = CursorVisualColumnResolutionRequest::new(
                     self.window_id,
                     output.row as usize,
                     self.charpos,
-                );
+                )
+                .with_slot_state(state);
                 if let Some(placement) =
                     output_builder.resolve_finalized_cursor_placement(request, char_width)
                 {

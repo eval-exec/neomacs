@@ -2472,6 +2472,30 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         self.output_render.capture_current_row_glyph_checkpoint()
     }
 
+    /// Only search the glyphs emitted by this append. An earlier overlay
+    /// may display the very same Lisp string at the same string index.
+    pub(crate) fn overlay_cursor_source(
+        &mut self,
+        first_glyph: &mut usize,
+        string: GlyphStringId,
+        index: usize,
+    ) -> Option<GlyphStringSourceId> {
+        let output = self.output_render.current_row_output();
+        let row = output.current_row_for_render()?;
+        let glyphs = row.glyphs[GlyphArea::Text.index()].get(*first_glyph..)?;
+        for (offset, glyph) in glyphs.iter().enumerate() {
+            if let Some((source, pos)) = glyph.provenance.string_index()
+                && pos == index
+                && row.string_source(source)?.string() == string
+            {
+                // Source slots arrive in logical order, before bidi.
+                *first_glyph += offset + 1;
+                return Some(source);
+            }
+        }
+        None
+    }
+
     /// Recover cursor evidence from an admitted source primitive that hscroll
     /// excluded from hit publication. Only the actual source face is used.
     pub(crate) fn hidden_hscroll_cursor_for_slot(
