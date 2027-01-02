@@ -81,12 +81,11 @@ pub fn workspace_root() -> PathBuf {
 /// which is the reset gesture for a suite that has gone strange.
 ///
 /// `CARGO_TARGET_DIR` is honored first, so a workspace that relocates its
-/// target directory keeps its caches with it.
+/// target directory keeps its caches with it. A relative one is taken from the
+/// workspace root, since a test runs in its crate's directory.
 pub fn melpa_cache_root() -> PathBuf {
-    std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root().join("target"))
-        .join("melpa")
+    let target = std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into());
+    workspace_root().join(target).join("melpa")
 }
 
 /// The outermost ancestor of `path` that carries a checkout marker.

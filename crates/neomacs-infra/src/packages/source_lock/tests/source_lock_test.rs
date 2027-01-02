@@ -810,3 +810,22 @@ fn exwm_frontend_pin_resolves_to_the_pinned_source_and_dependency_closure() {
         "the install plan must end with the root package: {names:?}"
     );
 }
+
+/// The EWM GUI suite builds the pinned compositor from its whole checkout, and
+/// its patch applies to this revision only.
+#[test]
+fn ewm_pin_resolves_to_the_revision_the_suite_patches() {
+    let ewm = crate::packages::locked_melpa_source(crate::packages::EWM_PIN)
+        .expect("ewm has a revision-pinned source lock");
+    assert_eq!(
+        ewm.upstream_repository(),
+        "https://codeberg.org/ezemtsov/ewm"
+    );
+    // The author's mirror serves the same commit.
+    assert_eq!(ewm.repository(), "https://github.com/ezemtsov/ewm");
+    assert_eq!(ewm.revision(), ewm.upstream_revision());
+    assert_eq!(
+        ewm.upstream_revision(),
+        "cdc46d5a642a413cb6966c66f01965701c08c71f"
+    );
+}

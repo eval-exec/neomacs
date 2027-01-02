@@ -116,6 +116,22 @@ impl DisplaySession {
             _held_directory: None,
         }
     }
+
+    /// The session of an editor that is its own compositor: no display, and
+    /// Mesa's software Vulkan driver as the only one. `None` when no Vulkan
+    /// loader variable names that driver.
+    #[cfg(target_os = "linux")]
+    pub fn software_rendering_only() -> Option<Self> {
+        let named =
+            ["VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"].map(std::env::var_os);
+        let driver = lavapipe_icd(named.iter().flatten().map(|files| files.as_os_str()))?
+            .into_os_string()
+            .into_string()
+            .ok()?;
+        let mut session = Self::current_desktop();
+        session.env = only_vulkan_driver(driver);
+        Some(session)
+    }
 }
 
 impl Drop for DisplaySession {
@@ -683,12 +699,19 @@ fn xvfb_lavapipe_icd(
     if keep_caller_selection {
         return None;
     }
+    lavapipe_icd([driver_files, icd_files].into_iter().flatten())
+}
+
+/// The lavapipe manifest for this architecture that FILES, the values of
+/// Vulkan loader variables in order of priority, name first.
+#[cfg(target_os = "linux")]
+fn lavapipe_icd<'a>(files: impl IntoIterator<Item = &'a std::ffi::OsStr>) -> Option<PathBuf> {
     let architecture = match std::env::consts::ARCH {
         "x86" => "i686",
         architecture => architecture,
     };
     let host_manifest = format!("lvp_icd.{architecture}.json");
-    for files in [driver_files, icd_files].into_iter().flatten() {
+    for files in files {
         // Keep the modern loader variable's priority, but never load a
         // foreign-architecture manifest just because it occurs first.
         for name in [host_manifest.as_str(), "lvp_icd.json"] {
@@ -702,6 +725,15 @@ fn xvfb_lavapipe_icd(
     None
 }
 
+/// DRIVER alone: with these set, the loader ignores `VK_ADD_DRIVER_FILES` too.
+#[cfg(target_os = "linux")]
+fn only_vulkan_driver(driver: String) -> Vec<(String, String)> {
+    vec![
+        ("VK_DRIVER_FILES".to_owned(), driver.clone()),
+        ("VK_ICD_FILENAMES".to_owned(), driver),
+    ]
+}
+
 #[cfg(target_os = "linux")]
 fn xvfb_vulkan_environment() -> Vec<(String, String)> {
     let driver_files = std::env::var_os("VK_DRIVER_FILES");
@@ -710,10 +742,7 @@ fn xvfb_vulkan_environment() -> Vec<(String, String)> {
     let selected = xvfb_lavapipe_icd(driver_files.as_deref(), icd_files.as_deref(), keep);
     if let Some(path) = selected {
         return match path.into_os_string().into_string() {
-            Ok(path) => vec![
-                ("VK_DRIVER_FILES".to_owned(), path.clone()),
-                ("VK_ICD_FILENAMES".to_owned(), path),
-            ],
+            Ok(path) => only_vulkan_driver(path),
             Err(_) => {
                 eprintln!(
                     "neomacs-infra: owned Xvfb lavapipe ICD path is not UTF-8; keeping caller Vulkan settings"

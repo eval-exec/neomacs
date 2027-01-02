@@ -1173,8 +1173,9 @@ fn every_exact_package_has_a_complete_acyclic_source_plan() {
     // drops rows, not against deliberate lock changes.  831 is 799 plus the
     // 32 emacs-taf rows added to the lock in 00f9a747d7, plus the two EXWM
     // GUI suite pins (xelb, exwm), minus the two removed 404 etaf packages
-    // (etaf-salvage, etaf-solitaire) dropped in 53a6573fa2.
-    expect_test::expect!["831"].assert_eq(&sources.len().to_string());
+    // (etaf-salvage, etaf-solitaire) dropped in 53a6573fa2.  832 adds the EWM
+    // GUI suite pin (ewm).
+    expect_test::expect!["832"].assert_eq(&sources.len().to_string());
 
     for source in sources {
         let package = source.package();

@@ -37,11 +37,11 @@ const FIND_VISIBLE_GUI: &str = r#"
   (and neomacsclient-test-frame t))
 "#;
 
-struct OwnedChild(Child);
+pub(crate) struct OwnedChild(pub(crate) Child);
 
 impl OwnedChild {
     /// Bound child completion while retaining ownership for panic cleanup.
-    fn wait(&mut self, description: &str, artifacts: &Path) -> ExitStatus {
+    pub(crate) fn wait(&mut self, description: &str, artifacts: &Path) -> ExitStatus {
         self.wait_until(
             description,
             artifacts,
@@ -317,6 +317,15 @@ impl Drop for InheritedWaylandDescriptor<'_> {
     }
 }
 
+/// What the daemon alone gets, beyond the environment its clients share.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DaemonStartup<'s> {
+    /// Set after the isolation pins.
+    pub(crate) environment: &'s [(&'s str, String)],
+    /// Arguments after `-Q --fg-daemon`.
+    pub(crate) arguments: &'s [OsString],
+}
+
 pub(crate) struct Fixture<'a> {
     daemon: OwnedChild,
     display: &'a DisplaySession,
@@ -361,20 +370,20 @@ impl<'a> Fixture<'a> {
             display_environment,
             display_selection,
             inherited_descriptor,
-            &[],
+            DaemonStartup::default(),
         )
     }
 
-    /// As [`Self::with_display_environment`], with `daemon_environment` set
-    /// on the daemon only, after the isolation pins.
-    fn spawn(
+    /// As [`Self::with_display_environment`], with what STARTUP adds to the
+    /// daemon only.
+    pub(crate) fn spawn(
         display: &'a DisplaySession,
         isolation: &Path,
         artifacts: neomacs_test_env::TestScratchDir,
         display_environment: Vec<(String, String)>,
         display_selection: DisplaySelection,
         inherited_descriptor: Option<BorrowedFd<'_>>,
-        daemon_environment: &[(&str, String)],
+        startup: DaemonStartup<'_>,
     ) -> Self {
         let root = neomacs_infra::workspace_root();
         for name in ["home", "tmp", "runtime", "config", "data", "cache"] {
@@ -412,8 +421,9 @@ impl<'a> Fixture<'a> {
             &root,
         );
         command
-            .envs(daemon_environment.iter().map(|(key, value)| (*key, value)))
+            .envs(startup.environment.iter().map(|(key, value)| (*key, value)))
             .args(["-Q", "--fg-daemon=gui-client-test"])
+            .args(startup.arguments)
             .env("NEOMACS_LOG_FILE", artifacts.join("daemon.log"))
             .stdin(Stdio::null())
             .stdout(File::create(artifacts.join("daemon.stdout")).unwrap())
@@ -761,9 +771,25 @@ impl<'a> Fixture<'a> {
         });
     }
 
+    /// Ask the daemon to exit and wait for it. The client's own status says
+    /// nothing, the server hangs up on it.
+    pub(crate) fn kill_emacs(&mut self) -> ExitStatus {
+        let mut client = OwnedChild(
+            self.client_command()
+                .args(["-w", "5", "-e", "(kill-emacs)"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("ask the daemon to exit"),
+        );
+        client.wait("client of kill-emacs", &self.artifacts);
+        self.daemon.wait("daemon exit", &self.artifacts)
+    }
+
     /// Await an observable condition while treating an exited daemon as an
     /// immediate failure rather than consuming the whole timeout.
-    fn wait_for(&mut self, description: &str, mut condition: impl FnMut(&Self) -> bool) {
+    pub(crate) fn wait_for(&mut self, description: &str, mut condition: impl FnMut(&Self) -> bool) {
         let deadline = neomacs_gui_tests::HangCap::new(DEADLINE);
         loop {
             assert!(
@@ -1954,7 +1980,10 @@ fn daemon_opens_a_wayland_display_that_starts_after_it() {
         vec![("WAYLAND_DISPLAY".to_owned(), NAME.to_owned())],
         DisplaySelection::FromEnvironment,
         None,
-        &[("NEOMACS_DIAGNOSTICS_PORT", port.to_string())],
+        DaemonStartup {
+            environment: &[("NEOMACS_DIAGNOSTICS_PORT", port.to_string())],
+            ..DaemonStartup::default()
+        },
     );
     fixture.wait_for_socket();
     fixture.assert_boot_identity();
@@ -2046,7 +2075,7 @@ fn late_wayland_frame_takes_the_size_the_compositor_dictates() {
         vec![("WAYLAND_DISPLAY".to_owned(), NAME.to_owned())],
         DisplaySelection::FromEnvironment,
         None,
-        &[],
+        DaemonStartup::default(),
     );
     fixture.wait_for_socket();
     let weston = neomacs_infra::display::start_weston_with_desktop(
@@ -2110,7 +2139,7 @@ fn late_wayland_frame_does_not_wait_for_a_compositor_that_waits_for_lisp() {
         vec![("WAYLAND_DISPLAY".to_owned(), NAME.to_owned())],
         DisplaySelection::FromEnvironment,
         None,
-        &[],
+        DaemonStartup::default(),
     );
     fixture.wait_for_socket();
     let weston = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
@@ -2211,7 +2240,7 @@ fn late_wayland_daemon_rejects_stale_socket_and_mismatched_display_and_exits_cle
         vec![("WAYLAND_DISPLAY".to_owned(), display_name.clone())],
         DisplaySelection::FromEnvironment,
         None,
-        &[],
+        DaemonStartup::default(),
     );
     fixture.wait_for_socket();
     fixture.assert_boot_identity();
@@ -2293,7 +2322,7 @@ fn late_connection_leaves_the_initial_frame_on_its_own_terminal() {
         vec![("WAYLAND_DISPLAY".to_owned(), NAME.to_owned())],
         DisplaySelection::FromEnvironment,
         None,
-        &[],
+        DaemonStartup::default(),
     );
     fixture.wait_for_socket();
     fixture.assert_boot_identity();
