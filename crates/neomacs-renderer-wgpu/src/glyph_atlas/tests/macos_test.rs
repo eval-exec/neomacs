@@ -727,7 +727,7 @@ fn text_without_antialiasing_has_no_partial_coverage() {
     let (font, name) = monaco();
     let mut native = NativeRasterizer::default();
     let mut partial = |antialias| {
-        native.set_antialias(antialias);
+        let _ = native.set_antialias(antialias);
         ['m', 'g', 'O'].map(|ch| {
             let key = key(&font, ch, 24.0);
             let mask = native
@@ -747,7 +747,10 @@ fn text_without_antialiasing_has_no_partial_coverage() {
 fn text_without_antialiasing_has_no_synthetic_bold() {
     let (font, name) = monaco();
     let mut native = NativeRasterizer::default();
-    native.set_antialias(TextAntialias::Off);
+    assert_eq!(
+        native.set_antialias(TextAntialias::Off),
+        RasterOptionChange::Invalidated
+    );
     let mut mask = |synthesis| {
         native
             .rasterize(&font, &name, key(&font, 'm', 24.0), &[], synthesis)
@@ -765,8 +768,9 @@ fn text_without_antialiasing_has_no_synthetic_bold() {
 fn thin_font_smoothing_applies_style_16_and_invalidates_cache() {
     let (font, name) = monaco();
     let mut native = NativeRasterizer::default();
-    assert!(
-        !native.set_smoothing(FontSmoothing::Default),
+    assert_eq!(
+        native.set_smoothing(FontSmoothing::Default),
+        RasterOptionChange::Unchanged,
         "setting the already-active default smoothing must not invalidate"
     );
     let default_sum: u64 = ['m', 'g', 'O']
@@ -785,16 +789,19 @@ fn thin_font_smoothing_applies_style_16_and_invalidates_cache() {
         .last_observed_smoothing_style()
         .expect("CoreGraphics must export CGContextGetFontSmoothingStyle on macOS");
     assert_ne!(
-        default_style, THIN_FONT_SMOOTHING_STYLE,
+        default_style,
+        FontSmoothingStyle::THIN,
         "default smoothing must not configure thin style 16 on the production raster context"
     );
 
-    assert!(
+    assert_eq!(
         native.set_smoothing(FontSmoothing::Thin),
+        RasterOptionChange::Invalidated,
         "switching to thin smoothing must invalidate cached masks"
     );
-    assert!(
-        !native.set_smoothing(FontSmoothing::Thin),
+    assert_eq!(
+        native.set_smoothing(FontSmoothing::Thin),
+        RasterOptionChange::Unchanged,
         "re-applying thin smoothing must not invalidate again"
     );
     let thin_sum: u64 = ['m', 'g', 'O']
@@ -811,7 +818,7 @@ fn thin_font_smoothing_applies_style_16_and_invalidates_cache() {
         .sum();
     assert_eq!(
         native.last_observed_smoothing_style(),
-        Some(THIN_FONT_SMOOTHING_STYLE),
+        Some(FontSmoothingStyle::THIN),
         "production rasterization path must apply style 16 when FontSmoothing::Thin is active"
     );
     assert!(
@@ -819,7 +826,10 @@ fn thin_font_smoothing_applies_style_16_and_invalidates_cache() {
         "expected thin smoothing coverage ({thin_sum}) to be non-empty and no thicker than default ({default_sum})"
     );
 
-    assert!(native.set_smoothing(FontSmoothing::Default));
+    assert_eq!(
+        native.set_smoothing(FontSmoothing::Default),
+        RasterOptionChange::Invalidated
+    );
     let _ = native
         .rasterize(
             &font,
@@ -833,5 +843,48 @@ fn thin_font_smoothing_applies_style_16_and_invalidates_cache() {
         native.last_observed_smoothing_style(),
         Some(default_style),
         "switching back to FontSmoothing::Default must restore default context smoothing style"
+    );
+}
+
+#[test]
+fn raster_scratch_reuses_normal_capacity_and_shrinks_after_oversized_glyph() {
+    let (font, name) = monaco();
+    let mut native = NativeRasterizer::default();
+
+    // Ordinary glyph warms reusable scratch buffers.
+    let small = native
+        .rasterize(
+            &font,
+            &name,
+            key(&font, 'W', 24.0),
+            &[],
+            FontSynthesis::None,
+        )
+        .expect("ordinary glyph");
+    assert!(small.width > 0 && small.height > 0);
+    let (warm_px_cap, warm_mask_cap) = native.scratch.capacities();
+    assert!(warm_px_cap > 0 && warm_px_cap <= MAX_RETAINED_SCRATCH_PIXEL_BYTES);
+    assert!(warm_mask_cap > 0 && warm_mask_cap <= MAX_RETAINED_SCRATCH_MASK_BYTES);
+
+    // Oversized glyph (>256 KiB RGBA) must still render cleanly and shrink the
+    // retained scratch buffers back down afterward instead of pinning megabytes.
+    let huge = native
+        .rasterize(
+            &font,
+            &name,
+            key(&font, 'W', 400.0),
+            &[],
+            FontSynthesis::None,
+        )
+        .expect("oversized glyph");
+    assert!(huge.width > 100 && huge.height > 100);
+    let (post_px_cap, post_mask_cap) = native.scratch.capacities();
+    assert!(
+        post_px_cap <= MAX_RETAINED_SCRATCH_PIXEL_BYTES,
+        "oversized glyph must not pin pixel scratch capacity ({post_px_cap} > {MAX_RETAINED_SCRATCH_PIXEL_BYTES})"
+    );
+    assert!(
+        post_mask_cap <= MAX_RETAINED_SCRATCH_MASK_BYTES,
+        "oversized glyph must not pin mask scratch capacity ({post_mask_cap} > {MAX_RETAINED_SCRATCH_MASK_BYTES})"
     );
 }

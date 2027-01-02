@@ -2795,7 +2795,7 @@ impl WgpuGlyphAtlas {
     /// and `ns-use-thin-smoothing`). A change drops the masks made so far.
     #[cfg(target_os = "macos")]
     pub fn set_appkit_text_raster_options(&mut self, options: AppKitTextRasterOptions) {
-        if self.native_rasterizer.set_options(options) {
+        if self.native_rasterizer.set_options(options).invalidated() {
             self.clear();
         }
     }

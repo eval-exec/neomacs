@@ -122,10 +122,10 @@ fn ordinary_unicode_and_ascii_use_the_same_selected_device_grid() {
                 let width = service.char_width_for_realized_face(ch, selection);
                 let space = service.char_width_for_realized_face(' ', selection);
                 assert_eq!(width, space, "{ch:?}, size {size}, scale {scale}");
-                let entries = service.char_cache.len();
+                let entries = service.realized_face_caches.char_widths.len();
                 assert_eq!(service.char_width_for_realized_face(ch, selection), width);
                 assert_eq!(
-                    service.char_cache.len(),
+                    service.realized_face_caches.char_widths.len(),
                     entries,
                     "existing cache owns reuse"
                 );
@@ -149,7 +149,8 @@ fn device_glyph_character_cache_is_partitioned_by_scale_and_cleared_on_font_refr
     let original_key = (service.intern_realized_face_key(selection), '\u{f48a}');
     assert_eq!(
         service
-            .char_cache
+            .realized_face_caches
+            .char_widths
             .get(&original_key)
             .map(|entry| entry.value),
         Some(first)
@@ -157,22 +158,32 @@ fn device_glyph_character_cache_is_partitioned_by_scale_and_cleared_on_font_refr
     service.set_device_scale(neomacs_display_protocol::geometry::DeviceScale::new(1.75).unwrap());
     let scaled_key = (service.intern_realized_face_key(selection), '\u{f48a}');
     assert_ne!(original_key, scaled_key);
-    assert!(!service.char_cache.contains_key(&scaled_key));
+    assert!(
+        !service
+            .realized_face_caches
+            .char_widths
+            .contains_key(&scaled_key)
+    );
     let scaled = service.char_width_for_realized_face('\u{f48a}', selection);
     assert_eq!(scaled, service.char_width_for_realized_face(' ', selection));
     assert_eq!(
         service
-            .char_cache
+            .realized_face_caches
+            .char_widths
             .get(&original_key)
             .map(|entry| entry.value),
         Some(first)
     );
     assert_eq!(
-        service.char_cache.get(&scaled_key).map(|entry| entry.value),
+        service
+            .realized_face_caches
+            .char_widths
+            .get(&scaled_key)
+            .map(|entry| entry.value),
         Some(scaled)
     );
     service.clear_caches();
-    assert!(service.char_cache.is_empty());
+    assert!(service.realized_face_caches.char_widths.is_empty());
     assert_eq!(
         service.char_width_for_realized_face('\u{f48a}', selection),
         scaled
