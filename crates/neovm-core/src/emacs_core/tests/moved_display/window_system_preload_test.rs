@@ -24,8 +24,8 @@
 //! This port answers **yes** to (1): `x-create-frame` is registered, and
 //! `loadup.el` takes that branch exactly as GNU does.  It answers **none** to
 //! (2): there is no `neo` branch, because `term/neo-win.el` is a GUI-runtime
-//! concern (it opens with `(unless (featurep 'neomacs) (error ...))`, and
-//! `neomacs` is not provided in a dumped batch image).
+//! concern.  The build does say which one it has: `(featurep 'neo)` is t in
+//! the dumped image, as `(featurep 'pgtk)` is in GNU's pgtk build.
 //!
 //! Measured over the 1972 names of ledger 178's deleted seed tables, against
 //! GNU Emacs 31.0.90 `-Q --batch` built three ways -- `--with-x-toolkit=gtk3`,
@@ -407,9 +407,13 @@ fn the_gui_terminal_layer_adds_documentation_and_never_rewrites_it() {
 /// 305-line block of renderer knobs (`:420`-`:724` of 728) that GNU's
 /// window-system files have no counterpart for.  And `window-system` non-nil
 /// in a batch image is the recurring "invented Rust default" of this campaign
-/// wearing a new hat: `crates/neovm-core/src/emacs_core/lisp/load/mod.rs:4627-4637` derives it
-/// from `(featurep 'neomacs)`, so providing the feature at dump time makes a
-/// batch session claim a GUI.
+/// wearing a new hat: image loading derived it from `(featurep 'neomacs)`, so
+/// providing the feature at dump time made a batch session claim a GUI.
+///
+/// **That last cost is gone.**  The build now provides `neo` and `neomacs`
+/// before loadup, as GNU's provides `pgtk`, and image loading no longer reads a
+/// session's window system off `features`.  The branch itself is still
+/// declined, for the other costs.
 ///
 /// What the price actually costs a caller was measured rather than assumed.
 /// Over eight window-system predicates -- `window-system`,
@@ -431,8 +435,8 @@ fn the_gui_terminal_layer_adds_documentation_and_never_rewrites_it() {
 /// Ledger 189.  This test pins a state that is NOT GNU parity on two rows, and
 /// says so: `display-format-alist` and the `[drag-n-drop]` binding are things
 /// GNU's dump has and this one does not.  It exists so the decline cannot
-/// drift -- flipping `(featurep 'neomacs)` at dump time turns it red, and
-/// whoever does that has to read this entry first.  RED under the prototype,
+/// drift -- loading `term/neo-win` at dump time turns it red, and whoever does
+/// that has to read this entry first.  RED under the prototype,
 /// which is the negative control for every row above:
 ///
 /// ```text
@@ -444,8 +448,8 @@ fn this_build_answers_gnus_second_loadup_question_with_no_branch_at_all() {
     crate::test_utils::init_test_tracing();
     let result = runtime_startup_eval_one(
         "(list
-           ;; What the seventh branch would need, and what it would flip.
-           (featurep 'neomacs)
+           ;; What the seventh branch would test, and what it would flip.
+           (featurep 'neo)
            (featurep 'term/neo-win)
            ;; GNU has no `easy-mmode' in any dump; `term/neo-win.el' would
            ;; bring one.
@@ -465,7 +469,7 @@ fn this_build_answers_gnus_second_loadup_question_with_no_branch_at_all() {
            (and (fboundp 'x-create-frame) t)
            (featurep 'term/common-win))",
     );
-    assert_eq!(result, "OK (nil nil nil nil nil nil nil t t)");
+    assert_eq!(result, "OK (t nil nil nil nil nil nil t t)");
 }
 
 /// The other half of ledger 179's handed-over question, sized: this build

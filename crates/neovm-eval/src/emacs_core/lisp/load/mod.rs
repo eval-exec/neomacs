@@ -8,6 +8,7 @@ use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::eval::VariableView;
 use crate::emacs_core::eval::hooks_proof::EvalHooksInstalled;
 use crate::emacs_core::eval::keymap_lookup::is_list_keymap;
+use neovm_value::display_vocab::WindowSystemKind;
 use neovm_value::error::{EvalError, Flow, FlowRef, signal};
 use neovm_value::error::{LispCondition, signal_error_with_arg};
 use neovm_value::foreign_bytes::ForeignBytes;
@@ -6356,24 +6357,29 @@ pub fn normalize_final_dump_runtime_surface(
     Ok(())
 }
 
-fn bootstrap_runtime_window_system_symbol(eval: &mut super::eval::Context) -> Option<Value> {
-    if eval.feature_present("neomacs")
-        || eval.feature_present(crate::emacs_core::eval::lifecycle::gui_window_system_symbol())
-    {
-        Some(Value::symbol(
-            crate::emacs_core::eval::lifecycle::gui_window_system_symbol(),
-        ))
-    } else if eval.feature_present("x") {
-        Some(Value::symbol("x"))
+/// The window system of the session that a caller of the cached bootstrap asks
+/// for by naming the features of a graphical build.
+///
+/// This reads the request, never `features`: that list says which window system
+/// the build has, in a batch session too.
+fn requested_session_window_system(extra_features: &[&str]) -> Option<WindowSystemKind> {
+    let asks_for = |name: &str| extra_features.contains(&name);
+    if asks_for("neomacs") || asks_for(WindowSystemKind::Neo.name()) {
+        Some(WindowSystemKind::Neo)
+    } else if asks_for(WindowSystemKind::X.name()) {
+        Some(WindowSystemKind::X)
     } else {
         None
     }
 }
 
-fn restore_cached_runtime_window_system_surface(eval: &mut super::eval::Context) {
-    let Some(window_system) = bootstrap_runtime_window_system_symbol(eval) else {
-        return;
-    };
+/// Make an activated bootstrap evaluator look like a session on WINDOW_SYSTEM.
+///
+/// A dumped image does not do this.  GNU's `init_display` starts from nil and
+/// sets `initial-window-system` from the display it opens
+/// (`src/dispnew.c:7208-7313`), and the editor's own startup does the same.
+fn enter_window_system_session(eval: &mut super::eval::Context, window_system: WindowSystemKind) {
+    let window_system = Value::symbol(window_system.name());
 
     let frame_id = if let Some(frame_id) = eval.frames.selected_frame().map(|frame| frame.id) {
         Some(frame_id)
@@ -6589,7 +6595,6 @@ fn preactivate_cached_bootstrap_eval_pure(
     clear_runtime_loader_state(eval);
     clear_transient_runtime_features(eval);
     ensure_startup_compat_variables(eval, project_root);
-    restore_cached_runtime_window_system_surface(eval);
     // GNU subr.el defines this as 0 in the dumped image.  Bootstrap/loading
     // code may have consumed gensyms before pdump serialization; do not expose
     // that transient construction state to runtime Lisp.
@@ -7895,6 +7900,20 @@ pub fn bootstrap_evaluator_cached_with_features(
 }
 
 pub fn bootstrap_evaluator_cached_at_path(
+    extra_features: &[&str],
+    dump_path: &Path,
+    proof: EvalHooksInstalled,
+) -> Result<super::eval::Context, BootstrapError> {
+    let mut eval = activated_bootstrap_evaluator(extra_features, dump_path, proof)?;
+    if let Some(window_system) = requested_session_window_system(extra_features) {
+        enter_window_system_session(&mut eval, window_system);
+    }
+    Ok(eval)
+}
+
+/// Load the bootstrap image at DUMP_PATH, or build it from source, and activate
+/// it.
+fn activated_bootstrap_evaluator(
     extra_features: &[&str],
     dump_path: &Path,
     proof: EvalHooksInstalled,

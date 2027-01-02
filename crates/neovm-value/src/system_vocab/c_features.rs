@@ -36,6 +36,10 @@
 //!
 //! Ledger 192.
 
+use strum::IntoEnumIterator;
+
+use crate::display_vocab::WindowSystemKind;
+
 /// What decides, in GNU's C, whether the `Fprovide` runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GnuGuard {
@@ -435,12 +439,41 @@ pub fn gnu_c_features() -> [GnuCFeature; 30] {
     ]
 }
 
-/// The C-level features this build advertises, newest-provided first, which is
-/// the order `features` reads in.
+/// A feature that names this editor, where GNU has no row to answer with.
+///
+/// Every GNU window system ends its `syms_of_*` with an `Fprovide` of its own
+/// name (`Fprovide (Qpgtk, Qnil)`, `src/pgtkterm.c:7557`).  That runs before the
+/// dump, so `(featurep 'pgtk)` says which window system a build has in every
+/// session: batch, terminal and daemon too.  Which window system a session or
+/// a frame uses is another question, and `initial-window-system` and `framep`
+/// answer it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter)]
+pub enum NeomacsFeature {
+    /// The window system of this build, named as its frames name it.
+    WindowSystem,
+    /// The editor itself.
+    Editor,
+}
+
+impl NeomacsFeature {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::WindowSystem => WindowSystemKind::Neo.name(),
+            Self::Editor => "neomacs",
+        }
+    }
+}
+
+/// The features this build has before any Lisp runs, newest-provided first,
+/// which is the order `features` reads in.  Neomacs' own come first, so GNU's
+/// keep their relative order.
 pub fn initial_feature_names() -> Vec<&'static str> {
-    gnu_c_features()
+    let gnu = gnu_c_features()
         .into_iter()
         .filter(|feature| feature.here.provided())
-        .map(|feature| feature.name)
+        .map(|feature| feature.name);
+    NeomacsFeature::iter()
+        .map(NeomacsFeature::name)
+        .chain(gnu)
         .collect()
 }

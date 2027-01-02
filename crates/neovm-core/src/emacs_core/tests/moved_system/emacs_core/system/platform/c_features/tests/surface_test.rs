@@ -245,7 +245,7 @@ fn dbusbind_row_follows_the_libdbus_probe() {
 fn the_derived_list_keeps_gnus_relative_order() {
     crate::test_utils::init_test_tracing();
     let names = crate::emacs_core::c_features::initial_feature_names();
-    let mut expected = vec!["threads"];
+    let mut expected = vec!["neo", "neomacs", "threads"];
     std::cfg_select! {
         feature = "xwidgets" => {
             // GNU's table puts xwidget-internal immediately after threads
