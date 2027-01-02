@@ -4618,3 +4618,27 @@ fn set_visibility_returns_typed_outcomes_for_live_pending_and_unknown_frames() {
         WindowVisibility::Iconified
     );
 }
+
+/// A tool bar that comes or goes changes the size of the window before the
+/// resize event tells. A frame drawn in between must find a surface of that
+/// size: the renderer aborts on a target that its texture does not match.
+#[test]
+fn a_frame_is_drawn_on_a_surface_of_the_size_the_window_has() {
+    let old = PhysicalSize::new(1200, 672);
+    let new = PhysicalSize::new(1200, 632);
+    let empty = PhysicalSize::new(1200, 0);
+    for (sync, window, expected) in [
+        (SurfaceConfigSync::Configured, old, None),
+        (SurfaceConfigSync::Configured, new, Some(new)),
+        (SurfaceConfigSync::NeedsConfigure, old, Some(old)),
+        (SurfaceConfigSync::NeedsConfigure, new, Some(new)),
+        (SurfaceConfigSync::Configured, empty, None),
+        (SurfaceConfigSync::NeedsConfigure, empty, Some(old)),
+    ] {
+        assert_eq!(
+            sync.size_before_draw(old, window),
+            expected,
+            "{sync:?} {window:?}"
+        );
+    }
+}
