@@ -49,7 +49,7 @@ fn swash_replay_for(identity: &ResolvedFontIdentity) -> FontReplay {
 fn service_construction() {
     let svc = make_svc();
     assert!(svc.ascii_cache.is_empty());
-    assert!(svc.char_cache.is_empty());
+    assert!(svc.realized_face_caches.char_widths.is_empty());
     assert!(svc.metrics_cache.is_empty());
 }
 
@@ -219,7 +219,7 @@ fn symbol_font_policy_tracks_the_live_char_script_table_and_invalidates_char_cac
 
     let selection = RealizedFaceFontSelection::new("monospace", 400, false, 13.0);
     let cache_key = svc.intern_realized_face_key(selection);
-    svc.char_cache.insert(
+    svc.realized_face_caches.char_widths.insert(
         (cache_key, '▶'),
         OrderStamped {
             value: 13.0,
@@ -237,7 +237,7 @@ fn symbol_font_policy_tracks_the_live_char_script_table_and_invalidates_char_cac
         "an unrelated char-table write must not change font selection"
     );
     assert_eq!(
-        svc.char_cache.len(),
+        svc.realized_face_caches.char_widths.len(),
         1,
         "an unrelated char-table write must retain font caches"
     );
@@ -245,7 +245,7 @@ fn symbol_font_policy_tracks_the_live_char_script_table_and_invalidates_char_cac
     eval.eval_str("(set-char-table-range char-script-table #x2800 'symbol)")
         .expect("extend the live symbol classification");
     assert!(svc.synchronize_symbol_font_policy(true, table).changed());
-    assert!(svc.char_cache.is_empty());
+    assert!(svc.realized_face_caches.char_widths.is_empty());
     assert!(svc.symbol_font_policy.uses_primary_font_for('\u{2800}'));
 
     assert!(svc.synchronize_symbol_font_policy(false, table).changed());
@@ -290,43 +290,114 @@ fn intern_realized_face_key_distinguishes_complete_selection_and_reclaims_pruned
     );
 
     // Seed caches keyed by RealizedFaceKeyId, then advance face epochs on
-    // frame 1 and verify retired interner entries, slot capacity, and
-    // notdef_fallback_cache stay bounded while surviving IDs stay valid.
+    // frame 1 and verify retired interner entries, slot capacity, and all
+    // realized-face caches stay bounded while stale handles cannot alias
+    // recycled slots.
     svc.set_realized_fontset_context(1, 1);
-    svc.notdef_fallback_cache.insert(fontset_id, (None, 13.0));
-    svc.notdef_fallback_cache.insert(base_id, (None, 13.0));
+    svc.realized_face_caches
+        .notdef_fallbacks
+        .insert(fontset_id, (None, 13.0));
+    svc.realized_face_caches
+        .notdef_fallbacks
+        .insert(base_id, (None, 13.0));
+    svc.realized_face_caches.text_extents.insert(
+        (fontset_id, '漢'),
+        OrderStamped {
+            value: None,
+            fallback: None,
+        },
+    );
+    svc.realized_face_caches.insert_cluster(
+        fontset_id,
+        "e\u{0301}",
+        CachedCluster {
+            value: None,
+            fallbacks: Vec::new(),
+        },
+        64,
+    );
 
-    let baseline_live = svc.realized_face_keys.live_len();
-    let baseline_slots = svc.realized_face_keys.slot_capacity_len();
+    let baseline_live = svc.realized_face_caches.keys.live_len();
+    let baseline_slots = svc.realized_face_caches.keys.slot_capacity_len();
     assert_eq!(baseline_live, 4);
     assert_eq!(baseline_slots, 4);
 
+    let mut prev_id = fontset_id;
     for epoch in 2..=10 {
         svc.set_realized_fontset_context(1, epoch);
         assert_eq!(
-            svc.notdef_fallback_cache.len(),
+            svc.realized_face_caches.notdef_fallbacks.len(),
             1,
             "epoch {epoch} must prune previous frame-1 notdef fallback entries"
         );
-        assert!(svc.notdef_fallback_cache.contains_key(&base_id));
+        assert!(svc.realized_face_caches.text_extents.is_empty());
+        assert_eq!(svc.realized_face_caches.resolved_cluster_entries, 0);
+        assert!(
+            svc.realized_face_caches
+                .notdef_fallbacks
+                .contains_key(&base_id)
+        );
+        assert!(
+            svc.realized_face_caches.keys.fontset_of(prev_id).is_none(),
+            "stale handle must not resolve after its slot was pruned"
+        );
         let epoch_id = svc.intern_realized_face_key(base.with_fontset(1, 7, epoch));
-        svc.notdef_fallback_cache.insert(epoch_id, (None, 13.0));
         assert_eq!(
-            svc.realized_face_keys.live_len(),
+            epoch_id.index, prev_id.index,
+            "pruned slot index must be recycled"
+        );
+        assert!(
+            epoch_id.generation > prev_id.generation,
+            "recycled slot must advance generation to prevent ABA aliasing"
+        );
+        assert_ne!(epoch_id, prev_id);
+        assert!(
+            svc.realized_face_caches.keys.fontset_of(prev_id).is_none(),
+            "stale handle must remain invalid even after its slot is reused"
+        );
+        svc.realized_face_caches
+            .notdef_fallbacks
+            .insert(epoch_id, (None, 13.0));
+        svc.realized_face_caches.text_extents.insert(
+            (epoch_id, '漢'),
+            OrderStamped {
+                value: None,
+                fallback: None,
+            },
+        );
+        svc.realized_face_caches.insert_cluster(
+            epoch_id,
+            "e\u{0301}",
+            CachedCluster {
+                value: None,
+                fallbacks: Vec::new(),
+            },
+            64,
+        );
+        assert_eq!(
+            svc.realized_face_caches.keys.live_len(),
             baseline_live,
             "advancing face epoch must reclaim retired interned face keys"
         );
         assert_eq!(
-            svc.realized_face_keys.slot_capacity_len(),
+            svc.realized_face_caches.keys.slot_capacity_len(),
             baseline_slots,
             "advancing face epoch must recycle pruned interner slots"
         );
+        prev_id = epoch_id;
     }
 
     // Surviving entries outside frame 1 must keep their exact original IDs.
     assert_eq!(svc.intern_realized_face_key(base), base_id);
     assert_eq!(svc.intern_realized_face_key(with_fontset_name), named_id);
     assert_eq!(svc.intern_realized_face_key(with_charset), charset_id);
+
+    // Clearing all caches must advance the interner's base generation so fresh
+    // handles never alias handles issued before the reset.
+    svc.clear_caches();
+    let post_clear_base_id = svc.intern_realized_face_key(base);
+    assert_ne!(post_clear_base_id, base_id);
+    assert!(post_clear_base_id.generation > prev_id.generation);
 }
 
 #[test]
@@ -2522,14 +2593,14 @@ fn clear_caches_empties_all() {
     svc.shape_run("漢字", "monospace", 400, false, 14.0);
 
     assert!(!svc.ascii_cache.is_empty());
-    assert!(!svc.char_cache.is_empty());
+    assert!(!svc.realized_face_caches.char_widths.is_empty());
     assert!(!svc.metrics_cache.is_empty());
     assert!(!svc.shaped_run_cache.is_empty());
 
     svc.clear_caches();
 
     assert!(svc.ascii_cache.is_empty());
-    assert!(svc.char_cache.is_empty());
+    assert!(svc.realized_face_caches.char_widths.is_empty());
     assert!(svc.metrics_cache.is_empty());
     assert!(svc.shaped_run_cache.is_empty());
 }
@@ -7547,8 +7618,8 @@ fn notdef_shortcut_caches_uncovered_cjk_but_bypasses_unicode_spaces_and_decompos
     let w_cjk_2 = cached_svc.char_width_for_realized_face('\u{31351}', selection);
     let w_cjk_fresh = fresh_svc.char_width_for_realized_face('\u{31351}', selection);
     assert!(
-        !cached_svc.notdef_fallback_cache.is_empty(),
-        "uncovered CJK Extension H must populate notdef_fallback_cache"
+        !cached_svc.realized_face_caches.notdef_fallbacks.is_empty(),
+        "uncovered CJK Extension H must populate notdef_fallbacks"
     );
     assert_eq!(
         w_cjk_1.to_bits(),
