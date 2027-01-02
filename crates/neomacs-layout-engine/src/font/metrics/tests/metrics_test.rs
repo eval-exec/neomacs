@@ -218,7 +218,7 @@ fn symbol_font_policy_tracks_the_live_char_script_table_and_invalidates_char_cac
     assert!(!svc.symbol_font_policy.uses_primary_font_for('\u{2800}'));
 
     let selection = RealizedFaceFontSelection::new("monospace", 400, false, 13.0);
-    let cache_key = svc.realized_face_font_cache_key(selection);
+    let cache_key = svc.intern_realized_face_key(selection);
     svc.char_cache.insert(
         (cache_key, '▶'),
         OrderStamped {

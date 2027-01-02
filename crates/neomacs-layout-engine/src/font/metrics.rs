@@ -1547,6 +1547,17 @@ impl OpenFacePolicyCache {
 /// Runs on the Emacs/layout thread. Shared selection is owned by
 /// [`crate::font::resolver::FontResolver`], which asks a
 /// [`crate::font_backend::FontBackend`] only for native candidates.
+/// Compact copyable intern ID for a [`RealizedFaceFontCacheKey`].
+///
+/// Allows per-character non-ASCII caches (`char_cache`,
+/// `resolved_char_font_cache`, `realized_non_ascii_char_glyph_cache`,
+/// `notdef_fallback_cache`) to be indexed by `(RealizedFaceKeyId, char)` via
+/// `FxHashMap` without heap-allocating `String` fields on every character.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct RealizedFaceKeyId(u32);
+
+const REALIZED_FACE_KEY_MRU_CAP: usize = 8;
+
 /// `FontSystem` materializes the selected exact file/index for shaping.
 pub struct FontMetricsService {
     platform_faces: platform::PlatformFaceCache,
@@ -1583,7 +1594,11 @@ pub struct FontMetricsService {
     /// GNU's `use-default-font-for-symbols` branch can select the ASCII
     /// primary before fontset fallback, so both families belong in this key.
     /// A fallback width carries the same front stamp as `text_extents_cache`.
-    char_cache: HashMap<(RealizedFaceFontCacheKey, char), OrderStamped<f32>>,
+    char_cache: rustc_hash::FxHashMap<(RealizedFaceKeyId, char), OrderStamped<f32>>,
+    /// Interned `RealizedFaceFontCacheKey` table backing `RealizedFaceKeyId`.
+    realized_face_keys: Vec<RealizedFaceFontCacheKey>,
+    realized_face_key_ids: rustc_hash::FxHashMap<RealizedFaceFontCacheKey, RealizedFaceKeyId>,
+    realized_face_key_mru: Vec<RealizedFaceKeyId>,
     /// Cache: face attrs → font metrics (ascent, descent, etc.)
     metrics_cache: HashMap<MetricsCacheKey, FontMetricObservation>,
     /// Cache for pre-loading font files and resolving fontdb family names
@@ -1667,7 +1682,7 @@ pub struct FontMetricsService {
     /// font. Same generation contract as the other caches: cleared by
     /// `clear_caches`.
     resolved_char_font_cache:
-        HashMap<(RealizedFaceFontCacheKey, char), OrderStamped<Option<LayoutFontHandle>>>,
+        rustc_hash::FxHashMap<(RealizedFaceKeyId, char), OrderStamped<Option<LayoutFontHandle>>>,
     /// Cache: exact opened fallback font identity + size/render policy → its
     /// materialized `LayoutFontHandle`. Owned by this service and cleared by
     /// `clear_measurement_caches` on every catalog/render-option invalidation.
@@ -1684,7 +1699,8 @@ pub struct FontMetricsService {
     fontdb_coverage: Option<(usize, crate::font_backend::FontCoveragePages)>,
     /// Cached `.notdef` materialization + advance width per realized face style
     /// for characters proven absent from both the native backend and `fontdb`.
-    notdef_fallback_cache: HashMap<RealizedFaceFontCacheKey, (Option<LayoutFontHandle>, f32)>,
+    notdef_fallback_cache:
+        rustc_hash::FxHashMap<RealizedFaceKeyId, (Option<LayoutFontHandle>, f32)>,
     /// Cache: face style attrs → 128-slot ASCII table of realized frame
     /// `ResolvedCharGlyph` entries for `realize_frame_char_fonts`. ASCII
     /// selection and width depend only on face style (never fontsets or
@@ -1696,8 +1712,8 @@ pub struct FontMetricsService {
     /// Cache: (realized face/fontset selection, non-ASCII char) → realized
     /// `ResolvedCharGlyph` stamped with `FallbackAnswerStamp`. Cleared by
     /// `clear_measurement_caches` and `drop_local_fontsets`.
-    realized_non_ascii_char_glyph_cache: HashMap<
-        (RealizedFaceFontCacheKey, char),
+    realized_non_ascii_char_glyph_cache: rustc_hash::FxHashMap<
+        (RealizedFaceKeyId, char),
         OrderStamped<Option<neomacs_display_protocol::font::ResolvedCharGlyph>>,
     >,
     /// Lookup from `ResolvedFontId` to `ResolvedFont` for entries cached in
@@ -2245,7 +2261,10 @@ impl FontMetricsService {
             ascii_cache: HashMap::default(),
             platform_faces: platform::PlatformFaceCache::default(),
             face_metrics_mru: Vec::with_capacity(FACE_METRICS_MRU_CAP),
-            char_cache: HashMap::default(),
+            char_cache: rustc_hash::FxHashMap::default(),
+            realized_face_keys: Vec::new(),
+            realized_face_key_ids: rustc_hash::FxHashMap::default(),
+            realized_face_key_mru: Vec::with_capacity(REALIZED_FACE_KEY_MRU_CAP),
             metrics_cache: HashMap::default(),
             font_file_cache: FontFileCache::new(),
             shaped_run_cache: HashMap::default(),
@@ -2264,13 +2283,13 @@ impl FontMetricsService {
             rescale_ratio_cache: crate::font::rescale::RescaleRatioCache::default(),
             font_instances: FontInstanceInterner::default(),
             coverage_bitmap_fonts: HashMap::default(),
-            resolved_char_font_cache: HashMap::default(),
+            resolved_char_font_cache: rustc_hash::FxHashMap::default(),
             interned_char_font_cache: HashMap::default(),
             probed_px_metrics_cache: std::cell::RefCell::new(HashMap::default()),
             fontdb_coverage: None,
-            notdef_fallback_cache: HashMap::default(),
+            notdef_fallback_cache: rustc_hash::FxHashMap::default(),
             realized_ascii_char_glyph_cache: HashMap::default(),
-            realized_non_ascii_char_glyph_cache: HashMap::default(),
+            realized_non_ascii_char_glyph_cache: rustc_hash::FxHashMap::default(),
             realized_fonts_by_id: HashMap::default(),
             realized_cache_epoch: 0,
             text_extents_cache: HashMap::default(),
@@ -2349,12 +2368,13 @@ impl FontMetricsService {
         &mut self,
         drop_fontset: &impl Fn(&crate::font::fallback_order::FaceFontsetId) -> bool,
     ) {
+        let keys = &self.realized_face_keys;
         self.char_cache
-            .retain(|(key, _), _| !drop_fontset(&key.fontset));
+            .retain(|(id, _), _| !drop_fontset(&keys[id.0 as usize].fontset));
         self.resolved_char_font_cache
-            .retain(|(key, _), _| !drop_fontset(&key.fontset));
+            .retain(|(id, _), _| !drop_fontset(&keys[id.0 as usize].fontset));
         self.realized_non_ascii_char_glyph_cache
-            .retain(|(key, _), _| !drop_fontset(&key.fontset));
+            .retain(|(id, _), _| !drop_fontset(&keys[id.0 as usize].fontset));
         self.text_extents_cache
             .retain(|(_, key), _| !drop_fontset(&key.fontset));
         self.resolved_cluster_cache
@@ -2368,20 +2388,21 @@ impl FontMetricsService {
         let at = |fontset: &crate::font::fallback_order::FaceFontsetId| {
             fontset.frame != 0 && fontset.face_epoch == epoch
         };
+        let keys = &self.realized_face_keys;
         let chars = self
             .char_cache
             .iter()
-            .filter(|((key, _), _)| at(&key.fontset))
+            .filter(|((id, _), _)| at(&keys[id.0 as usize].fontset))
             .count();
         let resolved = self
             .resolved_char_font_cache
             .iter()
-            .filter(|((key, _), _)| at(&key.fontset))
+            .filter(|((id, _), _)| at(&keys[id.0 as usize].fontset))
             .count()
             + self
                 .realized_non_ascii_char_glyph_cache
                 .iter()
-                .filter(|((key, _), _)| at(&key.fontset))
+                .filter(|((id, _), _)| at(&keys[id.0 as usize].fontset))
                 .count();
         let extents = self
             .text_extents_cache
@@ -3251,6 +3272,46 @@ impl FontMetricsService {
         key.fontset_name = selection.fontset_name.map(str::to_owned);
         key.preferred_charset = selection.preferred_charset;
         key
+    }
+
+    /// Resolve a borrowed [`RealizedFaceFontSelection`] to its compact interned
+    /// [`RealizedFaceKeyId`] without allocating on the hot MRU path.
+    fn intern_realized_face_key(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+    ) -> RealizedFaceKeyId {
+        let generation = self.font_resolver.active_fontset_generation();
+        let device_scale = self.device_scale;
+        if let Some(mru_idx) = self.realized_face_key_mru.iter().position(|&id| {
+            self.realized_face_keys[id.0 as usize].matches_realized_selection(
+                selection,
+                device_scale,
+                generation,
+            )
+        }) {
+            let id = self.realized_face_key_mru[mru_idx];
+            if mru_idx > 0 {
+                self.realized_face_key_mru[..=mru_idx].rotate_right(1);
+            }
+            return id;
+        }
+        let key = self.realized_face_font_cache_key(selection);
+        let id = if let Some(&existing) = self.realized_face_key_ids.get(&key) {
+            existing
+        } else {
+            let id = RealizedFaceKeyId(
+                u32::try_from(self.realized_face_keys.len())
+                    .expect("realized face key interner overflow"),
+            );
+            self.realized_face_keys.push(key.clone());
+            self.realized_face_key_ids.insert(key, id);
+            id
+        };
+        if self.realized_face_key_mru.len() >= REALIZED_FACE_KEY_MRU_CAP {
+            self.realized_face_key_mru.pop();
+        }
+        self.realized_face_key_mru.insert(0, id);
+        id
     }
 
     pub fn selection_size(&self, font_size: f32) -> crate::font_backend::FontSelectionSize {
@@ -5178,7 +5239,8 @@ impl FontMetricsService {
             return cached.value;
         }
         let value = self.compute_glyph_text_metrics(ch, selection);
-        let fallback = self.cached_char_fallback(&key.1, ch);
+        let face_key_id = self.intern_realized_face_key(selection);
+        let fallback = self.cached_char_fallback_by_id(face_key_id, ch);
         self.text_extents_cache
             .insert(key, OrderStamped { value, fallback });
         value
@@ -5237,7 +5299,8 @@ impl FontMetricsService {
             return Some(primary);
         }
 
-        let key = (self.realized_face_font_cache_key(selection), ch);
+        let face_key_id = self.intern_realized_face_key(selection);
+        let key = (face_key_id, ch);
         if let Some(cached) = self.resolved_char_font_cache.get_mut(&key)
             && fallback_stamp_holds(&mut cached.fallback)
         {
@@ -5396,8 +5459,8 @@ impl FontMetricsService {
             return Some(cached);
         }
         if resolved.platform.is_none() && self.fontdb_known_uncovered(ch) {
-            let face_key = self.realized_face_font_cache_key(selection);
-            if let Some((cached_handle, _)) = self.notdef_fallback_cache.get(&face_key) {
+            let face_key_id = self.intern_realized_face_key(selection);
+            if let Some((cached_handle, _)) = self.notdef_fallback_cache.get(&face_key_id) {
                 return cached_handle.clone();
             }
         }
@@ -5546,9 +5609,9 @@ impl FontMetricsService {
                 .insert(cache_key, handle.clone());
         } else if first_glyph_id == 0 && notdef_shortcut_eligible_char(ch) {
             self.populate_fontdb_coverage();
-            let face_key = self.realized_face_font_cache_key(selection);
+            let face_key_id = self.intern_realized_face_key(selection);
             self.notdef_fallback_cache.insert(
-                face_key,
+                face_key_id,
                 (Some(handle.clone()), glyph_advance.resolve(first_glyph_w)),
             );
         }
@@ -5620,13 +5683,13 @@ impl FontMetricsService {
         result
     }
 
-    fn cached_char_fallback(
+    fn cached_char_fallback_by_id(
         &self,
-        face_key: &RealizedFaceFontCacheKey,
+        face_key_id: RealizedFaceKeyId,
         ch: char,
     ) -> Option<crate::font::fallback_order::FallbackAnswerStamp> {
         self.resolved_char_font_cache
-            .get(&(face_key.clone(), ch))
+            .get(&(face_key_id, ch))
             .and_then(|cached| cached.fallback.clone())
     }
 
@@ -5722,9 +5785,9 @@ impl FontMetricsService {
                 cluster_end: shaped_glyph.cluster_end as u32,
             });
         }
-        let face_key = self.realized_face_font_cache_key(selection);
+        let face_key_id = self.intern_realized_face_key(selection);
         let fallbacks = representative
-            .and_then(|ch| self.cached_char_fallback(&face_key, ch))
+            .and_then(|ch| self.cached_char_fallback_by_id(face_key_id, ch))
             .into_iter()
             .collect();
         (Some((glyphs, fonts)), fallbacks)
@@ -5743,12 +5806,12 @@ impl FontMetricsService {
         let mut glyphs = Vec::with_capacity(text.chars().count());
         let mut fonts = Vec::new();
         let mut fallbacks = Vec::new();
-        let face_key = self.realized_face_font_cache_key(selection);
+        let face_key_id = self.intern_realized_face_key(selection);
         if let Some(representative) = crate::composition::representative_char_for_cluster(text) {
             // The representative may itself be a bitmap fallback. Characters
             // the bitmap covers never call `materialize_char_font`, so this
             // stamp is the only record that the cluster followed that front.
-            fallbacks.extend(self.cached_char_fallback(&face_key, representative));
+            fallbacks.extend(self.cached_char_fallback_by_id(face_key_id, representative));
         }
         for (cluster_start, ch) in text.char_indices() {
             let materialized = if self.materialized_font_has_char(&primary, ch) {
@@ -6123,7 +6186,8 @@ impl FontMetricsService {
         // GNU's font_range starts from the selected font and advances only
         // while font_encode_char accepts each concrete character; a broad
         // Unicode script cache is too coarse for Common/emoji symbols.
-        let char_key = (self.realized_face_font_cache_key(selection), ch);
+        let face_key_id = self.intern_realized_face_key(selection);
+        let char_key = (face_key_id, ch);
         if let Some(cached) = self.char_cache.get_mut(&char_key)
             && fallback_stamp_holds(&mut cached.fallback)
         {
@@ -6151,14 +6215,14 @@ impl FontMetricsService {
             })
             .unwrap_or_else(|| {
                 if self.fontdb_known_uncovered(ch)
-                    && let Some(&(_, notdef_w)) = self.notdef_fallback_cache.get(&char_key.0)
+                    && let Some(&(_, notdef_w)) = self.notdef_fallback_cache.get(&face_key_id)
                 {
                     return notdef_w;
                 }
                 let resolved = self.font_request_for_char(ch, selection);
                 self.measure_resolved_char(ch, &resolved, selection.font_size())
             });
-        let fallback = self.cached_char_fallback(&char_key.0, ch);
+        let fallback = self.cached_char_fallback_by_id(face_key_id, ch);
         self.char_cache
             .insert(char_key, OrderStamped { value: w, fallback });
         w
@@ -6728,6 +6792,9 @@ impl FontMetricsService {
         self.notdef_fallback_cache.clear();
         self.realized_ascii_char_glyph_cache.clear();
         self.realized_non_ascii_char_glyph_cache.clear();
+        self.realized_face_keys.clear();
+        self.realized_face_key_ids.clear();
+        self.realized_face_key_mru.clear();
         self.realized_fonts_by_id.clear();
         self.realized_cache_epoch = self.realized_cache_epoch.wrapping_add(1);
         self.primary_pin_cache.clear();
@@ -6801,6 +6868,9 @@ impl FontMetricsService {
         self.notdef_fallback_cache.clear();
         self.realized_ascii_char_glyph_cache.clear();
         self.realized_non_ascii_char_glyph_cache.clear();
+        self.realized_face_keys.clear();
+        self.realized_face_key_ids.clear();
+        self.realized_face_key_mru.clear();
         self.realized_fonts_by_id.clear();
         self.realized_cache_epoch = self.realized_cache_epoch.wrapping_add(1);
         self.text_extents_cache.clear();
@@ -7162,10 +7232,11 @@ impl FontMetricsService {
 
     /// Resolve one visible non-ASCII character for a realized face, caching the
     /// encoded `ResolvedCharGlyph` stamped with its `FallbackAnswerStamp`.
-    fn realize_face_non_ascii_char_glyph(
+    fn realize_face_non_ascii_char_glyph_with_key(
         &mut self,
         ch: char,
         selection: RealizedFaceFontSelection<'_>,
+        face_key_id: RealizedFaceKeyId,
         by_char: &mut rustc_hash::FxHashMap<
             char,
             neomacs_display_protocol::font::ResolvedCharGlyph,
@@ -7176,13 +7247,13 @@ impl FontMetricsService {
         if by_char.contains_key(&ch) {
             return;
         }
-        let face_key = self.realized_face_font_cache_key(selection);
-        let cache_key = (face_key, ch);
+        let cache_key = (face_key_id, ch);
         if let Some(cached) = self.realized_non_ascii_char_glyph_cache.get_mut(&cache_key)
             && fallback_stamp_holds(&mut cached.fallback)
         {
             if let Some(out) = out_fallbacks
                 && let Some(stamp) = &cached.fallback
+                && !out.last().is_some_and(|prev| prev.same_answer(stamp))
             {
                 out.push(stamp.clone());
             }
@@ -7218,9 +7289,10 @@ impl FontMetricsService {
                     advance_px,
                 })
             });
-        let fallback = self.cached_char_fallback(&cache_key.0, ch);
+        let fallback = self.cached_char_fallback_by_id(face_key_id, ch);
         if let Some(out) = out_fallbacks
             && let Some(stamp) = &fallback
+            && !out.last().is_some_and(|prev| prev.same_answer(stamp))
         {
             out.push(stamp.clone());
         }
@@ -7663,7 +7735,7 @@ fn realize_char_fonts_into(
     // hashing per glyph. Non-ASCII scalars and composed clusters fall back to
     // lazily populated sets.
     let mut ascii_by_face: Vec<(FaceId, [u64; 2])> = Vec::with_capacity(state.faces.len().min(32));
-    let mut wanted_non_ascii: Vec<(FaceId, char)> = Vec::new();
+    let mut non_ascii_by_face: Vec<(FaceId, Vec<char>)> = Vec::new();
     let mut wanted_clusters: Vec<(FaceId, Box<str>)> = Vec::new();
     {
         let mut seen_non_ascii: rustc_hash::FxHashSet<(FaceId, char)> =
@@ -7671,12 +7743,15 @@ fn realize_char_fonts_into(
         let mut seen_clusters: rustc_hash::FxHashSet<(FaceId, &str)> =
             rustc_hash::FxHashSet::default();
         let mut last_ascii_face: Option<(FaceId, usize)> = None;
+        let mut last_non_ascii_face: Option<(FaceId, usize)> = None;
+        #[allow(clippy::too_many_arguments)]
         fn collect_row<'a>(
             row: &'a GlyphRow,
             ascii_by_face: &mut Vec<(FaceId, [u64; 2])>,
             last_ascii_face: &mut Option<(FaceId, usize)>,
             seen_non_ascii: &mut rustc_hash::FxHashSet<(FaceId, char)>,
-            wanted_non_ascii: &mut Vec<(FaceId, char)>,
+            non_ascii_by_face: &mut Vec<(FaceId, Vec<char>)>,
+            last_non_ascii_face: &mut Option<(FaceId, usize)>,
             seen_clusters: &mut rustc_hash::FxHashSet<(FaceId, &'a str)>,
             wanted_clusters: &mut Vec<(FaceId, Box<str>)>,
         ) {
@@ -7748,7 +7823,22 @@ fn realize_char_fonts_into(
                         };
                         ascii_by_face[idx].1[cp >> 6] |= 1u64 << (cp & 63);
                     } else if seen_non_ascii.insert((glyph.face_id, repr)) {
-                        wanted_non_ascii.push((glyph.face_id, repr));
+                        let idx = match *last_non_ascii_face {
+                            Some((fid, i)) if fid == glyph.face_id => i,
+                            _ => {
+                                let i = non_ascii_by_face
+                                    .iter()
+                                    .position(|(fid, _)| *fid == glyph.face_id)
+                                    .unwrap_or_else(|| {
+                                        let i = non_ascii_by_face.len();
+                                        non_ascii_by_face.push((glyph.face_id, Vec::new()));
+                                        i
+                                    });
+                                *last_non_ascii_face = Some((glyph.face_id, i));
+                                i
+                            }
+                        };
+                        non_ascii_by_face[idx].1.push(repr);
                     }
                 }
             }
@@ -7779,7 +7869,8 @@ fn realize_char_fonts_into(
                     &mut ascii_by_face,
                     &mut last_ascii_face,
                     &mut seen_non_ascii,
-                    &mut wanted_non_ascii,
+                    &mut non_ascii_by_face,
+                    &mut last_non_ascii_face,
                     &mut seen_clusters,
                     &mut wanted_clusters,
                 );
@@ -7796,7 +7887,8 @@ fn realize_char_fonts_into(
                         &mut ascii_by_face,
                         &mut last_ascii_face,
                         &mut seen_non_ascii,
-                        &mut wanted_non_ascii,
+                        &mut non_ascii_by_face,
+                        &mut last_non_ascii_face,
                         &mut seen_clusters,
                         &mut wanted_clusters,
                     );
@@ -7816,20 +7908,27 @@ fn realize_char_fonts_into(
         svc.realize_face_ascii_char_glyphs(selection, ascii_mask, by_char, target_fonts);
     }
 
-    // Pass 2b: resolve and publish non-ASCII chars via fallback-stamped cache.
-    for (face_id, repr) in wanted_non_ascii {
+    // Pass 2b: resolve and publish non-ASCII chars grouped by FaceId so face
+    // lookup, key interning, and `target_char_fonts` entry resolution happen
+    // once per face rather than once per visible CJK glyph.
+    for (face_id, chars) in non_ascii_by_face {
         let Some(face) = state.faces.get(&face_id) else {
             continue;
         };
         let selection = protocol_face_font_selection(svc, face_id, face);
+        let face_key_id = svc.intern_realized_face_key(selection);
         let by_char = target_char_fonts.entry(face_id).or_default();
-        svc.realize_face_non_ascii_char_glyph(
-            repr,
-            selection,
-            by_char,
-            target_fonts,
-            out_fallbacks.as_deref_mut(),
-        );
+        by_char.reserve(chars.len());
+        for repr in chars {
+            svc.realize_face_non_ascii_char_glyph_with_key(
+                repr,
+                selection,
+                face_key_id,
+                by_char,
+                target_fonts,
+                out_fallbacks.as_deref_mut(),
+            );
+        }
     }
 
     // Pass 3: shape composed clusters and publish their exact glyphs so the

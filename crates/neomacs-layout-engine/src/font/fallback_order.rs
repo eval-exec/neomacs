@@ -108,6 +108,15 @@ pub(crate) struct FallbackAnswerStamp {
     pub(crate) generation: OrderGeneration,
 }
 
+impl FallbackAnswerStamp {
+    /// Whether two stamps guard the exact same fallback order group and front winner.
+    pub(crate) fn same_answer(&self, other: &Self) -> bool {
+        self.order_key == other.order_key
+            && self.winner == other.winner
+            && self.winner_font == other.winner_font
+    }
+}
+
 struct FallbackGroup {
     entries: Vec<FallbackEntryKey>,
     front_font: Option<ResolvedFontIdentity>,

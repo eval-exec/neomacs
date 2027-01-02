@@ -264,7 +264,7 @@ fn macos_native_replay_never_substitutes_a_different_font() {
             variations: Vec::new(),
         }];
         assert_eq!(
-            unsafe { sized.post_script_name() }.to_string(),
+            unsafe { sized.ct_font.post_script_name() }.to_string(),
             info.post_script_name
         );
     }
