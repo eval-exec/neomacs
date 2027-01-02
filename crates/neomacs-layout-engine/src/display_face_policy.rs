@@ -78,8 +78,8 @@ impl EffectiveWindowDefaultFace {
 /// What the empty cells of a window's margins are painted in.
 ///
 /// GNU's `extend_face_to_end_of_line` (src/xdisp.c) fills them in the `margin`
-/// face, on every row down to the bottom of the window, once that face has a
-/// background of its own.
+/// face, on every row down to the bottom of the window, once that face or the
+/// window's default face has another background than the frame.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum WindowMarginFill {
     /// Nothing is painted: the background of the frame shows.
@@ -111,6 +111,7 @@ impl WindowMarginFaceSource {
 impl WindowMarginFill {
     fn realize(
         source: WindowMarginFaceSource,
+        text: &EffectiveWindowDefaultFace,
         services: &impl FaceServices,
         evaluator: &mut Context,
         face_ids: &mut FrameFaceAttempt,
@@ -120,7 +121,8 @@ impl WindowMarginFill {
         };
         let face_resolver = services.resolver();
         let face = services.realized_for_display(face, evaluator);
-        if face.blank_paint() == face_resolver.default_face().blank_paint() {
+        let frame = face_resolver.default_face().blank_paint();
+        if face.blank_paint() == frame && text.face().blank_paint() == frame {
             return Self::FrameBackground;
         }
         Self::MarginFace {
@@ -180,10 +182,8 @@ impl WindowBlankFaces {
         evaluator: &mut Context,
         face_ids: &mut FrameFaceAttempt,
     ) -> Self {
-        Self {
-            text,
-            margin: WindowMarginFill::realize(margin, services, evaluator, face_ids),
-        }
+        let margin = WindowMarginFill::realize(margin, &text, services, evaluator, face_ids);
+        Self { text, margin }
     }
 
     /// A window without margins.

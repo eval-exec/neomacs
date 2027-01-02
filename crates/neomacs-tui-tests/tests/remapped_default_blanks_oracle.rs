@@ -20,10 +20,11 @@ const FIXTURE: &str = concat!(
 );
 
 /// The cases of the fixture, in its order.
-const CASES: [&str; 5] = [
+const CASES: [&str; 6] = [
     "inverse margins on a terminal without colors",
     "inverse margins beside a remapped face",
     "inverse margins beside a remapped default",
+    "margins in the color of the frame",
     "margins in a face of their own",
     "the left mark of a scrolled line",
 ];

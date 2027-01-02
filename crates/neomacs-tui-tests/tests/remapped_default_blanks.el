@@ -43,6 +43,13 @@
          (lambda ()
            (remapped-blanks-colored-buffer "inverse")
            (set-window-margins nil 4 3)))
+   (cons "margins in the color of the frame"
+         (lambda ()
+           (remapped-blanks-colored-buffer "frame color")
+           (set-face-attribute 'margin nil
+                               :inverse-video 'unspecified
+                               :background "#212121")
+           (set-window-margins nil 4 3)))
    (cons "margins in a face of their own"
          (lambda ()
            (remapped-blanks-colored-buffer "margins")

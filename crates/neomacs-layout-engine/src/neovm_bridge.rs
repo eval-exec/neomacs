@@ -6163,7 +6163,11 @@ pub(crate) enum BlankPaint {
     DefaultBackground,
     /// An inverse face on the terminal's own colors.
     DefaultForeground,
-    Color(u32),
+    Color {
+        pixel: u32,
+        /// What a terminal is told: two of its colors may have one RGB value.
+        terminal: Option<TerminalColor>,
+    },
 }
 
 impl ResolvedFace {
@@ -6181,12 +6185,18 @@ impl ResolvedFace {
             if self.use_default_foreground {
                 BlankPaint::DefaultForeground
             } else {
-                BlankPaint::Color(self.fg)
+                BlankPaint::Color {
+                    pixel: self.fg,
+                    terminal: self.terminal_fg,
+                }
             }
         } else if self.use_default_background {
             BlankPaint::DefaultBackground
         } else {
-            BlankPaint::Color(self.bg)
+            BlankPaint::Color {
+                pixel: self.bg,
+                terminal: self.terminal_bg,
+            }
         }
     }
 

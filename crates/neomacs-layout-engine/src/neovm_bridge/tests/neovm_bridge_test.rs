@@ -5805,14 +5805,23 @@ fn an_inverse_face_paints_blanks_in_its_foreground() {
         .blank_paint()
     };
     assert_eq!(paint(false, None, None), BlankPaint::DefaultBackground);
-    assert_eq!(
-        paint(false, None, Some(0x00005f)),
-        BlankPaint::Color(0x00005f)
-    );
+    let color = |pixel| BlankPaint::Color {
+        pixel,
+        terminal: None,
+    };
+    assert_eq!(paint(false, None, Some(0x00005f)), color(0x00005f));
     assert_eq!(paint(true, None, None), BlankPaint::DefaultForeground);
     // Two inverse faces on the same background still look different.
-    assert_eq!(
-        paint(true, Some(0x00af00), None),
-        BlankPaint::Color(0x00af00)
-    );
+    assert_eq!(paint(true, Some(0x00af00), None), color(0x00af00));
+    // `black` and `color-16` are two colors of a terminal with one RGB value.
+    let indexed = |index| {
+        ResolvedFace {
+            bg: 0,
+            terminal_bg: Some(TerminalColor::Indexed(index)),
+            use_default_background: false,
+            ..ResolvedFace::default()
+        }
+        .blank_paint()
+    };
+    assert_ne!(indexed(0), indexed(16));
 }
