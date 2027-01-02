@@ -129,6 +129,7 @@ impl RenderApp {
             monitors.push((
                 native_id,
                 crate::thread_comm::MonitorInfo {
+                    id: neomacs_display_protocol::monitor::MonitorId::new(native_id),
                     x: pos.x,
                     y: pos.y,
                     width: size.width as i32,
@@ -156,6 +157,28 @@ impl RenderApp {
             monitors.into_iter().map(|(_, info)| info).collect();
         platform::apply_monitor_workareas(&mut monitors, &physical.platform);
         monitors
+    }
+
+    /// Tell the evaluator which monitor shows each frame, where the window
+    /// system knows it and a client does not. GNU's pgtk build asks
+    /// `gdk_display_get_monitor_at_window` (src/pgtkfns.c:2448).
+    fn publish_frame_monitors(&mut self) {
+        let monitors: std::collections::HashMap<_, _> = self
+            .frame_windows
+            .windows
+            .iter()
+            .filter_map(|(key, state)| {
+                let super::frame_windows::FrameKey::Adopted(frame) = key else {
+                    return None;
+                };
+                let monitor = crate::native_window_id::wayland_monitor(state.window()?.as_ref())?;
+                Some((*frame, monitor))
+            })
+            .collect();
+        if monitors != self.last_frame_monitors {
+            self.comms.frame_monitors.publish(monitors.clone());
+            self.last_frame_monitors = monitors;
+        }
     }
 
     fn refresh_monitor_snapshot(
@@ -643,6 +666,7 @@ impl RenderApp {
             self.monitor_refresh_gate.mark_dirty();
         }
         self.refresh_monitor_snapshot(event_loop, now, true);
+        self.publish_frame_monitors();
         if windows_display_changed {
             self.reconcile_all_window_scales(
                 super::surface_resize::ScaleReconciliationTrigger::WindowsDisplayChange,

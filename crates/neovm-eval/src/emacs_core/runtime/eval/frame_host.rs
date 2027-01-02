@@ -226,6 +226,9 @@ pub(crate) fn perform_frame_host(
         FrameHostRequest::NativeWindowIds { frame } => {
             return FrameHostReply::NativeWindowIds(host.native_x11_window_ids(FrameId(frame)));
         }
+        FrameHostRequest::FrameMonitor { frame } => {
+            return FrameHostReply::FrameMonitor(host.gui_frame_monitor(FrameId(frame)));
+        }
         FrameHostRequest::OpeningFramePending => {
             return FrameHostReply::Pending(host.opening_gui_frame_pending());
         }
@@ -806,6 +809,7 @@ impl Context {
             | FrameHostReply::InitialWindowReady(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::NativeWindowIds(_)
+            | FrameHostReply::FrameMonitor(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_)
             | FrameHostReply::SurfaceId(_) => Err(signal(
@@ -851,6 +855,7 @@ impl Context {
             | FrameHostReply::InitialWindowReady(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::NativeWindowIds(_)
+            | FrameHostReply::FrameMonitor(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_)
             | FrameHostReply::SurfaceId(_) => Err(signal(
@@ -896,6 +901,7 @@ impl Context {
             | FrameHostReply::ConnectionIdentity(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::NativeWindowIds(_)
+            | FrameHostReply::FrameMonitor(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_) => Err(signal(
                 "error",
@@ -937,6 +943,44 @@ impl Context {
             }
             FrameHostReply::Done
             | FrameHostReply::InitialWindowReady(_)
+            | FrameHostReply::FrameMonitor(_)
+            | FrameHostReply::ConnectionIdentity(_)
+            | FrameHostReply::InitialGuiFramePrepared(_)
+            | FrameHostReply::Pending(_)
+            | FrameHostReply::Size(_)
+            | FrameHostReply::SurfaceId(_) => Err(signal(
+                "error",
+                vec![Value::string("unexpected frame host reply")],
+            )),
+        }
+    }
+
+    /// The monitor that shows FRAME's window, where the window system reports
+    /// it, routed through Main's display host when called from a hosted worker.
+    pub fn gui_frame_monitor_where_hosted(
+        &mut self,
+        frame: FrameId,
+    ) -> Result<Option<neomacs_display_protocol::monitor::MonitorId>, Flow> {
+        let reply = match self.host_route_tier() {
+            HostRouteTier::LocalMain => self
+                .with_reclaim_suspended_for_display_host("frame_host::gui_frame_monitor", |host| {
+                    perform_frame_host(host, FrameHostRequest::FrameMonitor { frame: frame.0 })
+                })
+                .expect("LocalMain has host"),
+            HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {
+                self.green_host_frame(FrameHostRequest::FrameMonitor { frame: frame.0 })?
+            }
+            HostRouteTier::NoHost => return Ok(None),
+        };
+        match reply {
+            FrameHostReply::FrameMonitor(monitor) => Ok(monitor),
+            FrameHostReply::StaleFrame(_) => Ok(None),
+            FrameHostReply::HostError(message) => {
+                Err(signal("error", vec![Value::string(message)]))
+            }
+            FrameHostReply::Done
+            | FrameHostReply::InitialWindowReady(_)
+            | FrameHostReply::NativeWindowIds(_)
             | FrameHostReply::ConnectionIdentity(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::Pending(_)
@@ -1104,6 +1148,7 @@ impl Context {
                 | FrameHostReply::InitialWindowReady(_)
                 | FrameHostReply::InitialGuiFramePrepared(_)
                 | FrameHostReply::NativeWindowIds(_)
+                | FrameHostReply::FrameMonitor(_)
                 | FrameHostReply::Pending(_)
                 | FrameHostReply::Size(_)
                 | FrameHostReply::SurfaceId(_) => {
@@ -1213,6 +1258,7 @@ impl Context {
             | FrameHostReply::InitialWindowReady(_)
             | FrameHostReply::ConnectionIdentity(_)
             | FrameHostReply::NativeWindowIds(_)
+            | FrameHostReply::FrameMonitor(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_)
             | FrameHostReply::SurfaceId(_) => Err(signal(

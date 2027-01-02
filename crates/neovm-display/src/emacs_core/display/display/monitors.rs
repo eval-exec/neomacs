@@ -20,6 +20,7 @@ fn monitor_rect(monitor: &NeomacsMonitorInfo) -> [i64; 4] {
 fn monitor_workarea_rect(monitor: &NeomacsMonitorInfo) -> [i64; 4] {
     if let Some([wx, wy, ww, wh]) = monitor.workarea {
         let work = NeomacsMonitorInfo {
+            id: monitor.id,
             x: wx,
             y: wy,
             width: ww,
@@ -223,8 +224,17 @@ pub fn builtin_neomacs_display_monitor_attributes_list(
     let monitor_rects: Vec<[i64; 4]> = monitor_values.iter().map(monitor_rect).collect();
     let mut frames_by_monitor: Vec<Vec<Value>> = vec![Vec::new(); monitor_values.len()];
     for fid in &frame_ids {
-        let monitor_index = frame_root_screen_rect(eval, *fid)
-            .and_then(|rect| dominating_monitor_index_for_frame(rect, &monitor_rects))
+        // Wayland reports the monitor of a window but not its position; GNU's
+        // pgtk build asks for the monitor too (src/pgtkfns.c:2445-2451).
+        let root = eval.frame_manager().root_frame_id(*fid).unwrap_or(*fid);
+        let reported = eval
+            .gui_frame_monitor_where_hosted(root)?
+            .and_then(|id| monitor_values.iter().position(|monitor| monitor.id == id));
+        let monitor_index = reported
+            .or_else(|| {
+                frame_root_screen_rect(eval, *fid)
+                    .and_then(|rect| dominating_monitor_index_for_frame(rect, &monitor_rects))
+            })
             .unwrap_or(0);
         frames_by_monitor[monitor_index].push(Value::make_frame(fid.0));
     }
@@ -248,6 +258,7 @@ mod tests {
     };
     use crate::emacs_core::display::builtin_x_display_monitor_attributes_list;
     use crate::window::DisplayFrameExt;
+    use neomacs_display_protocol::monitor::MonitorId;
     use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
     use neovm_eval::emacs_core::builtins::{
         NeomacsMonitorInfo, neomacs_monitor_info_snapshot, set_neomacs_monitor_info,
@@ -320,6 +331,7 @@ mod tests {
         let mut eval =
             neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
         let _guard = MonitorSnapshotGuard::install(vec![NeomacsMonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::new(7),
             x: 0,
             y: 0,
             width: 1920,
@@ -375,5 +387,55 @@ mod tests {
             }
             other => panic!("expected display open error, got {other:?}"),
         }
+    }
+
+    /// A Wayland frame has no known position, so both frames here are at the
+    /// origin, which is on the first monitor.
+    #[test]
+    fn the_monitor_that_the_window_system_reports_wins_over_the_position() {
+        use crate::window::DisplayFrameManagerExt;
+        crate::test_utils::init_test_tracing();
+        let mut eval =
+            neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let monitor = |native, x| NeomacsMonitorInfo {
+            id: MonitorId::new(native),
+            x,
+            y: 0,
+            width: 1280,
+            height: 800,
+            workarea: None,
+            scale: 1.0,
+            width_mm: 300,
+            height_mm: 200,
+            name: Some(format!("M{native}")),
+        };
+        let _guard = MonitorSnapshotGuard::install(vec![monitor(40, 0), monitor(41, 1280)]);
+        let buffer = eval.edit.buffers.create_buffer("*monitors*");
+        eval.edit.buffers.set_current(buffer);
+        let frames = eval.frame_manager_mut();
+        let here = frames.create_frame("here", 800, 600, buffer);
+        let there = frames.create_frame("there", 800, 600, buffer);
+        let host = crate::test_utils::window_cmds_host::RecordingDisplayHost::new();
+        host.gui_frame_monitors
+            .borrow_mut()
+            .push((there, MonitorId::new(41)));
+        eval.set_display_host(Box::new(host));
+
+        let monitors = builtin_neomacs_display_monitor_attributes_list(&mut eval, &[])
+            .expect("monitor attributes");
+        let shown: Vec<Vec<Value>> = neovm_value::value::list_to_vec(&monitors)
+            .expect("list")
+            .into_iter()
+            .map(|monitor| {
+                neovm_value::value::list_to_vec(&monitor)
+                    .expect("alist")
+                    .into_iter()
+                    .find(|entry| entry.cons_car() == Value::symbol("frames"))
+                    .and_then(|entry| neovm_value::value::list_to_vec(&entry.cons_cdr()))
+                    .expect("frames")
+            })
+            .collect();
+        assert!(shown[0].contains(&Value::make_frame(here.0)));
+        assert_eq!(shown[1], vec![Value::make_frame(there.0)]);
     }
 }

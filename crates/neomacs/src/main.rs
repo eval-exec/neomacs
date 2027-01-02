@@ -1651,6 +1651,7 @@ struct PrimaryWindowDisplayHost {
     gui_startup: Option<GuiStartupParameters>,
     /// X11 window ids published by the render thread, keyed by Emacs frame id.
     native_window_ids: neomacs_display_runtime::thread_comm::SharedNativeWindowIds,
+    frame_monitors: neomacs_display_protocol::monitor::FrameMonitors,
     /// Whether the native backend is X11 (only then are window ids published).
     x11_backend: bool,
     last_window_titles: Mutex<HashMap<neovm_core::window::FrameId, LispString>>,
@@ -3128,6 +3129,13 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 .flatten()
         })?;
         Some((entry.window_id, entry.outer_window_id))
+    }
+
+    fn gui_frame_monitor(
+        &self,
+        frame_id: neovm_core::window::FrameId,
+    ) -> Option<neomacs_display_protocol::monitor::MonitorId> {
+        self.frame_monitors.monitor_of(frame_id.0)
     }
 
     fn remove_gui_child_frame(
@@ -6773,6 +6781,7 @@ fn prepare_gui_host(
             window_identity: None,
         }),
         native_window_ids: Arc::clone(&emacs_comms.native_window_ids),
+        frame_monitors: emacs_comms.frame_monitors.clone(),
         x11_backend: identity.backend() == neomacs_display_protocol::GraphicalBackend::X11,
         last_window_titles: Mutex::new(HashMap::new()),
         last_geometry_hints: Mutex::new(HashMap::new()),

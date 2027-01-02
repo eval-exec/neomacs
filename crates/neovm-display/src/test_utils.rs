@@ -126,6 +126,14 @@ pub mod window_cmds_host {
         pub opening_adopted: Rc<RefCell<Vec<crate::window::FrameId>>>,
         /// Native X11 window ids served for `window-id` / `outer-window-id`.
         pub native_x11_ids: Rc<RefCell<Vec<(crate::window::FrameId, (u64, u64))>>>,
+        pub gui_frame_monitors: Rc<
+            RefCell<
+                Vec<(
+                    crate::window::FrameId,
+                    neomacs_display_protocol::monitor::MonitorId,
+                )>,
+            >,
+        >,
     }
 
     impl RecordingDisplayHost {
@@ -343,6 +351,16 @@ pub mod window_cmds_host {
                 .iter()
                 .find(|(id, _)| *id == frame_id)
                 .map(|(_, ids)| *ids)
+        }
+        fn gui_frame_monitor(
+            &self,
+            frame_id: crate::window::FrameId,
+        ) -> Option<neomacs_display_protocol::monitor::MonitorId> {
+            self.gui_frame_monitors
+                .borrow()
+                .iter()
+                .find(|(id, _)| *id == frame_id)
+                .map(|(_, monitor)| *monitor)
         }
         fn realize_gui_frame(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
             self.events

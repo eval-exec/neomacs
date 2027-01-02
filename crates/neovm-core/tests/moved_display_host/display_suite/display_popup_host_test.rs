@@ -66,6 +66,7 @@ fn monitor_attributes_geometry_uses_frame_pixel_units() {
     let mut eval = crate::test_utils::new_context();
     crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
     set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        id: neomacs_display_protocol::monitor::MonitorId::default(),
         x: 3024,
         y: 0,
         width: 3024,
@@ -96,6 +97,7 @@ fn monitor_attributes_report_scale_factor_only_for_wayland_frames() {
     let mut eval = crate::test_utils::new_context();
     let selected = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
     set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        id: neomacs_display_protocol::monitor::MonitorId::default(),
         x: 0,
         y: 0,
         width: 3024,

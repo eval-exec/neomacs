@@ -235,6 +235,7 @@ mod tests {
 
     fn monitor(x: i32, y: i32, width: i32, height: i32, scale: f64) -> NeomacsMonitorInfo {
         NeomacsMonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::default(),
             x,
             y,
             width,

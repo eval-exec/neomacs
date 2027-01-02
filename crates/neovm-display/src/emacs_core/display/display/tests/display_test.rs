@@ -5033,6 +5033,7 @@ fn graphical_display_dimensions_use_monitor_extent() {
         .unwrap()
         .set_window_system(Some(Value::symbol("neo")));
     set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        id: neomacs_display_protocol::monitor::MonitorId::default(),
         x: 0,
         y: 0,
         width: 3024,
@@ -5188,6 +5189,7 @@ fn graphical_display_queries_accept_live_graphical_terminal_designator() {
     .expect("frame-terminal");
 
     set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        id: neomacs_display_protocol::monitor::MonitorId::default(),
         x: 0,
         y: 0,
         width: 1280,
@@ -5253,6 +5255,7 @@ fn desktop_mm_main_display_density_handles_mixed_retina_and_non_retina_offsets()
     // shifted vertically by -120 pt.
     let monitors = vec![
         NeomacsMonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::default(),
             x: 0,
             y: 0,
             width: 3456,
@@ -5264,6 +5267,7 @@ fn desktop_mm_main_display_density_handles_mixed_retina_and_non_retina_offsets()
             name: Some("Built-in Retina".into()),
         },
         NeomacsMonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::default(),
             x: 1728,
             y: -120,
             width: 2560,
@@ -5313,6 +5317,7 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
 
     // Single monitor at origin: returns its exact physical mm dimensions.
     set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        id: neomacs_display_protocol::monitor::MonitorId::default(),
         x: 0,
         y: 0,
         width: 1280,
@@ -5336,6 +5341,7 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
     // GNU NS scales the desktop by the main display's density (nsfns.m:1994-2033).
     set_neomacs_monitor_info(vec![
         NeomacsMonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::default(),
             x: 0,
             y: 0,
             width: 1920,
@@ -5347,6 +5353,7 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
             name: Some("Left".into()),
         },
         NeomacsMonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::default(),
             x: 1920,
             y: 0,
             width: 2560,
@@ -5378,6 +5385,7 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
     // Vertically stacked monitors (same x = 0): heights sum, width takes max.
     set_neomacs_monitor_info(vec![
         NeomacsMonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::default(),
             x: 0,
             y: 0,
             width: 1920,
@@ -5389,6 +5397,7 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
             name: Some("Top".into()),
         },
         NeomacsMonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::default(),
             x: 0,
             y: 1080,
             width: 1280,
@@ -5415,6 +5424,7 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
 
     // Unknown / zero physical dimensions must return nil rather than invent a DPI.
     set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        id: neomacs_display_protocol::monitor::MonitorId::default(),
         x: 0,
         y: 0,
         width: 1280,

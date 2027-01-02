@@ -71,6 +71,7 @@ pub(crate) fn monitors_from_appkit_screens(screens: &[AppKitScreenMetrics]) -> V
 
         let scale_pt = |pt: i32| (f64::from(pt) * scale).round() as i32;
         out.push(MonitorInfo {
+            id: neomacs_display_protocol::monitor::MonitorId::new(out.len() as u64),
             x: scale_pt(geom_x_pt),
             y: scale_pt(geom_y_pt),
             width: scale_pt(geom_w_pt),

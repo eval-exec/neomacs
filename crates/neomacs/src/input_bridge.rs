@@ -311,6 +311,7 @@ pub(crate) fn convert_monitor_infos(monitors: &[DisplayMonitorInfo]) -> Vec<Neom
     monitors
         .iter()
         .map(|monitor| NeomacsMonitorInfo {
+            id: monitor.id,
             x: monitor.x,
             y: monitor.y,
             width: monitor.width,

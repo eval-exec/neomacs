@@ -3097,6 +3097,7 @@ fn read_char_does_not_redisplay_again_when_monitor_change_arrives_after_pre_bloc
                     .send(
                         crate::emacs_core::eval::keyboard::InputEvent::MonitorsChanged {
                             monitors: vec![crate::emacs_core::builtins::NeomacsMonitorInfo {
+                                id: neomacs_display_protocol::monitor::MonitorId::default(),
                                 x: 0,
                                 y: 0,
                                 width: 2560,
@@ -5534,6 +5535,7 @@ fn read_char_updates_monitor_snapshot_and_runs_display_monitor_hooks() {
         .push_back(
             crate::emacs_core::eval::keyboard::InputEvent::MonitorsChanged {
                 monitors: vec![crate::emacs_core::builtins::NeomacsMonitorInfo {
+                    id: neomacs_display_protocol::monitor::MonitorId::default(),
                     x: 10,
                     y: 20,
                     width: 2560,
@@ -17087,6 +17089,7 @@ fn input_pending_p_filters_default_ignored_events_like_gnu() {
         .push_back(
             crate::emacs_core::eval::keyboard::InputEvent::MonitorsChanged {
                 monitors: vec![crate::emacs_core::builtins::NeomacsMonitorInfo {
+                    id: neomacs_display_protocol::monitor::MonitorId::default(),
                     x: 0,
                     y: 0,
                     width: 1920,

@@ -38,6 +38,7 @@ pub mod main_thread_task;
 pub mod media_clock;
 pub mod menu;
 pub mod modifier_policy;
+pub mod monitor;
 pub mod motion_spec;
 pub mod ns_settings;
 pub mod popup_placement;

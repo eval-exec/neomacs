@@ -1645,6 +1645,9 @@ pub(super) struct RenderApp {
 
     pub(super) shared_monitors: Option<SharedMonitorInfo>,
     pub(super) last_monitor_snapshot: Option<Vec<MonitorInfo>>,
+    /// What [`neomacs_display_protocol::monitor::FrameMonitors`] holds.
+    pub(super) last_frame_monitors:
+        std::collections::HashMap<u64, neomacs_display_protocol::monitor::MonitorId>,
     pub(super) monitor_refresh_gate: super::monitor_tracker::MonitorRefreshGate,
     pub(super) monitor_tracker: super::lifecycle::PlatformMonitorTracker,
     pub(super) debug_first_frame_readback_pending: bool,
@@ -1892,6 +1895,7 @@ impl RenderApp {
             extra_letter_spacing: 0.0,
             shared_monitors: Some(shared_monitors),
             last_monitor_snapshot: None,
+            last_frame_monitors: Default::default(),
             monitor_refresh_gate: super::monitor_tracker::MonitorRefreshGate::for_platform(),
             monitor_tracker: super::lifecycle::PlatformMonitorTracker::default(),
             debug_first_frame_readback_pending: std::env::var_os(
