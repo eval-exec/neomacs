@@ -7,8 +7,8 @@
 use crate::support::*;
 use neomacs_test_env::CompanionBinary;
 use neomacs_tui_tests::{
-    HangCap, MAX_POLL_SLICE, TuiLaunch, TuiSession, TuiTempDirectory, compare_session_displays,
-    gnu_oracle_program, neomacs_binary,
+    HangCap, MAX_POLL_SLICE, TuiLaunch, TuiSession, TuiTempDirectory, TuiTerminalConfig,
+    compare_session_displays, gnu_oracle_program, neomacs_binary,
 };
 use std::fs::Permissions;
 use std::os::unix::{fs::PermissionsExt as _, net::UnixStream};
@@ -20,14 +20,30 @@ const FIXTURE: &str = concat!(
 );
 
 /// The cases of the fixture, in its order.
-const CASES: [&str; 2] = [
+const CASES: [&str; 5] = [
+    "inverse margins on a terminal without colors",
+    "inverse margins beside a remapped face",
+    "inverse margins beside a remapped default",
     "margins in a face of their own",
     "the left mark of a scrolled line",
 ];
 
+fn shows(session: &TuiSession, text: &str) -> bool {
+    session.text_grid().iter().any(|row| row.contains(text))
+}
+
+fn started(session: &TuiSession) -> bool {
+    shows(session, "*scratch*")
+}
+
 #[test]
 fn blank_cells_have_the_background_of_the_remapped_default() {
-    let (mut gnu, mut neo) = boot_pair(&format!("-l {FIXTURE}"));
+    // The standout of `screen` is italic, which a blank cell does not show.
+    let terminal = TuiTerminalConfig::new("xterm-256color", 50, 160);
+    let load = format!("-l {FIXTURE}");
+    let mut gnu = TuiSession::gnu_emacs_on_terminal(&load, terminal.clone());
+    let mut neo = TuiSession::neomacs_on_terminal(&load, terminal);
+    read_answers(&mut gnu, &mut neo, |gnu, neo| started(gnu) && started(neo));
     let mut failures = Vec::new();
     for case in CASES {
         send_both_raw(&mut gnu, &mut neo, b"\x1b[15~");

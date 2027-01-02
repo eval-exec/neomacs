@@ -6162,6 +6162,18 @@ impl ResolvedFace {
         self.font_slant.is_italic()
     }
 
+    /// Whether a blank cell looks the same in this face and in OTHER.
+    ///
+    /// This is GNU's comparison of two `face->background`. `realize_tty_face`
+    /// (src/xfaces.c) swaps the colors of an inverse face first. Here a swap
+    /// of a terminal's default color is `terminal_inverse_video`, and the
+    /// colors stay where they were.
+    pub(crate) fn paints_background_of(&self, other: &Self) -> bool {
+        self.bg == other.bg
+            && self.use_default_background == other.use_default_background
+            && self.terminal_inverse_video == other.terminal_inverse_video
+    }
+
     /// Derive GNU `realize_tty_face` + `turn_on_face` terminal cell attributes
     /// through the shared protocol conversion.
     pub(crate) fn terminal_attrs(

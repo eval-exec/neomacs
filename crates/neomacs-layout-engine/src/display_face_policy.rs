@@ -120,8 +120,7 @@ impl WindowMarginFill {
         };
         let face_resolver = services.resolver();
         let face = services.realized_for_display(face, evaluator);
-        let frame = face_resolver.default_face();
-        if face.bg == frame.bg && face.use_default_background == frame.use_default_background {
+        if face.paints_background_of(face_resolver.default_face()) {
             return Self::FrameBackground;
         }
         Self::MarginFace {
