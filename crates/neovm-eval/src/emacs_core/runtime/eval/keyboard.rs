@@ -34,7 +34,7 @@ pub use keysym::{native_key_android, native_key_macos, native_key_windows};
 
 pub(crate) use neovm_value::system_vocab::input::{
     ExecutingKbdMacroRuntimeSnapshot, KeySequenceBufferSelection, KeySequenceRecording,
-    ReadCharInputMethod, ReadKeySequenceOptions, TtyInputDecoding,
+    ReadCharInputMethod, ReadKeySequenceOptions, ReadLimit, TtyInputDecoding,
 };
 pub(crate) use unread::UnreadCommandEvent;
 
@@ -9470,7 +9470,7 @@ impl crate::emacs_core::eval::Context {
         timeout: Option<std::time::Duration>,
     ) -> Result<Option<Value>, neovm_value::error::Flow> {
         self.read_char_with_input_method(
-            timeout,
+            ReadLimit::from_now(timeout),
             TtyInputDecoding::KeyboardCodingSystem,
             ReadCharInputMethod::Skip,
         )
@@ -9501,14 +9501,14 @@ impl crate::emacs_core::eval::Context {
     #[doc(hidden)]
     pub fn read_char_for_filtered_event(
         &mut self,
-        timeout: Option<std::time::Duration>,
+        limit: ReadLimit,
         input_method: ReadCharInputMethod,
     ) -> Result<Option<Value>, neovm_value::error::Flow> {
         let tty_input_decoding = match input_method {
             ReadCharInputMethod::Skip => TtyInputDecoding::RawBytes,
             ReadCharInputMethod::Apply => TtyInputDecoding::KeyboardCodingSystem,
         };
-        self.read_char_with_input_method(timeout, tty_input_decoding, input_method)
+        self.read_char_with_input_method(limit, tty_input_decoding, input_method)
     }
 
     /// Whether EVENT is one that GNU `read_filtered_event` puts off until a
@@ -9543,14 +9543,14 @@ impl crate::emacs_core::eval::Context {
     /// `input-method-function` before recording it (src/keyboard.c:3252-3333).
     fn read_char_with_input_method(
         &mut self,
-        timeout: Option<std::time::Duration>,
+        limit: ReadLimit,
         tty_input_decoding: TtyInputDecoding,
         input_method: ReadCharInputMethod,
     ) -> Result<Option<Value>, neovm_value::error::Flow> {
         self.with_key_reader_scope(|this| -> Result<_, neovm_value::error::Flow> {
             let read_event = loop {
                 let Some(mut read_event) =
-                    this.read_char_event_with_timeout(timeout, tty_input_decoding)?
+                    this.read_char_event_with_timeout(limit.remaining(), tty_input_decoding)?
                 else {
                     return Ok(None);
                 };
@@ -9589,7 +9589,7 @@ impl crate::emacs_core::eval::Context {
             // `last-input-event`, and refreshing the key echo can run Lisp.
             let roots = this.save_vm_roots();
             this.push_vm_frame_root(read_event.event);
-            if timeout.is_none() {
+            if limit == ReadLimit::Unlimited {
                 this.record_read_command_key(read_event.event, read_event.command_key_recording);
                 this.update_key_echo()?;
             }
@@ -9708,7 +9708,7 @@ impl crate::emacs_core::eval::Context {
     fn read_char_after_help(&mut self) -> Result<Value, neovm_value::error::Flow> {
         Ok(self
             .read_char_with_input_method(
-                None,
+                ReadLimit::Unlimited,
                 TtyInputDecoding::KeyboardCodingSystem,
                 ReadCharInputMethod::Apply,
             )?

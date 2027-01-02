@@ -921,17 +921,35 @@ fn oracle_read_char_inherits_the_input_method_when_asked() {
     );
 }
 
-/// SECONDS that is no number means no limit, and not an error.
+/// The event comes from a timer, so SECONDS decides the result: an object that
+/// is no number means no limit, and a number of zero or less means no wait.
 #[test]
-fn oracle_read_char_accepts_any_object_as_seconds() {
+fn oracle_read_event_waits_for_seconds_of_any_number() {
     crate::common::assert_oracle_parity_expect(
         r#"(mapcar (lambda (seconds)
-                     (mapcar (lambda (reader)
-                               (let ((unread-command-events (list ?a)))
-                                 (condition-case err (funcall reader nil nil seconds)
-                                   (error err))))
-                             '(read-char read-char-exclusive read-event)))
-                   '(no-number 0 -1 1.0e+INF 0.0e+NaN))"#,
-        expect_test::expect![[r#""OK ((97 97 97) (97 97 97) (97 97 97) (97 97 97) (97 97 97))""#]],
+                     (let ((timer (run-at-time 0.1 nil
+                                    (lambda () (setq unread-command-events (list ?a))))))
+                       (unwind-protect (read-event nil nil seconds)
+                         (cancel-timer timer)
+                         (setq unread-command-events nil))))
+                   (list 'no-number nil 1.0e+INF (expt 10 40)
+                         0 -1 -1.0e+INF (- (expt 10 40))))"#,
+        expect_test::expect![[r#""OK (97 97 97 97 nil nil nil nil)""#]],
+    );
+}
+
+/// An input method that takes the key and gives no event back starts the read
+/// over, but not its time.
+#[test]
+fn oracle_read_event_keeps_its_end_time_after_the_input_method() {
+    crate::common::assert_oracle_parity_expect(
+        r#"(let* ((keys nil)
+                  (input-method-function
+                   (lambda (key) (push key keys) (sleep-for 1) nil))
+                  (unread-input-method-events (list ?a))
+                  (start (float-time))
+                  (event (read-event nil t 1)))
+             (list event keys (< (- (float-time) start) 1.7)))"#,
+        expect_test::expect![[r#""OK (nil (97) t)""#]],
     );
 }

@@ -7,7 +7,7 @@
 //! abstraction, which stays beside the reader in `emacs_core::reader`
 //! because the minibuffer read bodies still use it.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::emacs_core::error::{
     EvalResult, Flow, LispCondition, expect_args, expect_max_args, expect_min_args, signal,
@@ -17,7 +17,7 @@ use crate::emacs_core::reader::KeyboardInputRuntime;
 use crate::emacs_core::value::{Value, ValueKind};
 use crate::emacs_core::wait::WaitContextExt;
 use neovm_value::emacs_char::char_resolve_modifier_mask;
-use neovm_value::system_vocab::input::ReadCharInputMethod;
+use neovm_value::system_vocab::input::{ReadCharInputMethod, ReadLimit};
 
 fn event_to_int(event: &Value) -> Option<i64> {
     match event.kind() {
@@ -47,16 +47,24 @@ fn expect_optional_prompt_string(args: &[Value]) -> Result<(), Flow> {
 const LONGEST_READ_SECONDS: f64 = u32::MAX as f64;
 
 /// When a read with this SECONDS argument ends. GNU `read_filtered_event`
-/// tests `NUMBERP (seconds)` (src/keyboard.c:10613), so any other object means
-/// no limit.
-fn read_deadline(seconds: Option<&Value>) -> Option<Instant> {
-    let seconds = seconds?.as_number_f64()?;
+/// tests `NUMBERP (seconds)` (src/keyboard.c:10613), which holds for a bignum
+/// too; any other object means no limit.
+fn read_limit(seconds: Option<&Value>) -> ReadLimit {
+    let Some(seconds) = seconds.filter(|seconds| seconds.is_number()) else {
+        return ReadLimit::Unlimited;
+    };
+    let seconds = match seconds.as_bignum() {
+        Some(big) if *big < 0 => f64::NEG_INFINITY,
+        Some(_) => f64::INFINITY,
+        None => seconds.as_number_f64().unwrap_or_default(),
+    };
+    // False for a NaN as well, which GNU takes for no wait.
     let wait = if seconds > 0.0 {
         Duration::from_secs_f64(seconds.min(LONGEST_READ_SECONDS))
     } else {
         Duration::ZERO
     };
-    Some(Instant::now() + wait)
+    ReadLimit::from_now(Some(wait))
 }
 
 /// What a caller of GNU `read_filtered_event` accepts: its arguments
@@ -98,8 +106,9 @@ impl<'eval> FilteredRead<'eval> {
         }
     }
 
-    /// GNU keeps the last switch only.
+    /// GNU keeps the last switch only, so its root replaces the one before.
     fn delay(&mut self, switch_frame: Value) {
+        self.eval.restore_specpdl_roots(self.roots);
         self.eval.push_specpdl_root(switch_frame);
         self.delayed_switch_frame = Some(switch_frame);
     }
@@ -133,13 +142,12 @@ fn read_filtered_event(
     } else {
         ReadCharInputMethod::Skip
     };
-    let deadline = read_deadline(args.get(2));
+    let limit = read_limit(args.get(2));
     let mut read = FilteredRead::enter(eval);
     loop {
-        let remaining = deadline.map(|end| end.saturating_duration_since(Instant::now()));
         let Some(event) = read
             .eval
-            .read_char_for_filtered_event(remaining, input_method)?
+            .read_char_for_filtered_event(limit, input_method)?
         else {
             return Ok(read.succeed(None));
         };
