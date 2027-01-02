@@ -799,11 +799,7 @@ fn tty_line_end_filler_from_a_nonzero_default_style_face_remains_erasable() {
                 start: 0,
                 end: 1,
             },
-            TermOp::EraseToEol {
-                row: 0,
-                from: 1,
-                bg: None,
-            },
+            TermOp::EraseToEol { row: 0, from: 1 },
         ],
         "layout may intern GNU's default newline face under a nonzero stable FaceId",
     );
@@ -2032,26 +2028,14 @@ fn first_diff_erases_wholly_blank_rows_instead_of_writing_spaces() {
     assert_eq!(
         rif.plan_for_test(),
         vec![
-            TermOp::EraseToEol {
-                row: 2,
-                from: 0,
-                bg: None,
-            },
+            TermOp::EraseToEol { row: 2, from: 0 },
             TermOp::WriteRun {
                 row: 0,
                 start: 0,
                 end: 1,
             },
-            TermOp::EraseToEol {
-                row: 0,
-                from: 1,
-                bg: None,
-            },
-            TermOp::EraseToEol {
-                row: 1,
-                from: 0,
-                bg: None,
-            },
+            TermOp::EraseToEol { row: 0, from: 1 },
+            TermOp::EraseToEol { row: 1, from: 0 },
         ],
         "blank rows below content must be erased (unwritten cells), never space-filled",
     );
@@ -2214,11 +2198,7 @@ fn relocated_content_keeps_its_unwritten_tail_when_repainted() {
     assert_eq!(
         rif.plan_for_test(),
         vec![
-            TermOp::EraseToEol {
-                row: 2,
-                from: 0,
-                bg: None,
-            },
+            TermOp::EraseToEol { row: 2, from: 0 },
             TermOp::WriteRun {
                 row: 0,
                 start: 0,
@@ -2283,11 +2263,7 @@ fn copied_content_in_two_destinations_uses_the_same_erased_tail_rule() {
     assert_eq!(
         rif.plan_for_test(),
         vec![
-            TermOp::EraseToEol {
-                row: 2,
-                from: 0,
-                bg: None,
-            },
+            TermOp::EraseToEol { row: 2, from: 0 },
             TermOp::WriteRun {
                 row: 0,
                 start: 0,
@@ -2367,11 +2343,7 @@ fn erase_to_eol_preserves_a_colored_foreground_space_at_the_boundary() {
                 start: 1,
                 end: 2,
             },
-            TermOp::EraseToEol {
-                row: 0,
-                from: 2,
-                bg: None,
-            },
+            TermOp::EraseToEol { row: 0, from: 2 },
         ],
         "the styled boundary space must be written before only the default tail is erased",
     );
@@ -4440,36 +4412,6 @@ fn inverse_blank_tail_refuses_erase() {
     assert_eq!(rif.frame_stats().erase_ops, 0);
 }
 
-#[test]
-fn colored_tail_without_bce_stays_on_the_write_path() {
-    let mut rif = TtyRif::new(20, 4);
-    rif.set_caps(TermCaps {
-        blank_tail: BlankTailMethod::EraseToEol {
-            back_color_erase: false,
-        },
-        ..TermCaps::default()
-    });
-    set_row(&mut rif, 1, "abcdefghijkl");
-    let _ = render_output(&mut rif);
-    let colored_blank = CellAttrs {
-        bg: Some(TerminalColor::Direct {
-            r: 40,
-            g: 44,
-            b: 52,
-        }),
-        ..CellAttrs::default()
-    };
-    for col in 0..20 {
-        rif.desired.set(1, col, ' ', colored_blank, false);
-    }
-    let out = render_output(&mut rif);
-    let text = String::from_utf8_lossy(&out);
-    assert!(
-        !text.contains("\x1b[K"),
-        "no BCE means a colored tail cannot be erased: {text:?}"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Efficiency regression guards (issue #206 evidence)
 // ---------------------------------------------------------------------------
@@ -4907,35 +4849,93 @@ fn scrolling_backward_emits_region_scroll_down() {
     );
 }
 
+/// The erase, insert and delete controls of OUTPUT that were sent while a
+/// background color was on.  A terminal without back-color-erase gives the
+/// cells they reveal another background than one that has it.
+fn controls_sent_with_a_background(output: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(output);
+    let mut background = false;
+    let mut found = Vec::new();
+    for sequence in text.split("\x1b[").skip(1) {
+        let Some(end) = sequence.find(|ch: char| ch.is_ascii_alphabetic() || ch == '@') else {
+            continue;
+        };
+        let (parameters, control) = (&sequence[..end], &sequence[end..=end]);
+        match control {
+            "m" if parameters.contains("48;") => background = true,
+            "m" if matches!(parameters, "" | "0")
+                || parameters.split(';').any(|parameter| parameter == "49") =>
+            {
+                background = false;
+            }
+            "K" | "J" | "L" | "M" | "P" | "@" if background => {
+                found.push(format!("{parameters}{control}"));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn set_colored_row(rif: &mut TtyRif, row: usize, text: &str) {
+    let attrs = CellAttrs {
+        bg: Some(TerminalColor::Indexed(17)),
+        ..CellAttrs::default()
+    };
+    let width = rif.width();
+    for (col, ch) in text
+        .chars()
+        .chain(std::iter::repeat(' '))
+        .take(width)
+        .enumerate()
+    {
+        rif.desired.set(row, col, ch, attrs, false);
+    }
+}
+
 #[test]
-fn colored_tail_with_bce_erases_and_establishes_the_fill_color() {
-    // The accepting BCE path: erase must set the tail's background BEFORE
-    // ESC[K with no reset between, or the fill color is wrong.
+fn colored_tail_is_written_as_spaces() {
+    // GNU `write_row`: `if (colored_spaces_p) write_spaces_p = 1`.
     let mut rif = TtyRif::new(20, 4);
     set_row(&mut rif, 1, "abcdefghijklmnopqrst");
     let _ = render_output(&mut rif);
-    let colored_blank = CellAttrs {
-        bg: Some(TerminalColor::Direct {
-            r: 40,
-            g: 44,
-            b: 52,
-        }),
-        ..CellAttrs::default()
-    };
-    for col in 0..20 {
-        rif.desired.set(1, col, ' ', colored_blank, false);
-    }
-    let out = render_output(&mut rif);
-    let text = String::from_utf8_lossy(&out);
-    let erase_at = text.find("\x1b[K").expect("BCE tail must erase");
-    let bg_at = text
-        .find("48;2;40;44;52m")
-        .expect("fill background must be established");
-    assert!(bg_at < erase_at, "bg must precede the erase: {text:?}");
-    let between = &text[bg_at..erase_at];
+    set_colored_row(&mut rif, 1, "ab");
+    let output = render_output(&mut rif);
+    assert_eq!(rif.frame_stats().erase_ops, 0);
     assert!(
-        !between.contains("\x1b[0m"),
-        "no SGR reset may sit between bg and erase: {text:?}"
+        output.windows(18).any(|bytes| bytes == [b' '; 18]),
+        "{:?}",
+        String::from_utf8_lossy(&output)
+    );
+}
+
+#[test]
+fn colored_rows_are_painted_without_back_color_erase() {
+    let mut rif = TtyRif::new(40, 6);
+    let mut output = Vec::new();
+    let first = "one two three four five six seven";
+    for row in 0..6 {
+        set_colored_row(&mut rif, row, if row % 2 == 0 { first } else { "" });
+    }
+    output.extend(render_output(&mut rif));
+    // Typing and deleting inside a line, then a shorter line.
+    for text in [
+        "one two xthree four five six seven",
+        "one two three four five six seven",
+        "one",
+    ] {
+        rif.desired = rif.current.clone();
+        set_colored_row(&mut rif, 2, text);
+        output.extend(render_output(&mut rif));
+    }
+    assert!(
+        output.windows(2).any(|bytes| bytes == b"1@"),
+        "the edits must use insert character: {:?}",
+        String::from_utf8_lossy(&output)
+    );
+    assert_eq!(
+        controls_sent_with_a_background(&output),
+        Vec::<String>::new()
     );
 }
 
@@ -5342,11 +5342,7 @@ fn frame_redraw_writes_the_grid_separators_erased_leading_spaces_after_real_rast
                 start: 0,
                 end: 38
             },
-            TermOp::EraseToEol {
-                row: 0,
-                from: 38,
-                bg: None
-            },
+            TermOp::EraseToEol { row: 0, from: 38 },
         ],
         "GNU's unknown current-row branch writes the whole meaningful prefix, including the leading separator gap"
     );

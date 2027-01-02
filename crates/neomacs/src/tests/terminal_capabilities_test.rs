@@ -492,12 +492,7 @@ fn xterm_shaped_entry_resolves_every_planner_capability() {
     );
     assert_eq!(caps.right_margin, RightMarginBehavior::MagicWrap);
     assert!(caps.insert_delete_char);
-    assert_eq!(
-        caps.blank_tail,
-        BlankTailMethod::EraseToEol {
-            back_color_erase: true,
-        }
-    );
+    assert_eq!(caps.blank_tail, BlankTailMethod::EraseToEol);
     assert!(caps.synchronized_output);
 }
 
@@ -587,24 +582,6 @@ fn non_ansi_insert_delete_strings_refuse_ich_dch() {
         caps.blank_tail,
         BlankTailMethod::WriteSpaces,
         "tvi955 ce is not ESC[K"
-    );
-}
-
-#[test]
-fn back_color_erase_comes_from_the_ut_flag_alone() {
-    let mut with_ut = FakeCapabilityDatabase::xterm_like().with_flag("ut");
-    let mut without_ut = FakeCapabilityDatabase::xterm_like();
-    assert_eq!(
-        resolve_term_caps(&mut with_ut).blank_tail,
-        BlankTailMethod::EraseToEol {
-            back_color_erase: true,
-        }
-    );
-    assert_eq!(
-        resolve_term_caps(&mut without_ut).blank_tail,
-        BlankTailMethod::EraseToEol {
-            back_color_erase: false,
-        }
     );
 }
 

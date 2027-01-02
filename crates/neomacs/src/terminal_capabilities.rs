@@ -584,9 +584,7 @@ pub(crate) fn resolve_term_caps(
         blank_tail: if !database.get_flag(FlagCapability::Termcap("in"))
             && termcap_cap_is(database, "ce", b"\x1b[K")
         {
-            BlankTailMethod::EraseToEol {
-                back_color_erase: database.get_flag(FlagCapability::Termcap("ut")),
-            }
+            BlankTailMethod::EraseToEol
         } else {
             BlankTailMethod::WriteSpaces
         },
