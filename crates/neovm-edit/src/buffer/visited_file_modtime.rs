@@ -31,6 +31,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use neovm_value::time_core::{LispTimeOutput, make_lisp_time};
 use neovm_value::value::Value;
 
 /// GNU `struct buffer`'s `modtime` (`src/buffer.h:645-655`).
@@ -68,17 +69,11 @@ impl VisitedFileModtime {
     /// `primitive-undo`'s `(time-equal-p time (visited-file-modtime))`
     /// (`lisp/simple.el:3672-3688`) can ever match.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn to_lisp_value(self) -> Value {
+    pub(crate) fn to_lisp_value(self, output: LispTimeOutput) -> Value {
         match self {
             Self::Unknown => Value::fixnum(0),
             Self::Nonexistent => Value::fixnum(-1),
-            // GNU `make_lisp_time`: (HIGH LOW USEC PSEC).
-            Self::Known { sec, nsec } => Value::list(vec![
-                Value::fixnum(sec >> 16),
-                Value::fixnum(sec & 0xFFFF),
-                Value::fixnum((nsec / 1000) as i64),
-                Value::fixnum(((nsec % 1000) as i64) * 1000),
-            ]),
+            Self::Known { sec, nsec } => make_lisp_time(sec, i64::from(nsec), output),
         }
     }
 
@@ -160,9 +155,13 @@ pub(crate) struct FirstChangeModtime(VisitedFileModtime);
 
 impl FirstChangeModtime {
     /// The `(t . TIME)` datum.
+    ///
+    /// GNU writes it in the form that `current-time-list` selects.  A recorder
+    /// has no evaluator to ask, so this is always the default list form, which
+    /// `time-equal-p` in `primitive-undo` compares by value.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn to_lisp_value(self) -> Value {
-        self.0.to_lisp_value()
+        self.0.to_lisp_value(LispTimeOutput::LegacyList)
     }
 }
 

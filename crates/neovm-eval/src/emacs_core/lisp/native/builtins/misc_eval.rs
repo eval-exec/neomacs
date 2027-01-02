@@ -15,7 +15,7 @@ pub use neovm_value::error::{
 use neovm_value::symbol::Obarray;
 use neovm_value::system_vocab::time::WaitTimeout;
 use neovm_value::tagged::value::SymbolMode;
-use neovm_value::time_core::{LispTimeOutput, current_time_value};
+use neovm_value::time_core::{LispTimeOutput, current_time_value, make_lisp_time};
 use neovm_value::value::{Value, ValueKind, VecLikeType};
 use std::time::Duration;
 
@@ -2778,7 +2778,14 @@ pub fn builtin_current_idle_time(
     args: &[Value],
 ) -> EvalResult {
     expect_args("current-idle-time", &args, 0)?;
-    Ok(eval.current_idle_time_value())
+    let output = lisp_time_output_from_context(eval)?;
+    Ok(eval.current_idle_duration().map_or(Value::NIL, |idle| {
+        make_lisp_time(
+            idle.as_secs() as i64,
+            i64::from(idle.subsec_nanos()),
+            output,
+        )
+    }))
 }
 
 #[cfg(test)]

@@ -898,27 +898,22 @@ pub(crate) fn builtin_float_time(args: &[Value]) -> EvalResult {
 /// `(time-add A B)` -> integer seconds, `(HI LO US PS)`, or `(TICKS . HZ)`.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
-pub(crate) fn builtin_time_add(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_time_add(args: &[Value], output: LispTimeOutput) -> EvalResult {
     expect_args("time-add", &args, 2)?;
-    time_arith(&args[0], &args[1], false)
+    time_arith(&args[0], &args[1], false, output)
 }
 /// `(time-subtract A B)` -> integer seconds, `(HI LO US PS)`, or `(TICKS . HZ)`.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
-pub(crate) fn builtin_time_subtract(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_time_subtract(args: &[Value], output: LispTimeOutput) -> EvalResult {
     expect_args("time-subtract", &args, 2)?;
     // GNU subtracts identical objects to a zero timestamp without validating,
     // so `(time-subtract X X)` never errors (`src/timefns.c:1238`). The guard
     // uses `BASE_EQ` (object identity), so compare bits, not structural equal.
     if args[0].bits() == args[1].bits() {
-        return Ok(TimeMicros {
-            secs: 0,
-            usecs: 0,
-            psecs: 0,
-        }
-        .to_list());
+        return Ok(make_lisp_time(0, 0, output));
     }
-    time_arith(&args[0], &args[1], true)
+    time_arith(&args[0], &args[1], true, output)
 }
 /// `(time-less-p A B)` -> t or nil
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1033,10 +1028,11 @@ fn check_cons(obj: &Value) -> Result<(Value, Value), Flow> {
         ))
     }
 }
-/// `(encode-time TIME &rest OBSOLESCENT-ARGUMENTS)` -> `(HIGH LOW)`
+/// `(encode-time TIME &rest OBSOLESCENT-ARGUMENTS)` -> `(HIGH LOW)`, or an
+/// integer if `current-time-list` is nil, or `(TICKS . HZ)`.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
-pub(crate) fn builtin_encode_time(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_encode_time(args: &[Value], output: LispTimeOutput) -> EvalResult {
     // The SECOND field accepts any Lisp time value (GNU decodes it via
     // `decode_lisp_time'); its sub-second resolution carries into the result.
     let (sec, subsec_ticks, hz, min, hour, day, month, year, zone, isdst) = if args.len() == 1 {
@@ -1127,11 +1123,7 @@ pub(crate) fn builtin_encode_time(args: &[Value]) -> EvalResult {
         .map_err(|CalendarFieldOverflow::OutOfRange| time_error_overflow())?;
     let total_secs = encode_time_to_epoch(calendar, &zone, isdst)?;
     if hz == 1 {
-        // Integer-second SECOND field: keep GNU's (HIGH LOW) result form
-        // (`current-time-list' defaults to t).
-        let high = total_secs >> 16;
-        let low = total_secs & 0xFFFF;
-        return Ok(Value::list(vec![Value::fixnum(high), Value::fixnum(low)]));
+        return Ok(output.from_seconds(total_secs));
     }
     // Sub-second resolution: GNU returns the (TICKS . HZ) form
     // (time_form_to_lisp / CFORM_TICKS_HZ) carrying the original HZ.

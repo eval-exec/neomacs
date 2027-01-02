@@ -6174,10 +6174,9 @@ fn note_selected_window_buffer_in_state(
 pub(crate) fn update_buffer_display_metadata_in_state(
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     buffer_id: BufferId,
+    time_output: neovm_value::time_core::LispTimeOutput,
 ) -> EvalResult {
-    let display_time = neovm_value::time_core::current_time_value(
-        neovm_value::time_core::LispTimeOutput::LegacyList,
-    );
+    let display_time = neovm_value::time_core::current_time_value(time_output);
     let Some(count) = buffers.get(buffer_id).map(|buffer| {
         buffer
             .buffer_local_value("buffer-display-count")
@@ -6741,6 +6740,8 @@ pub fn builtin_set_window_buffer(
     if run_buffer_list_hook {
         neovm_eval::emacs_core::builtins::run_buffer_list_update_hook(eval)?;
     }
+    let time_output =
+        neovm_eval::emacs_core::builtins::misc_eval::lisp_time_output_from_context(eval)?;
     let pending_chrome = {
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
         if buffers.get(buf_id).is_none() {
@@ -6819,6 +6820,7 @@ pub fn builtin_set_window_buffer(
                         installed,
                         selected_window,
                         &mut buffers,
+                        time_output,
                     )
                     .map(|bookkept| {
                         (

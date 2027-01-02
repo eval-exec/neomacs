@@ -37,6 +37,26 @@ pub enum LispTimeOutput {
     TicksHz,
 }
 impl LispTimeOutput {
+    /// GNU `Ftime_convert` with a nil FORM (`src/timefns.c`), for TICKS that
+    /// count 1/HZ seconds.
+    pub fn from_ticks(self, ticks: Integer, hz: Integer) -> Value {
+        match self {
+            Self::LegacyList => ticks_hz_list4(&ticks, &hz),
+            Self::TicksHz => Value::cons(Value::make_integer(ticks), Value::make_integer(hz)),
+        }
+    }
+
+    /// The whole seconds that `encode-time` returns.
+    pub fn from_seconds(self, seconds: i64) -> Value {
+        match self {
+            Self::LegacyList => Value::list(vec![
+                Value::fixnum(seconds >> 16),
+                Value::fixnum(seconds & 0xFFFF),
+            ]),
+            Self::TicksHz => Value::make_integer(Integer::from(seconds)),
+        }
+    }
+
     fn encode(self, time: TimeMicros) -> Value {
         match self {
             Self::LegacyList => time.to_list(),
@@ -745,7 +765,12 @@ pub fn ticks_hz_hz_ticks(t: &TicksHz, hz_out: &Integer) -> Result<Integer, Flow>
 /// GNU `time_arith` (`src/timefns.c:1127`): add (or subtract) two Lisp time
 /// values exactly and choose the GNU result representation.
 #[doc(hidden)]
-pub fn time_arith(a: &Value, b: &Value, subtract: bool) -> Result<Value, Flow> {
+pub fn time_arith(
+    a: &Value,
+    b: &Value,
+    subtract: bool,
+    output: LispTimeOutput,
+) -> Result<Value, Flow> {
     let da = decode_lisp_time(a)?;
     let db = decode_lisp_time(b)?;
 
@@ -793,29 +818,31 @@ pub fn time_arith(a: &Value, b: &Value, subtract: bool) -> Result<Value, Flow> {
         (iticks, ihz)
     };
 
-    Ok(time_arith_to_lisp(ticks, hz, &da, &db))
+    Ok(time_arith_to_lisp(ticks, hz, &da, &db, output))
 }
 /// Select the result form, mirroring the final `return` of GNU `time_arith`
-/// (`src/timefns.c:1211`). `current-time-list` defaults to t in Neomacs, so an
-/// integer HZ != 1 yields the list form unless an input used `(TICKS . HZ)` or
-/// HZ does not divide a trillion.
+/// (`src/timefns.c:1211`): an integer if HZ is 1, otherwise `(TICKS . HZ)` if
+/// `current-time-list` is nil, an input used that form, or HZ does not divide
+/// a trillion, otherwise the list form.
 #[doc(hidden)]
 pub fn time_arith_to_lisp(
     ticks: Integer,
     hz: Integer,
     da: &DecodedLispTime,
     db: &DecodedLispTime,
+    output: LispTimeOutput,
 ) -> Value {
     if hz == 1 {
         return Value::make_integer(ticks);
     }
     let a_is_ticks_hz = da.form == TimeInputForm::TicksHz;
     let b_is_ticks_hz = db.form == TimeInputForm::TicksHz;
-    if a_is_ticks_hz || b_is_ticks_hz || !trillion_factor(&hz) {
-        Value::cons(Value::make_integer(ticks), Value::make_integer(hz))
+    let output = if a_is_ticks_hz || b_is_ticks_hz || !trillion_factor(&hz) {
+        LispTimeOutput::TicksHz
     } else {
-        ticks_hz_list4(&ticks, &hz)
-    }
+        output
+    };
+    output.from_ticks(ticks, hz)
 }
 /// GNU `time_cmp` (`src/timefns.c:1250`): compare two exact time values by
 /// cross-multiplying ATICKS*BHZ vs BTICKS*AHZ.

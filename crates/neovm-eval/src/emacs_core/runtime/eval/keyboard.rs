@@ -12194,21 +12194,6 @@ impl crate::emacs_core::eval::Context {
     }
 
     #[doc(hidden)]
-    pub fn current_idle_time_value(&self) -> Value {
-        let Some(idle_duration) = self.current_idle_duration() else {
-            return Value::NIL;
-        };
-        let secs = idle_duration.as_secs() as i64;
-        let usecs = idle_duration.subsec_micros() as i64;
-        Value::list(vec![
-            Value::fixnum((secs >> 16) & 0xFFFF_FFFF),
-            Value::fixnum(secs & 0xFFFF),
-            Value::fixnum(usecs),
-            Value::fixnum(0),
-        ])
-    }
-
-    #[doc(hidden)]
     pub fn timer_start_idle(&mut self) {
         if self.command_loop.idle_clock.is_active() {
             return;

@@ -7675,7 +7675,7 @@ fn read_char_fires_bootstrapped_gnu_run_with_idle_timer_while_waiting_for_input(
     assert!(idle_parts[0].as_int().is_some());
     assert!(idle_parts[1].as_int().is_some());
     assert!(idle_parts[2].as_int().is_some());
-    assert_eq!(ev.current_idle_time_value(), Value::NIL);
+    assert_eq!(ev.current_idle_duration(), None);
 }
 
 /// A repeating idle timer runs once per idle epoch.  Reading real input ends

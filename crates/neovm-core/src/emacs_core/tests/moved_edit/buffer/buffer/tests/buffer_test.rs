@@ -225,7 +225,7 @@ fn an_indirect_buffer_has_no_modtime_of_its_own_and_follows_its_bases() {
         let base_reported = mgr
             .get(base_id)
             .expect("base buffer")
-            .visited_file_modtime_value();
+            .visited_file_modtime_value(neovm_value::time_core::LispTimeOutput::LegacyList);
         assert_eq!(
             crate::emacs_core::print::print_value(&recorded),
             crate::emacs_core::print::print_value(&base_reported),

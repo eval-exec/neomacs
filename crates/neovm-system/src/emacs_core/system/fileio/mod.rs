@@ -2792,6 +2792,7 @@ fn validate_set_visited_file_modtime_arg(arg: &Value) -> Result<(), Flow> {
 #[doc(hidden)]
 pub(crate) fn builtin_visited_file_modtime(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_max_args("visited-file-modtime", &args, 0)?;
+    let output = super::timefns::lisp_time_output_from_context(eval)?;
     let buf = eval
         .edit
         .buffers
@@ -2802,7 +2803,7 @@ pub(crate) fn builtin_visited_file_modtime(eval: &mut Context, args: &[Value]) -
     // the same function `record_first_change` stores in its `(t . TIME)` undo
     // entry -- so the two must stay one implementation or `primitive-undo`
     // could never match them.
-    Ok(buf.visited_file_modtime_value())
+    Ok(buf.visited_file_modtime_value(output))
 }
 
 /// `(verify-visited-file-modtime &optional BUFFER)` — check if file
