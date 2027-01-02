@@ -5,7 +5,7 @@ use super::desktop::monitor_rect_in_display_pixels;
 use neovm_eval::emacs_core::builtins::{NeomacsMonitorInfo, neomacs_monitor_info_snapshot};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::display_vocab::FrameId;
-use neovm_value::error::{EvalResult, expect_args_range};
+use neovm_value::error::{EvalResult, Flow, expect_args_range};
 use neovm_value::value::Value;
 
 fn monitor_rect(monitor: &NeomacsMonitorInfo) -> [i64; 4] {
@@ -190,6 +190,70 @@ fn frame_root_screen_rect(eval: &Context, fid: FrameId) -> Option<[i64; 4]> {
     Some([x, y, width, height])
 }
 
+/// The monitors of the graphical frontend, and the one rule for which of them
+/// shows a frame.
+struct MonitorLayout {
+    monitors: Vec<NeomacsMonitorInfo>,
+    rects: Vec<[i64; 4]>,
+}
+
+impl MonitorLayout {
+    /// `None` when the frontend knows no monitor.
+    fn new(monitors: Vec<NeomacsMonitorInfo>) -> Option<Self> {
+        let rects: Vec<_> = monitors.iter().map(monitor_rect).collect();
+        (!monitors.is_empty()).then_some(Self { monitors, rects })
+    }
+
+    /// The index of the monitor that shows FID.
+    ///
+    /// Wayland reports the monitor of a window but not its position; GNU's
+    /// pgtk build asks for the monitor too (src/pgtkfns.c:2445-2451).
+    fn index_for_frame(&self, eval: &mut Context, fid: FrameId) -> Result<usize, Flow> {
+        let root = eval.frame_manager().root_frame_id(fid).unwrap_or(fid);
+        let reported = eval
+            .gui_frame_monitor_where_hosted(root)?
+            .and_then(|id| self.monitors.iter().position(|monitor| monitor.id == id));
+        Ok(reported
+            .or_else(|| {
+                frame_root_screen_rect(eval, fid)
+                    .and_then(|rect| dominating_monitor_index_for_frame(rect, &self.rects))
+            })
+            .unwrap_or(0))
+    }
+}
+
+fn frame_is_on_wayland(eval: &Context, fid: FrameId) -> bool {
+    eval.frame_manager().get(fid).is_some_and(|frame| {
+        matches!(
+            frame.display_identity(),
+            crate::window::FrameDisplayIdentity::Graphical(identity)
+                if identity.backend() == neomacs_display_protocol::GraphicalBackend::Wayland
+        )
+    })
+}
+
+/// The scale of the monitor that shows FID, when FID is a Wayland frame.
+///
+/// GNU's pgtk build answers `frame-scale-factor` from the monitor under the
+/// frame's window (`pgtk_frame_scale_factor`, src/pgtkfns.c:2511), by the same
+/// function that gives the monitor's `scale-factor` attribute.  So the two never
+/// disagree, and Lisp divides one by the other.  The scale that the frame was
+/// last resized for arrives as an event, which Lisp may not have read yet.
+pub(crate) fn wayland_frame_monitor_scale(
+    eval: &mut Context,
+    fid: FrameId,
+) -> Result<Option<f64>, Flow> {
+    if !frame_is_on_wayland(eval, fid) {
+        return Ok(None);
+    }
+    let Some(layout) = MonitorLayout::new(neomacs_monitor_info_snapshot()) else {
+        return Ok(None);
+    };
+    let index = layout.index_for_frame(eval, fid)?;
+    let scale = layout.monitors[index].scale;
+    Ok((scale.is_finite() && scale > 0.0).then_some(scale))
+}
+
 /// Return monitor attributes from the live graphical frontend snapshot.
 #[doc(hidden)]
 pub fn builtin_neomacs_display_monitor_attributes_list(
@@ -199,56 +263,35 @@ pub fn builtin_neomacs_display_monitor_attributes_list(
     expect_args_range("neomacs-display-monitor-attributes-list", args, 0, 1)?;
     let frame_ids = eval.frame_manager().frame_list();
     let mut monitor_values = neomacs_monitor_info_snapshot();
-    if monitor_values.is_empty() {
-        return Ok(Value::NIL);
-    }
     eval.refresh_monitor_workareas(&mut monitor_values);
+    let Some(layout) = MonitorLayout::new(monitor_values) else {
+        return Ok(Value::NIL);
+    };
 
     // The monitor snapshot comes from the one graphical frontend, so its
     // backend decides, whichever frame is selected. Wayland is the PGTK case:
     // device-pixel geometry plus a scale factor.
-    let on_wayland = frame_ids.iter().any(|&fid| {
-        eval.frame_manager().get(fid).is_some_and(|frame| {
-            matches!(
-                frame.display_identity(),
-                crate::window::FrameDisplayIdentity::Graphical(identity)
-                    if identity.backend() == neomacs_display_protocol::GraphicalBackend::Wayland
-            )
-        })
-    });
+    let on_wayland = frame_ids.iter().any(|&fid| frame_is_on_wayland(eval, fid));
     let scale_factor = if on_wayland {
         MonitorScaleFactor::Report
     } else {
         MonitorScaleFactor::Omit
     };
-    let monitor_rects: Vec<[i64; 4]> = monitor_values.iter().map(monitor_rect).collect();
     // Asking for a monitor can let another Lisp thread run, which can delete a
     // frame, so no frame object is made until every monitor is known.
     let mut monitor_indexes = Vec::with_capacity(frame_ids.len());
     for fid in &frame_ids {
-        // Wayland reports the monitor of a window but not its position; GNU's
-        // pgtk build asks for the monitor too (src/pgtkfns.c:2445-2451).
-        let root = eval.frame_manager().root_frame_id(*fid).unwrap_or(*fid);
-        let reported = eval
-            .gui_frame_monitor_where_hosted(root)?
-            .and_then(|id| monitor_values.iter().position(|monitor| monitor.id == id));
-        let monitor_index = reported
-            .or_else(|| {
-                frame_root_screen_rect(eval, *fid)
-                    .and_then(|rect| dominating_monitor_index_for_frame(rect, &monitor_rects))
-            })
-            .unwrap_or(0);
-        monitor_indexes.push(monitor_index);
+        monitor_indexes.push(layout.index_for_frame(eval, *fid)?);
     }
-    let mut frames_by_monitor: Vec<Vec<Value>> = vec![Vec::new(); monitor_values.len()];
+    let mut frames_by_monitor: Vec<Vec<Value>> = vec![Vec::new(); layout.monitors.len()];
     for (fid, monitor_index) in frame_ids.iter().zip(monitor_indexes) {
         if eval.frame_manager().get(*fid).is_some() {
             frames_by_monitor[monitor_index].push(Value::make_frame(fid.0));
         }
     }
 
-    let mut alists = Vec::with_capacity(monitor_values.len());
-    for (monitor, monitor_frames) in monitor_values.iter().zip(frames_by_monitor) {
+    let mut alists = Vec::with_capacity(layout.monitors.len());
+    for (monitor, monitor_frames) in layout.monitors.iter().zip(frames_by_monitor) {
         let frame_list = if monitor_frames.is_empty() {
             Value::NIL
         } else {
@@ -445,5 +488,63 @@ mod tests {
             .collect();
         assert!(shown[0].contains(&Value::make_frame(here.0)));
         assert_eq!(shown[1], vec![Value::make_frame(there.0)]);
+    }
+
+    /// A new window first says scale 1, and its real scale comes as a later
+    /// event.  The monitor is known at once, and GNU's pgtk build asks it.
+    #[test]
+    fn a_wayland_frame_has_the_scale_of_its_monitor_before_the_scale_event() {
+        use crate::emacs_core::frame::builtin_frame_scale_factor;
+        use crate::window::DisplayFrameManagerExt;
+        crate::test_utils::init_test_tracing();
+        let mut eval =
+            neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let monitor = |native, x, scale| NeomacsMonitorInfo {
+            id: MonitorId::new(native),
+            x,
+            y: 0,
+            width: 1280,
+            height: 800,
+            workarea: None,
+            scale,
+            width_mm: 300,
+            height_mm: 200,
+            name: Some(format!("M{native}")),
+        };
+        let _guard =
+            MonitorSnapshotGuard::install(vec![monitor(40, 0, 1.0), monitor(41, 1280, 1.5)]);
+        let buffer = eval.edit.buffers.create_buffer("*scale*");
+        eval.edit.buffers.set_current(buffer);
+        let frames = eval.frame_manager_mut();
+        let plain = frames.create_frame("plain", 800, 600, buffer);
+        let scaled = frames.create_frame("scaled", 800, 600, buffer);
+        let host = crate::test_utils::window_cmds_host::RecordingDisplayHost::new();
+        host.gui_frame_monitors
+            .borrow_mut()
+            .extend([(plain, MonitorId::new(40)), (scaled, MonitorId::new(41))]);
+        eval.set_display_host(Box::new(host));
+        let set_backend = |eval: &mut neovm_eval::emacs_core::eval::Context, backend| {
+            for fid in [plain, scaled] {
+                let frame = eval.frame_manager_mut().get_mut(fid).unwrap();
+                frame.device_scale_factor = 1.0;
+                frame.set_display_identity(crate::window::FrameDisplayIdentity::Graphical(
+                    GraphicalDisplayIdentity::anonymous_connection(backend),
+                ));
+            }
+        };
+        let scale = |eval: &mut neovm_eval::emacs_core::eval::Context, fid: super::FrameId| {
+            builtin_frame_scale_factor(eval, &[Value::make_frame(fid.0)])
+                .expect("frame-scale-factor")
+                .as_float()
+                .expect("a float")
+        };
+
+        set_backend(&mut eval, GraphicalBackend::Wayland);
+        assert_eq!(scale(&mut eval, plain), 1.0);
+        assert_eq!(scale(&mut eval, scaled), 1.5);
+
+        // Other window systems keep the scale that the window reported.
+        set_backend(&mut eval, GraphicalBackend::X11);
+        assert_eq!(scale(&mut eval, scaled), 1.0);
     }
 }

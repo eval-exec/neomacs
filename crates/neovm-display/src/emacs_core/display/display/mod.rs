@@ -35,6 +35,7 @@ pub use desktop::monitor_rect_in_display_pixels;
 mod monitors;
 #[doc(hidden)]
 pub use monitors::builtin_neomacs_display_monitor_attributes_list;
+pub(crate) use monitors::wayland_frame_monitor_scale;
 mod mouse_position;
 mod selection_step;
 mod tooltip;

@@ -2282,6 +2282,9 @@ pub fn builtin_frame_scale_factor(
         args.first(),
         crate::emacs_core::window_cmds::FrameDomain::Live,
     )?;
+    if let Some(scale) = crate::emacs_core::display::wayland_frame_monitor_scale(eval, fid)? {
+        return Ok(Value::make_float(scale));
+    }
     let frame = eval
         .frame_manager_mut()
         .get(fid)
