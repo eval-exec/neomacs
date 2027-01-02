@@ -997,16 +997,20 @@ fn cursor_width_for_style(
 /// relies on that idle state: it writes status text into `" *Minibuf-0*"`
 /// and the mini-window must show it whenever no message is up.
 pub(crate) enum InactiveMiniWindowSource {
-    /// A message is up (`current_message` non-nil): render the transient
-    /// echo buffer the message text is mirrored into.
+    /// A message is up (`current_message` non-nil) and this is the mini-window
+    /// of the selected frame: render the transient echo buffer the message
+    /// text is mirrored into.
     EchoMessage,
-    /// No message: render the window's own buffer (`" *Minibuf-0*"`).
+    /// No message here: render the window's own buffer (`" *Minibuf-0*"`).
     OwnBuffer,
 }
 
 impl InactiveMiniWindowSource {
-    fn for_context(evaluator: &neovm_core::emacs_core::Context) -> Self {
-        if evaluator.has_current_message() {
+    fn for_window(
+        evaluator: &neovm_core::emacs_core::Context,
+        window: neovm_core::window::WindowId,
+    ) -> Self {
+        if evaluator.has_current_message() && evaluator.echo_area_window() == Some(window) {
             Self::EchoMessage
         } else {
             Self::OwnBuffer
@@ -1433,19 +1437,13 @@ fn collect_live_window_layout_inputs(
 }
 
 fn max_mini_window_lines_for_window(
-    evaluator: &mut neovm_core::emacs_core::Context,
+    evaluator: &neovm_core::emacs_core::Context,
     params: &WindowParams,
     frame_rows: f32,
 ) -> f32 {
-    let window_id = neovm_core::window::WindowId(params.window_id as u64);
-    let buf_id = if params.is_minibuffer() && !evaluator.minibuffer_window_is_active(window_id) {
-        evaluator.ensure_echo_area_buffers();
-        evaluator
-            .echo_area_display_buffer()
-            .unwrap_or(neovm_core::buffer::BufferId(params.buffer_id))
-    } else {
-        neovm_core::buffer::BufferId(params.buffer_id)
-    };
+    // GNU reads the limit in the buffer the mini-window shows
+    // (`resize_mini_window`, src/xdisp.c). The caller resolved that buffer.
+    let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
     let raw = crate::neovm_bridge::visible_display_value(
         evaluator,
         buf_id,
@@ -7479,6 +7477,9 @@ impl LayoutEngine {
                 && !evaluator.gnu_redisplay_transaction_active()
                 && let Some(mini_params) = window_params_list.last()
                 && mini_params.is_minibuffer()
+                && evaluator.redisplay_resizes_mini_window(neovm_core::window::WindowId(
+                    mini_params.window_id as u64,
+                ))
                 && let Some(mini_content_height_px) = self.output_window_automatic_mini_height_px(
                     mini_params,
                     Px(frame_params.char_height.max(1.0)),

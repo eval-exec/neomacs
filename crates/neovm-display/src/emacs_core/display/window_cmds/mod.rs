@@ -6241,6 +6241,12 @@ pub fn builtin_select_window(
             ));
         }
     };
+    if eval.frame_manager().is_live_window_id(wid)
+        && eval.frame_manager().find_window_frame_id(wid)
+            != eval.frame_manager().selected_frame().map(|frame| frame.id)
+    {
+        eval.fit_mini_window_before_frame_switch()?;
+    }
     select_window(
         eval,
         wid,

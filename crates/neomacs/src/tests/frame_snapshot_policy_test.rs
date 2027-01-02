@@ -252,8 +252,10 @@ fn gnu_visible_frame_redisplay_still_propagates_scroll_hook_throw() {
     assert!(!f.eval.redisplay_hook_flow_pending());
 }
 
+/// The echo area is the mini-window of the selected frame. The mini-window of
+/// any other frame shows its own buffer (GNU src/xdisp.c:13734, 20504).
 #[test]
-fn gnu_hidden_frame_snapshot_keeps_fresh_chrome_and_echo_source() {
+fn gnu_hidden_frame_snapshot_keeps_fresh_chrome_and_its_own_mini_buffer() {
     let mut f = fixture();
     let mini = f
         .eval
@@ -267,7 +269,7 @@ fn gnu_hidden_frame_snapshot_keeps_fresh_chrome_and_echo_source() {
         .create_buffer("snapshot-live-mini-buffer");
     f.eval
         .buffer_manager_view_mut()
-        .insert_into_buffer(mini_buffer, "UNRELATED-LIVE-MINI")
+        .insert_into_buffer(mini_buffer, "OWN-LIVE-MINI")
         .unwrap();
     f.eval
         .eval_form(Value::list(vec![
@@ -289,12 +291,22 @@ fn gnu_hidden_frame_snapshot_keeps_fresh_chrome_and_echo_source() {
         "fresh chrome on cold hidden frame: {text}"
     );
     assert!(
-        text.contains("SNAPSHOT-ECHO-CONTROL"),
-        "snapshot uses the current echo buffer: {text}"
+        text.contains("OWN-LIVE-MINI"),
+        "the hidden frame shows its own mini buffer: {text}"
     );
     assert!(
-        !text.contains("UNRELATED-LIVE-MINI"),
-        "the inactive live mini buffer must not replace echo: {text}"
+        !text.contains("SNAPSHOT-ECHO-CONTROL"),
+        "the message belongs to the selected frame: {text}"
+    );
+    let selected = f
+        .eval
+        .eval_str("(neomacs--frame-snapshot (selected-frame) 'text)")
+        .expect("public selected-frame echo snapshot")
+        .as_str_owned()
+        .expect("snapshot text");
+    assert!(
+        selected.contains("SNAPSHOT-ECHO-CONTROL"),
+        "the selected frame shows the message: {selected}"
     );
     assert!(!f.eval.redisplay_hook_flow_pending());
     // Change chrome after the first snapshot. A second public snapshot must
@@ -319,7 +331,7 @@ fn gnu_hidden_frame_snapshot_keeps_fresh_chrome_and_echo_source() {
         "updated snapshot chrome: {fresh}"
     );
     assert!(
-        fresh.contains("SNAPSHOT-ECHO-CONTROL"),
-        "updated snapshot keeps echo source: {fresh}"
+        fresh.contains("OWN-LIVE-MINI"),
+        "updated snapshot keeps the mini buffer: {fresh}"
     );
 }
