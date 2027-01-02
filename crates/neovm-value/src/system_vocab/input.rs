@@ -21,6 +21,19 @@ pub enum TtyInputDecoding {
     KeyboardCodingSystem,
 }
 
+/// Whether a read passes a printable character to `input-method-function`.
+///
+/// GNU does so only when `read_char`'s PREV_EVENT is nil
+/// (src/keyboard.c:3255-3260). `read_filtered_event`, behind `read-char`,
+/// `read-event` and `read-char-exclusive`, passes t unless its caller inherits
+/// the input method (src/keyboard.c:10630); the read after a help character
+/// passes nil (src/keyboard.c:3402, 3417).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadCharInputMethod {
+    Skip,
+    Apply,
+}
+
 /// GNU `read_key_sequence`'s `fix_current_buffer` distinction: the command
 /// loop follows the selected window, while Lisp key readers retain the caller's
 /// current buffer even when another buffer is displayed.

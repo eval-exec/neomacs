@@ -34,7 +34,7 @@ pub use keysym::{native_key_android, native_key_macos, native_key_windows};
 
 pub(crate) use neovm_value::system_vocab::input::{
     ExecutingKbdMacroRuntimeSnapshot, KeySequenceBufferSelection, KeySequenceRecording,
-    ReadKeySequenceOptions, TtyInputDecoding,
+    ReadCharInputMethod, ReadKeySequenceOptions, TtyInputDecoding,
 };
 pub(crate) use unread::UnreadCommandEvent;
 
@@ -359,18 +359,17 @@ impl Modifiers {
 /// GNU `event-kind` symbol property set by `modify_event_symbol` /
 /// `apply_modifiers` (`src/keyboard.c:7818`, `7675-7682`) on synthesized
 /// pointer and gesture event heads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
 enum EventHeadKind {
     MouseClick,
     Pinch,
+    SwitchFrame,
 }
 
 impl EventHeadKind {
-    const fn symbol_name(self) -> &'static str {
-        match self {
-            Self::MouseClick => "mouse-click",
-            Self::Pinch => "pinch",
-        }
+    fn symbol(self) -> Value {
+        Value::from_sym_id(intern(self.into()))
     }
 }
 
@@ -1087,17 +1086,6 @@ impl ReadCharEvent {
             },
         }
     }
-}
-
-/// Whether a `read_char` passes a printable character to
-/// `input-method-function`: GNU runs it only when PREV_EVENT is nil
-/// (src/keyboard.c:3255-3260).  `read-char` and friends pass `t` unless
-/// asked to inherit the input method (keyboard.c:10628); the read after a
-/// help character passes nil (keyboard.c:3402, 3417).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReadCharInputMethod {
-    Skip,
-    Apply,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8250,6 +8238,7 @@ impl crate::emacs_core::eval::Context {
                     )
                     .unwrap_or_else(|| self.eval_symbol("system-key-alist").unwrap_or(Value::NIL));
                 let raw_event = key.to_emacs_event_value_with_system_key_alist(system_key_alist);
+                self.cache_key_symbol_properties(raw_event)?;
                 if self.event_is_quit_char(&raw_event) {
                     self.request_quit_from_keyboard_input();
                 }
@@ -9480,16 +9469,73 @@ impl crate::emacs_core::eval::Context {
         &mut self,
         timeout: Option<std::time::Duration>,
     ) -> Result<Option<Value>, neovm_value::error::Flow> {
-        self.read_char_with_timeout_decoding(timeout, TtyInputDecoding::KeyboardCodingSystem)
+        self.read_char_with_input_method(
+            timeout,
+            TtyInputDecoding::KeyboardCodingSystem,
+            ReadCharInputMethod::Skip,
+        )
     }
 
+    /// GNU `modify_event_symbol` leaves the modifiers and the base of every
+    /// key symbol it makes on the symbol (src/keyboard.c:7582-7595, 7660).
+    /// `read-char` reads them to find the character of a key.
+    fn cache_key_symbol_properties(
+        &mut self,
+        event: Value,
+    ) -> Result<(), neovm_value::error::Flow> {
+        let Some(symbol) = event.as_symbol_id(self.symbol_mode()) else {
+            return Ok(());
+        };
+        let parsed = intern("event-symbol-element-mask");
+        if self.obarray().get_property_id(symbol, parsed).is_none() {
+            crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
+                self,
+                &[event],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// One read of GNU `read_filtered_event`, whose PREV_EVENT of t both
+    /// skips the input method and asks for the bytes of the terminal.
     #[doc(hidden)]
-    pub fn read_char_with_timeout_decoding(
+    pub fn read_char_for_filtered_event(
         &mut self,
         timeout: Option<std::time::Duration>,
-        tty_input_decoding: TtyInputDecoding,
+        input_method: ReadCharInputMethod,
     ) -> Result<Option<Value>, neovm_value::error::Flow> {
-        self.read_char_with_input_method(timeout, tty_input_decoding, ReadCharInputMethod::Skip)
+        let tty_input_decoding = match input_method {
+            ReadCharInputMethod::Skip => TtyInputDecoding::RawBytes,
+            ReadCharInputMethod::Apply => TtyInputDecoding::KeyboardCodingSystem,
+        };
+        self.read_char_with_input_method(timeout, tty_input_decoding, input_method)
+    }
+
+    /// Whether EVENT is one that GNU `read_filtered_event` puts off until a
+    /// character came: `switch-frame` or `select-window`, which share their
+    /// `event-kind` (src/keyboard.c:10632-10640).
+    #[doc(hidden)]
+    pub fn event_switches_frame(&self, event: &Value) -> bool {
+        self.event_head_is(event, EventHeadKind::SwitchFrame)
+    }
+
+    /// The character, with modifiers, that EVENT stands for when it is a key
+    /// such as `return` or `M-kp-5`: its base symbol has an `ascii-character`
+    /// (GNU src/keyboard.c:10648-10663).
+    #[doc(hidden)]
+    pub fn character_of_key_symbol(&self, event: &Value) -> Option<i64> {
+        let mode = self.symbol_mode();
+        let property = |symbol: Value, name: &str| {
+            self.obarray()
+                .get_property_id(symbol.as_symbol_id(mode)?, intern(name))
+        };
+        let parsed = property(*event, "event-symbol-element-mask")?;
+        if !parsed.is_cons() || !parsed.cons_cdr().is_cons() {
+            return None;
+        }
+        let character = property(parsed.cons_car(), "ascii-character")?.as_fixnum()?;
+        let modifiers = parsed.cons_cdr().cons_car().as_fixnum()?;
+        Some(character | modifiers)
     }
 
     /// GNU `read_char` with INPUT_METHOD saying whether its PREV_EVENT is
@@ -9621,7 +9667,7 @@ impl crate::emacs_core::eval::Context {
                 self.cancel_key_echo_state();
                 loop {
                     let next = self.read_char_after_help()?;
-                    if self.event_head_is_mouse_click(&next)
+                    if self.event_head_is(&next, EventHeadKind::MouseClick)
                         && let Some(super::NativeUnwindAction::HelpFormWindows { saved }) =
                             self.native_unwind_action_mut(unwind)
                     {
@@ -9670,21 +9716,18 @@ impl crate::emacs_core::eval::Context {
     }
 
     /// GNU `EVENT_HAS_PARAMETERS (c) && EQ (EVENT_HEAD_KIND (EVENT_HEAD (c)),
-    /// Qmouse_click)` (src/keyboard.c:3404-3405).
-    fn event_head_is_mouse_click(&self, event: &Value) -> bool {
+    /// KIND)`, as at src/keyboard.c:3404-3405.
+    fn event_head_is(&self, event: &Value, wanted: EventHeadKind) -> bool {
         if !event.is_cons() {
             return false;
         }
         // `Fget` on the head symbol itself, and `EQ` against the interned
-        // `mouse-click`: an uninterned head or kind is a different symbol.
+        // kind: an uninterned head or kind is a different symbol.
         let mode = self.symbol_mode();
         mode.unwrap(event.cons_car())
             .as_symbol_id(mode)
             .and_then(|head| self.obarray().get_property_id(head, intern("event-kind")))
-            .is_some_and(|kind| {
-                mode.unwrap(kind)
-                    == Value::from_sym_id(intern(EventHeadKind::MouseClick.symbol_name()))
-            })
+            .is_some_and(|kind| mode.unwrap(kind) == wanted.symbol())
     }
 
     #[doc(hidden)]
@@ -10779,11 +10822,9 @@ impl crate::emacs_core::eval::Context {
     /// GNU `Fput (symbol, Qevent_kind, kind)` for a synthesized event head.
     fn mark_event_head_kind(eval: &mut Self, head: &str, kind: EventHeadKind) {
         let key = intern("event-kind");
-        let _ = eval.obarray_mut().put_property_id(
-            intern(head),
-            key,
-            Value::symbol(kind.symbol_name()),
-        );
+        let _ = eval
+            .obarray_mut()
+            .put_property_id(intern(head), key, kind.symbol());
     }
 
     #[doc(hidden)]
@@ -12237,12 +12278,6 @@ impl crate::emacs_core::eval::Context {
     #[doc(hidden)]
     pub fn restore_command_keys(&mut self, keys: Vec<Value>) {
         self.command_loop.command_keys_mut().restore_keys(keys);
-    }
-
-    /// Record EVENT as a command key if the command has none yet.
-    #[doc(hidden)]
-    pub fn record_reread_command_key(&mut self, event: Value) {
-        self.record_read_command_key(event, CommandKeyRecording::AppendIfEmpty);
     }
 
     #[doc(hidden)]

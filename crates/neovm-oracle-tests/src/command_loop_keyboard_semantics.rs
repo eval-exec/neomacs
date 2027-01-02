@@ -836,3 +836,102 @@ fn oracle_applied_unchanged_translation_replays_publication() {
     let expect = expect_test::expect![[r#""OK ((98) (98) (97) (97))""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+// ---------------------------------------------------------------------------
+// read-char, read-event and read-char-exclusive: GNU `read_filtered_event`
+// ---------------------------------------------------------------------------
+
+/// A key such as RET comes from a graphical frame as the symbol `return`, and
+/// the readers of characters take it for its `ascii-character`.
+#[test]
+fn oracle_read_char_takes_a_key_symbol_for_its_character() {
+    crate::common::assert_oracle_parity_expect(
+        r#"(mapcar (lambda (event)
+                     (mapcar (lambda (reader)
+                               (let ((unread-command-events (list event)))
+                                 (funcall reader nil nil 1)))
+                             '(read-char read-char-exclusive read-event)))
+                   '(return M-return tab backspace escape kp-5 kp-enter))"#,
+        expect_test::expect![[
+            r#""OK ((13 13 return) (134217741 134217741 M-return) (9 9 tab) (127 127 backspace) (27 27 escape) (53 53 kp-5) (13 13 kp-enter))""#
+        ]],
+    );
+}
+
+#[test]
+fn oracle_read_char_reports_or_skips_a_key_without_a_character() {
+    crate::common::assert_oracle_parity_expect(
+        r#"(list (let ((unread-command-events (list 'f5 ?a)))
+                   (list (condition-case err (read-char) (error err)) unread-command-events))
+                 (let ((unread-command-events (list 'f5 ?a ?b)))
+                   (list (read-char-exclusive) unread-command-events))
+                 (let ((unread-command-events (list 'return)))
+                   (put 'return 'ascii-character nil)
+                   (unwind-protect (condition-case err (read-char) (error err))
+                     (put 'return 'ascii-character 13))))"#,
+        expect_test::expect![[
+            r#""OK (((error \"Non-character input-event\") (f5)) (97 (98)) (error \"Non-character input-event\"))""#
+        ]],
+    );
+}
+
+/// The result is a character where the modifiers allow it.
+#[test]
+fn oracle_read_char_resolves_the_modifiers_of_a_character() {
+    crate::common::assert_oracle_parity_expect(
+        r#"(mapcar (lambda (event)
+                     (mapcar (lambda (reader)
+                               (let ((unread-command-events (list event)))
+                                 (funcall reader)))
+                             '(read-char read-char-exclusive read-event)))
+                   '(?\S-a ?\C-\s ?\C-% ?\M-x))"#,
+        expect_test::expect![[
+            r#""OK ((65 65 33554529) (0 0 67108896) (67108901 67108901 67108901) (134217848 134217848 134217848))""#
+        ]],
+    );
+}
+
+/// A frame switch waits until a character came, and the next `read-event`
+/// returns it. Only the last switch is kept.
+#[test]
+fn oracle_read_char_puts_a_frame_switch_off() {
+    crate::common::assert_oracle_parity_expect(
+        r#"(mapcar (lambda (reader)
+                     (let ((unread-command-events
+                            (list '(switch-frame one) '(switch-frame two) ?a)))
+                       (list (funcall reader) unread-command-events
+                             (read-event nil nil 0.01) (read-event nil nil 0.01))))
+                   '(read-char read-char-exclusive))"#,
+        expect_test::expect![[
+            r#""OK ((97 nil (switch-frame two) nil) (97 nil (switch-frame two) nil))""#
+        ]],
+    );
+}
+
+/// INHERIT-INPUT-METHOD passes the character to `input-method-function`.
+#[test]
+fn oracle_read_char_inherits_the_input_method_when_asked() {
+    crate::common::assert_oracle_parity_expect(
+        r#"(let ((input-method-function (lambda (key) (list (1+ key) ?z))))
+             (mapcar (lambda (reader)
+                       (let ((unread-input-method-events (list ?a)))
+                         (list (funcall reader nil t 0.01) (funcall reader nil t 0.01))))
+                     '(read-char read-char-exclusive read-event)))"#,
+        expect_test::expect![[r#""OK ((98 122) (98 122) (98 122))""#]],
+    );
+}
+
+/// SECONDS that is no number means no limit, and not an error.
+#[test]
+fn oracle_read_char_accepts_any_object_as_seconds() {
+    crate::common::assert_oracle_parity_expect(
+        r#"(mapcar (lambda (seconds)
+                     (mapcar (lambda (reader)
+                               (let ((unread-command-events (list ?a)))
+                                 (condition-case err (funcall reader nil nil seconds)
+                                   (error err))))
+                             '(read-char read-char-exclusive read-event)))
+                   '(no-number 0 -1 1.0e+INF 0.0e+NaN))"#,
+        expect_test::expect![[r#""OK ((97 97 97) (97 97 97) (97 97 97) (97 97 97) (97 97 97))""#]],
+    );
+}

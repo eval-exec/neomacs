@@ -7,38 +7,17 @@
 //! abstraction, which stays beside the reader in `emacs_core::reader`
 //! because the minibuffer read bodies still use it.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::emacs_core::error::{
     EvalResult, Flow, LispCondition, expect_args, expect_max_args, expect_min_args, signal,
 };
-use crate::emacs_core::eval::Context;
+use crate::emacs_core::eval::{Context, SpecpdlRootScopeState};
 use crate::emacs_core::reader::KeyboardInputRuntime;
 use crate::emacs_core::value::{Value, ValueKind};
 use crate::emacs_core::wait::WaitContextExt;
-
-pub(crate) fn parse_optional_read_seconds_arg(
-    value: Option<&Value>,
-) -> Result<Option<Duration>, Flow> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    if value.is_nil() {
-        return Ok(None);
-    }
-
-    let seconds = value.as_number_f64().ok_or_else(|| {
-        signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("numberp"), *value],
-        )
-    })?;
-    if seconds <= 0.0 {
-        return Ok(Some(Duration::ZERO));
-    }
-
-    Ok(Some(Duration::from_secs_f64(seconds)))
-}
+use neovm_value::emacs_char::char_resolve_modifier_mask;
+use neovm_value::system_vocab::input::ReadCharInputMethod;
 
 fn event_to_int(event: &Value) -> Option<i64> {
     match event.kind() {
@@ -64,52 +43,158 @@ fn expect_optional_prompt_string(args: &[Value]) -> Result<(), Flow> {
     ))
 }
 
-fn non_character_input_event_error() -> Flow {
-    signal("error", vec![Value::string("Non-character input-event")])
+/// The longest SECONDS that a deadline can hold; GNU `dtotimespec` saturates.
+const LONGEST_READ_SECONDS: f64 = u32::MAX as f64;
+
+/// When a read with this SECONDS argument ends. GNU `read_filtered_event`
+/// tests `NUMBERP (seconds)` (src/keyboard.c:10613), so any other object means
+/// no limit.
+fn read_deadline(seconds: Option<&Value>) -> Option<Instant> {
+    let seconds = seconds?.as_number_f64()?;
+    let wait = if seconds > 0.0 {
+        Duration::from_secs_f64(seconds.min(LONGEST_READ_SECONDS))
+    } else {
+        Duration::ZERO
+    };
+    Some(Instant::now() + wait)
 }
 
-/// The deadline policy for one command-event read.
-///
-/// GNU's `read_filtered_event` always enters `read_char`, with or without a
-/// terminal.  The low-level unified wait is the sole authority on whether
-/// input can still arrive because it sees every source: keyboard input,
-/// timers, processes, and file notifications.  This type carries only the
-/// caller's deadline policy so upper layers cannot prematurely classify that
-/// changing set of sources and bypass part of the wait loop.
+/// What a caller of GNU `read_filtered_event` accepts: its arguments
+/// NO_SWITCH_FRAME, ASCII_REQUIRED and ERROR_NONASCII, of which GNU uses only
+/// these combinations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CommandEventReadPlan {
-    Unbounded,
-    Timed { timeout: Duration },
+enum EventFilter {
+    /// `read-event`.
+    AnyEvent,
+    /// Put frame switches off and read a character, taking a key such as
+    /// `return` for the character it stands for.
+    Character(OtherEvent),
 }
 
-impl CommandEventReadPlan {
-    pub(crate) fn from_seconds(seconds: Option<&Value>) -> Result<Self, Flow> {
-        Ok(match parse_optional_read_seconds_arg(seconds)? {
-            Some(timeout) => Self::Timed { timeout },
-            None => Self::Unbounded,
-        })
+/// What to do with an event that is no character.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OtherEvent {
+    /// `read-char`.
+    Signal,
+    /// `read-char-exclusive`.
+    Skip,
+}
+
+/// A read that puts frame switches off: it owns the switch and keeps it alive
+/// while reading runs Lisp, which may collect.
+struct FilteredRead<'eval> {
+    eval: &'eval mut Context,
+    roots: SpecpdlRootScopeState,
+    delayed_switch_frame: Option<Value>,
+}
+
+impl<'eval> FilteredRead<'eval> {
+    fn enter(eval: &'eval mut Context) -> Self {
+        let roots = eval.save_specpdl_roots();
+        Self {
+            eval,
+            roots,
+            delayed_switch_frame: None,
+        }
     }
 
-    pub(crate) fn timeout(self) -> Option<Duration> {
-        match self {
-            Self::Unbounded => None,
-            Self::Timed { timeout } => Some(timeout),
+    /// GNU keeps the last switch only.
+    fn delay(&mut self, switch_frame: Value) {
+        self.eval.push_specpdl_root(switch_frame);
+        self.delayed_switch_frame = Some(switch_frame);
+    }
+
+    /// The read succeeded, so the switch is the next event. A read that ends
+    /// in an error drops this value instead: GNU signals before it puts the
+    /// switch back, and so loses it.
+    fn succeed<T>(mut self, outcome: T) -> T {
+        self.eval
+            .restore_delayed_selection_event(&mut self.delayed_switch_frame);
+        outcome
+    }
+}
+
+impl Drop for FilteredRead<'_> {
+    fn drop(&mut self) {
+        self.eval.restore_specpdl_roots(self.roots);
+    }
+}
+
+/// GNU `read_filtered_event` (src/keyboard.c:10587-10700). ARGS are the
+/// arguments of the Lisp function: PROMPT, INHERIT-INPUT-METHOD and SECONDS.
+/// None means that no event came within SECONDS.
+fn read_filtered_event(
+    eval: &mut Context,
+    filter: EventFilter,
+    args: &[Value],
+) -> Result<Option<Value>, Flow> {
+    let input_method = if args.get(1).is_some_and(|inherit| inherit.is_truthy()) {
+        ReadCharInputMethod::Apply
+    } else {
+        ReadCharInputMethod::Skip
+    };
+    let deadline = read_deadline(args.get(2));
+    let mut read = FilteredRead::enter(eval);
+    loop {
+        let remaining = deadline.map(|end| end.saturating_duration_since(Instant::now()));
+        let Some(event) = read
+            .eval
+            .read_char_for_filtered_event(remaining, input_method)?
+        else {
+            return Ok(read.succeed(None));
+        };
+        if event.is_buffer() {
+            continue;
+        }
+        let EventFilter::Character(other) = filter else {
+            return Ok(read.succeed(Some(event)));
+        };
+        if read.eval.event_switches_frame(&event) {
+            read.delay(event);
+            continue;
+        }
+        if event.is_fixnum() {
+            return Ok(read.succeed(Some(event)));
+        }
+        if let Some(character) = read.eval.character_of_key_symbol(&event) {
+            return Ok(read.succeed(Some(Value::fixnum(character))));
+        }
+        match other {
+            OtherEvent::Skip => {}
+            OtherEvent::Signal => {
+                read.eval.replace_unread_command_event_with_singleton(event);
+                return Err(signal(
+                    "error",
+                    vec![Value::string("Non-character input-event")],
+                ));
+            }
         }
     }
 }
 
-/// GNU passes `prev_event == t` to its low-level reader when
-/// INHERIT-INPUT-METHOD is nil.  Besides suppressing input methods, that asks a
-/// TTY reader to return transport bytes without applying
-/// `keyboard-coding-system`.
-pub(crate) fn tty_input_decoding_from_read_args(
+/// The common start of `read-char`, `read-event` and `read-char-exclusive`:
+/// GNU checks `inhibit-interaction`, then shows the prompt.
+fn begin_event_read(eval: &mut Context, name: &'static str, args: &[Value]) -> Result<(), Flow> {
+    crate::emacs_core::minibuffer::barf_if_interaction_inhibited(eval)?;
+    expect_max_args(name, args, 3)?;
+    expect_optional_prompt_string(args)?;
+    display_read_prompt(eval, args);
+    Ok(())
+}
+
+fn read_character(
+    eval: &mut Context,
+    name: &'static str,
+    other: OtherEvent,
     args: &[Value],
-) -> neovm_value::system_vocab::input::TtyInputDecoding {
-    if args.get(1).is_some_and(|value| value.is_truthy()) {
-        neovm_value::system_vocab::input::TtyInputDecoding::KeyboardCodingSystem
-    } else {
-        neovm_value::system_vocab::input::TtyInputDecoding::RawBytes
-    }
+) -> EvalResult {
+    begin_event_read(eval, name, args)?;
+    let event = read_filtered_event(eval, EventFilter::Character(other), args)?;
+    Ok(event
+        .and_then(|event| event.as_fixnum())
+        .map_or(Value::NIL, |character| {
+            Value::fixnum(char_resolve_modifier_mask(character))
+        }))
 }
 
 pub(crate) fn read_key_sequence_options_from_args(
@@ -307,37 +392,6 @@ pub(crate) fn builtin_set_input_interrupt_mode(eval: &mut Context, args: &[Value
     Ok(Value::NIL)
 }
 
-pub(crate) fn builtin_read_char_in_runtime(
-    runtime: &mut impl KeyboardInputRuntime,
-    args: &[Value],
-) -> Result<Option<Value>, Flow> {
-    if args.len() > 3 {
-        return Err(signal(
-            LispCondition::WrongNumberOfArguments,
-            vec![Value::symbol("read-char"), Value::fixnum(args.len() as i64)],
-        ));
-    }
-    expect_optional_prompt_string(args)?;
-    let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
-
-    if let Some(event) = runtime.pop_unread_command_event() {
-        let event = runtime.read_char_help_form(event)?;
-        if let Some(n) = event_to_int(&event) {
-            if seconds_is_nil_or_omitted {
-                runtime.record_reread_command_key(event);
-            }
-            return Ok(Some(Value::fixnum(n)));
-        }
-        // GNU `read_filtered_event` (src/keyboard.c:10670) puts a
-        // non-character back as the whole of `unread-command-events`.  The
-        // pop above already recorded it as input.
-        runtime.replace_unread_command_event_with_singleton(event);
-        return Err(non_character_input_event_error());
-    }
-
-    Ok(None)
-}
-
 pub(crate) fn builtin_read_key_sequence_in_runtime(
     runtime: &mut impl KeyboardInputRuntime,
     args: &[Value],
@@ -443,8 +497,7 @@ pub(crate) use neovm_eval::emacs_core::builtins::builtin_waiting_for_user_input_
 /// `(read-char &optional PROMPT INHERIT-INPUT-METHOD SECONDS)`
 ///
 /// Read a character from the command input (keyboard or macro).
-/// In batch mode, checks `unread-command-events` and returns nil if empty.
-/// In interactive mode, blocks on the input channel via `read_char()`.
+/// Return nil when none came within SECONDS.
 /// GNU `read_char` (keyboard.c) displays a non-nil string PROMPT in the echo
 /// area for the duration of the read. Mirror that so prompts such as
 /// `perform-replace`'s `(read-key "Query replacing ...: (? for help) ")` are
@@ -459,40 +512,7 @@ pub(crate) fn display_read_prompt(eval: &mut Context, args: &[Value]) {
 }
 
 pub(crate) fn builtin_read_char(eval: &mut Context, args: &[Value]) -> EvalResult {
-    // GNU checks `inhibit-interaction` before showing the prompt (src/keyboard.c).
-    crate::emacs_core::minibuffer::barf_if_interaction_inhibited(eval)?;
-    display_read_prompt(eval, &args);
-    if let Some(value) = builtin_read_char_in_runtime(eval, &args)? {
-        return Ok(value);
-    }
-
-    finish_read_char_in_eval(eval, &args)
-}
-
-pub(crate) fn finish_read_char_in_eval(eval: &mut Context, args: &[Value]) -> EvalResult {
-    finish_read_char_interactive_in_runtime(eval, args)
-}
-
-pub(crate) fn finish_read_char_interactive_in_runtime(
-    runtime: &mut impl KeyboardInputRuntime,
-    args: &[Value],
-) -> EvalResult {
-    let read_plan = CommandEventReadPlan::from_seconds(args.get(2))?;
-    let tty_input_decoding = tty_input_decoding_from_read_args(args);
-    let Some(event) = runtime.read_char_with_timeout(read_plan.timeout(), tty_input_decoding)?
-    else {
-        return Ok(Value::NIL);
-    };
-    let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
-    if let Some(n) = event_to_int(&event) {
-        if seconds_is_nil_or_omitted {
-            runtime.record_reread_command_key(event);
-        }
-        return Ok(Value::fixnum(n));
-    }
-    runtime.replace_unread_command_event_with_singleton(event);
-    runtime.record_input_event(event);
-    Err(non_character_input_event_error())
+    read_character(eval, "read-char", OtherEvent::Signal, args)
 }
 
 /// `(read-key &optional PROMPT)`
@@ -603,143 +623,14 @@ pub(crate) fn finish_read_key_sequence_vector_interactive_in_runtime(
 /// `(read-event &optional PROMPT INHERIT-INPUT-METHOD SECONDS)`
 ///
 /// Read an event from the command input.
-/// In batch mode, reads from `unread-command-events`, returns nil if empty.
-/// In interactive mode, blocks on the input channel via `read_char()`.
 pub(crate) fn builtin_read_event(eval: &mut Context, args: &[Value]) -> EvalResult {
-    // GNU checks `inhibit-interaction` before showing the prompt (src/keyboard.c).
-    crate::emacs_core::minibuffer::barf_if_interaction_inhibited(eval)?;
-    display_read_prompt(eval, &args);
-    if let Some(value) = builtin_read_event_in_runtime(eval, &args)? {
-        return Ok(value);
-    }
-
-    finish_read_event_in_eval(eval, &args)
-}
-
-pub(crate) fn finish_read_event_in_eval(eval: &mut Context, args: &[Value]) -> EvalResult {
-    finish_read_event_interactive_in_runtime(eval, args)
-}
-
-pub(crate) fn finish_read_event_interactive_in_runtime(
-    runtime: &mut impl KeyboardInputRuntime,
-    args: &[Value],
-) -> EvalResult {
-    let read_plan = CommandEventReadPlan::from_seconds(args.get(2))?;
-    let tty_input_decoding = tty_input_decoding_from_read_args(args);
-    let Some(event) = runtime.read_char_with_timeout(read_plan.timeout(), tty_input_decoding)?
-    else {
-        return Ok(Value::NIL);
-    };
-    let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
-    if seconds_is_nil_or_omitted {
-        runtime.record_reread_command_key(event);
-    }
-    if let Some(n) = event_to_int(&event) {
-        return Ok(Value::fixnum(n));
-    }
-    Ok(event)
+    begin_event_read(eval, "read-event", args)?;
+    Ok(read_filtered_event(eval, EventFilter::AnyEvent, args)?.unwrap_or(Value::NIL))
 }
 
 /// `(read-char-exclusive &optional PROMPT INHERIT-INPUT-METHOD SECONDS)`
 ///
-/// Read a character from the command input, discarding non-character events.
-/// In batch mode, consumes `unread-command-events` until a character is found.
-/// In interactive mode, blocks on the input channel, skipping non-character events.
+/// Read a character from the command input and ignore other events.
 pub(crate) fn builtin_read_char_exclusive(eval: &mut Context, args: &[Value]) -> EvalResult {
-    // GNU checks `inhibit-interaction` before showing the prompt (src/keyboard.c).
-    crate::emacs_core::minibuffer::barf_if_interaction_inhibited(eval)?;
-    display_read_prompt(eval, &args);
-    if let Some(value) = builtin_read_char_exclusive_in_runtime(eval, &args)? {
-        return Ok(value);
-    }
-
-    finish_read_char_exclusive_in_eval(eval, &args)
-}
-
-pub(crate) fn finish_read_char_exclusive_in_eval(eval: &mut Context, args: &[Value]) -> EvalResult {
-    finish_read_char_exclusive_interactive_in_runtime(eval, args)
-}
-
-pub(crate) fn finish_read_char_exclusive_interactive_in_runtime(
-    runtime: &mut impl KeyboardInputRuntime,
-    args: &[Value],
-) -> EvalResult {
-    let read_plan = CommandEventReadPlan::from_seconds(args.get(2))?;
-    let tty_input_decoding = tty_input_decoding_from_read_args(args);
-    let deadline = read_plan
-        .timeout()
-        .map(|timeout| std::time::Instant::now() + timeout);
-    loop {
-        let remaining =
-            deadline.map(|deadline| deadline.saturating_duration_since(std::time::Instant::now()));
-        let Some(event) = runtime.read_char_with_timeout(remaining, tty_input_decoding)? else {
-            return Ok(Value::NIL);
-        };
-        let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
-        if let Some(n) = event_to_int(&event) {
-            if seconds_is_nil_or_omitted {
-                runtime.record_reread_command_key(event);
-            }
-            return Ok(Value::fixnum(n));
-        }
-    }
-}
-
-pub(crate) fn builtin_read_event_in_runtime(
-    runtime: &mut impl KeyboardInputRuntime,
-    args: &[Value],
-) -> Result<Option<Value>, Flow> {
-    if args.len() > 3 {
-        return Err(signal(
-            LispCondition::WrongNumberOfArguments,
-            vec![
-                Value::symbol("read-event"),
-                Value::fixnum(args.len() as i64),
-            ],
-        ));
-    }
-    expect_optional_prompt_string(args)?;
-    let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
-
-    if let Some(event) = runtime.pop_unread_command_event() {
-        let event = runtime.read_char_help_form(event)?;
-        if seconds_is_nil_or_omitted {
-            runtime.record_reread_command_key(event);
-        }
-        if let Some(n) = event_to_int(&event) {
-            return Ok(Some(Value::fixnum(n)));
-        }
-        return Ok(Some(event));
-    }
-
-    Ok(None)
-}
-
-pub(crate) fn builtin_read_char_exclusive_in_runtime(
-    runtime: &mut impl KeyboardInputRuntime,
-    args: &[Value],
-) -> Result<Option<Value>, Flow> {
-    if args.len() > 3 {
-        return Err(signal(
-            LispCondition::WrongNumberOfArguments,
-            vec![
-                Value::symbol("read-char-exclusive"),
-                Value::fixnum(args.len() as i64),
-            ],
-        ));
-    }
-    expect_optional_prompt_string(args)?;
-    let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
-
-    while let Some(event) = runtime.pop_unread_command_event() {
-        let event = runtime.read_char_help_form(event)?;
-        if let Some(n) = event_to_int(&event) {
-            if seconds_is_nil_or_omitted {
-                runtime.record_reread_command_key(event);
-            }
-            return Ok(Some(Value::fixnum(n)));
-        }
-    }
-
-    Ok(None)
+    read_character(eval, "read-char-exclusive", OtherEvent::Skip, args)
 }

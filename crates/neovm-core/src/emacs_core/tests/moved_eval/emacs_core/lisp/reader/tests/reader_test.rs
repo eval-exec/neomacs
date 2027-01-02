@@ -14,7 +14,7 @@ use neovm_edit::buffer::{CharPos0, LispCharPos1};
 use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_value::error::{EvalResult, Flow, FlowKind, FlowRef, FlowResultExt as _, signal};
 use neovm_value::intern::{intern, resolve_sym};
-use neovm_value::system_vocab::input::{ReadKeySequenceOptions, TtyInputDecoding};
+use neovm_value::system_vocab::input::ReadKeySequenceOptions;
 use neovm_value::value::{
     HashTableTest, Value, ValueKind, VecLikeType, eq_value,
     get_string_text_properties_table_for_value, list_to_vec,
@@ -4655,6 +4655,33 @@ fn read_char_host_quit_char_returns_event_and_sets_quit_flag() {
     assert_eq!(ev.quit_flag_value(), Value::T);
 }
 
+/// A key of a graphical frame, whose symbol no keymap names, still tells
+/// `read-char` its modifiers.
+#[test]
+fn read_char_takes_a_host_key_for_its_character() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    ev.eval_str("(put 'return 'ascii-character 13)").unwrap();
+    let tx = HostInputPublisher::install(&mut ev);
+    let modifiers = crate::keyboard::Modifiers {
+        meta: true,
+        super_: true,
+        ..crate::keyboard::Modifiers::none()
+    };
+    for key in [
+        crate::keyboard::KeyEvent::named(crate::keyboard::NamedKey::Return),
+        crate::keyboard::KeyEvent::named_with_mods(crate::keyboard::NamedKey::Return, modifiers),
+    ] {
+        tx.send(crate::keyboard::InputEvent::key_press(key))
+            .expect("queue a key");
+    }
+
+    let plain = builtin_read_char(&mut ev, &[]).unwrap();
+    let modified = builtin_read_char(&mut ev, &[]).unwrap();
+    assert_eq!(plain, Value::fixnum(13));
+    assert_eq!(modified, ev.eval_str("?\\s-\\M-\\r").unwrap());
+}
+
 #[test]
 fn read_char_signals_error_on_non_character_event() {
     crate::test_utils::init_test_tracing();
@@ -5184,28 +5211,11 @@ struct BlockingKeySequenceRuntime {
 }
 
 impl KeyboardInputRuntime for BlockingKeySequenceRuntime {
-    fn pop_unread_command_event(&mut self) -> Option<Value> {
-        self.unread.pop_front()
-    }
-
     fn peek_unread_command_event(&self) -> Option<Value> {
         self.unread.front().copied()
     }
 
-    fn replace_unread_command_event_with_singleton(&mut self, event: Value) {
-        self.unread.clear();
-        self.unread.push_back(event);
-    }
-
-    fn record_input_event(&mut self, _event: Value) {}
-
     fn record_nonmenu_input_event(&mut self, _event: Value) {}
-
-    fn record_reread_command_key(&mut self, event: Value) {
-        if self.read_command_keys.is_empty() {
-            self.read_command_keys.push(event);
-        }
-    }
 
     fn read_command_keys(&self) -> &[Value] {
         &self.read_command_keys
@@ -5223,24 +5233,12 @@ impl KeyboardInputRuntime for BlockingKeySequenceRuntime {
         unreachable!("read-char should not be used in this test runtime")
     }
 
-    fn read_char_with_timeout(
-        &mut self,
-        _timeout: Option<std::time::Duration>,
-        _tty_input_decoding: TtyInputDecoding,
-    ) -> Result<Option<Value>, Flow> {
-        unreachable!("read-char should not be used in this test runtime")
-    }
-
     fn read_key_sequence_blocking(
         &mut self,
         options: ReadKeySequenceOptions,
     ) -> Result<(Vec<Value>, Value), Flow> {
         self.last_options = Some(options);
         Ok((self.blocking_keys.clone(), Value::NIL))
-    }
-
-    fn read_char_help_form(&mut self, event: Value) -> Result<Value, Flow> {
-        Ok(event)
     }
 
     fn symbol_value_or_nil(&self, _name: &str) -> Value {
