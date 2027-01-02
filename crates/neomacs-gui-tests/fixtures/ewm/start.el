@@ -43,23 +43,23 @@
   t)
 
 (defun ewm-headless-child-frame ()
-  "A child frame: whether it shows, its place, and the toplevels EWM got for it."
+  "A child frame: whether it shows, its place, and whether EWM got no toplevel.
+EWM pairs a frame with the next toplevel it gets, so one of the child's would go
+to the next frame, and stay when that frame and its own toplevel are gone."
   (ewm-live-tests--focus)
   (let* ((parent ewm-live-tests--frame)
-         (toplevels (lambda () (ewm-get-strip-frame-ids (ewm--frame-output parent))))
-         (before (length (funcall toplevels)))
+         (strip (lambda () (ewm-get-strip-frame-ids (ewm--frame-output parent))))
+         (before (funcall strip))
          (child (make-frame `((parent-frame . ,parent) (left . 60) (top . 40)
                               (width . 20) (height . 4) (minibuffer . nil)))))
     (unwind-protect
-        (progn
-          (redisplay t)
-          ;; A toplevel would reach EWM with the events of the next frame it gets.
-          (let ((next (make-frame)))
-            (ewm-live-tests--wait
-             (lambda () (memql (frame-parameter next 'ewm-surface-id) (funcall toplevels))))
-            (prog1 (list (frame-visible-p child) (frame-position child)
-                         (- (length (funcall toplevels)) before 1))
-              (delete-frame next t))))
+        (let ((next (progn (redisplay t) (make-frame))))
+          (ewm-live-tests--wait
+           (lambda () (memql (frame-parameter next 'ewm-surface-id) (funcall strip))))
+          (let ((placed (and (memql (frame-parameter next 'ewm-surface-id) (funcall strip)) t)))
+            (delete-frame next t)
+            (list (frame-visible-p child) (frame-position child) placed
+                  (and (ewm-live-tests--wait (lambda () (equal (funcall strip) before)) 10) t))))
       (delete-frame child t))))
 
 ;;; start.el ends here

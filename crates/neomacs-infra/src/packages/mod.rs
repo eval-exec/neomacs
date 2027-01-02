@@ -34,9 +34,9 @@ pub use install::{
 };
 pub use seal::{ProvisionedSealReport, verify_provisioned};
 pub use source_lock::{
-    CLATTER_PIN, EWM_PIN, EXWM_PIN, LockedPackageSource, MirrorRepository, PreparedSourceInstall,
-    SourceAcquisition, SourceBuild, SourceOrigin, SourceUnavailable, TELEGA_PIN, XELB_PIN,
-    locked_melpa_install_plan, locked_melpa_source, locked_melpa_sources,
+    CLATTER_PIN, CheckoutError, EWM_PIN, EXWM_PIN, LockedPackageSource, MirrorRepository,
+    PreparedSourceInstall, SourceAcquisition, SourceBuild, SourceOrigin, SourceUnavailable,
+    TELEGA_PIN, XELB_PIN, locked_melpa_install_plan, locked_melpa_source, locked_melpa_sources,
     preflight_locked_melpa_packages, prepare_cached_locked_checkout,
     prepare_cached_locked_melpa_package, prepare_cached_locked_package_plan,
 };

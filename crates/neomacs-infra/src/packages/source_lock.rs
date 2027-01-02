@@ -907,6 +907,17 @@ fn prepare_source_checkout<'a>(
     })
 }
 
+/// Why a pinned checkout is not there.
+#[derive(Debug, thiserror::Error)]
+pub enum CheckoutError {
+    /// The source could not be fetched.
+    #[error("{0}")]
+    Download(String),
+    /// The lock has no such package, or the local cache cannot be used.
+    #[error("{0}")]
+    Local(String),
+}
+
 fn prepare_tool_checkout(
     label: &str,
     repository: &str,
@@ -920,6 +931,7 @@ fn prepare_tool_checkout(
     prepare_cached_checkout(&root, &format!("{repository}\t{revision}\n"), |checkout| {
         prepare_git_checkout(checkout, repository, revision, timeout).map(drop)
     })
+    .map_err(|error| error.to_string())
 }
 
 /// The whole source tree of a locked package at its pinned revision, for a
@@ -928,8 +940,8 @@ fn prepare_tool_checkout(
 pub fn prepare_cached_locked_checkout(
     package: (&str, &str),
     timeout: std::time::Duration,
-) -> Result<PathBuf, String> {
-    let source = locked_melpa_source(package)?;
+) -> Result<PathBuf, CheckoutError> {
+    let source = locked_melpa_source(package).map_err(CheckoutError::Local)?;
     let root = crate::melpa_cache_root()
         .join("source-checkouts")
         .join(source.name)
@@ -947,25 +959,25 @@ fn prepare_cached_checkout(
     root: &Path,
     expected: &str,
     fetch: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, CheckoutError> {
     fs::create_dir_all(root).map_err(|error| {
-        format!(
+        CheckoutError::Local(format!(
             "failed to create source checkout cache {}: {error}",
             root.display()
-        )
+        ))
     })?;
     let lock =
         neomacs_atomic_publish::open_lock_file(&root.join("prepare.lock")).map_err(|error| {
-            format!(
+            CheckoutError::Local(format!(
                 "failed to open source checkout cache lock {}: {error}",
                 root.display()
-            )
+            ))
         })?;
     fs4::FileExt::lock(lock.file()).map_err(|error| {
-        format!(
+        CheckoutError::Local(format!(
             "failed to lock source checkout cache {}: {error}",
             root.display()
-        )
+        ))
     })?;
 
     let checkout = root.join("source");
@@ -983,38 +995,36 @@ fn prepare_cached_checkout(
     if let Ok(contents) = fs::read_to_string(&failed)
         && let Some(error) = contents.strip_prefix(&failure_prefix)
     {
-        return Err(error.to_string());
+        return Err(CheckoutError::Download(error.to_string()));
     }
     if checkout.exists() {
         fs::remove_dir_all(&checkout).map_err(|error| {
-            format!(
+            CheckoutError::Local(format!(
                 "failed to remove incomplete source checkout {}: {error}",
                 checkout.display()
-            )
+            ))
         })?;
     }
     for marker in [&ready, &failed] {
         if marker.exists() {
             fs::remove_file(marker).map_err(|error| {
-                format!(
+                CheckoutError::Local(format!(
                     "failed to remove stale source checkout marker {}: {error}",
                     marker.display()
-                )
+                ))
             })?;
         }
     }
     if let Err(error) = fetch(&checkout) {
-        return Err(publish_package_preparation_failure(
-            &failed,
-            &failure_prefix,
-            error,
+        return Err(CheckoutError::Download(
+            publish_package_preparation_failure(&failed, &failure_prefix, error),
         ));
     }
     neomacs_atomic_publish::write_atomically(&ready, expected.as_bytes()).map_err(|error| {
-        format!(
+        CheckoutError::Local(format!(
             "failed to publish source checkout marker {}: {error}",
             ready.display()
-        )
+        ))
     })?;
     Ok(checkout)
 }

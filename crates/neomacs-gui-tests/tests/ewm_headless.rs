@@ -24,7 +24,7 @@
 
 use crate::neomacsclient_frames::{DaemonStartup, DisplaySelection, Fixture, OwnedChild};
 use neomacs_infra::display::DisplaySession;
-use neomacs_infra::packages::{self, EWM_PIN};
+use neomacs_infra::packages::{self, CheckoutError, EWM_PIN};
 use neomacs_test_env::TestScratchDir;
 use std::ffi::OsString;
 use std::io::Read;
@@ -118,7 +118,10 @@ fn editor_shares_nix_libc(root: &Path) -> Result<(), Unprovisioned> {
 /// both.
 fn patched_checkout(patch: &Path) -> Result<PathBuf, Unprovisioned> {
     let pinned = packages::prepare_cached_locked_checkout(EWM_PIN, Duration::from_secs(300))
-        .map_err(Unprovisioned::Unavailable)?;
+        .map_err(|error| match error {
+            CheckoutError::Download(_) => Unprovisioned::Unavailable(error.to_string()),
+            CheckoutError::Local(_) => Unprovisioned::Broken(error.to_string()),
+        })?;
     let revision = text(&succeed(
         git(&pinned).args(["rev-parse", "HEAD"]),
         Unprovisioned::Broken,
@@ -315,6 +318,8 @@ fn selections_cross_ewm_in_both_directions() {
             let mut command = Command::new(ewm.build.join("bin").join(program));
             command
                 .envs(environment.clone())
+                // It would win over WAYLAND_DISPLAY.
+                .env_remove("WAYLAND_SOCKET")
                 .args(selection.option())
                 .stdin(Stdio::null());
             command
@@ -389,7 +394,7 @@ fn a_child_frame_is_not_a_toplevel_of_ewm() {
     in_ewm_session("gui-ewm-child-frame", |fixture, _| {
         assert_eq!(
             fixture.evaluate("(ewm-headless-child-frame)"),
-            "(t (60 . 40) 0)"
+            "(t (60 . 40) t t)"
         );
     });
 }
