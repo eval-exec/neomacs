@@ -6391,6 +6391,16 @@ impl GuiFrameWindowManager {
         }
     }
 
+    /// Keep every frame from highlighting what is under its pointer. GNU's
+    /// `note_mouse_highlight` (src/xdisp.c) asks `popup_activated` whichever
+    /// frame the menu belongs to.
+    pub(super) fn pause_hover(&self) -> Vec<super::resting_pointer::HoverPause> {
+        self.windows
+            .values()
+            .map(|window| window.render.pointer.pause_hover())
+            .collect()
+    }
+
     /// Get a mutable window state by Emacs frame_id.
     pub fn get_mut(&mut self, emacs_frame_id: u64) -> Option<&mut GuiFrameWindowState> {
         if self.is_primary_frame_id(emacs_frame_id) {

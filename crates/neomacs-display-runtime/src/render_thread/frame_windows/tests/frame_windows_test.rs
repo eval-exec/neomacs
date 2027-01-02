@@ -4934,3 +4934,28 @@ fn a_frame_is_drawn_on_a_surface_of_the_size_the_window_has() {
         );
     }
 }
+
+/// GNU `note_mouse_highlight` asks `popup_activated`, whichever frame the
+/// menu belongs to.
+#[test]
+fn an_open_menu_pauses_the_hover_of_every_frame() {
+    let mut manager = GuiFrameWindowManager::new();
+    for frame_id in [0x42, 0x43] {
+        let mut window = test_window_state_with_focus(frame_id, false);
+        window.render.set_mouse_pos((10.0, 10.0));
+        manager.windows.insert(FrameKey::Adopted(frame_id), window);
+    }
+    let may_hover = |manager: &GuiFrameWindowManager| {
+        [0x42, 0x43].map(|frame_id| {
+            manager.windows[&FrameKey::Adopted(frame_id)]
+                .render
+                .pointer
+                .may_hover()
+        })
+    };
+    assert_eq!(may_hover(&manager), [true, true]);
+    let menu = manager.pause_hover();
+    assert_eq!(may_hover(&manager), [false, false]);
+    drop(menu);
+    assert_eq!(may_hover(&manager), [true, true]);
+}

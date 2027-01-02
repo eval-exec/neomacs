@@ -369,7 +369,7 @@ impl ApplicationHandler for Smoke {
                 request_id: Some(request_id),
                 token: neomacs_display_protocol::menu::MenuToken::fresh(),
                 frame_id: 1,
-                hover_pause: crate::render_thread::resting_pointer::HoverPauses::default().pause(),
+                hover_pauses: Vec::new(),
                 parent: self.parent.as_ref().unwrap().clone(),
                 session,
                 fonts,

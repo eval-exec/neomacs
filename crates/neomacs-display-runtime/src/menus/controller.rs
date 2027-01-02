@@ -18,8 +18,8 @@ pub(crate) struct MenuRequest {
     pub request_id: Option<neomacs_display_protocol::menu::MenuBarRequestId>,
     pub token: neomacs_display_protocol::menu::MenuToken,
     pub frame_id: u64,
-    /// The frame highlights nothing under its pointer while the menu is open.
-    pub hover_pause: HoverPause,
+    /// No frame highlights what is under its pointer while the menu is open.
+    pub hover_pauses: Vec<HoverPause>,
     pub parent: Arc<dyn Window>,
     pub placement: PopupPlacement,
     pub session: MenuSession,
