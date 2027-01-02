@@ -330,11 +330,38 @@ impl RenderApp {
         }
     }
 
+    /// Remember where the pointer is before a menu or a tooltip can take
+    /// EVENT. What is highlighted when a menu closes depends on where the
+    /// pointer went while the menu was open.
+    fn record_pointer_position(&mut self, window_id: WindowId, event: &WindowEvent) {
+        let position = match event {
+            WindowEvent::PointerMoved { position, .. }
+            | WindowEvent::PointerEntered {
+                position,
+                primary: true,
+                ..
+            }
+            | WindowEvent::PointerButton {
+                position,
+                primary: true,
+                ..
+            } => *position,
+            _ => return,
+        };
+        if let Some(window) = self.frame_windows.get_by_winit_mut(window_id) {
+            let scale = window.scale_factor();
+            window
+                .render
+                .set_mouse_pos(((position.x / scale) as f32, (position.y / scale) as f32));
+        }
+    }
+
     pub(super) fn handle_pre_lifecycle_window_event(
         &mut self,
         window_id: WindowId,
         event: &WindowEvent,
     ) -> bool {
+        self.record_pointer_position(window_id, event);
         if let (Some(gpu), Some(renderer)) = (&self.gpu, &mut self.renderer)
             && self
                 .tooltips

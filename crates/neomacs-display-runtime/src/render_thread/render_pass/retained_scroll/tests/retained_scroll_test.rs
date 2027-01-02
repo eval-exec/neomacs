@@ -791,7 +791,7 @@ fn scrolling_hover_resolves_projected_slots_and_draws_live_pixels() {
     render.set_surface_state(
         SurfaceState::from_device_size(80, 40, DeviceScale::new(1.0).unwrap()).unwrap(),
     );
-    render.pointer_inside = true;
+    render.pointer.enter();
     render.mouse_pos = (11.0, 11.0);
     let stream = InputStream::default();
     let delivery = stream.issue().unwrap();
@@ -846,6 +846,6 @@ fn scrolling_hover_resolves_projected_slots_and_draws_live_pixels() {
         &[0, 255, 0, 255],
         "mouse face replaces the blue source row with green"
     );
-    render.pointer_inside = false;
+    render.pointer.leave();
     assert!(render.pointer_selection_for(&frame).is_none());
 }

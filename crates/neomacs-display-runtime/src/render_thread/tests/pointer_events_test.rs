@@ -181,6 +181,54 @@ fn pointer_entered_updates_mouse_position_for_subsequent_scroll_without_motion()
     );
 }
 
+/// An open menu takes the motion on its owner window, so the position must be
+/// recorded before the menu sees the event.
+#[test]
+fn pointer_position_is_recorded_before_a_popup_can_take_the_event() {
+    use crate::thread_comm::ThreadComms;
+    use std::sync::{Arc, Mutex};
+    use winit::{
+        dpi::PhysicalPosition,
+        event::{PointerKind, PointerSource, WindowEvent},
+        window::WindowId,
+    };
+
+    let (_emacs, render) = ThreadComms::new().split();
+    let mut app = RenderApp::new(
+        render,
+        800,
+        600,
+        "test".to_string(),
+        Arc::new(crate::render_thread::ImageRenderState::default()),
+        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
+        true,
+        #[cfg(feature = "neo-term")]
+        crate::terminal::new_shared_terminals(),
+    );
+    let window_id = WindowId::from_raw(7);
+    app.frame_windows.primary_winit_id = Some(window_id);
+    let position = |app: &RenderApp| app.frame_windows.primary_window().unwrap().render.mouse_pos;
+
+    let moved = WindowEvent::PointerMoved {
+        device_id: None,
+        position: PhysicalPosition::new(200.0, 240.0),
+        primary: true,
+        source: PointerSource::Mouse,
+        timestamp: None,
+    };
+    app.handle_pre_lifecycle_window_event(window_id, &moved);
+    assert_eq!(position(&app), (200.0, 240.0));
+
+    let second_finger = WindowEvent::PointerEntered {
+        device_id: None,
+        position: PhysicalPosition::new(12.0, 16.0),
+        primary: false,
+        kind: PointerKind::Mouse,
+    };
+    app.handle_pre_lifecycle_window_event(window_id, &second_finger);
+    assert_eq!(position(&app), (200.0, 240.0));
+}
+
 #[test]
 fn pinch_gesture_dispatches_positioned_pinch_with_modifiers_and_cumulative_scale() {
     use crate::backend::wgpu::NEOMACS_CTRL_MASK;

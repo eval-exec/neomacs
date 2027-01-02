@@ -54,6 +54,7 @@ mod pinch_input;
 mod pointer_events;
 pub(in crate::render_thread) mod render_pass;
 mod render_quality;
+pub(crate) mod resting_pointer;
 mod scroll_bar_grab;
 mod scroll_input;
 mod startup;

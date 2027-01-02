@@ -20,6 +20,8 @@ use super::cursor::{CursorState, CursorTarget};
 pub(crate) use super::frame_compositor::{FrameCompositor, RetainedCursorCell, RetainedStatic};
 use super::frame_sched::RenderWork;
 use super::geometry_hints::apply_window_geometry_hints;
+use super::pointer_events::PointerOwner;
+use super::resting_pointer::RestingPointer;
 use super::state::{
     EmacsPosition, EmacsSize, FpsCounter, GuiChromeInteractionState, IdleDimState, ImeCursorArea,
     PendingPointerDamage, PointerAppearanceState, PresentedInteractionKey, PresentedPointerHit,
@@ -1343,7 +1345,7 @@ pub(crate) struct GuiFrameRenderState {
     /// Whether the native window currently owns the pointer. The last position
     /// remains useful for input coordinates after leave, but must not reactivate
     /// a visual range on a captured release.
-    pub(super) pointer_inside: bool,
+    pub(super) pointer: RestingPointer,
     /// The extent a native size report asked the evaluator for, while the
     /// retained presentation still describes a different one.
     ///
@@ -2015,7 +2017,7 @@ impl GuiFrameRenderState {
             mouse_pos: (0.0, 0.0),
             scroll_input: super::scroll_input::ScrollInput::default(),
             pinch_input: super::pinch_input::PinchInput::default(),
-            pointer_inside: false,
+            pointer: RestingPointer::default(),
             native_resize_awaiting: None,
             native_size_move: super::native_size_move::NativeSizeMoveWatch::default(),
         }
@@ -2579,6 +2581,60 @@ impl GuiFrameRenderState {
         changed
     }
 
+    /// The frame under a point of the surface, and the point within it.
+    pub(super) fn pointer_owner(&self, x: f32, y: f32) -> PointerOwner {
+        let Some((frame_x, frame_y)) = self.root_frame_point_from_surface(x, y) else {
+            return PointerOwner::Expose {
+                frame_id: self.emacs_frame_id,
+                x,
+                y,
+            };
+        };
+        if let Some(hit) = self.compositor.child_frames.hit_test(frame_x, frame_y) {
+            PointerOwner::Child {
+                frame_id: hit.frame_id().get(),
+                x: hit.local_x(),
+                y: hit.local_y(),
+            }
+        } else {
+            PointerOwner::Root {
+                frame_id: self.emacs_frame_id,
+                x: frame_x,
+                y: frame_y,
+            }
+        }
+    }
+
+    /// Highlight what is under the pointer after RETIRED were replaced or
+    /// removed. BEFORE is the damage of the highlight that was shown.
+    ///
+    /// The pointer did not move, but the text under it may have. GNU's
+    /// `frame_up_to_date_hook` (`ns_frame_up_to_date`, src/nsterm.m) calls
+    /// `note_mouse_highlight` at the last position after every update.
+    pub(in crate::render_thread) fn replace_hovered_presentations(
+        &mut self,
+        retired: impl IntoIterator<Item = PresentationId>,
+        before: Option<PendingPointerDamage>,
+    ) {
+        let mut changed = false;
+        for presentation in retired {
+            changed |= self.pointer_appearance.retire(presentation);
+        }
+        if self.pointer.may_hover() {
+            let (x, y) = self.mouse_pos;
+            let target = self
+                .pointer_owner(x, y)
+                .target()
+                .map(|(x, y, frame_id)| (frame_id, x, y));
+            let appearance = self.presented_pointer_appearance_at(target);
+            changed |= self.pointer_appearance.hover(appearance);
+        }
+        if changed {
+            self.record_pointer_paint_transition(before);
+            self.mark_dirty();
+        }
+    }
+
     /// Apply a primary-button phase after resolving hover from the same
     /// displayed snapshot. Input capture remains owned by the interaction
     /// pipeline; this operation changes only renderer-facing appearance.
@@ -2619,7 +2675,7 @@ impl GuiFrameRenderState {
         // IDs from the authoritative frame cannot address it; resolve hover
         // against the exact temporary paint geometry instead.
         if self.compositor.input_scroll.active() {
-            if !self.pointer_inside || self.presented_press.is_some() {
+            if !self.pointer.may_hover() || self.presented_press.is_some() {
                 return None;
             }
             let (x, y) = self.root_frame_point_from_surface(self.mouse_pos.0, self.mouse_pos.1)?;
@@ -2949,11 +3005,11 @@ impl GuiFrameRenderState {
 
     pub(super) fn set_mouse_pos(&mut self, pos: (f32, f32)) {
         self.mouse_pos = pos;
-        self.pointer_inside = true;
+        self.pointer.enter();
     }
 
     pub(super) fn clear_pointer_hover(&mut self) -> bool {
-        self.pointer_inside = false;
+        self.pointer.leave();
         let before = self.active_pointer_damage();
         let changed = self.pointer_appearance.hover(None);
         if changed {
@@ -2986,7 +3042,7 @@ impl GuiFrameRenderState {
         let previous_chrome = self.chrome.interaction;
         let before = self.active_pointer_damage();
         let visual_changed = self.pointer_appearance.cancel();
-        self.pointer_inside = false;
+        self.pointer.leave();
         self.scroll_input.reset();
         self.pinch_input.reset();
         self.chrome.interaction.clear_menu_bar();
@@ -3117,19 +3173,12 @@ impl GuiFrameRenderState {
         #[cfg(feature = "video")]
         self.refresh_visible_videos();
         self.refresh_present_mapping();
-        let appearance_changed = if let Some(previous) = previous_presentation
-            && Some(previous) != next_presentation
-        {
-            self.pointer_appearance.retire(previous)
-        } else {
-            false
-        };
         self.compositor.current_scene_generation = super::frame_state::next_scene_generation();
         self.compositor.current_row_damage = row_damage;
-        if appearance_changed {
-            self.record_pointer_paint_transition(before);
-            self.compositor.dirty = true;
-        }
+        self.replace_hovered_presentations(
+            previous_presentation.filter(|previous| Some(*previous) != next_presentation),
+            before,
+        );
         transition
     }
 
@@ -4500,6 +4549,7 @@ impl GuiFrameWindowState {
             native.window.set_cursor_visible(!hidden);
         }
         self.lifecycle.set_mouse_hidden_for_typing(hidden);
+        self.render.pointer.set_hidden_for_typing(hidden);
     }
 
     fn apply_ime_cursor_area_action(window: &dyn Window, action: ImeCursorAreaAction) {
@@ -6339,6 +6389,16 @@ impl GuiFrameWindowManager {
         } else {
             self.windows.get(&FrameKey::Adopted(emacs_frame_id))
         }
+    }
+
+    /// Keep every frame from highlighting what is under its pointer. GNU's
+    /// `note_mouse_highlight` (src/xdisp.c) asks `popup_activated` whichever
+    /// frame the menu belongs to.
+    pub(super) fn pause_hover(&self) -> Vec<super::resting_pointer::HoverPause> {
+        self.windows
+            .values()
+            .map(|window| window.render.pointer.pause_hover())
+            .collect()
     }
 
     /// Get a mutable window state by Emacs frame_id.
