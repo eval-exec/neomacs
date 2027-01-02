@@ -4849,32 +4849,43 @@ fn scrolling_backward_emits_region_scroll_down() {
     );
 }
 
-/// The erase, insert and delete controls of OUTPUT that were sent while a
-/// background color was on.  A terminal without back-color-erase gives the
-/// cells they reveal another background than one that has it.
-fn controls_sent_with_a_background(output: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(output);
-    let mut background = false;
-    let mut found = Vec::new();
-    for sequence in text.split("\x1b[").skip(1) {
-        let Some(end) = sequence.find(|ch: char| ch.is_ascii_alphabetic() || ch == '@') else {
-            continue;
-        };
-        let (parameters, control) = (&sequence[..end], &sequence[end..=end]);
-        match control {
-            "m" if parameters.contains("48;") => background = true,
-            "m" if matches!(parameters, "" | "0")
-                || parameters.split(';').any(|parameter| parameter == "49") =>
-            {
-                background = false;
+/// What was sent while a background color was on.
+#[derive(Debug, Default)]
+struct SentWithBackground {
+    /// Erase, insert and delete controls.  A terminal without back-color-erase
+    /// gives the cells they reveal another background than one that has it.
+    controls: Vec<String>,
+    text: String,
+}
+
+impl SentWithBackground {
+    fn of(output: &[u8]) -> Self {
+        let output = String::from_utf8_lossy(output);
+        let mut background = false;
+        let mut sent = Self::default();
+        for sequence in output.split("\x1b[").skip(1) {
+            let Some(end) = sequence.find(|ch: char| ch.is_ascii_alphabetic() || ch == '@') else {
+                continue;
+            };
+            let (parameters, control) = (&sequence[..end], &sequence[end..=end]);
+            match control {
+                "m" if parameters.contains("48;") => background = true,
+                "m" if matches!(parameters, "" | "0")
+                    || parameters.split(';').any(|parameter| parameter == "49") =>
+                {
+                    background = false;
+                }
+                "K" | "J" | "L" | "M" | "P" | "@" if background => {
+                    sent.controls.push(format!("{parameters}{control}"));
+                }
+                _ => {}
             }
-            "K" | "J" | "L" | "M" | "P" | "@" if background => {
-                found.push(format!("{parameters}{control}"));
+            if background {
+                sent.text.push_str(&sequence[end + 1..]);
             }
-            _ => {}
         }
+        sent
     }
-    found
 }
 
 fn set_colored_row(rif: &mut TtyRif, row: usize, text: &str) {
@@ -4902,10 +4913,9 @@ fn colored_tail_is_written_as_spaces() {
     set_colored_row(&mut rif, 1, "ab");
     let output = render_output(&mut rif);
     assert_eq!(rif.frame_stats().erase_ops, 0);
-    assert!(
-        output.windows(18).any(|bytes| bytes == [b' '; 18]),
-        "{:?}",
-        String::from_utf8_lossy(&output)
+    assert_eq!(
+        SentWithBackground::of(&output).text,
+        format!("ab{}", " ".repeat(18))
     );
 }
 
@@ -4933,9 +4943,11 @@ fn colored_rows_are_painted_without_back_color_erase() {
         "the edits must use insert character: {:?}",
         String::from_utf8_lossy(&output)
     );
-    assert_eq!(
-        controls_sent_with_a_background(&output),
-        Vec::<String>::new()
+    let sent = SentWithBackground::of(&output);
+    assert_eq!(sent.controls, Vec::<String>::new());
+    assert!(
+        sent.text.contains(&format!("{first}{}", " ".repeat(7))),
+        "{sent:?}"
     );
 }
 
