@@ -41,6 +41,7 @@ fn pending_raster_window(frame_id: u64) -> GuiFrameWindowState {
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render: GuiFrameRenderState::new_without_device(
             frame_id,
@@ -613,6 +614,7 @@ fn zero_size_observation_stays_suspended_after_scale_refresh() {
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render: GuiFrameRenderState::new_without_device(
             42,
@@ -2135,6 +2137,7 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render: GuiFrameRenderState::new_without_device(
             42,
@@ -2197,6 +2200,7 @@ fn primary_visibility_survives_pending_identity_adoption_and_detachment() {
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render: GuiFrameRenderState::new_without_device(
             42,
@@ -2557,6 +2561,7 @@ fn a_position_for_a_pending_primary_window_is_kept_until_it_goes_active() {
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render: GuiFrameRenderState::new_without_device(
             42,
@@ -2751,6 +2756,102 @@ fn destroying_a_frame_drops_its_queued_creation() {
     assert!(mgr.destroy_pending(7));
 }
 
+fn hidden_window_state(frame: u64) -> GuiFrameWindowState {
+    let mut state = test_window_state_with_focus(frame, false);
+    state.visibility = NativeWindowVisibility::Invisible;
+    let FrameLifecycle::Pending { absence, .. } = &mut state.lifecycle else {
+        panic!("a test state has no window");
+    };
+    *absence = WindowAbsence::Hidden {
+        shown: ShowOrder::default(),
+        focus: None,
+    };
+    state
+}
+
+fn request_plain_create(mgr: &mut GuiFrameWindowManager, frame: u64, visibility: WindowVisibility) {
+    mgr.request_create(
+        frame,
+        640,
+        480,
+        format!("frame {frame}"),
+        default_geometry_hints(),
+        false,
+        visibility,
+    );
+}
+
+/// EWM pairs its frames with the surfaces it sees in this order.
+#[test]
+fn windows_open_in_the_order_in_which_their_frames_were_shown() {
+    let mut mgr = GuiFrameWindowManager::new();
+    mgr.hidden_windows = HiddenWindowPolicy::Closed;
+    mgr.windows
+        .insert(FrameKey::Adopted(1), hidden_window_state(1));
+    mgr.windows
+        .insert(FrameKey::Adopted(2), hidden_window_state(2));
+    request_plain_create(&mut mgr, 3, WindowVisibility::Invisible);
+    request_plain_create(&mut mgr, 4, WindowVisibility::Visible);
+    for shown in [2, 3, 1] {
+        mgr.set_visibility(shown, WindowVisibility::Visible);
+    }
+    let open: Vec<u64> = mgr
+        .take_windows_to_open()
+        .iter()
+        .map(|window| window.emacs_frame_id)
+        .collect();
+    assert_eq!(open, [4, 2, 3, 1]);
+}
+
+#[test]
+fn a_frame_hidden_without_a_window_keeps_what_its_next_window_needs() {
+    let mut mgr = GuiFrameWindowManager::new();
+    mgr.hidden_windows = HiddenWindowPolicy::Closed;
+    mgr.windows
+        .insert(FrameKey::Adopted(7), hidden_window_state(7));
+    assert!(mgr.take_windows_to_open().is_empty(), "it is hidden");
+
+    assert!(mgr.set_title(7, "renamed".into()));
+    mgr.get_mut(7)
+        .expect("the state of the frame")
+        .apply_geometry_hints(default_geometry_hints());
+    mgr.set_visibility(7, WindowVisibility::Visible);
+    mgr.focus_or_warn(
+        crate::thread_comm::WindowFocusTarget::TopLevel {
+            frame: crate::thread_comm::FrameRef::Frame(7),
+        },
+        crate::thread_comm::WindowFocusActivation::ActivateNative,
+    );
+
+    let open = mgr.take_windows_to_open();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].title, "renamed");
+    assert_eq!(open[0].geometry_hints, Some(default_geometry_hints()));
+    assert_eq!(
+        open[0].pending_focus,
+        Some(DeferredWindowFocus::ActivateNative)
+    );
+
+    mgr.set_visibility(7, WindowVisibility::Invisible);
+    assert!(mgr.take_windows_to_open().is_empty(), "hidden once more");
+}
+
+/// GNU's pgtk build has made the toplevel when `make-frame` returns.
+#[test]
+fn a_frame_deleted_at_once_still_gets_its_window_where_lisp_counts_them() {
+    for (policy, made) in [
+        (HiddenWindowPolicy::Unmapped, 0),
+        (HiddenWindowPolicy::Closed, 1),
+    ] {
+        let mut mgr = GuiFrameWindowManager::new();
+        mgr.hidden_windows = policy;
+        request_plain_create(&mut mgr, 9, WindowVisibility::Visible);
+        mgr.request_destroy(9);
+        assert!(mgr.destroy_pending(9));
+        assert_eq!(mgr.take_windows_to_open().len(), made, "{policy:?}");
+    }
+}
+
 // =======================================================================
 // PendingWindow struct
 // =======================================================================
@@ -2762,7 +2863,7 @@ fn pending_window_stores_all_fields() {
         width: 1920,
         height: 1080,
         title: "My Emacs Frame".to_string(),
-        geometry_hints: default_geometry_hints(),
+        geometry_hints: Some(default_geometry_hints()),
         override_redirect: false,
         visibility: WindowVisibility::Visible,
         position: None,
@@ -2772,6 +2873,7 @@ fn pending_window_stores_all_fields() {
         transparent_titlebar: None,
         decorated: true,
         background: None,
+        shown: ShowOrder::default(),
     };
 
     assert_eq!(pw.emacs_frame_id, 123);
@@ -2787,7 +2889,7 @@ fn pending_window_unicode_title() {
         width: 800,
         height: 600,
         title: "Emacs \u{2014} \u{1F680} Neomacs".to_string(),
-        geometry_hints: default_geometry_hints(),
+        geometry_hints: Some(default_geometry_hints()),
         override_redirect: false,
         visibility: WindowVisibility::Visible,
         position: None,
@@ -2797,6 +2899,7 @@ fn pending_window_unicode_title() {
         transparent_titlebar: None,
         decorated: true,
         background: None,
+        shown: ShowOrder::default(),
     };
 
     assert!(pw.title.contains('\u{2014}')); // em dash
@@ -3524,6 +3627,7 @@ fn apply_geometry_hints_deduplicates_unchanged_hints_on_window_state() {
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render: GuiFrameRenderState::new_without_device(0x42, false, now),
     };
@@ -3983,6 +4087,7 @@ fn test_window_state_with_focus(frame_id: u64, os_focused: bool) -> GuiFrameWind
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render: GuiFrameRenderState::new_without_device(
             frame_id,

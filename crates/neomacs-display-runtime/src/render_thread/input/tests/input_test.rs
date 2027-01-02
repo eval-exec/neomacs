@@ -2862,6 +2862,7 @@ fn set_frame_pointer_visible_updates_primary_and_secondary_frame_cursor_state() 
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render: GuiFrameRenderState::new_without_device(
             secondary_id,

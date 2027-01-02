@@ -1791,6 +1791,7 @@ impl RenderApp {
                 },
                 geometry_hints: None,
                 pending_position: None,
+                absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
             },
             render: GuiFrameRenderState::new_without_device(
                 0,

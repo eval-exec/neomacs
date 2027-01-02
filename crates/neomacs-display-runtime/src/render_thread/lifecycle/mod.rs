@@ -159,6 +159,35 @@ impl RenderApp {
         monitors
     }
 
+    /// Close the windows of hidden frames on a window system that has no
+    /// hidden windows. Their menus and tooltips are closed before.
+    fn close_hidden_windows(&mut self, event_loop: &dyn ActiveEventLoop) {
+        for window in self.frame_windows.windows_to_hide() {
+            self.drop_scroll_bar_grab(window);
+            // A closed window gets no events, so its focus ends here. This
+            // also lets go of the pointer and of the input method.
+            if self
+                .frame_windows
+                .get_by_winit_mut(window)
+                .is_some_and(|state| state.os_focused)
+            {
+                self.handle_window_event(
+                    event_loop,
+                    window,
+                    winit::event::WindowEvent::Focused(false),
+                );
+            }
+        }
+        for frame in self.frame_windows.close_hidden_windows() {
+            crate::thread_comm::remove_native_window_ids(&self.comms.native_window_ids, frame);
+            self.frame_coordinator
+                .remove_window(super::frame_sched::NativeWindowId(frame));
+            if let Some(renderer) = self.renderer.as_mut() {
+                renderer.forget_gpu_budget_frame_window(frame);
+            }
+        }
+    }
+
     /// Tell the evaluator which monitor shows each frame, where the window
     /// system knows it and a client does not. GNU's pgtk build asks
     /// `gdk_display_get_monitor_at_window` (src/pgtkfns.c:2448).
@@ -248,6 +277,8 @@ impl RenderApp {
 
     pub(super) fn handle_resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
         platform::on_resumed(self, event_loop);
+        self.frame_windows.hidden_windows =
+            super::frame_windows::HiddenWindowPolicy::of(event_loop);
 
         if !self.lifecycle_flags.resumed_seen {
             tracing::info!(
@@ -697,19 +728,21 @@ impl RenderApp {
         if self
             .tooltips
             .owner()
-            .is_some_and(|id| self.frame_windows.destroy_pending(id))
+            .is_some_and(|id| self.frame_windows.native_window_closing(id))
         {
             self.tooltips.hide();
         }
         if self
             .menus
             .owner()
-            .is_some_and(|id| self.frame_windows.destroy_pending(id))
+            .is_some_and(|id| self.frame_windows.native_window_closing(id))
         {
             self.menus.cancel();
         }
         self.tooltips.commit_retirements(&popup_commit);
         self.menus.commit_retirements(&popup_commit);
+
+        self.close_hidden_windows(event_loop);
 
         if let Some(gpu) = &self.gpu {
             if let Some(renderer) = &self.renderer {
@@ -747,6 +780,9 @@ impl RenderApp {
                 &gpu.adapter,
             );
             for created in created_windows {
+                if self.frame_windows.destroy_pending(created.emacs_frame_id) {
+                    continue;
+                }
                 let id = super::frame_sched::NativeWindowId(created.emacs_frame_id);
                 let _ = self
                     .frame_coordinator

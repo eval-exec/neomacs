@@ -63,6 +63,7 @@ fn native_titlebar_is_not_a_menu_hit_and_popup_anchor_stays_frame_local() {
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
+            absence: crate::render_thread::frame_windows::WindowAbsence::Startup,
         },
         render,
     };
