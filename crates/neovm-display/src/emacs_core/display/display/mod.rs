@@ -344,7 +344,7 @@ pub fn window_system_not_initialized_error() -> Flow {
 }
 
 pub fn gui_window_system_symbol() -> &'static str {
-    "neo"
+    WindowSystemKind::Neo.name()
 }
 
 /// The Lisp window-system symbol for a native graphical backend.

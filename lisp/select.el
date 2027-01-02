@@ -528,8 +528,7 @@ buffers."
   :group 'x
   (if lost-selection-mode
       (progn
-        (cond ((or (featurep 'x) (featurep 'neo-win)
-                   (eq window-system 'neo))
+        (cond ((or (featurep 'x) (featurep 'neo))
                (add-hook 'x-lost-selection-functions
                          #'lost-selection-function))
               ((featurep 'pgtk) (add-hook 'pgtk-lost-selection-functions
@@ -538,8 +537,7 @@ buffers."
                                            #'lost-selection-function)))
         (add-hook 'post-select-region-hook
                   #'lost-selection-post-select-region-function))
-    (cond ((or (featurep 'x) (featurep 'neo-win)
-               (eq window-system 'neo))
+    (cond ((or (featurep 'x) (featurep 'neo))
            (remove-hook 'x-lost-selection-functions
                         #'lost-selection-function))
           ((featurep 'pgtk) (remove-hook 'pgtk-lost-selection-functions

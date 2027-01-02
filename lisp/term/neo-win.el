@@ -27,8 +27,8 @@
 ;;; Code:
 
 (eval-when-compile (require 'cl-lib))
-(unless (featurep 'neomacs)
-  (error "%s: Loading neo-win.el but not compiled with NEOMACS"
+(unless (featurep 'neo)
+  (error "%s: Loading neo-win.el but not compiled for neo"
          invocation-name))
 
 ;; The GUI runtime loader loads common-win first; keep the dependency explicit

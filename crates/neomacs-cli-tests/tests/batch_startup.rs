@@ -70,7 +70,6 @@ fn cursor_blink_defcustom_override_survives_nonforced_sync_until_mode_changes() 
     let binary = release_binary(&root);
     let eval_form = r#"(progn
       (require 'cl-lib)
-      (provide 'neomacs)
       (load (expand-file-name "lisp/term/neo-win.el") nil t)
       (load (expand-file-name "lisp/neomacs-effects.el") nil t)
       (let ((calls nil))
@@ -145,7 +144,6 @@ fn init_file_setopt_cursor_blink_enabled_survives_window_setup() {
     let eval_form = format!(
         r#"(progn
       (require 'cl-lib)
-      (provide 'neomacs)
       (load (expand-file-name "lisp/term/neo-win.el") nil t)
       (load (expand-file-name "lisp/neomacs-effects.el") nil t)
       (let ((after-load-memo neomacs--last-cursor-blink-sync)
@@ -314,4 +312,29 @@ fn relative_log_file_stays_in_the_launch_directory() {
             .count();
         assert_eq!(logs, 1, "{variable}={value}");
     }
+}
+
+/// GNU provides the name of its window system before it dumps
+/// (`Fprovide (Qpgtk, Qnil)', src/pgtkterm.c:7557), so a build says which window
+/// system it has in batch too, where no session uses one.
+#[test]
+fn batch_provides_the_window_system_and_editor_features() {
+    let root = neomacs_infra::crate_root!().join("../..");
+    let output = Command::new(release_binary(&root))
+        .current_dir(&root)
+        .env("RUST_LOG", "off")
+        .args([
+            "-Q",
+            "--batch",
+            "--eval",
+            "(prin1 (list (mapcar #'featurep '(neo neomacs x pgtk ns w32 neo-win)) \
+             initial-window-system (framep (selected-frame))))",
+        ])
+        .output()
+        .expect("read the features of a batch session");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "((t t nil nil nil nil nil) nil t)"
+    );
 }

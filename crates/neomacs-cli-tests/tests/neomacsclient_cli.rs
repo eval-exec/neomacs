@@ -429,6 +429,11 @@ fn spawn_tolerant_rejection_server(
         loop {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    // BSD and macOS hand the listener's nonblocking mode to
+                    // the stream.
+                    stream
+                        .set_nonblocking(false)
+                        .expect("blocking client stream");
                     let mut request = Vec::new();
                     let mut byte = [0u8; 1];
                     loop {
@@ -952,6 +957,10 @@ fn spawn_tcp_reply_receiver(
                 Err(error) => panic!("accept config client: {error}"),
             }
         };
+        // BSD and macOS hand the listener's nonblocking mode to the stream.
+        stream
+            .set_nonblocking(false)
+            .expect("blocking config stream");
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .expect("read deadline");

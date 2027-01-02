@@ -941,9 +941,9 @@ impl PostImageInit {
                             what: "window-system, which init_kboard sets to its TYPE \
                                    argument -- Qnil for the initial kboard",
                             gnu: "src/keyboard.c:13125,13231",
-                            by: "restore_cached_runtime_window_system_surface, which \
-                                 runs LATER on this port's startup path and would be \
-                                 clobbered by a constant row here",
+                            by: "configure_gnu_startup_state (crates/neomacs/src/main.rs), \
+                                 which runs LATER on this port's startup path and \
+                                 would be clobbered by a constant row here",
                         },
                         Derived::Elsewhere {
                             what: "command_loop_level = -1 and quit_char = C-g have \
@@ -980,7 +980,9 @@ impl PostImageInit {
                                    whatever the dump carried -- GNU relies on that \
                                    value being nil in the dump rather than resetting it",
                             gnu: "src/dispnew.c:7208",
-                            by: "restore_cached_runtime_window_system_surface",
+                            by: "the dump: loadup never sets it, and \
+                                 configure_gnu_startup_state \
+                                 (crates/neomacs/src/main.rs) assigns it for a session",
                         },
                     ],
                 },

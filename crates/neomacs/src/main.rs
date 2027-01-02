@@ -5736,10 +5736,6 @@ fn load_neomacs_gui_term_layer(evaluator: &mut Context) {
         return;
     }
 
-    evaluator
-        .eval_str("(provide 'neomacs)")
-        .expect("GUI terminal layer should advertise the Neomacs backend");
-
     let load_path = get_load_path(
         evaluator.variables(),
         evaluator.edit.buffers.current_buffer(),
