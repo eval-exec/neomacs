@@ -7,7 +7,11 @@ use super::reap::ChildOwnershipIo;
 use super::types::SystemProcessInternalExt;
 use super::*;
 use crate::emacs_core::process::{ChildPipePollerExt, SystemProcessExt};
+#[cfg(not(target_os = "macos"))]
+use crate::emacs_core::timefns::{LispTimeOutput, lisp_time_output_from_context};
 use crate::emacs_core::wait::WaitContextExt;
+#[cfg(not(target_os = "macos"))]
+use malachite::integer::Integer;
 use neovm_eval::emacs_core::eval::data::process_state::StatusChangeSite;
 use neovm_value::tagged::value::SymbolMode;
 
@@ -4279,6 +4283,13 @@ pub(crate) fn builtin_process_attributes_impl(eval: &mut Context, args: &[Value]
         return Ok(Value::NIL);
     }
 
+    // GNU `ltime` (src/w32.c) always makes the list form.
+    let output = if cfg!(windows) {
+        LispTimeOutput::LegacyList
+    } else {
+        lisp_time_output_from_context(eval)?
+    };
+
     // Gather attributes in GNU Linux `procfs_system_process_attributes`
     // (`src/sysdep.c:3588-3788`) order, then reverse once to match GNU's
     // `Fcons (Fcons (key, val), attrs)` prepending (just like
@@ -4308,25 +4319,34 @@ pub(crate) fn builtin_process_attributes_impl(eval: &mut Context, args: &[Value]
         attrs.add("cminflt", Value::fixnum(stat.cminflt));
         attrs.add("cmajflt", Value::fixnum(stat.cmajflt));
         let hz = sys::clock_ticks_per_second();
-        attrs.add("utime", time_list_from_ticks(stat.utime_ticks, hz));
-        attrs.add("stime", time_list_from_ticks(stat.stime_ticks, hz));
+        let cpu_time = |ticks: i64| output.from_ticks(Integer::from(ticks), Integer::from(hz));
+        // GNU's Linux code converts the clock to HZ before it computes these.
+        let wall_hz = if cfg!(windows) { 1_000_000 } else { hz };
+        let wall_time = |secs, usecs| {
+            output.from_ticks(
+                secs_usecs_to_ticks(secs, usecs, wall_hz),
+                Integer::from(wall_hz),
+            )
+        };
+        attrs.add("utime", cpu_time(stat.utime_ticks));
+        attrs.add("stime", cpu_time(stat.stime_ticks));
         let total_ticks = stat.utime_ticks.saturating_add(stat.stime_ticks);
-        attrs.add("time", time_list_from_ticks(total_ticks, hz));
-        attrs.add("cutime", time_list_from_ticks(stat.cutime_ticks, hz));
-        attrs.add("cstime", time_list_from_ticks(stat.cstime_ticks, hz));
+        attrs.add("time", cpu_time(total_ticks));
+        attrs.add("cutime", cpu_time(stat.cutime_ticks));
+        attrs.add("cstime", cpu_time(stat.cstime_ticks));
         let total_child_ticks = stat.cutime_ticks.saturating_add(stat.cstime_ticks);
-        attrs.add("ctime", time_list_from_ticks(total_child_ticks, hz));
+        attrs.add("ctime", cpu_time(total_child_ticks));
         let start_epoch_time = sys::boot_time_secs().map(|boot_secs| {
             let (start_rel_secs, start_rel_usecs) = ticks_to_secs_usecs(stat.start_ticks, hz);
             (boot_secs.saturating_add(start_rel_secs), start_rel_usecs)
         });
         let (start_secs, start_usecs) = start_epoch_time.unwrap_or((0, 0));
-        attrs.add("start", time_list_from_secs_usecs(start_secs, start_usecs));
+        attrs.add("start", wall_time(start_secs, start_usecs));
         let elapsed = match (now_epoch_secs_usecs(), start_epoch_time) {
             (Some(now), Some(start)) => nonnegative_time_diff(now, start),
             _ => (0, 0),
         };
-        attrs.add("etime", time_list_from_secs_usecs(elapsed.0, elapsed.1));
+        attrs.add("etime", wall_time(elapsed.0, elapsed.1));
         let elapsed_secs = elapsed.0 as f64 + (elapsed.1 as f64 / 1_000_000.0);
         let total_cpu_secs = if hz > 0 {
             (total_ticks as f64) / (hz as f64)

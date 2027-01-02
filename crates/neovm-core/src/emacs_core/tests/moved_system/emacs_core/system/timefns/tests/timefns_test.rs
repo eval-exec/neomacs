@@ -17,6 +17,19 @@ fn tz_test_lock() -> std::sync::MutexGuard<'static, ()> {
         .expect("tz test lock poisoned")
 }
 
+// The builtins as Lisp calls them while `current-time-list` is t.
+fn builtin_time_add(args: &[Value]) -> Result<Value, Flow> {
+    neovm_system::emacs_core::timefns::builtin_time_add(args, LispTimeOutput::LegacyList)
+}
+
+fn builtin_time_subtract(args: &[Value]) -> Result<Value, Flow> {
+    neovm_system::emacs_core::timefns::builtin_time_subtract(args, LispTimeOutput::LegacyList)
+}
+
+fn builtin_encode_time(args: &[Value]) -> Result<Value, Flow> {
+    neovm_system::emacs_core::timefns::builtin_encode_time(args, LispTimeOutput::LegacyList)
+}
+
 fn reset_tz_rule() {
     let _ = builtin_set_time_zone_rule(&[Value::NIL]);
 }

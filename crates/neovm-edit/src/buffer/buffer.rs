@@ -5943,8 +5943,11 @@ impl Buffer {
     }
 
     /// The Lisp value `visited-file-modtime` returns for this buffer.
-    pub fn visited_file_modtime_value(&self) -> Value {
-        self.visited_file_modtime().to_lisp_value()
+    pub fn visited_file_modtime_value(
+        &self,
+        output: neovm_value::time_core::LispTimeOutput,
+    ) -> Value {
+        self.visited_file_modtime().to_lisp_value(output)
     }
 
     /// Record a visited-file modtime for THIS buffer. GNU's

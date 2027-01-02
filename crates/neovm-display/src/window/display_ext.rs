@@ -3664,6 +3664,7 @@ pub(crate) trait DisplayFrameManagerCrateExt {
         installed: InstalledWindowBuffer,
         selected_window: Option<WindowId>,
         buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+        time_output: neovm_value::time_core::LispTimeOutput,
     ) -> Result<BookkeptWindowBuffer, Flow>;
 
     fn apply_set_window_buffer_chrome(
@@ -3932,13 +3933,16 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         installed: InstalledWindowBuffer,
         selected_window: Option<WindowId>,
         buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+        time_output: neovm_value::time_core::LispTimeOutput,
     ) -> Result<BookkeptWindowBuffer, Flow> {
         let InstalledWindowBuffer {
             window: window_id,
             buffer: buffer_id,
         } = installed;
         crate::emacs_core::window_cmds::update_buffer_display_metadata_in_state(
-            buffers, buffer_id,
+            buffers,
+            buffer_id,
+            time_output,
         )?;
         if let Some(frame_id) = self.find_window_frame_id(window_id)
             && let Some(window) = self

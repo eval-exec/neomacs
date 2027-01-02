@@ -5,6 +5,7 @@
 
 use super::reap::ChildOwnershipIo;
 use super::*;
+use malachite::integer::Integer;
 
 pub fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
     obarray.seed_value("process-connection-type", Value::T);
@@ -479,21 +480,10 @@ pub(super) fn ticks_to_secs_usecs(ticks: i64, hz: i64) -> (i64, i64) {
     (secs, usecs)
 }
 
-pub(super) fn time_list_from_secs_usecs(secs: i64, usecs: i64) -> Value {
-    let high = (secs >> 16) & 0xFFFF_FFFF;
-    let low = secs & 0xFFFF;
-    Value::list(vec![
-        Value::fixnum(high),
-        Value::fixnum(low),
-        Value::fixnum(usecs.clamp(0, 999_999)),
-        Value::fixnum(0),
-    ])
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(super) fn time_list_from_ticks(ticks: i64, hz: i64) -> Value {
-    let (secs, usecs) = ticks_to_secs_usecs(ticks, hz);
-    time_list_from_secs_usecs(secs, usecs)
+/// The ticks of 1/HZ seconds in SECS and USECS, rounded down.
+pub(super) fn secs_usecs_to_ticks(secs: i64, usecs: i64, hz: i64) -> Integer {
+    let micros = i128::from(secs) * 1_000_000 + i128::from(usecs);
+    Integer::from((micros * i128::from(hz)).div_euclid(1_000_000))
 }
 
 pub(super) fn now_epoch_secs_usecs() -> Option<(i64, i64)> {

@@ -1,12 +1,20 @@
 //! Darwin's GNU attribute surface (sysdep.c:4273-4459). Native CPU times are
 //! nanoseconds and start times are epoch microseconds, not Linux clock ticks.
 use super::*;
+use crate::emacs_core::timefns::LispTimeOutput;
+#[cfg(target_os = "macos")]
+use crate::emacs_core::timefns::{lisp_time_output_from_context, make_lisp_time};
+use malachite::integer::Integer;
+
+/// GNU `make_lisp_s_us` (sysdep.c) counts microseconds.
+const MICROSECOND_HZ: i64 = 1_000_000;
 
 #[cfg(target_os = "macos")]
 pub(super) fn attributes(eval: &mut Context, pid: i64) -> EvalResult {
     let Some(snapshot) = sys::darwin_process_snapshot(pid) else {
         return Ok(Value::NIL);
     };
+    let output = lisp_time_output_from_context(eval)?;
     process_attribute_list(eval, |attrs| {
         attrs.add("euid", Value::fixnum(i64::from(snapshot.euid)));
         if let Some(user) = sys::user_name(snapshot.euid) {
@@ -27,12 +35,7 @@ pub(super) fn attributes(eval: &mut Context, pid: i64) -> EvalResult {
         if let Some(usage) = snapshot.usage {
             let cpu_time = |time: sys::DarwinCpuTime| {
                 let (seconds, nanos) = time.seconds_and_nanoseconds();
-                Value::list(vec![
-                    Value::fixnum((seconds >> 16) as i64),
-                    Value::fixnum((seconds & 0xffff) as i64),
-                    Value::fixnum(i64::from(nanos / 1000)),
-                    Value::fixnum(i64::from(nanos % 1000) * 1000),
-                ])
+                make_lisp_time(seconds as i64, i64::from(nanos), output)
             };
             attrs.add("utime", cpu_time(usage.user));
             attrs.add("stime", cpu_time(usage.system));
@@ -46,8 +49,14 @@ pub(super) fn attributes(eval: &mut Context, pid: i64) -> EvalResult {
             snapshot.start.seconds,
             i64::from(snapshot.start.microseconds),
         );
-        attrs.add("start", time_list_from_secs_usecs(start.0, start.1));
-        let elapsed = elapsed_time(now_epoch_secs_usecs().unwrap_or(start), start);
+        attrs.add(
+            "start",
+            output.from_ticks(
+                secs_usecs_to_ticks(start.0, start.1, MICROSECOND_HZ),
+                Integer::from(MICROSECOND_HZ),
+            ),
+        );
+        let elapsed = elapsed_time(now_epoch_secs_usecs().unwrap_or(start), start, output);
         attrs.add("etime", elapsed);
         if let Some(memory) = snapshot.memory {
             attrs.add("vsize", Value::fixnum(memory.virtual_kilobytes as i64));
@@ -64,14 +73,8 @@ pub(super) fn attributes(eval: &mut Context, pid: i64) -> EvalResult {
 // GNU sysdep.c:4403-4406 subtracts wall-clock times without clamping. i128
 // contains the full difference of two i64 epoch seconds in microseconds.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-fn elapsed_time(now: (i64, i64), start: (i64, i64)) -> Value {
+fn elapsed_time(now: (i64, i64), start: (i64, i64), output: LispTimeOutput) -> Value {
     let micros = (i128::from(now.0) - i128::from(start.0)) * 1_000_000 + i128::from(now.1)
         - i128::from(start.1);
-    let seconds = micros.div_euclid(1_000_000);
-    Value::list(vec![
-        Value::fixnum((seconds >> 16) as i64),
-        Value::fixnum((seconds & 0xffff) as i64),
-        Value::fixnum(micros.rem_euclid(1_000_000) as i64),
-        Value::fixnum(0),
-    ])
+    output.from_ticks(Integer::from(micros), Integer::from(MICROSECOND_HZ))
 }
