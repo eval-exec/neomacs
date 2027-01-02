@@ -912,21 +912,77 @@ impl MetricsCacheKey {
         &self,
         selection: RealizedFaceFontSelection<'_>,
         device_scale: neomacs_display_protocol::geometry::DeviceScale,
-        fontset_generation: u64,
+        expected_fontset_generation: u64,
     ) -> bool {
-        let foundry = selection.foundry.filter(|value| !value.is_empty());
-        self.weight == selection.weight
-            && self.slant == selection.slant.gnu_numeric()
-            && self.font_size_centipx == (selection.font_size() * 100.0) as i32
-            && self.width == selection.width.gnu_numeric()
-            && self.italic == selection.slant.is_italic()
-            && self.device_scale_bits == device_scale.get().to_bits()
-            && self.fontset_generation == fontset_generation
-            && self.fontset == crate::font::fallback_order::FaceFontsetId::default()
-            && self.fontset_name.is_none()
-            && self.preferred_charset.is_none()
-            && self.foundry.as_deref() == foundry
-            && self.family == selection.family
+        let Self {
+            fontset,
+            fontset_name,
+            preferred_charset,
+            family,
+            foundry,
+            weight,
+            italic,
+            slant,
+            width,
+            font_size_centipx,
+            device_scale_bits,
+            fontset_generation,
+        } = self;
+        let selection_foundry = selection.foundry.filter(|value| !value.is_empty());
+        *weight == selection.weight
+            && *slant == selection.slant.gnu_numeric()
+            && *font_size_centipx == (selection.font_size() * 100.0) as i32
+            && *width == selection.width.gnu_numeric()
+            && *italic == selection.slant.is_italic()
+            && *device_scale_bits == device_scale.get().to_bits()
+            && *fontset_generation == expected_fontset_generation
+            && *fontset == crate::font::fallback_order::FaceFontsetId::default()
+            && fontset_name.is_none()
+            && preferred_charset.is_none()
+            && foundry.as_deref() == selection_foundry
+            && family == selection.family
+    }
+
+    /// Match every field of [`RealizedFaceFontCacheKey`], including frame
+    /// fontset identity, explicit fontset name, and preferred charset.
+    ///
+    /// Used by [`RealizedFaceKeyInterner`] so both default and frame/fontset-
+    /// specialized selections hit the MRU with zero heap allocations and never
+    /// alias distinct fontset identities.
+    #[inline]
+    fn matches_complete_realized_selection(
+        &self,
+        selection: RealizedFaceFontSelection<'_>,
+        device_scale: neomacs_display_protocol::geometry::DeviceScale,
+        expected_fontset_generation: u64,
+    ) -> bool {
+        let Self {
+            fontset,
+            fontset_name,
+            preferred_charset,
+            family,
+            foundry,
+            weight,
+            italic,
+            slant,
+            width,
+            font_size_centipx,
+            device_scale_bits,
+            fontset_generation,
+        } = self;
+        let selection_foundry = selection.foundry.filter(|value| !value.is_empty());
+        *weight == selection.weight
+            && *slant == selection.slant.gnu_numeric()
+            && *font_size_centipx == (selection.font_size() * 100.0) as i32
+            && *width == selection.width.gnu_numeric()
+            && *italic == selection.slant.is_italic()
+            && *device_scale_bits == device_scale.get().to_bits()
+            && *fontset_generation == expected_fontset_generation
+            && *fontset == selection.fontset
+            && *preferred_charset == selection.preferred_charset
+            && fontset_name.as_deref() == selection.fontset_name
+            && foundry.as_deref() == selection_foundry
+            && family == selection.family
     }
 }
 
@@ -1558,6 +1614,136 @@ struct RealizedFaceKeyId(u32);
 
 const REALIZED_FACE_KEY_MRU_CAP: usize = 8;
 
+/// Bounded, prunable interner mapping [`RealizedFaceFontCacheKey`] to compact
+/// [`RealizedFaceKeyId`] handles with a zero-allocation borrowed MRU fast path.
+///
+/// Pruned slots are cleared to `None` and recycled via `free_slots`, so
+/// surviving [`RealizedFaceKeyId`] handles stay valid while retired keys'
+/// owned strings are freed immediately instead of leaking across face epochs
+/// or deleted frames.
+struct RealizedFaceKeyInterner {
+    slots: Vec<Option<RealizedFaceFontCacheKey>>,
+    free_slots: Vec<u32>,
+    by_key: rustc_hash::FxHashMap<RealizedFaceFontCacheKey, RealizedFaceKeyId>,
+    mru: Vec<RealizedFaceKeyId>,
+}
+
+impl RealizedFaceKeyInterner {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            free_slots: Vec::new(),
+            by_key: rustc_hash::FxHashMap::default(),
+            mru: Vec::with_capacity(REALIZED_FACE_KEY_MRU_CAP),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.slots.clear();
+        self.free_slots.clear();
+        self.by_key.clear();
+        self.mru.clear();
+    }
+
+    fn fontset_of(
+        &self,
+        id: RealizedFaceKeyId,
+    ) -> Option<&crate::font::fallback_order::FaceFontsetId> {
+        self.slots
+            .get(id.0 as usize)
+            .and_then(Option::as_ref)
+            .map(|key| &key.fontset)
+    }
+
+    fn intern(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+        device_scale: neomacs_display_protocol::geometry::DeviceScale,
+        generation: u64,
+        build_key: impl FnOnce() -> RealizedFaceFontCacheKey,
+    ) -> RealizedFaceKeyId {
+        if let Some(mru_idx) = self.mru.iter().position(|&id| {
+            self.slots
+                .get(id.0 as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|key| {
+                    key.matches_complete_realized_selection(selection, device_scale, generation)
+                })
+        }) {
+            let id = self.mru[mru_idx];
+            if mru_idx > 0 {
+                self.mru[..=mru_idx].rotate_right(1);
+            }
+            return id;
+        }
+        let key = build_key();
+        let id = if let Some(&existing) = self.by_key.get(&key) {
+            existing
+        } else if let Some(slot_idx) = self.free_slots.pop() {
+            let id = RealizedFaceKeyId(slot_idx);
+            self.slots[slot_idx as usize] = Some(key.clone());
+            self.by_key.insert(key, id);
+            id
+        } else {
+            let id = RealizedFaceKeyId(
+                u32::try_from(self.slots.len()).expect("realized face key interner overflow"),
+            );
+            self.slots.push(Some(key.clone()));
+            self.by_key.insert(key, id);
+            id
+        };
+        if self.mru.len() >= REALIZED_FACE_KEY_MRU_CAP {
+            self.mru.pop();
+        }
+        self.mru.insert(0, id);
+        id
+    }
+
+    /// Reclaim every interned key whose fontset matches `drop_fontset`.
+    ///
+    /// Callers must prune any ID-keyed caches referencing those fontsets first.
+    fn prune(
+        &mut self,
+        drop_fontset: &impl Fn(&crate::font::fallback_order::FaceFontsetId) -> bool,
+    ) {
+        self.by_key.retain(|key, _| !drop_fontset(&key.fontset));
+        for (idx, slot) in self.slots.iter_mut().enumerate() {
+            if slot.as_ref().is_some_and(|key| drop_fontset(&key.fontset)) {
+                *slot = None;
+                self.free_slots
+                    .push(u32::try_from(idx).expect("realized face key slot index fits in u32"));
+            }
+        }
+        self.mru.retain(|id| {
+            self.slots
+                .get(id.0 as usize)
+                .and_then(Option::as_ref)
+                .is_some()
+        });
+    }
+
+    #[cfg(test)]
+    fn live_len(&self) -> usize {
+        self.by_key.len()
+    }
+
+    #[cfg(test)]
+    fn slot_capacity_len(&self) -> usize {
+        self.slots.len()
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    fn count_matching_fontset(
+        &self,
+        predicate: &impl Fn(&crate::font::fallback_order::FaceFontsetId) -> bool,
+    ) -> usize {
+        self.by_key
+            .keys()
+            .filter(|key| predicate(&key.fontset))
+            .count()
+    }
+}
+
 /// `FontSystem` materializes the selected exact file/index for shaping.
 pub struct FontMetricsService {
     platform_faces: platform::PlatformFaceCache,
@@ -1596,9 +1782,7 @@ pub struct FontMetricsService {
     /// A fallback width carries the same front stamp as `text_extents_cache`.
     char_cache: rustc_hash::FxHashMap<(RealizedFaceKeyId, char), OrderStamped<f32>>,
     /// Interned `RealizedFaceFontCacheKey` table backing `RealizedFaceKeyId`.
-    realized_face_keys: Vec<RealizedFaceFontCacheKey>,
-    realized_face_key_ids: rustc_hash::FxHashMap<RealizedFaceFontCacheKey, RealizedFaceKeyId>,
-    realized_face_key_mru: Vec<RealizedFaceKeyId>,
+    realized_face_keys: RealizedFaceKeyInterner,
     /// Cache: face attrs → font metrics (ascent, descent, etc.)
     metrics_cache: HashMap<MetricsCacheKey, FontMetricObservation>,
     /// Cache for pre-loading font files and resolving fontdb family names
@@ -2262,9 +2446,7 @@ impl FontMetricsService {
             platform_faces: platform::PlatformFaceCache::default(),
             face_metrics_mru: Vec::with_capacity(FACE_METRICS_MRU_CAP),
             char_cache: rustc_hash::FxHashMap::default(),
-            realized_face_keys: Vec::new(),
-            realized_face_key_ids: rustc_hash::FxHashMap::default(),
-            realized_face_key_mru: Vec::with_capacity(REALIZED_FACE_KEY_MRU_CAP),
+            realized_face_keys: RealizedFaceKeyInterner::new(),
             metrics_cache: HashMap::default(),
             font_file_cache: FontFileCache::new(),
             shaped_run_cache: HashMap::default(),
@@ -2368,13 +2550,18 @@ impl FontMetricsService {
         &mut self,
         drop_fontset: &impl Fn(&crate::font::fallback_order::FaceFontsetId) -> bool,
     ) {
-        let keys = &self.realized_face_keys;
-        self.char_cache
-            .retain(|(id, _), _| !drop_fontset(&keys[id.0 as usize].fontset));
+        let keep_id = |id: RealizedFaceKeyId| {
+            self.realized_face_keys
+                .fontset_of(id)
+                .is_some_and(|fontset| !drop_fontset(fontset))
+        };
+        self.char_cache.retain(|(id, _), _| keep_id(*id));
         self.resolved_char_font_cache
-            .retain(|(id, _), _| !drop_fontset(&keys[id.0 as usize].fontset));
+            .retain(|(id, _), _| keep_id(*id));
         self.realized_non_ascii_char_glyph_cache
-            .retain(|(id, _), _| !drop_fontset(&keys[id.0 as usize].fontset));
+            .retain(|(id, _), _| keep_id(*id));
+        self.notdef_fallback_cache.retain(|id, _| keep_id(*id));
+        self.realized_face_keys.prune(drop_fontset);
         self.text_extents_cache
             .retain(|(_, key), _| !drop_fontset(&key.fontset));
         self.resolved_cluster_cache
@@ -2388,22 +2575,28 @@ impl FontMetricsService {
         let at = |fontset: &crate::font::fallback_order::FaceFontsetId| {
             fontset.frame != 0 && fontset.face_epoch == epoch
         };
-        let keys = &self.realized_face_keys;
+        let id_at = |id: RealizedFaceKeyId| self.realized_face_keys.fontset_of(id).is_some_and(at);
         let chars = self
             .char_cache
             .iter()
-            .filter(|((id, _), _)| at(&keys[id.0 as usize].fontset))
+            .filter(|((id, _), _)| id_at(*id))
             .count();
         let resolved = self
             .resolved_char_font_cache
             .iter()
-            .filter(|((id, _), _)| at(&keys[id.0 as usize].fontset))
+            .filter(|((id, _), _)| id_at(*id))
             .count()
             + self
                 .realized_non_ascii_char_glyph_cache
                 .iter()
-                .filter(|((id, _), _)| at(&keys[id.0 as usize].fontset))
+                .filter(|((id, _), _)| id_at(*id))
+                .count()
+            + self
+                .notdef_fallback_cache
+                .keys()
+                .filter(|id| id_at(**id))
                 .count();
+        let interned = self.realized_face_keys.count_matching_fontset(&at);
         let extents = self
             .text_extents_cache
             .iter()
@@ -2414,7 +2607,12 @@ impl FontMetricsService {
             .iter()
             .filter(|((key, _), _)| at(&key.fontset))
             .count();
-        chars + resolved + extents + clusters + self.font_resolver.entries_at_face_epoch(epoch)
+        chars
+            + resolved
+            + interned
+            + extents
+            + clusters
+            + self.font_resolver.entries_at_face_epoch(epoch)
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -2422,6 +2620,8 @@ impl FontMetricsService {
         self.char_cache.len()
             + self.resolved_char_font_cache.len()
             + self.realized_non_ascii_char_glyph_cache.len()
+            + self.notdef_fallback_cache.len()
+            + self.realized_face_keys.live_len()
             + self.text_extents_cache.len()
             + self.resolved_cluster_cache.len()
             + self.font_resolver.realized_fontset_cache_len()
@@ -3282,36 +3482,26 @@ impl FontMetricsService {
     ) -> RealizedFaceKeyId {
         let generation = self.font_resolver.active_fontset_generation();
         let device_scale = self.device_scale;
-        if let Some(mru_idx) = self.realized_face_key_mru.iter().position(|&id| {
-            self.realized_face_keys[id.0 as usize].matches_realized_selection(
-                selection,
-                device_scale,
-                generation,
-            )
-        }) {
-            let id = self.realized_face_key_mru[mru_idx];
-            if mru_idx > 0 {
-                self.realized_face_key_mru[..=mru_idx].rotate_right(1);
-            }
-            return id;
-        }
-        let key = self.realized_face_font_cache_key(selection);
-        let id = if let Some(&existing) = self.realized_face_key_ids.get(&key) {
-            existing
-        } else {
-            let id = RealizedFaceKeyId(
-                u32::try_from(self.realized_face_keys.len())
-                    .expect("realized face key interner overflow"),
-            );
-            self.realized_face_keys.push(key.clone());
-            self.realized_face_key_ids.insert(key, id);
-            id
-        };
-        if self.realized_face_key_mru.len() >= REALIZED_FACE_KEY_MRU_CAP {
-            self.realized_face_key_mru.pop();
-        }
-        self.realized_face_key_mru.insert(0, id);
-        id
+        self.realized_face_keys
+            .intern(selection, device_scale, generation, || {
+                let mut key = MetricsCacheKey::new_at_fontset_generation(
+                    selection.family,
+                    selection.weight,
+                    selection.italic,
+                    selection.font_size(),
+                    device_scale,
+                    generation,
+                )
+                .with_face_style(
+                    selection.foundry,
+                    selection.slant,
+                    selection.width,
+                );
+                key.fontset = selection.fontset;
+                key.fontset_name = selection.fontset_name.map(str::to_owned);
+                key.preferred_charset = selection.preferred_charset;
+                key
+            })
     }
 
     pub fn selection_size(&self, font_size: f32) -> crate::font_backend::FontSelectionSize {
@@ -6793,8 +6983,6 @@ impl FontMetricsService {
         self.realized_ascii_char_glyph_cache.clear();
         self.realized_non_ascii_char_glyph_cache.clear();
         self.realized_face_keys.clear();
-        self.realized_face_key_ids.clear();
-        self.realized_face_key_mru.clear();
         self.realized_fonts_by_id.clear();
         self.realized_cache_epoch = self.realized_cache_epoch.wrapping_add(1);
         self.primary_pin_cache.clear();
@@ -6869,8 +7057,6 @@ impl FontMetricsService {
         self.realized_ascii_char_glyph_cache.clear();
         self.realized_non_ascii_char_glyph_cache.clear();
         self.realized_face_keys.clear();
-        self.realized_face_key_ids.clear();
-        self.realized_face_key_mru.clear();
         self.realized_fonts_by_id.clear();
         self.realized_cache_epoch = self.realized_cache_epoch.wrapping_add(1);
         self.text_extents_cache.clear();
@@ -7735,7 +7921,10 @@ fn realize_char_fonts_into(
     // hashing per glyph. Non-ASCII scalars and composed clusters fall back to
     // lazily populated sets.
     let mut ascii_by_face: Vec<(FaceId, [u64; 2])> = Vec::with_capacity(state.faces.len().min(32));
-    let mut non_ascii_by_face: Vec<(FaceId, Vec<char>)> = Vec::new();
+    // Group contiguous non-ASCII runs by FaceId while preserving encounter
+    // order across interleaved faces so shared fallback-order promotions stay
+    // order-identical.
+    let mut non_ascii_runs: Vec<(FaceId, Vec<char>)> = Vec::new();
     let mut wanted_clusters: Vec<(FaceId, Box<str>)> = Vec::new();
     {
         let mut seen_non_ascii: rustc_hash::FxHashSet<(FaceId, char)> =
@@ -7743,15 +7932,13 @@ fn realize_char_fonts_into(
         let mut seen_clusters: rustc_hash::FxHashSet<(FaceId, &str)> =
             rustc_hash::FxHashSet::default();
         let mut last_ascii_face: Option<(FaceId, usize)> = None;
-        let mut last_non_ascii_face: Option<(FaceId, usize)> = None;
         #[allow(clippy::too_many_arguments)]
         fn collect_row<'a>(
             row: &'a GlyphRow,
             ascii_by_face: &mut Vec<(FaceId, [u64; 2])>,
             last_ascii_face: &mut Option<(FaceId, usize)>,
             seen_non_ascii: &mut rustc_hash::FxHashSet<(FaceId, char)>,
-            non_ascii_by_face: &mut Vec<(FaceId, Vec<char>)>,
-            last_non_ascii_face: &mut Option<(FaceId, usize)>,
+            non_ascii_runs: &mut Vec<(FaceId, Vec<char>)>,
             seen_clusters: &mut rustc_hash::FxHashSet<(FaceId, &'a str)>,
             wanted_clusters: &mut Vec<(FaceId, Box<str>)>,
         ) {
@@ -7823,22 +8010,10 @@ fn realize_char_fonts_into(
                         };
                         ascii_by_face[idx].1[cp >> 6] |= 1u64 << (cp & 63);
                     } else if seen_non_ascii.insert((glyph.face_id, repr)) {
-                        let idx = match *last_non_ascii_face {
-                            Some((fid, i)) if fid == glyph.face_id => i,
-                            _ => {
-                                let i = non_ascii_by_face
-                                    .iter()
-                                    .position(|(fid, _)| *fid == glyph.face_id)
-                                    .unwrap_or_else(|| {
-                                        let i = non_ascii_by_face.len();
-                                        non_ascii_by_face.push((glyph.face_id, Vec::new()));
-                                        i
-                                    });
-                                *last_non_ascii_face = Some((glyph.face_id, i));
-                                i
-                            }
-                        };
-                        non_ascii_by_face[idx].1.push(repr);
+                        match non_ascii_runs.last_mut() {
+                            Some((fid, chars)) if *fid == glyph.face_id => chars.push(repr),
+                            _ => non_ascii_runs.push((glyph.face_id, vec![repr])),
+                        }
                     }
                 }
             }
@@ -7869,8 +8044,7 @@ fn realize_char_fonts_into(
                     &mut ascii_by_face,
                     &mut last_ascii_face,
                     &mut seen_non_ascii,
-                    &mut non_ascii_by_face,
-                    &mut last_non_ascii_face,
+                    &mut non_ascii_runs,
                     &mut seen_clusters,
                     &mut wanted_clusters,
                 );
@@ -7887,8 +8061,7 @@ fn realize_char_fonts_into(
                         &mut ascii_by_face,
                         &mut last_ascii_face,
                         &mut seen_non_ascii,
-                        &mut non_ascii_by_face,
-                        &mut last_non_ascii_face,
+                        &mut non_ascii_runs,
                         &mut seen_clusters,
                         &mut wanted_clusters,
                     );
@@ -7908,10 +8081,10 @@ fn realize_char_fonts_into(
         svc.realize_face_ascii_char_glyphs(selection, ascii_mask, by_char, target_fonts);
     }
 
-    // Pass 2b: resolve and publish non-ASCII chars grouped by FaceId so face
+    // Pass 2b: resolve and publish non-ASCII runs in encounter order so face
     // lookup, key interning, and `target_char_fonts` entry resolution happen
-    // once per face rather than once per visible CJK glyph.
-    for (face_id, chars) in non_ascii_by_face {
+    // once per contiguous face run without reordering fallback promotions.
+    for (face_id, chars) in non_ascii_runs {
         let Some(face) = state.faces.get(&face_id) else {
             continue;
         };

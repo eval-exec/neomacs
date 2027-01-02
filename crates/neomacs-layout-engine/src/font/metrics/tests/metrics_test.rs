@@ -253,6 +253,83 @@ fn symbol_font_policy_tracks_the_live_char_script_table_and_invalidates_char_cac
 }
 
 #[test]
+fn intern_realized_face_key_distinguishes_complete_selection_and_reclaims_pruned_slots() {
+    let mut svc = make_svc();
+    let charset = neovm_core::emacs_core::intern::intern("japanese-jisx0208");
+
+    let base = RealizedFaceFontSelection::new("monospace", 400, false, 13.0);
+    let with_fontset = base.with_fontset(1, 7, 1);
+    let with_fontset_name = base.with_fontset_name(Some("fontset-custom"));
+    let with_charset = base.with_preferred_charset(Some(charset));
+
+    // Warm the default selection in the MRU first so a matcher that ignores
+    // fontset / fontset_name / preferred_charset would falsely collide.
+    let base_id = svc.intern_realized_face_key(base);
+    let fontset_id = svc.intern_realized_face_key(with_fontset);
+    let named_id = svc.intern_realized_face_key(with_fontset_name);
+    let charset_id = svc.intern_realized_face_key(with_charset);
+
+    assert_ne!(base_id, fontset_id);
+    assert_ne!(base_id, named_id);
+    assert_ne!(base_id, charset_id);
+    assert_ne!(fontset_id, named_id);
+    assert_ne!(fontset_id, charset_id);
+    assert_ne!(named_id, charset_id);
+
+    // Every selection (both default and frame/fontset-specialized) must hit
+    // the borrowed MRU fast path without constructing a fresh owned key.
+    reset_metrics_cache_key_style_builds();
+    assert_eq!(svc.intern_realized_face_key(base), base_id);
+    assert_eq!(svc.intern_realized_face_key(with_fontset), fontset_id);
+    assert_eq!(svc.intern_realized_face_key(with_fontset_name), named_id);
+    assert_eq!(svc.intern_realized_face_key(with_charset), charset_id);
+    assert_eq!(
+        metrics_cache_key_style_builds(),
+        0,
+        "warmed default and fontset-specialized selections must hit MRU with zero key builds"
+    );
+
+    // Seed caches keyed by RealizedFaceKeyId, then advance face epochs on
+    // frame 1 and verify retired interner entries, slot capacity, and
+    // notdef_fallback_cache stay bounded while surviving IDs stay valid.
+    svc.set_realized_fontset_context(1, 1);
+    svc.notdef_fallback_cache.insert(fontset_id, (None, 13.0));
+    svc.notdef_fallback_cache.insert(base_id, (None, 13.0));
+
+    let baseline_live = svc.realized_face_keys.live_len();
+    let baseline_slots = svc.realized_face_keys.slot_capacity_len();
+    assert_eq!(baseline_live, 4);
+    assert_eq!(baseline_slots, 4);
+
+    for epoch in 2..=10 {
+        svc.set_realized_fontset_context(1, epoch);
+        assert_eq!(
+            svc.notdef_fallback_cache.len(),
+            1,
+            "epoch {epoch} must prune previous frame-1 notdef fallback entries"
+        );
+        assert!(svc.notdef_fallback_cache.contains_key(&base_id));
+        let epoch_id = svc.intern_realized_face_key(base.with_fontset(1, 7, epoch));
+        svc.notdef_fallback_cache.insert(epoch_id, (None, 13.0));
+        assert_eq!(
+            svc.realized_face_keys.live_len(),
+            baseline_live,
+            "advancing face epoch must reclaim retired interned face keys"
+        );
+        assert_eq!(
+            svc.realized_face_keys.slot_capacity_len(),
+            baseline_slots,
+            "advancing face epoch must recycle pruned interner slots"
+        );
+    }
+
+    // Surviving entries outside frame 1 must keep their exact original IDs.
+    assert_eq!(svc.intern_realized_face_key(base), base_id);
+    assert_eq!(svc.intern_realized_face_key(with_fontset_name), named_id);
+    assert_eq!(svc.intern_realized_face_key(with_charset), charset_id);
+}
+
+#[test]
 fn covered_char_publishes_the_same_record_as_the_realized_face() {
     // GNU keeps one font object per realized entity and size; whether the
     // ASCII face or a fontset tier led to it is not a property of the font.

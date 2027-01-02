@@ -267,6 +267,12 @@ fn macos_native_replay_never_substitutes_a_different_font() {
             unsafe { sized.ct_font.post_script_name() }.to_string(),
             info.post_script_name
         );
+        assert_eq!(
+            CGFont::post_script_name(Some(&sized.cg_font))
+                .expect("cached CGFont must report a PostScript name")
+                .to_string(),
+            info.post_script_name
+        );
     }
     let upright = native
         .rasterize(
