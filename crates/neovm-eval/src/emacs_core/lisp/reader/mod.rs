@@ -14,7 +14,6 @@ use neovm_value::tagged::SymbolMode;
 use super::value_reader::SymbolPositionMode;
 use neovm_edit::buffer::{EmacsBytePos, EmacsByteRange, LispCharPos1};
 use neovm_value::value::*;
-use std::time::Duration;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -964,16 +963,9 @@ pub enum MinibufferInputSource {
 
 #[doc(hidden)]
 pub trait KeyboardInputRuntime {
-    fn pop_unread_command_event(&mut self) -> Option<Value>;
     fn peek_unread_command_event(&self) -> Option<Value>;
-    fn replace_unread_command_event_with_singleton(&mut self, event: Value);
-    fn record_input_event(&mut self, event: Value);
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     fn record_nonmenu_input_event(&mut self, event: Value);
-    /// Record EVENT as a command key if the command has none yet: the rule of
-    /// GNU `read_char` for an event that it reads again
-    /// (src/keyboard.c:3363-3380).
-    fn record_reread_command_key(&mut self, event: Value);
     fn read_command_keys(&self) -> &[Value];
     fn has_input_receiver(&self) -> bool;
     fn is_executing_keyboard_macro(&self) -> bool;
@@ -986,45 +978,20 @@ pub trait KeyboardInputRuntime {
     }
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     fn read_char_blocking(&mut self) -> Result<Value, Flow>;
-    fn read_char_with_timeout(
-        &mut self,
-        timeout: Option<Duration>,
-        tty_input_decoding: neovm_value::system_vocab::input::TtyInputDecoding,
-    ) -> Result<Option<Value>, Flow>;
     fn read_key_sequence_blocking(
         &mut self,
         options: neovm_value::system_vocab::input::ReadKeySequenceOptions,
     ) -> Result<(Vec<Value>, Value), Flow>;
-    /// GNU `read_char`'s help-character step for an event already taken
-    /// from the input (src/keyboard.c:3388-3420): the event to return in
-    /// its place.
-    fn read_char_help_form(&mut self, event: Value) -> Result<Value, Flow>;
     fn symbol_value_or_nil(&self, name: &str) -> Value;
 }
 
 impl KeyboardInputRuntime for super::eval::Context {
-    fn pop_unread_command_event(&mut self) -> Option<Value> {
-        super::eval::Context::pop_unread_command_event(self)
-    }
-
     fn peek_unread_command_event(&self) -> Option<Value> {
         super::eval::Context::peek_unread_command_event(self)
     }
 
-    fn replace_unread_command_event_with_singleton(&mut self, event: Value) {
-        super::eval::Context::replace_unread_command_event_with_singleton(self, event);
-    }
-
-    fn record_input_event(&mut self, event: Value) {
-        super::eval::Context::record_input_event(self, event);
-    }
-
     fn record_nonmenu_input_event(&mut self, event: Value) {
         super::eval::Context::record_nonmenu_input_event(self, event);
-    }
-
-    fn record_reread_command_key(&mut self, event: Value) {
-        super::eval::Context::record_reread_command_key(self, event);
     }
 
     fn read_command_keys(&self) -> &[Value] {
@@ -1049,24 +1016,12 @@ impl KeyboardInputRuntime for super::eval::Context {
         super::eval::Context::read_char(self)
     }
 
-    fn read_char_with_timeout(
-        &mut self,
-        timeout: Option<Duration>,
-        tty_input_decoding: neovm_value::system_vocab::input::TtyInputDecoding,
-    ) -> Result<Option<Value>, Flow> {
-        super::eval::Context::read_char_with_timeout_decoding(self, timeout, tty_input_decoding)
-    }
-
     fn read_key_sequence_blocking(
         &mut self,
         options: neovm_value::system_vocab::input::ReadKeySequenceOptions,
     ) -> Result<(Vec<Value>, Value), Flow> {
         let (keys, binding) = super::eval::Context::read_key_sequence_with_options(self, options)?;
         Ok((keys, binding.executed()))
-    }
-
-    fn read_char_help_form(&mut self, event: Value) -> Result<Value, Flow> {
-        super::eval::Context::read_char_help_form(self, event)
     }
 
     fn symbol_value_or_nil(&self, name: &str) -> Value {

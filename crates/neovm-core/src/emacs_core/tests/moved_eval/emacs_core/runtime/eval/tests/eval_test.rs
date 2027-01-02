@@ -2358,7 +2358,7 @@ fn read_char_rechecks_source_frame_for_each_byte_of_a_tty_batch() {
 
 #[test]
 fn read_char_defers_raw_tty_byte_behind_its_frame_switch() {
-    use neovm_value::system_vocab::input::TtyInputDecoding;
+    use neovm_value::system_vocab::input::{ReadCharInputMethod, ReadLimit};
 
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
@@ -2380,13 +2380,13 @@ fn read_char_defers_raw_tty_byte_behind_its_frame_switch() {
     .expect("queue a two-byte batch for the first TTY frame");
 
     assert_eq!(
-        ev.read_char_with_timeout_decoding(None, TtyInputDecoding::RawBytes)
+        ev.read_char_for_filtered_event(ReadLimit::Unlimited, ReadCharInputMethod::Skip)
             .expect("first raw byte"),
         Some(Value::fixnum('a' as i64))
     );
     ev.frame_manager_mut().select_frame(second);
     assert_eq!(
-        ev.read_char_with_timeout_decoding(None, TtyInputDecoding::RawBytes)
+        ev.read_char_for_filtered_event(ReadLimit::Unlimited, ReadCharInputMethod::Skip)
             .expect("switch-frame before the raw byte"),
         Some(Value::list(vec![
             Value::symbol("switch-frame"),
@@ -2394,7 +2394,7 @@ fn read_char_defers_raw_tty_byte_behind_its_frame_switch() {
         ]))
     );
     assert_eq!(
-        ev.read_char_with_timeout_decoding(None, TtyInputDecoding::RawBytes)
+        ev.read_char_for_filtered_event(ReadLimit::Unlimited, ReadCharInputMethod::Skip)
             .expect("raw byte stays queued"),
         Some(Value::fixnum('b' as i64))
     );

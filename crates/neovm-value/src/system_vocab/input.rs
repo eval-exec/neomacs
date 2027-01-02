@@ -7,6 +7,8 @@
 //! authority, no display, no host state.  Core keeps every historical
 //! `crate::keyboard` path as a re-export.
 
+use std::time::{Duration, Instant};
+
 use crate::value::Value;
 
 /// Whether a TTY read returns the bytes supplied by the terminal or characters
@@ -19,6 +21,47 @@ use crate::value::Value;
 pub enum TtyInputDecoding {
     RawBytes,
     KeyboardCodingSystem,
+}
+
+/// Whether a read passes a printable character to `input-method-function`.
+///
+/// GNU does so only when `read_char`'s PREV_EVENT is nil
+/// (src/keyboard.c:3255-3260). `read_filtered_event`, behind `read-char`,
+/// `read-event` and `read-char-exclusive`, passes t unless its caller inherits
+/// the input method (src/keyboard.c:10630); the read after a help character
+/// passes nil (src/keyboard.c:3402, 3417).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadCharInputMethod {
+    Skip,
+    Apply,
+}
+
+/// How long a read waits for input: GNU `read_char`'s END_TIME
+/// (src/keyboard.c:2513), which is a point in time and not a duration, so the
+/// same limit holds when the read starts over, for example because the input
+/// method took the key and gave no event back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReadLimit {
+    /// END_TIME is NULL.
+    Unlimited,
+    Until(Instant),
+}
+
+impl ReadLimit {
+    /// The limit of a read that starts now; None means no limit.
+    pub fn from_now(timeout: Option<Duration>) -> Self {
+        timeout.map_or(Self::Unlimited, |timeout| {
+            Self::Until(Instant::now() + timeout)
+        })
+    }
+
+    /// The time left, zero once the limit passed; None means no limit.
+    pub fn remaining(self) -> Option<Duration> {
+        match self {
+            Self::Unlimited => None,
+            Self::Until(end) => Some(end.saturating_duration_since(Instant::now())),
+        }
+    }
 }
 
 /// GNU `read_key_sequence`'s `fix_current_buffer` distinction: the command
