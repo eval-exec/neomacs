@@ -4928,21 +4928,27 @@ fn colored_rows_are_painted_without_back_color_erase() {
         set_colored_row(&mut rif, row, if row % 2 == 0 { first } else { "" });
     }
     output.extend(render_output(&mut rif));
-    // Typing and deleting inside a line, then a shorter line.
-    for text in [
-        "one two xthree four five six seven",
-        "one two three four five six seven",
-        "one",
+    // Typing and deleting inside a line, then a shorter line.  The bottom row
+    // is written first, so its color is on when the edit of row 2 starts.
+    for (text, bottom) in [
+        ("one two xthree four five six seven", "a"),
+        ("one two three four five six seven", "b"),
+        ("one", "c"),
     ] {
         rif.desired = rif.current.clone();
         set_colored_row(&mut rif, 2, text);
+        set_colored_row(&mut rif, 5, bottom);
         output.extend(render_output(&mut rif));
     }
-    assert!(
-        output.windows(2).any(|bytes| bytes == b"1@"),
-        "the edits must use insert character: {:?}",
-        String::from_utf8_lossy(&output)
-    );
+    for edit in ["\x1b[1@", "\x1b[1P"] {
+        assert!(
+            output
+                .windows(edit.len())
+                .any(|bytes| bytes == edit.as_bytes()),
+            "the edits must send {edit:?}: {:?}",
+            String::from_utf8_lossy(&output)
+        );
+    }
     let sent = SentWithBackground::of(&output);
     assert_eq!(sent.controls, Vec::<String>::new());
     assert!(
